@@ -99,7 +99,11 @@ namespace atl {
 		-> std::vector<series_coefficient_t<Series>> {
 		using Coefficient = series_coefficient_t<Series>;
 		auto const prefix = detail::series_prefix(series, length);
-		if (length <= Coefficient::mod()) return detail::composition_inverse_lagrange<Engine, Coefficient>(prefix);
-		return detail::composition_inverse_newton<Engine, Coefficient>(prefix);
+		if constexpr (Coefficient::mod() >= maximum_series_length) {
+			return detail::composition_inverse_lagrange<Engine, Coefficient>(prefix);
+		} else {
+			if (length <= Coefficient::mod()) return detail::composition_inverse_lagrange<Engine, Coefficient>(prefix);
+			return detail::composition_inverse_newton<Engine, Coefficient>(prefix);
+		}
 	}
 }

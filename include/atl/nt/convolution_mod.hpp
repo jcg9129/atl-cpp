@@ -178,7 +178,8 @@ namespace atl {
 		if consteval {
 			return naive();
 		} else {
-			if constexpr (Z::mod() <= (decltype(Z::mod())(1) << 30)) {
+			// Prototype: dead when the NTT tier above already covers every size this arm would take.
+			if constexpr (Z::mod() <= (decltype(Z::mod())(1) << 30) && !(detail::ntt_modulus<Z> && (Z::mod() - 1) % (decltype(Z::mod())(1) << 19) == 0)) {
 				if (detail::planned_ntt_size(n, m) <= (std::size_t(1) << 19))
 					return detail::fft_split_convolution<Z>(
 						n, [&](std::size_t i) { return Z(first_a[i]).value(); }, m,

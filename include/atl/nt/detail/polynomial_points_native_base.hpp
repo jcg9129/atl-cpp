@@ -143,7 +143,9 @@ namespace atl::detail {
 	[[nodiscard]] constexpr std::vector<Coefficient> points_shift_factorial(std::span<Coefficient const> polynomial, Coefficient shift) {
 		atl_assert(polynomial.size() <= maximum_series_length);
 		std::size_t const length = polynomial.size();
-		if (length > Coefficient::mod()) return points_shift_divide<Engine, Coefficient>(polynomial, shift);
+		if constexpr (Coefficient::mod() < maximum_series_length) {
+			if (length > Coefficient::mod()) return points_shift_divide<Engine, Coefficient>(polynomial, shift);
+		}
 		if (length == 0) return {};
 		factorial_table<Coefficient> const table(length - 1);
 		std::vector<Coefficient> left(length), right(length);

@@ -143,7 +143,9 @@ namespace atl {
 		-> std::vector<series_coefficient_t<Range>> {
 		using Coefficient = series_coefficient_t<Range>;
 		return detail::series_power_normalized(detail::series_prefix(series, length), exponent, [](std::span<Coefficient const> unit, std::uint64_t integer_exponent) {
-			if (unit.size() > Coefficient::mod()) return detail::series_power_binary<Engine, Coefficient>(unit, integer_exponent);
+			if constexpr (Coefficient::mod() < maximum_series_length) {
+				if (unit.size() > Coefficient::mod()) return detail::series_power_binary<Engine, Coefficient>(unit, integer_exponent);
+			}
 			auto logarithm = series_logarithm<Engine>(unit, unit.size());
 			for (auto &value : logarithm) value *= Coefficient(integer_exponent);
 			return series_exponential<Engine>(logarithm, unit.size());
