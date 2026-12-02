@@ -1,5 +1,5 @@
 #include <atl/nt/bitwise_convolution.hpp>
-#include <atl/nt/mod_int.hpp>
+#include <atl/nt/mod_int_core.hpp>
 #include <iostream>
 #include <vector>
 

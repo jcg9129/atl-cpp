@@ -1,6 +1,6 @@
 #include <atl/ds/rollback_weighted_dsu.hpp>
 #include <atl/ds/weighted_dsu.hpp>
-#include <atl/nt/mod_int.hpp>
+#include <atl/nt/mod_int_core.hpp>
 #include <iostream>
 
 int main() {

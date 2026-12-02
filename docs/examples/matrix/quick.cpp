@@ -1,7 +1,7 @@
 #include <atl/nt/bit_matrix.hpp>
 #include <atl/nt/gaussian_elimination.hpp>
 #include <atl/nt/matrix.hpp>
-#include <atl/nt/mod_int.hpp>
+#include <atl/nt/mod_int_core.hpp>
 #include <iostream>
 
 int main() {
