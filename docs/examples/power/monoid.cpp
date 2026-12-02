@@ -1,4 +1,4 @@
-#include <atl/nt/mod_int.hpp>
+#include <atl/nt/mod_int_core.hpp>
 #include <atl/nt/power.hpp>
 #include <iostream>
 
