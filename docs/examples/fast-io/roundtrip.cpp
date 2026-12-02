@@ -1,5 +1,5 @@
 #include <atl/io/fast_io.hpp>
-#include <atl/nt/mod_int.hpp>
+#include <atl/nt/mod_int_core.hpp>
 #include <atl/types/alias.hpp>
 #include <cstdio>
 
