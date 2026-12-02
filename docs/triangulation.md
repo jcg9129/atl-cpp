@@ -87,18 +87,18 @@ construction merges parallel edge directions, so its actual vertex count can
 be below the nominal 1e5 generated edges. No separate contender is timed.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-02 (commit 05625cc).
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
 Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 | Shape | -O2 | native |
 |---|---:|---:|
-| exactly convex, nominal 1e5 | 4.9 | 4.1 |
-| random star, 1e5 | 145 | 152 |
-| random star, 1e5, double | 162 | 166 |
-| adversarial comb, 2e4 | 17.4 | 15.7 |
-| collinear-top comb, 1e5, sweep/repair | 104 | 106 |
+| exactly convex, nominal 1e5 | 4.2 | 4.1 |
+| random star, 1e5 | 150 | 140 |
+| random star, 1e5, double | 169 | 152 |
+| adversarial comb, 2e4 | 15.3 | 14.9 |
+| collinear-top comb, 1e5, sweep/repair | 78.9 | 76.7 |
 
 These measurements establish shape costs, not an independently reproducible
 numeric optimum for the dispatch threshold.
