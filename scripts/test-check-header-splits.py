@@ -74,6 +74,12 @@ class SplitCheckerTests(unittest.TestCase):
                             and 'fft_split_convolution' in call.args[2] and 'atl/nt/convolution_ntt.hpp' in call.args[1]
                             for call in calls))
 
+        for name in ('composition', 'compositional-inverse', 'power-projection'):
+            root = f'docs/examples/series-composition/{name}.cpp'
+            self.assertTrue(any(call.args[0] == root and 'composition_inverse_newton' in call.args[2]
+                                and 'atl/nt/polynomial_points_ntt.hpp' in call.args[1]
+                                for call in calls))
+
     def test_compatibility_comparison(self):
         spec = importlib.util.spec_from_file_location('compat', Path(__file__).with_name('check-header-compat.py'))
         compat = importlib.util.module_from_spec(spec)

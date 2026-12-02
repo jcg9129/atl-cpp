@@ -76,7 +76,7 @@ def main():
         "polynomial-points": ("quick", "sampling"),
         "polynomial-gcd": ("quick", "pade"),
         "power-series": ("quick", "powers-and-roots"),
-        "series-composition": ("quick",),
+        "series-composition": ("composition", "compositional-inverse", "power-projection"),
     }
     ntt_headers = (
         "atl/nt/convolution_mod.hpp", "atl/nt/fft.hpp", "atl/nt/montgomery.hpp",
@@ -93,7 +93,7 @@ def main():
         "polynomial-gcd": ("quick", "pade"),
         "power-series": ("quick", "powers-and-roots"),
         "online-convolution": ("quick", "partitions"),
-        "series-composition": ("quick",),
+        "series-composition": ("composition", "compositional-inverse", "power-projection"),
     }.items():
         for file in files:
             root = f"docs/examples/{folder}/{file}.cpp"
@@ -115,8 +115,17 @@ def main():
         check(f"docs/examples/{folder}/quick.cpp",
               ("atl/nt/convolution_ntt.hpp",), ("convolution_ntt",),
               ("convolution", "fft_split_convolution"))
-    check("docs/examples/series-composition/quick.cpp",
-          required_names=("composition_kinoshita_li",))
+    for file in ntt_examples["series-composition"]:
+        check(f"docs/examples/series-composition/{file}.cpp",
+              ("atl/nt/polynomial_points_ntt.hpp",
+               "atl/nt/detail/series_composition_extensions_native_base.hpp",
+               "atl/nt/detail/series_composition_inverse_newton.hpp"),
+              ("composition_inverse_newton",), ("composition_kinoshita_li",))
+    check("include/atl/nt/series_composition_ntt_core.hpp",
+          ("atl/nt/polynomial_points_ntt.hpp",
+           "atl/nt/detail/series_composition_extensions_native_base.hpp",
+           "atl/nt/detail/series_composition_inverse_newton.hpp"),
+          ("composition_inverse_newton",), ("composition_inverse_lagrange",))
     check("docs/examples/linear-recurrence/quick.cpp",
           ("atl/nt/matrix.hpp", "atl/nt/gaussian_elimination.hpp"))
     hash_headers = (
