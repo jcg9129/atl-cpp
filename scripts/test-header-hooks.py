@@ -86,7 +86,44 @@ def main():
                     parser.exit(1, f'Extension case {index} failed:\n{output}')
                 if not full and (result.returncode == 0 or f'Include <{diagnostic}>' not in output):
                     parser.exit(1, f'Core case {index} did not give its compile-time include diagnostic:\n{output}')
-    print(f'Header hooks: {len(cases)} core failures and {len(cases)} extension successes verified.')
+        core = 'atl/nt/series_composition_ntt_core.hpp'
+        extension = 'atl/nt/series_composition_ntt.hpp'
+        for modulus in (7, 65537):
+            body = ('#include <atl/nt/mod_int_static.hpp>\n'
+                    'int main() { '
+                    f'using C = atl::mod_int32<{modulus}>; '
+                    'static_assert(C::mod() < atl::maximum_series_length); '
+                    'for (std::size_t n : {0u, 1u, 5u, 7u, 8u, 19u}) { '
+                    'auto g = atl::series_compositional_inverse(std::vector<C>{0, 1, 1}, n); '
+                    'if (g.size() != n) return 1; '
+                    'auto composed = g; '
+                    'for (std::size_t i = 0; i < n; ++i) '
+                    'for (std::size_t j = 0; j < n - i; ++j) composed[i+j] += g[i]*g[j]; '
+                    'for (std::size_t i = 0; i < n; ++i) '
+                    'if (composed[i] != C(i == 1 ? 1 : 0)) return 2; '
+                    '} }')
+            for headers in ((core,), (core, extension), (extension, core), (extension,)):
+                source = scratch / 'composition-inverse.cpp'
+                source.write_text(''.join(f'#include <{header}>\n' for header in headers) + body)
+                executable = scratch / 'composition-inverse.exe'
+                full = extension in headers
+                if args.compiler_id == 'MSVC':
+                    options = ['/nologo', '/std:c++latest', '/I' + str(ROOT / 'include')]
+                    options += [f'/Fe:{executable}', f'/Fo:{scratch}/'] if full else ['/Zs']
+                else:
+                    options = ['-std=c++23', '-I' + str(ROOT / 'include')]
+                    options += ['-o', str(executable)] if full else ['-fsyntax-only']
+                result = subprocess.run([args.compiler, *options, str(source)], cwd=scratch, env=env,
+                                        capture_output=True, text=True, timeout=60)
+                output = result.stdout + result.stderr
+                if full:
+                    if result.returncode != 0:
+                        parser.exit(1, f'Composition inverse includes {headers} failed:\n{output}')
+                    subprocess.run([str(executable)], check=True, timeout=60, cwd=scratch, env=env)
+                elif result.returncode == 0 or f'Include <{extension}>' not in output:
+                    parser.exit(1, f'Composition inverse core did not give its include diagnostic:\n{output}')
+    print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
+          'and 6 composition inverse executions (both include orders and full-only) verified.')
 
 
 if __name__ == '__main__':

@@ -14,22 +14,37 @@ instead.
 #include <atl/nt/series_composition.hpp>
 ```
 
-\include series-composition/quick.cpp
+Composition:
+\include series-composition/composition.cpp
 
 Expected stdout:
-\include series-composition/quick.out
+\include series-composition/composition.out
+
+Compositional inverse:
+\include series-composition/compositional-inverse.cpp
+
+Expected stdout:
+\include series-composition/compositional-inverse.out
+
+Power projection:
+\include series-composition/power-projection.cpp
+
+Expected stdout:
+\include series-composition/power-projection.out
 
 `<atl/nt/series_composition.hpp>` is the normal entry point for all strategies
 and the wide-residue product policy. The reduced alternative
 `<atl/nt/series_composition_native.hpp>` with Horner and Kinoshita–Li for the
 native series coefficient domain described in the power-series guide.
-The example uses `<atl/nt/series_composition_ntt.hpp>` together with
+The examples use `<atl/nt/series_composition_ntt_core.hpp>` together with
 `<atl/nt/mod_int_static.hpp>` for 998244353. This surface shares the Horner and
 Kinoshita–Li definitions and existing precision limits, but requires a native
 field with direct transform order at least 2^23. Packed work larger than the
 series cap is multiplied in blocks that satisfy the original series limits.
-It excludes FFT, CRT and runtime 64-bit Montgomery implementations. Use the
-native or umbrella header for primes without that order. The
+It excludes FFT, CRT, runtime 64-bit Montgomery implementations and the Newton
+reversion fallback. `<atl/nt/series_composition_ntt.hpp>` preserves the full NTT
+surface and supplies Newton and the native product fallbacks needed by small primes.
+Use the native or umbrella header for other primes without sufficient direct order. The
 Brent–Kung implementation lives in
 `<atl/nt/detail/series_composition_brent_kung.hpp>` and is also used by the
 experimental comparison API.
@@ -52,7 +67,13 @@ experimental comparison API.
 ## API
 
 `Coefficient` is the common coefficient type; every function returns
-`std::vector<Coefficient>`.
+`std::vector<Coefficient>`. The three functions are available from
+`<atl/nt/series_composition_ntt_core.hpp>`. With that header alone, compositional
+inverse requires `Coefficient::mod() >= maximum_series_length` (`2^22`); all
+allowed lengths then use Lagrange inversion. For a smaller prime, include
+`<atl/nt/series_composition_ntt.hpp>` before instantiating the inverse, even if
+`length <= p`: the runtime branch requires the Newton hook at compile time.
+The full header selects Lagrange for `length <= p` and Newton for `length > p`.
 
 ```cpp
 template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Outer, prime_mod_int_range Inner>
@@ -165,6 +186,11 @@ cutoffs across sizes.
 
 ## Pitfalls and notes
 
+- With only `<atl/nt/series_composition_ntt_core.hpp>`, inverse calls over primes
+  below `2^22` fail at compile time with an include diagnostic. Use
+  `<atl/nt/series_composition_ntt.hpp>` for these primes (for example 65537),
+  even at small requested lengths. 7340033 is above the cap. The two headers
+  may be included in either order before use.
 - The outer range is the whole polynomial, never truncated to `length` before use; pass
   only the coefficients you mean.
 - Reversion of a series with `f[1] == 0` has no solution; the check is active only under
