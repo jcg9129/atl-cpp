@@ -55,9 +55,14 @@ namespace atl {
 	 * @brief A probe for `splay_engine::descend`: called on every visited
 	 *        node (already pushed), root to leaf, through one shared lvalue, so
 	 *        it may carry state (a remaining rank, an accumulated fold).
+	 *        Spelled as a call expression rather than `std::invocable`, so that no
+	 *        standard trait inspects the probe (a distilled solution can then drop
+	 *        the unused code of the class whose members the probe captures).
 	 */
 	template<typename Probe>
-	concept splay_probe = std::invocable<Probe &, uint32> && std::same_as<std::invoke_result_t<Probe &, uint32>, splay_step>;
+	concept splay_probe = requires(Probe &probe) {
+		{ probe(uint32{}) } -> std::same_as<splay_step>;
+	};
 
 	/** @brief The result of `splay_engine::max_right`. */
 	struct splay_prefix {
