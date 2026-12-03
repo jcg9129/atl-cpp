@@ -13,6 +13,19 @@ orders are efficient; a large prime factor of the order can require a large tabl
 Expected stdout:
 \include discrete-log/quick.out
 
+A program that needs only orders or primitive roots can include the narrower
+header, which leaves out the baby-step tables, Pohlig–Hellman and the CRT join
+(a much smaller distilled solution):
+
+```cpp
+#include <atl/nt/multiplicative_order.hpp>
+```
+
+\include discrete-log/order.cpp
+
+Expected stdout:
+\include discrete-log/order.out
+
 ## API
 
 ```cpp
