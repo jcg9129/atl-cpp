@@ -517,6 +517,14 @@ namespace atl {
 		class top_named_members {};
 
 		/**
+		 * @brief Whether `T(args...)` is a valid construction. The forwarding constructors use this
+		 *        instead of `std::constructible_from` so that no standard trait inspects the engine
+		 *        class (a distilled solution can then drop the engine's unused code).
+		 */
+		template<typename T, typename... Args>
+		concept top_tree_constructible = requires(Args &&...args) { T(static_cast<Args &&>(args)...); };
+
+		/**
 		 * @brief The whole @ref atl::top_tree in any node layout, chain-push mode and
 		 *        rake insertion, so the experimental variants share one
 		 *        implementation with the library class.
@@ -1430,12 +1438,12 @@ namespace atl {
 
 			/** @brief The forms above in the commutative mode, deduced from the leading @ref atl::commutative_fold. */
 			template<typename... Args>
-				requires is_commutative && std::constructible_from<top_tree_impl, Args...>
+				requires is_commutative && top_tree_constructible<top_tree_impl, Args...>
 			constexpr explicit top_tree_impl(commutative_fold_t, Args &&...args) : top_tree_impl(std::forward<Args>(args)...) {}
 
 			/** @brief The forms above on the edge tier, deduced from the leading `atl::edge_values`. */
 			template<typename... Args>
-				requires has_edge_values && std::constructible_from<top_tree_impl, Args...>
+				requires has_edge_values && top_tree_constructible<top_tree_impl, Args...>
 			constexpr explicit top_tree_impl(edge_values_t, Args &&...args) : top_tree_impl(std::forward<Args>(args)...) {}
 
 			/** @brief The number of vertices. @complexity O(1) */
