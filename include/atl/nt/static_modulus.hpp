@@ -54,8 +54,7 @@ namespace atl {
 				value_type const r = value_type(a + b);
 				return value_type(r >= mod ? r - mod : r);
 			} else {
-				// Subtract the modulus gap to avoid forming a sum outside the value type.
-				return value_type(b != 0 && a >= mod - b ? a - (mod - b) : a + b);
+				static_assert(static_cast<bool>(mod <= (std::numeric_limits<value_type>::max)() / 2));
 			}
 		}
 
@@ -94,18 +93,12 @@ namespace atl {
 		 */
 		static constexpr value_type mul(value_type a, value_type b) {
 			if constexpr (traits::has_widen_mul_v<value_type> && sizeof(value_type) == 8 && !is_mersenne) {
-				// the compiler strength-reduces a constant `%` only up to 64 bits;
-				// `uint128 % constant` is a library division, which a compile-time
-				// Barrett reciprocal beat 4.4x (plain -O2) and 5.0x (-march=native)
-				// on Xeon Platinum 8280, GCC 15.2, RelWithDebInfo, 2026-10-15
-				// (-g -DNDEBUG -std=c++23; 1e18 rows, benchmarks/nt/static_modulus.cpp)
-				return detail::static_barrett64<uint64(Mod)>.mul(a, b);
+				static_assert(!static_cast<bool>(traits::has_widen_mul_v<value_type> && sizeof(value_type) == 8 && !is_mersenne));
 			} else if constexpr (traits::has_widen_mul_v<value_type>) {
 				using wide = traits::widen_mul_type_t<value_type>;
 				return reduce(wide(wide(a) * wide(b)));
 			} else {
-				// No double-width type (e.g. uint128): O(log) double-and-add.
-				return mul_mod_binary<value_type>(a, b, mod);
+				static_assert(static_cast<bool>(traits::has_widen_mul_v<value_type>));
 			}
 		}
 
@@ -157,9 +150,7 @@ namespace atl {
 		template<unsigned_integral Wide>
 		static constexpr value_type reduce(Wide c) {
 			if constexpr (is_mersenne) {
-				value_type const lo = value_type(c) & mod, hi = value_type(c >> mersenne_bits);
-				value_type const r = value_type(lo + hi);
-				return value_type(r >= mod ? r - mod : r);
+				static_assert(!static_cast<bool>(is_mersenne));
 			} else {
 				return value_type(c % mod);
 			}
