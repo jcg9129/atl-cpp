@@ -23,6 +23,7 @@ if(BUILD_TESTS)
         string(REGEX REPLACE "\\.cpp$" "" example "${example}")
         string(REPLACE "/" "-" target "atl_doc_${example}")
         set(expected "${PROJECT_SOURCE_DIR}/docs/examples/${example}.out")
+        set(input "${PROJECT_SOURCE_DIR}/docs/examples/${example}.in")
         if(NOT EXISTS "${expected}")
             message(FATAL_ERROR "Documentation example lacks expected stdout: ${expected}")
         endif()
@@ -33,7 +34,7 @@ if(BUILD_TESTS)
         add_test(NAME "docs/example/${example}" COMMAND "${CMAKE_COMMAND}"
             "-DBUILD_DIR=${PROJECT_BINARY_DIR}" "-DTARGET=${target}"
             "-DCONFIG=$<CONFIG>" "-DEXECUTABLE=$<TARGET_FILE:${target}>"
-            "-DEXPECTED=${expected}" "-DACTUAL=${PROJECT_BINARY_DIR}/${target}.out"
+            "-DEXPECTED=${expected}" "-DACTUAL=${PROJECT_BINARY_DIR}/${target}.out" "-DINPUT=${input}"
             -P "${PROJECT_SOURCE_DIR}/cmake/RunDocExample.cmake")
         # CTest may run in parallel, but two invocations must not build one tree.
         set_tests_properties("docs/example/${example}" PROPERTIES

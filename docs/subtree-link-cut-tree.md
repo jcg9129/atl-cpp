@@ -119,6 +119,10 @@ those times for this table's edge-swap row.
   preorder entry times on a [`binary_indexed_tree`](fenwick-tree.md)
   or [`segment_tree`](segment-tree.md); use this class when the tree changes.
 
+## Problems
+
+- [Dynamic Tree Vertex Add Subtree Sum](examples/problems/dynamic-tree-vertex-add-subtree-sum.cpp).
+
 ## How it works
 
 The link-cut tree's preferred paths stay as they are (splay trees by depth
