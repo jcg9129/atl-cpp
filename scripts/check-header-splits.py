@@ -196,15 +196,18 @@ def main():
         "two_two_diff", "fast_two_sum",
     )
     caliper_names = ("dual_support_view", "antipodal_view", "support_event", "antipodal_event")
+    # Programs whose task is a calipers query; every other geometry example stays off these headers.
+    caliper_examples = {"docs/examples/calipers/quick.cpp", "docs/examples/problems/convex-polygon-distance.cpp"}
     for example in sorted((ROOT / "docs/examples").rglob("*.cpp")):
-        if "atl/geometry/" not in example.read_text(encoding="utf-8"):
+        text = example.read_text(encoding="utf-8")
+        if "atl/geometry/" not in text:
             continue
         relative = example.relative_to(ROOT).as_posix()
-        if relative.startswith("docs/examples/delaunay/"):
+        if relative.startswith("docs/examples/delaunay/") or "atl/geometry/delaunay.hpp" in text:
             continue
         if relative != "docs/examples/geometry-primitives/quick.cpp":
             check(relative, floating_headers, floating_names)
-        if relative != "docs/examples/calipers/quick.cpp":
+        if relative not in caliper_examples:
             check(relative, ("atl/geometry/calipers.hpp", "atl/geometry/calipers_core.hpp"), caliper_names)
     check("docs/examples/link-cut-tree/basic.cpp",
           ("atl/ds/detail/forest_edge_registry.hpp", "atl/ds/detail/hash_table.hpp",
