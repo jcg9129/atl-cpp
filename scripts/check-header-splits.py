@@ -146,6 +146,12 @@ def main():
                          ("polygon-overlay", "quick"), ("euler-tour-tree", "basic"),
                          ("triangulation", "quick")):
         check(f"docs/examples/{folder}/{file}.cpp", hash_headers, hash_names)
+    # Orders and primitive roots without the discrete-log tables, Pohlig-Hellman and CRT.
+    order_headers = hash_headers + ("atl/nt/crt.hpp", "atl/nt/discrete_log.hpp")
+    order_names = hash_names + ("bsgs_table", "pohlig_hellman", "discrete_log_reduced", "chinese_remainder")
+    check("include/atl/nt/multiplicative_order.hpp", order_headers, order_names)
+    check("docs/examples/discrete-log/order.cpp", order_headers, order_names,
+          ("multiplicative_order", "primitive_root"))
     cluster_names = {
         "sum": ("sum", "sum_aggregate", "sum_path", "sum_tag", "sum_top_tree"),
         "extremes": ("extremes", "extremes_aggregate", "extremes_path", "extremes_tag", "extremes_top_tree"),
