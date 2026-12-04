@@ -598,7 +598,7 @@ namespace atl {
 				uint32 x = root;
 				for (;;) {
 					detail::splay_push(s, x);
-					splay_step const step = std::invoke(probe, x);
+					splay_step const step = probe(x);
 					if (step == splay_step::stop) break;
 					uint32 const next = s.child(x, step == splay_step::right);
 					if (next == 0) break;
@@ -622,13 +622,13 @@ namespace atl {
 			};
 			uint32 t = root;
 			detail::splay_push(s, t);
-			splay_step step = std::invoke(probe, t);
+			splay_step step = probe(t);
 			while (step != splay_step::stop) {
 				bool const side = step == splay_step::right;
 				uint32 const c = s.child(t, side);
 				if (c == 0) break;
 				detail::splay_push(s, c);
-				splay_step const next = std::invoke(probe, c);
+				splay_step const next = probe(c);
 				if (next == step) {
 					if (uint32 const grandchild = s.child(c, side); grandchild != 0) {
 						// zig-zig: rotate c over t, hang c, continue below it
@@ -641,7 +641,7 @@ namespace atl {
 						hang(c, !side);
 						t = grandchild;
 						detail::splay_push(s, t);
-						step = std::invoke(probe, t);
+						step = probe(t);
 						continue;
 					}
 				}
