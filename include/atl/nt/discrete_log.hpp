@@ -155,8 +155,9 @@ namespace atl {
 		 *        engine for the reduced modulus.
 		 */
 		template<typename Solve>
-			requires std::invocable<Solve const &, uint64, uint64, uint64>
-				  && std::same_as<std::invoke_result_t<Solve const &, uint64, uint64, uint64>, std::optional<uint64>>
+			requires requires(Solve const &solve, uint64 x) {
+				{ solve(x, x, x) } -> std::same_as<std::optional<uint64>>;
+			}
 		constexpr std::optional<uint64> discrete_log_reduced(uint64 a, uint64 b, uint64 m, Solve const &solve) {
 			atl_assert(m >= 1);
 			a %= m;
@@ -177,7 +178,7 @@ namespace atl {
 			}
 			// coefficient·a^(x - shift) ≡ b (mod m); the coefficient is a unit
 			uint64 const target = mul_mod_unchecked(b % m, inverse_mod(coefficient % m, m), m);
-			auto const y = std::invoke(solve, a % m, target, m);
+			auto const y = solve(a % m, target, m);
 			if (!y) return std::nullopt;
 			return *y + shift;
 		}
