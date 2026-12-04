@@ -242,8 +242,19 @@ namespace atl::geometry {
 	 *        const policy. @ref atl::geometry::exact (the default everywhere), @ref atl::geometry::fast and
 	 *        @ref atl::geometry::approx model it; user policies can too.
 	 */
+	namespace detail {
+		/** @brief Copy and move construction and assignment, spelled as expressions. */
+		template<typename P>
+		concept copyable_policy = requires(P &p, P const &q) {
+			P(q);
+			P(static_cast<P &&>(p));
+			p = q;
+			p = static_cast<P &&>(p);
+		};
+	}
+
 	template<typename Policy, typename T>
-	concept sign_policy = coordinate<T> && std::copyable<Policy>
+	concept sign_policy = coordinate<T> && detail::copyable_policy<Policy>
 					   && requires(Policy const p, point<T> const q, product_t<T> const w,
 								   difference_product_t<T> const v) {
 							  { p.orientation(q, q, q) } -> std::same_as<int>;
