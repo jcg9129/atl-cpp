@@ -4,8 +4,11 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}"
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Example build failed:\n${output}${errors}")
 endif()
+if(EXISTS "${INPUT}")
+    set(input_options INPUT_FILE "${INPUT}")
+endif()
 execute_process(COMMAND "${EXECUTABLE}" OUTPUT_FILE "${ACTUAL}"
-    ERROR_VARIABLE errors RESULT_VARIABLE result TIMEOUT 30)
+    ${input_options} ERROR_VARIABLE errors RESULT_VARIABLE result TIMEOUT 30)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Example failed (${result}): ${errors}")
 endif()
