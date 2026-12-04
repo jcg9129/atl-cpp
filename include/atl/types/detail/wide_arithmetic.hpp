@@ -37,9 +37,10 @@ namespace atl::detail {
 		std::uint64_t borrow; ///< Outgoing borrow, zero or one.
 	};
 
-	// Each primitive pairs a portable body (constant evaluation, targets without a fast path) with the run-time
-	// fast path as `if consteval { portable } else { fast }`: code after an always-returning `if !consteval` block
-	// would be unreachable in the run-time instantiation, which MSVC reports (C4702) and /WX rejects.
+	// With native 128-bit integers each primitive uses them directly, also in constant evaluation. Otherwise the
+	// portable body (constant evaluation, targets without a fast path) pairs with the MSVC intrinsics as
+	// `if consteval { portable } else { fast }`: code after an always-returning `if !consteval` block would be
+	// unreachable in the run-time instantiation, which MSVC reports (C4702) and /WX rejects.
 #if ATL_DETAIL_WIDE_RUNTIME_BACKEND && (ATL_HAS_INT128 || (defined(_MSC_VER) && defined(_M_X64)))
 #define ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST 1
 #else
@@ -56,18 +57,16 @@ namespace atl::detail {
 	/** @brief Add words with a carry bit. @pre `carry <= 1`. */
 	[[nodiscard]] constexpr carry_result add_with_carry(std::uint64_t left, std::uint64_t right, std::uint64_t carry = 0) {
 		atl_assert(carry <= 1);
-#if ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
+#if ATL_DETAIL_WIDE_RUNTIME_BACKEND && ATL_HAS_INT128
+		auto const sum = static_cast<__uint128_t>(left) + right + carry;
+		return {std::uint64_t(sum), std::uint64_t(sum >> 64)};
+#elif ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
 		if consteval {
 			return add_with_carry_portable(left, right, carry);
 		} else {
-#if ATL_HAS_INT128
-			auto const sum = static_cast<__uint128_t>(left) + right + carry;
-			return {std::uint64_t(sum), std::uint64_t(sum >> 64)};
-#else
 			unsigned __int64 value;
 			auto const next = _addcarry_u64(static_cast<unsigned char>(carry), left, right, &value);
 			return {value, next};
-#endif
 		}
 #else
 		return add_with_carry_portable(left, right, carry);
@@ -83,18 +82,16 @@ namespace atl::detail {
 	/** @brief Subtract words with a borrow bit. @pre `borrow <= 1`. */
 	[[nodiscard]] constexpr borrow_result subtract_with_borrow(std::uint64_t left, std::uint64_t right, std::uint64_t borrow = 0) {
 		atl_assert(borrow <= 1);
-#if ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
+#if ATL_DETAIL_WIDE_RUNTIME_BACKEND && ATL_HAS_INT128
+		auto const difference = static_cast<__uint128_t>(left) - right - borrow;
+		return {std::uint64_t(difference), std::uint64_t(difference >> 64) & 1};
+#elif ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
 		if consteval {
 			return subtract_with_borrow_portable(left, right, borrow);
 		} else {
-#if ATL_HAS_INT128
-			auto const difference = static_cast<__uint128_t>(left) - right - borrow;
-			return {std::uint64_t(difference), std::uint64_t(difference >> 64) & 1};
-#else
 			unsigned __int64 value;
 			auto const next = _subborrow_u64(static_cast<unsigned char>(borrow), left, right, &value);
 			return {value, next};
-#endif
 		}
 #else
 		return subtract_with_borrow_portable(left, right, borrow);
@@ -114,14 +111,14 @@ namespace atl::detail {
 
 	/** @brief Exact 64 by 64 bit product. */
 	[[nodiscard]] constexpr word_pair multiply_wide(std::uint64_t left, std::uint64_t right) {
-#if ATL_DETAIL_WIDE_RUNTIME_BACKEND
+#if ATL_DETAIL_WIDE_RUNTIME_BACKEND && ATL_HAS_INT128
+		auto const product = static_cast<__uint128_t>(left) * right;
+		return {std::uint64_t(product), std::uint64_t(product >> 64)};
+#elif ATL_DETAIL_WIDE_RUNTIME_BACKEND
 		if consteval {
 			return multiply_wide_portable(left, right);
 		} else {
-#if ATL_HAS_INT128
-			auto const product = static_cast<__uint128_t>(left) * right;
-			return {std::uint64_t(product), std::uint64_t(product >> 64)};
-#elif defined(_MSC_VER) && defined(_M_X64)
+#if defined(_MSC_VER) && defined(_M_X64)
 			unsigned __int64 high;
 			auto const low = _umul128(left, right, &high);
 			return {low, high};
@@ -193,18 +190,16 @@ namespace atl::detail {
 	 */
 	[[nodiscard]] constexpr word_division_result divide_wide_bounded(std::uint64_t low, std::uint64_t high, std::uint64_t divisor) {
 		atl_assert(divisor != 0 && high < divisor);
-#if ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
+#if ATL_DETAIL_WIDE_RUNTIME_BACKEND && ATL_HAS_INT128
+		auto const dividend = (static_cast<__uint128_t>(high) << 64) | low;
+		return {std::uint64_t(dividend / divisor), std::uint64_t(dividend % divisor)};
+#elif ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
 		if consteval {
 			return divide_wide_bounded_portable(low, high, divisor);
 		} else {
-#if ATL_HAS_INT128
-			auto const dividend = (static_cast<__uint128_t>(high) << 64) | low;
-			return {std::uint64_t(dividend / divisor), std::uint64_t(dividend % divisor)};
-#else
 			unsigned __int64 remainder;
 			auto const quotient = _udiv128(high, low, divisor, &remainder);
 			return {quotient, remainder};
-#endif
 		}
 #else
 		return divide_wide_bounded_portable(low, high, divisor);

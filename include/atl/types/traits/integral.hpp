@@ -14,8 +14,7 @@ namespace atl::traits {
 	 */
 	template<typename T>
 	struct is_signed_integral
-		: public std::bool_constant<is_one_of_v<std::remove_cv_t<T>, signed char, signed short, signed int, signed long,
-												signed long long, int128>
+		: public std::bool_constant<is_one_of_v<std::remove_cv_t<T>, signed char, short, int, long, long long, int128>
 									|| detail::extended_integer<std::remove_cv_t<T>>::is_signed> {
 	};
 
@@ -58,22 +57,8 @@ namespace atl::traits {
 		/** @brief `To` with the cv-qualifiers of `From` (any already on `To` are kept). */
 		template<typename From, typename To>
 		struct copy_cv {
-			using type = To;
-		};
-
-		template<typename From, typename To>
-		struct copy_cv<From const, To> {
-			using type = To const;
-		};
-
-		template<typename From, typename To>
-		struct copy_cv<From volatile, To> {
-			using type = To volatile;
-		};
-
-		template<typename From, typename To>
-		struct copy_cv<From const volatile, To> {
-			using type = To const volatile;
+			using with_const = std::conditional_t<std::is_const_v<From>, To const, To>;
+			using type = std::conditional_t<std::is_volatile_v<From>, with_const volatile, with_const>;
 		};
 
 		template<typename From, typename To>
