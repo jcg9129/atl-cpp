@@ -162,17 +162,15 @@ namespace atl {
 		 *
 		 */
 		template<typename Body>
-			requires std::invocable<Body const &, barrett_multiplier<barrett> const &>
-				  && std::invocable<Body const &, barrett_multiplier<barrett64> const &>
-				  && std::invocable<Body const &, montgomery64 const &>
-				  && std::same_as<std::invoke_result_t<Body const &, barrett_multiplier<barrett> const &>,
-								  std::invoke_result_t<Body const &, barrett_multiplier<barrett64> const &>>
-				  && std::same_as<std::invoke_result_t<Body const &, barrett_multiplier<barrett> const &>,
-								  std::invoke_result_t<Body const &, montgomery64 const &>>
+			requires requires(Body const &body, barrett_multiplier<barrett> const &narrow, barrett_multiplier<barrett64> const &wide,
+							  montgomery64 const &odd) {
+				{ body(wide) } -> std::same_as<decltype(body(narrow))>;
+				{ body(odd) } -> std::same_as<decltype(body(narrow))>;
+			}
 		constexpr auto with_engine(uint64 m, Body const &body) {
-			if (m < (uint64(1) << 32)) return std::invoke(body, barrett_multiplier<barrett>(m));
-			if (m & 1) return std::invoke(body, montgomery64(m));
-			return std::invoke(body, barrett_multiplier<barrett64>(m));
+			if (m < (uint64(1) << 32)) return body(barrett_multiplier<barrett>(m));
+			if (m & 1) return body(montgomery64(m));
+			return body(barrett_multiplier<barrett64>(m));
 		}
 	}
 

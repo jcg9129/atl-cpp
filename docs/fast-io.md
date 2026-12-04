@@ -31,7 +31,8 @@ and stdout. `in` does not read until a request arrives; `out` flushes on destruc
 `readable<T>` accepts atl integers, `bool`, `char`, `std::string`, and models
 of `atl::modular_integer`, including `mod_int` and `dynamic_mod_int`. The integer
 is read and its constructor reduces it. Floating types additionally
-require `__cpp_lib_to_chars`. `readable_into<T>` additionally checks
+require both `std::to_chars` and `std::from_chars` floating support.
+`readable_into<T>` additionally checks
 `requires(T &dst, T (*produce)()) { dst = produce(); }`, so destination-taking
 reads reject types such as `const int` during overload resolution.
 `writable<T>` checks that `writer::put(T const&)` is valid: integers, booleans, characters, strings/string views, NUL-terminated
@@ -60,7 +61,7 @@ vector storage. Value-returning `read<T>()` and `read_one<T>()` retain the
 | `T read_int()` | Signed decimal (`atl::signed_integral`), optional leading minus |
 | `Z read_modular()` | `atl::modular_integer`: parse a uint64 magnitude, construct/reduce, then negate if needed |
 | `std::string read_token()` | Read a token of any length |
-| `F read_float()` | `std::floating_point`, optional charconv support; parse with `std::from_chars` |
+| `F read_float()` | `std::floating_point`, charconv floating input and output support; parse with `std::from_chars` |
 
 A modular integer reads its sign and digits separately: "-v" is `-(v mod M)`,
 so "-1" is `M - 1` for every modulus width, including a 64-bit modulus whose
@@ -93,7 +94,8 @@ The free `void write()`, `void write(T const &x, Ts const &...xs)`,
 `void writeln(Ts const &...xs)`, `void writeln(R const &r)`,
 `void write_fixed(F x, int precision)`, `void writeln_fixed(F x, int precision)`,
 and `void flush()` forward to `out`. Floating overloads require
-`std::floating_point<F>` and `__cpp_lib_to_chars`. Range overloads require
+`std::floating_point<F>` and both `std::to_chars` and `std::from_chars` floating support.
+Range overloads require
 `std::ranges::input_range<R const>`,
 `requires(writer &w, std::ranges::range_reference_t<R const> x) { w.put(x); }`,
 and no conversion from `R const&` to `std::string_view`. A range iterable only
