@@ -213,9 +213,12 @@ namespace atl {
 		return detail::with_engine(p, [&]<detail::modular_multiplier Engine>(Engine const &engine) {
 			for (uint64 g = 2;; ++g) {
 				uint64 const form = engine.to_form(g);
-				bool const is_generator = std::ranges::all_of(factors, [&](prime_factor const &f) {
-					return detail::engine_power(engine, form, (p - 1) / f.prime) != engine.one();
-				});
+				bool is_generator = true;
+				for (prime_factor const &f : factors)
+					if (detail::engine_power(engine, form, (p - 1) / f.prime) == engine.one()) {
+						is_generator = false;
+						break;
+					}
 				if (is_generator) return g;
 			}
 		});
