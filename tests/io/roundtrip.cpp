@@ -149,97 +149,116 @@ TEST_CASE("io: bool round trip", "[io]") {
 	std::fclose(g);
 }
 
-#if defined(__cpp_lib_to_chars)
 TEST_CASE("io: floating point", "[io]") {
-	std::mt19937_64 rng(0xF10A7);
-	std::vector<double> vals = {0.0, 1.0, -1.0, 3.14159265358979, -2.5, 1e-9, 1e9, 0.1, 123456.789};
-	for (int i = 0; i < 5000; ++i) {
-		std::uint64_t bits = rng();
-		double d;
-		std::memcpy(&d, &bits, sizeof(d));
-		if (std::isfinite(d)) vals.push_back(d);
-	}
+	[]<typename F = double>() {
+		if constexpr (atl::io::detail::charconv_floating<F>) {
+			std::mt19937_64 rng(0xF10A7);
+			std::vector<F> vals = {0.0, 1.0, -1.0, 3.14159265358979, -2.5, 1e-9, 1e9, 0.1, 123456.789};
+			for (int i = 0; i < 5000; ++i) {
+				std::uint64_t bits = rng();
+				F d;
+				std::memcpy(&d, &bits, sizeof(d));
+				if (std::isfinite(d)) vals.push_back(d);
+			}
 
-	std::FILE *fp = std::tmpfile();
-	REQUIRE(fp != nullptr);
-	{
-		atl::io::writer w(fp);
-		for (double v : vals) {
-			w.put(v);
-			w.put('\n');
-		}
-	}
-	std::rewind(fp);
-	{
-		atl::io::reader r(fp);
-		for (double v : vals) REQUIRE(r.read_one<double>() == v);
-	}
-	std::fclose(fp);
+			std::FILE *fp = std::tmpfile();
+			REQUIRE(fp != nullptr);
+			{
+				atl::io::writer w(fp);
+				for (F v : vals) {
+					w.put<F const>(v);
+					w.put('\n');
+				}
+			}
+			std::rewind(fp);
+			{
+				atl::io::reader r(fp);
+				for (F v : vals) REQUIRE(r.read_one<F>() == v);
+			}
+			std::rewind(fp);
+			{
+				atl::io::reader r(fp);
+				// Value-returning reads retain support for cv-qualified float types.
+				REQUIRE(r.read_one<F const>() == vals[0]);
+				REQUIRE(r.read_float<F const>() == vals[1]);
+				REQUIRE(r.read<F const>() == vals[2]);
+			}
+			std::fclose(fp);
 
-	std::FILE *g = std::tmpfile();
-	REQUIRE(g != nullptr);
-	std::vector<double> fx = {3.14159265358979, -2.5, 0.0, 123.456, 1.0 / 3.0, -0.0001, 2.5, 0.125};
-	{
-		atl::io::writer w(g);
-		for (double v : fx) {
-			w.put_fixed(v, 6);
-			w.put('\n');
+			std::FILE *g = std::tmpfile();
+			REQUIRE(g != nullptr);
+			std::vector<F> fx = {3.14159265358979, -2.5, 0.0, 123.456, 1.0 / 3.0, -0.0001, 2.5, 0.125};
+			{
+				atl::io::writer w(g);
+				for (F v : fx) {
+					w.put_fixed<F const>(v, 6);
+					w.put('\n');
+				}
+			}
+			std::rewind(g);
+			{
+				atl::io::reader r(g);
+				for (F v : fx) {
+					char buf[64];
+					std::snprintf(buf, sizeof(buf), "%.6f", v);
+					std::string got = r.read_one<std::string>();
+					F a = 0, b = 0;
+					std::from_chars(got.data(), got.data() + got.size(), a);
+					std::from_chars(buf, buf + std::strlen(buf), b);
+					REQUIRE(a == b);
+				}
+			}
+			std::fclose(g);
 		}
-	}
-	std::rewind(g);
-	{
-		atl::io::reader r(g);
-		for (double v : fx) {
-			char buf[64];
-			std::snprintf(buf, sizeof(buf), "%.6f", v);
-			std::string got = r.read_one<std::string>();
-			double a = 0, b = 0;
-			std::from_chars(got.data(), got.data() + got.size(), a);
-			std::from_chars(buf, buf + std::strlen(buf), b);
-			REQUIRE(a == b);
-		}
-	}
-	std::fclose(g);
+	}();
+}
 
-	std::FILE *h = std::tmpfile();
-	REQUIRE(h != nullptr);
-	std::vector<float> fs = {0.0f, 1.5f, -3.25f, 1e-6f, 12345.678f};
-	{
-		atl::io::writer w(h);
-		for (float v : fs) {
-			w.put(v);
-			w.put('\n');
+TEST_CASE("io: float roundtrip", "[io]") {
+	[]<typename F = float>() {
+		if constexpr (atl::io::detail::charconv_floating<F>) {
+			std::FILE *h = std::tmpfile();
+			REQUIRE(h != nullptr);
+			std::vector<F> fs = {0.0f, 1.5f, -3.25f, 1e-6f, 12345.678f};
+			{
+				atl::io::writer w(h);
+				for (F v : fs) {
+					w.put(v);
+					w.put('\n');
+				}
+			}
+			std::rewind(h);
+			{
+				atl::io::reader r(h);
+				for (F v : fs) REQUIRE(r.read_one<F>() == v);
+			}
+			std::fclose(h);
 		}
-	}
-	std::rewind(h);
-	{
-		atl::io::reader r(h);
-		for (float v : fs) REQUIRE(r.read_one<float>() == v);
-	}
-	std::fclose(h);
+	}();
 }
 
 TEST_CASE("io: long double at full precision", "[io]") {
-	// Binary128 needs up to ~45 characters in shortest form, exceeding a
-	// 32-byte scratch buffer.
-	std::vector<long double> vals = {1.0L / 3.0L, -2.0L / 7.0L, std::numeric_limits<long double>::min(),
-									 -std::numeric_limits<long double>::denorm_min(),
-									 std::numeric_limits<long double>::max(), 0.1L, -1e-300L};
-	std::FILE *fp = std::tmpfile();
-	REQUIRE(fp != nullptr);
-	{
-		atl::io::writer w(fp);
-		for (long double v : vals) w.writeln(v);
-	}
-	std::rewind(fp);
-	{
-		atl::io::reader r(fp);
-		for (long double v : vals) REQUIRE(r.read_one<long double>() == v);
-	}
-	std::fclose(fp);
+	[]<typename F = long double>() {
+		if constexpr (atl::io::detail::charconv_floating<F>) {
+			// Binary128 needs up to ~45 characters in shortest form, exceeding a
+			// 32-byte scratch buffer.
+			std::vector<F> vals = {1.0L / 3.0L, -2.0L / 7.0L, std::numeric_limits<F>::min(),
+								   -std::numeric_limits<F>::denorm_min(),
+								   std::numeric_limits<F>::max(), 0.1L, -1e-300L};
+			std::FILE *fp = std::tmpfile();
+			REQUIRE(fp != nullptr);
+			{
+				atl::io::writer w(fp);
+				for (F v : vals) w.writeln(v);
+			}
+			std::rewind(fp);
+			{
+				atl::io::reader r(fp);
+				for (F v : vals) REQUIRE(r.read_one<F>() == v);
+			}
+			std::fclose(fp);
+		}
+	}();
 }
-
-#endif
 
 TEST_CASE("io: EOF detection", "[io]") {
 	std::FILE *fp = std::tmpfile();
@@ -370,27 +389,29 @@ TEST_CASE("io: ranges and strings", "[io]") {
 	std::fclose(fp);
 }
 
-#if defined(__cpp_lib_to_chars)
 TEST_CASE("io: fixed formatting handles the full long double exponent range", "[io]") {
-	std::FILE *fp = std::tmpfile();
-	REQUIRE(fp != nullptr);
-	long double const value = (std::numeric_limits<long double>::max)();
-	std::vector<char> expected(std::size_t(std::numeric_limits<long double>::max_exponent10) + 512);
-	auto const converted = std::to_chars(
-		expected.data(), expected.data() + expected.size(), value, std::chars_format::fixed, 400);
-	REQUIRE(converted.ec == std::errc{});
-	{
-		atl::io::writer w(fp);
-		w.put_fixed(value, 400);
-	}
-	std::rewind(fp);
-	{
-		atl::io::reader r(fp);
-		REQUIRE(r.read_token() == std::string(expected.data(), converted.ptr));
-	}
-	std::fclose(fp);
+	[]<typename F = long double>() {
+		if constexpr (atl::io::detail::charconv_floating<F>) {
+			std::FILE *fp = std::tmpfile();
+			REQUIRE(fp != nullptr);
+			F const value = (std::numeric_limits<F>::max)();
+			std::vector<char> expected(std::size_t(std::numeric_limits<F>::max_exponent10) + 512);
+			auto const converted = std::to_chars(
+				expected.data(), expected.data() + expected.size(), value, std::chars_format::fixed, 400);
+			REQUIRE(converted.ec == std::errc{});
+			{
+				atl::io::writer w(fp);
+				w.put_fixed(value, 400);
+			}
+			std::rewind(fp);
+			{
+				atl::io::reader r(fp);
+				REQUIRE(r.read_token() == std::string(expected.data(), converted.ptr));
+			}
+			std::fclose(fp);
+		}
+	}();
 }
-#endif
 
 TEST_CASE("io: long strings and malformed tokens cross refill boundaries", "[io]") {
 	std::FILE *fp = std::tmpfile();

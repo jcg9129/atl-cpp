@@ -14,6 +14,7 @@
  */
 
 #include <atl/config.hpp>
+#include <atl/io/detail/charconv_float.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/traits/integral.hpp>
@@ -759,7 +760,6 @@ namespace atl::io {
 			}
 		}
 
-#if defined(__cpp_lib_to_chars)
 		/**
 		 * @brief Shortest round-trip representation (std::to_chars): `write(3.14)` -> "3.14".
 		 * @tparam F Floating-point type supported by charconv.
@@ -767,6 +767,7 @@ namespace atl::io {
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
 		template<std::floating_point F>
+			requires detail::charconv_floating<std::remove_cv_t<F>>
 		void put(F x) {
 			// sign, max_digits10 significant digits, point, 'e', exponent sign and
 			// up to 5 exponent digits (binary128 long double reaches e-4966)
@@ -784,6 +785,7 @@ namespace atl::io {
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
 		template<std::floating_point F>
+			requires detail::charconv_floating<std::remove_cv_t<F>>
 		void put_fixed(F x, int precision) {
 			char tmp[350];
 			auto res = std::to_chars(tmp, tmp + sizeof(tmp), x, std::chars_format::fixed, precision);
@@ -807,6 +809,7 @@ namespace atl::io {
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
 		template<std::floating_point F>
+			requires detail::charconv_floating<std::remove_cv_t<F>>
 		void write_fixed(F x, int precision) {
 			put_fixed(x, precision);
 		}
@@ -819,11 +822,11 @@ namespace atl::io {
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
 		template<std::floating_point F>
+			requires detail::charconv_floating<std::remove_cv_t<F>>
 		void writeln_fixed(F x, int precision) {
 			put_fixed(x, precision);
 			put('\n');
 		}
-#endif
 
 		/**
 		 * @brief Stream-style write of anything with a @ref put overload.
@@ -968,7 +971,6 @@ namespace atl::io {
 		out.writeln(r);
 	}
 
-#if defined(__cpp_lib_to_chars)
 	/**
 	 * @brief Fixed-precision float output to stdout: `write_fixed(x, 6)` -> "3.141593"
 	 *        (no newline). Plain write()/writeln() print floats shortest.
@@ -978,6 +980,7 @@ namespace atl::io {
 	 * @note Not constexpr (uses a runtime FILE stream).
 	 */
 	template<std::floating_point F>
+		requires detail::charconv_floating<std::remove_cv_t<F>>
 	void write_fixed(F x, int precision) {
 		out.write_fixed(x, precision);
 	}
@@ -990,10 +993,10 @@ namespace atl::io {
 	 * @note Not constexpr (uses a runtime FILE stream).
 	 */
 	template<std::floating_point F>
+		requires detail::charconv_floating<std::remove_cv_t<F>>
 	void writeln_fixed(F x, int precision) {
 		out.writeln_fixed(x, precision);
 	}
-#endif
 
 	/**
 	 * @brief Deliver everything written to stdout so far (see writer::flush).

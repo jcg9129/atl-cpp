@@ -71,15 +71,30 @@ namespace {
 	template<typename T>
 	concept free_read_n = requires { atl::io::read_n<T>(std::size_t(2)); };
 
+	template<typename F>
+	concept fixed_float_output = requires(atl::io::writer &out, F value) {
+		out.template put<F>(value);
+		out.template put_fixed<F>(value, 2);
+		out.template write_fixed<F>(value, 2);
+		out.template writeln_fixed<F>(value, 2);
+		atl::io::write_fixed<F>(value, 2);
+		atl::io::writeln_fixed<F>(value, 2);
+	};
+
 	template<typename Reader>
 	concept exposes_malformed_skip = requires(Reader &in) { in.skip_malformed_token(nullptr); };
 
 	static_assert(atl::io::readable_into<int>);
 	static_assert(atl::io::readable_into<bool>);
 	static_assert(atl::io::readable_into<char>);
-#if defined(__cpp_lib_to_chars)
-	static_assert(atl::io::readable_into<float>);
-#endif
+	static_assert(atl::io::readable_into<float> == atl::io::detail::charconv_floating<float>);
+	static_assert(atl::io::readable<double const> == atl::io::detail::charconv_floating<double>);
+	static_assert(fixed_float_output<double> == atl::io::detail::charconv_floating<double>);
+	static_assert(fixed_float_output<double const> == atl::io::detail::charconv_floating<double>);
+	static_assert(!fixed_float_output<int>);
+
+	static_assert(!atl::io::detail::charconv_floating<int>);
+	static_assert(!atl::io::detail::charconv_floating<bool>);
 	static_assert(atl::io::readable_into<atl::int128>);
 	static_assert(atl::io::readable_into<atl::uint128>);
 	static_assert(atl::modular_integer<mod_two>);
