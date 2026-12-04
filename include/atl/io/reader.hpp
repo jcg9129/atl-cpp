@@ -86,7 +86,7 @@ namespace atl::io {
 	template<typename T>
 	concept readable = atl::integral<T> || std::same_as<T, bool> || std::same_as<T, char>
 					|| std::same_as<T, std::string> || atl::modular_integer<T>
-					|| detail::charconv_floating<std::remove_cv_t<T>>;
+					|| detail::charconv_floating<T>;
 
 	/**
 	 * @brief Readable types whose destinations can be assigned a parsed value.
@@ -372,8 +372,7 @@ namespace atl::io {
 		 * @return The parsed result, or zero/empty at EOF.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
-			requires detail::charconv_floating<std::remove_cv_t<F>>
+		template<detail::charconv_floating F>
 		F read_float() {
 			skip_whitespace();
 			ensure_contiguous_token();
@@ -412,7 +411,7 @@ namespace atl::io {
 				return read_token();
 			else if constexpr (atl::modular_integer<T>)
 				return read_modular<T>();
-			else if constexpr (detail::charconv_floating<std::remove_cv_t<T>>)
+			else if constexpr (detail::charconv_floating<T>)
 				return read_float<T>();
 			else
 				static_assert(sizeof(T) == 0, "atl::io: unsupported read type (float I/O needs charconv floating support)");

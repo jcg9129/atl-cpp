@@ -766,8 +766,7 @@ namespace atl::io {
 		 * @param x Value to emit.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
-			requires detail::charconv_floating<std::remove_cv_t<F>>
+		template<detail::charconv_floating F>
 		void put(F x) {
 			// sign, max_digits10 significant digits, point, 'e', exponent sign and
 			// up to 5 exponent digits (binary128 long double reaches e-4966)
@@ -784,8 +783,7 @@ namespace atl::io {
 		 * @param precision Fractional digits; negative precision uses charconv's default of six.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
-			requires detail::charconv_floating<std::remove_cv_t<F>>
+		template<detail::charconv_floating F>
 		void put_fixed(F x, int precision) {
 			char tmp[350];
 			auto res = std::to_chars(tmp, tmp + sizeof(tmp), x, std::chars_format::fixed, precision);
@@ -808,8 +806,7 @@ namespace atl::io {
 		 * @param precision Fractional digits; negative precision uses charconv's default of six.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
-			requires detail::charconv_floating<std::remove_cv_t<F>>
+		template<detail::charconv_floating F>
 		void write_fixed(F x, int precision) {
 			put_fixed(x, precision);
 		}
@@ -821,8 +818,7 @@ namespace atl::io {
 		 * @param precision Fractional digits; negative precision uses charconv's default of six.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
-			requires detail::charconv_floating<std::remove_cv_t<F>>
+		template<detail::charconv_floating F>
 		void writeln_fixed(F x, int precision) {
 			put_fixed(x, precision);
 			put('\n');
@@ -979,8 +975,7 @@ namespace atl::io {
 	 * @param precision Fractional digits; negative precision uses charconv's default of six.
 	 * @note Not constexpr (uses a runtime FILE stream).
 	 */
-	template<std::floating_point F>
-		requires detail::charconv_floating<std::remove_cv_t<F>>
+	template<detail::charconv_floating F>
 	void write_fixed(F x, int precision) {
 		out.write_fixed(x, precision);
 	}
@@ -992,8 +987,7 @@ namespace atl::io {
 	 * @param precision Fractional digits; negative precision uses charconv's default of six.
 	 * @note Not constexpr (uses a runtime FILE stream).
 	 */
-	template<std::floating_point F>
-		requires detail::charconv_floating<std::remove_cv_t<F>>
+	template<detail::charconv_floating F>
 	void writeln_fixed(F x, int precision) {
 		out.writeln_fixed(x, precision);
 	}
