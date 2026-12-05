@@ -10,6 +10,7 @@
  * POSIX; other streams and platforms retain the buffered path.
  */
 
+#include <atl/io/detail/charconv_float.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/traits/integral.hpp>
@@ -79,16 +80,13 @@ namespace atl::io {
 	 * @brief The types the reader knows how to parse: integers (including 128-bit),
 	 *        `bool`, `char`, `std::string` tokens, types modeling
 	 *        @ref atl::modular_integer (read as a uint64 magnitude and reduced), and —
-	 *        where `std::from_chars` supports it — floating point.
+	 *        where charconv supports both input and output — floating point.
 	 * @tparam T Candidate element type.
 	 */
 	template<typename T>
 	concept readable = atl::integral<T> || std::same_as<T, bool> || std::same_as<T, char>
 					|| std::same_as<T, std::string> || atl::modular_integer<T>
-#if defined(__cpp_lib_to_chars)
-					|| std::floating_point<T>
-#endif
-		;
+					|| detail::charconv_floating<T>;
 
 	/**
 	 * @brief Readable types whose destinations can be assigned a parsed value.
@@ -368,14 +366,13 @@ namespace atl::io {
 			return s;
 		}
 
-#if defined(__cpp_lib_to_chars)
 		/**
 		 * @brief Read the next token as a floating-point value via `std::from_chars` (correctly rounded).
 		 * @tparam F Floating-point type supported by charconv.
 		 * @return The parsed result, or zero/empty at EOF.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		template<std::floating_point F>
+		template<detail::charconv_floating F>
 		F read_float() {
 			skip_whitespace();
 			ensure_contiguous_token();
@@ -391,7 +388,6 @@ namespace atl::io {
 			}
 			return val;
 		}
-#endif
 
 		/**
 		 * @brief Read the next token as a @p T.
@@ -415,12 +411,10 @@ namespace atl::io {
 				return read_token();
 			else if constexpr (atl::modular_integer<T>)
 				return read_modular<T>();
-#if defined(__cpp_lib_to_chars)
-			else if constexpr (std::is_floating_point_v<T>)
+			else if constexpr (detail::charconv_floating<T>)
 				return read_float<T>();
-#endif
 			else
-				static_assert(sizeof(T) == 0, "atl::io: unsupported read type (float I/O needs __cpp_lib_to_chars)");
+				static_assert(sizeof(T) == 0, "atl::io: unsupported read type (float I/O needs charconv floating support)");
 		}
 
 		/**
