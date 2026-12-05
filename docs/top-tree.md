@@ -387,6 +387,12 @@ connectivity churn costs it 2.06-2.17x the link-cut tree's time.
 - A static tree with these queries: a static top tree (rerooting DP with
   point updates) is a TODO; meanwhile this class works on a static tree too.
 
+## Problems
+
+- [Dynamic Tree Vertex Set Path Composite](examples/problems/dynamic-tree-vertex-set-path-composite.cpp).
+- [Dynamic Tree Subtree Add Subtree Sum](examples/problems/dynamic-tree-subtree-add-subtree-sum.cpp).
+- [Dynamic Tree Diameter](examples/problems/dynamic-tree-diameter.cpp).
+
 ## How it works
 
 The vertex-cluster top tree: a link-cut tree whose nodes also own **rake

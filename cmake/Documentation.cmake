@@ -16,13 +16,35 @@ if(BUILD_TESTS)
     add_test(NAME headers/splits COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check-header-splits.py")
     add_test(NAME docs/checker COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/test-check-docs.py")
     add_test(NAME docs/coverage COMMAND ${atl_coverage_command})
+    # Examples that print floats need charconv for floating types in both directions (atl::io's requirement);
+    # some standard libraries, such as Apple's libc++, still lack floating from_chars.
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_QUIET ON)
+    if(NOT MSVC)
+        set(CMAKE_REQUIRED_FLAGS -std=c++23)
+    endif()
+    check_cxx_source_compiles([[
+#include <charconv>
+int main() {
+    char buffer[32];
+    double value = 0;
+    std::from_chars(buffer, buffer + 1, value);
+    return static_cast<int>(std::to_chars(buffer, buffer + 32, value).ptr - buffer);
+}
+]] atl_has_charconv_floating)
+    unset(CMAKE_REQUIRED_FLAGS)
     file(GLOB_RECURSE atl_doc_examples CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/docs/examples/*.cpp")
     foreach(source IN LISTS atl_doc_examples)
+        file(READ "${source}" content)
+        if(NOT atl_has_charconv_floating AND content MATCHES "write(ln)?_fixed")
+            continue()
+        endif()
         file(RELATIVE_PATH example "${PROJECT_SOURCE_DIR}/docs/examples" "${source}")
         string(REGEX REPLACE "\\.cpp$" "" example "${example}")
         string(REPLACE "/" "-" target "atl_doc_${example}")
         set(expected "${PROJECT_SOURCE_DIR}/docs/examples/${example}.out")
+        set(input "${PROJECT_SOURCE_DIR}/docs/examples/${example}.in")
         if(NOT EXISTS "${expected}")
             message(FATAL_ERROR "Documentation example lacks expected stdout: ${expected}")
         endif()
@@ -33,7 +55,7 @@ if(BUILD_TESTS)
         add_test(NAME "docs/example/${example}" COMMAND "${CMAKE_COMMAND}"
             "-DBUILD_DIR=${PROJECT_BINARY_DIR}" "-DTARGET=${target}"
             "-DCONFIG=$<CONFIG>" "-DEXECUTABLE=$<TARGET_FILE:${target}>"
-            "-DEXPECTED=${expected}" "-DACTUAL=${PROJECT_BINARY_DIR}/${target}.out"
+            "-DEXPECTED=${expected}" "-DACTUAL=${PROJECT_BINARY_DIR}/${target}.out" "-DINPUT=${input}"
             -P "${PROJECT_SOURCE_DIR}/cmake/RunDocExample.cmake")
         # CTest may run in parallel, but two invocations must not build one tree.
         set_tests_properties("docs/example/${example}" PROPERTIES

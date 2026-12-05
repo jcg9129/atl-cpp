@@ -249,6 +249,10 @@ establish stable layout or push-strategy rankings.
 - Offline edge lifetimes can be handled by [`time_divide_and_conquer`](time-divide-and-conquer.md) with a rollback DSU.
 - Subtree folds and sizes (commutative groups): [`subtree_link_cut_tree`](subtree-link-cut-tree.md).
 
+## Problems
+
+- [Dynamic Tree Vertex Add Path Sum](examples/problems/dynamic-tree-vertex-add-path-sum.cpp).
+
 ## How it works
 
 Each tree is cut into preferred paths, each stored as a splay tree ordered by
