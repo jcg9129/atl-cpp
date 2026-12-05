@@ -468,26 +468,12 @@ namespace atl::io {
 		}();
 
 		/** @brief `10^k` for `k` in `[0, 20)`. */
-		inline constexpr uint64 powers_of_ten[20] = {1ull,
-													 10ull,
-													 100ull,
-													 1000ull,
-													 10000ull,
-													 100000ull,
-													 1000000ull,
-													 10000000ull,
-													 100000000ull,
-													 1000000000ull,
-													 10000000000ull,
-													 100000000000ull,
-													 1000000000000ull,
-													 10000000000000ull,
-													 100000000000000ull,
-													 1000000000000000ull,
-													 10000000000000000ull,
-													 100000000000000000ull,
-													 1000000000000000000ull,
-													 10000000000000000000ull};
+		inline constexpr std::array<uint64, 20> powers_of_ten = [] {
+			std::array<uint64, 20> t{};
+			t[0] = 1;
+			for (std::size_t k = 1; k < 20; ++k) t[k] = t[k - 1] * 10;
+			return t;
+		}();
 
 		/** @brief Number of decimal digits of @p x (1 for 0). */
 		constexpr uint32 decimal_length(uint64 x) {
