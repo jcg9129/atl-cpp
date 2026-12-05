@@ -981,7 +981,7 @@ namespace atl::io {
 	}
 
 	/**
-	 * @brief @ref write_fixed plus a newline.
+	 * @brief `write_fixed` plus a newline.
 	 * @tparam F Floating-point type supported by charconv.
 	 * @param x Value to emit.
 	 * @param precision Fractional digits; negative precision uses charconv's default of six.
