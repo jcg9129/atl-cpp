@@ -553,9 +553,9 @@ namespace atl {
 		protected:
 			using store_type = link_cut_store<Layout, IsSized, Value, Op, Tag, Mapping, Compose, FoldOrder, Inverse>;
 
-			static constexpr bool has_value = store_type::has_value;
-			static constexpr bool has_tags = store_type::has_tags;
-			static constexpr bool has_subtree = store_type::has_subtree;
+			static constexpr bool has_value = !std::is_void_v<Value>;
+			static constexpr bool has_tags = !std::is_void_v<Tag>;
+			static constexpr bool has_subtree = !std::is_void_v<Inverse>;
 			static constexpr bool is_commutative = std::same_as<FoldOrder, commutative_fold_t>;
 			static constexpr bool has_edge_values = std::same_as<ValuePlacement, edge_values_t>;
 			/** @brief Nodes per tree edge on a root path: an edge tier path alternates vertex and edge nodes. */

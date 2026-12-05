@@ -566,11 +566,11 @@ namespace atl {
 			using rake_view = typename pool_type::rake_view;
 
 			/** @brief The lazy tier is on. */
-			static constexpr bool has_tags = pool_type::has_tags;
+			static constexpr bool has_tags = !std::is_void_v<Tag>;
 			/** @brief The edge tier is on. */
 			static constexpr bool has_edge_values = std::same_as<ValuePlacement, edge_values_t>;
 			/** @brief `Reverse` is a user callable. */
-			static constexpr bool has_reverse_callable = pool_type::has_reverse_callable;
+			static constexpr bool has_reverse_callable = is_top_reverse_callable<Reverse>;
 			/** @brief `Reverse` is commutative_fold_t. */
 			static constexpr bool is_commutative = std::same_as<Reverse, commutative_fold_t>;
 			/** @brief Edges are compress-tree leaves: sizes count vertices, edge updates go through an endpoint. */
