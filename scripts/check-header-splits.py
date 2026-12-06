@@ -195,6 +195,8 @@ def main():
         "two_diff", "two_diff_tail", "two_product", "two_one_diff",
         "two_two_diff", "fast_two_sum",
     )
+    for name in ("convex_polygon_contains", "convex_polygon_tangents"):
+        check(f"include/atl/geometry/{name}_core.hpp", floating_headers, floating_names)
     caliper_names = ("dual_support_view", "antipodal_view", "support_event", "antipodal_event")
     # Programs whose task is a calipers query; every other geometry example stays off these headers.
     caliper_examples = {"docs/examples/calipers/quick.cpp", "docs/examples/problems/convex-polygon-distance.cpp"}

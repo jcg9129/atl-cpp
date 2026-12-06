@@ -115,6 +115,7 @@ where to put guide prose, executable examples and API comments.
 - [Circles and rays](circle.md): disk relations, crossings, tangents and enclosing circles; exact ray predicates and overlap shapes.
 - [Delaunay and Voronoi](delaunay.md): triangulations, dual edges, Euclidean MSTs, bichromatic closest pairs and empty circles.
 - [Polygons](polygon.md): signed area, exact point-in-polygon with a boundary class, winding, convexity, removal of duplicate and straight vertices, the area centroid and Pick's lattice-point counts.
+- [Convex polygon queries](convex-polygon-queries.md): logarithmic containment and tangents from a point.
 - [Radial sweep](radial-sweep.md): the direction covered by the most closed arcs, and the most points one disk of a fixed radius can cover.
 - [Closest pair](closest-pair.md): the closest pair of a point set by an x-sweep, exact for integer coordinates, raced against divide and conquer and a randomized grid.
 - [Manhattan MST](manhattan-mst.md): the minimum spanning tree under the L1 distance from four octant sweeps and Kruskal, exact over the full integer range.
