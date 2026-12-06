@@ -25,6 +25,7 @@ namespace {
 	convex_tangents by_linear_scan(std::vector<point<T>> const &poly, point<T> const q) {
 		auto const where = contains(poly, q);
 		std::size_t const n = poly.size();
+		CAPTURE(n, q.x, q.y, int(where));
 		if (n == 0 || where == containment::inside) return {where, 0, 0};
 		for (std::size_t i = 0; i < n; ++i)
 			if (poly[i] == q) return {where, i, i};
