@@ -142,8 +142,10 @@ namespace atl::geometry {
 		template<coordinate T, sign_policy<T> Policy>
 		constexpr bool in_box(segment<T> const s, point<T> const q, Policy const p) {
 			using D = product_t<T>;
-			auto const [xlo, xhi] = std::minmax(s.a.x, s.b.x);
-			auto const [ylo, yhi] = std::minmax(s.a.y, s.b.y);
+			// Values, not std::minmax's references into the by-value segment: MSVC ARM64 (19.44)
+			// answered false for an on-segment query through the reference form (2026-12-06).
+			T const xlo = (std::min)(s.a.x, s.b.x), xhi = (std::max)(s.a.x, s.b.x);
+			T const ylo = (std::min)(s.a.y, s.b.y), yhi = (std::max)(s.a.y, s.b.y);
 			return p.sign(widened_difference<D>(q.x, xlo)) >= 0 && p.sign(widened_difference<D>(xhi, q.x)) >= 0
 				&& p.sign(widened_difference<D>(q.y, ylo)) >= 0 && p.sign(widened_difference<D>(yhi, q.y)) >= 0;
 		}
