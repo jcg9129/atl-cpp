@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/graph/concepts.hpp>
+#include <atl/graph/traversal.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -248,4 +250,73 @@ namespace atl::graph {
 	[[nodiscard]] constexpr auto undirected_csr(std::size_t n, R const &arcs) {
 		return csr<detail::adjacent_of_t<std::ranges::range_value_t<R>>>::undirected(n, arcs);
 	}
+
+	namespace detail {
+		template<adjacency_edge Edge>
+		struct reversed_element {
+			using type = vertex_id;
+		};
+
+		template<weighted_adjacency_edge Edge>
+		struct reversed_element<Edge> {
+			using type = edge<edge_weight_t<Edge>>;
+		};
+	}
+
+	/**
+	 * @brief Reverse every arc, preserving weights, parallel arcs and self-loops.
+	 * Rows contain original sources in ascending vertex order; arcs from the
+	 * same original source retain their original row order.
+	 * @pre The shared scannable-graph lifetime/order contract holds. Vertex count
+	 * is at most `none`, `n + 1` fits `size_t`, total arcs fit `uint32`, and
+	 * every target is below n (asserted, as in csr construction).
+	 * @return A `csr<vertex_id>`, or `csr<edge<W>>` for weighted adjacency.
+	 * Weights must be copy-constructible; default construction and assignment are not required.
+	 * @complexity O(n + m) time and storage, plus graph access and weight-copy costs.
+	 */
+	template<detail::scannable_graph Graph>
+		requires(!weighted_adjacency_edge<edge_t<Graph>> || std::copy_constructible<edge_weight_t<edge_t<Graph>>>)
+	[[nodiscard]] constexpr auto reversed_csr(Graph const &g) {
+		using Edge = typename detail::reversed_element<edge_t<Graph>>::type;
+		auto const n = graph::vertex_count(g);
+		atl_assert(n <= none && n < (std::numeric_limits<std::size_t>::max)());
+		std::vector<uint32> offsets(n + 1);
+		std::size_t stored = 0;
+		for (vertex_id u = 0; u < n; ++u)
+			for (detail::edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+				auto const v = graph::target(scan.current());
+				atl_assert(v < n && stored < none);
+				++stored;
+				++offsets[v + 1];
+			}
+		std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+		std::vector<Edge> edges;
+		if constexpr (std::default_initializable<Edge> && std::is_move_assignable_v<Edge>) {
+			edges.resize(stored);
+			for (vertex_id u = 0; u < n; ++u)
+				for (detail::edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+					auto const &e = scan.current();
+					auto &slot = edges[offsets[graph::target(e)]++];
+					if constexpr (weighted_adjacency_edge<Edge>)
+						slot = Edge{u, graph::weight(e)};
+					else
+						slot = u;
+				}
+		} else {
+			// Scannable weighted graphs need not have default-constructible or
+			// assignable weights. Stage only those types in disengaged slots.
+			std::vector<std::optional<Edge>> slots(stored);
+			for (vertex_id u = 0; u < n; ++u)
+				for (detail::edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+					auto const &e = scan.current();
+					slots[offsets[graph::target(e)]++].emplace(u, graph::weight(e));
+				}
+			edges.reserve(stored);
+			for (auto &slot : slots) edges.push_back(std::move(*slot));
+		}
+		std::ranges::copy_backward(offsets.begin(), offsets.end() - 1, offsets.end());
+		offsets[0] = 0;
+		return csr<Edge>::adopt(std::move(offsets), std::move(edges));
+	}
+
 }

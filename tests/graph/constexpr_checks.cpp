@@ -14,6 +14,7 @@
 #include <atl/graph/centroid_bisect.hpp>
 #include <atl/graph/centroid_decomposition.hpp>
 #include <atl/graph/concepts.hpp>
+#include <atl/graph/condensation.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/functional_graph.hpp>
 #include <atl/graph/lca.hpp>
@@ -23,8 +24,10 @@
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
 #include <atl/graph/ternarization.hpp>
+#include <atl/graph/topological_order.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/graph/two_edge_connected_components.hpp>
+#include <atl/graph/two_sat.hpp>
 #include <atl/graph/virtual_tree.hpp>
 #include <atl/nt/mod_int.hpp>
 #include <array>
@@ -837,4 +840,45 @@ TEST_CASE("functional graph ordered, empty and self-loop walks constant-evaluate
 	}
 	CHECK(functional_graph_constexpr_checks::empty_graph());
 	CHECK(functional_graph_constexpr_checks::self_loop());
+}
+
+namespace graph_order_checks {
+	constexpr bool orders() {
+		using namespace atl::graph;
+		std::vector<std::vector<vertex_id>> const rows{{2, 2}, {2}, {}};
+		auto const reversed = reversed_csr(rows);
+		auto const p = scc(rows);
+		auto const dag = condensation(rows, p);
+		auto const parallel = condensation(rows, p, keep_parallel_arcs);
+		auto const fifo = topological_order(rows);
+		auto const heap = topological_order(rows, std::greater<>{});
+		auto const cycle = topological_order(std::vector<std::vector<int>>{{0}});
+		return reversed.out_edges(2).size() == 3 && reversed.out_edges(2)[0] == 0
+			&& dag.edge_count() == 2 && parallel.edge_count() == 3
+			&& fifo && fifo.order == std::vector<vertex_id>{0, 1, 2}
+			&& heap.order == std::vector<vertex_id>{1, 0, 2}
+			&& !cycle && cycle.cycle == std::vector<vertex_id>{0};
+	}
+
+	constexpr bool clauses() {
+		using namespace atl::graph;
+		two_sat solver(3);
+		solver.at_most_one(std::array{two_sat::literal{0, true}, two_sat::literal{1, true}, two_sat::literal{2, true}});
+		solver.force({1, true});
+		auto const answer = solver.solve();
+		if (!answer || *answer != two_sat::assignment{0, 1, 0}) return false;
+		solver.force({2, true});
+		if (solver.solve()) return false;
+		two_sat forced(1);
+		forced.force({0, true});
+		return forced.solve()->at(0) == 1;
+	}
+
+	static_assert(orders());
+	static_assert(clauses());
+}
+
+TEST_CASE("graph orders, condensation and 2-SAT constant-evaluate", "[graph][constexpr]") {
+	REQUIRE(graph_order_checks::orders());
+	REQUIRE(graph_order_checks::clauses());
 }

@@ -122,6 +122,62 @@ position on random-access rows; forward-only rows retain iterators.
 The row adapter allocates separate adjacency storage, so the timing comparison
 also includes memory-layout effects and does not isolate scan-position cost.
 
+## Condensation: `condensation`
+
+```cpp
+#include <atl/graph/condensation.hpp>
+```
+
+\include graph-components/condensation.cpp
+
+Expected stdout:
+
+\include graph-components/condensation.out
+
+### API, complexity and preconditions
+
+```cpp
+struct keep_parallel_arcs_t { explicit keep_parallel_arcs_t() = default; };
+inline constexpr keep_parallel_arcs_t keep_parallel_arcs{};
+template<detail::scannable_graph Graph>
+constexpr csr<vertex_id> condensation(Graph const &g, vertex_partition const &partition);
+template<detail::scannable_graph Graph>
+constexpr csr<vertex_id> condensation(Graph const &g, vertex_partition const &partition,
+                                      keep_parallel_arcs_t);
+```
+
+Returns an unweighted graph over `partition.count()` component ids, including
+unused ids. Every original arc between different classes contributes its
+component pair. Internal arcs, including self-loops, are always dropped. By
+default there is one arc per pair; `keep_parallel_arcs` retains original
+multiplicities for path counting. Weights are ignored. Each output row scans
+member vertices in ascending original vertex order, then arcs in their original
+row order. Deduplication retains only the first occurrence of each target.
+
+Time and storage are O(n + m + partition.count()), normally O(n + m) for SCCs.
+The extra component-count term matters for arbitrary partitions with unused ids.
+Graph access costs are additional; allocations may throw. The graph has the same
+asserted and documented preconditions as `scc`. Asserted additionally: one valid
+component id per graph vertex, `count() + 1` fits `size_t`, and stored output arcs
+fit `uint32`. Public partition arrays must preserve their invariants.
+
+### Measured performance
+
+No timings recorded; the implementation leaves SCC and CSR construction unchanged.
+
+### Pitfalls and notes
+
+An SCC partition guarantees a DAG, with arcs from smaller to larger ids.
+Arbitrary partitions are accepted and can produce cycles. Multiplicity changes
+path counts, so select the tag when original parallel choices matter.
+
+### How it works
+
+A stable grouping puts member vertices in ascending order within each class.
+Scanning one component at a time lets a target marker store the last source
+component that emitted it. Thus deduplication needs neither sorting nor clearing
+a marker array per row, and every original arc is scanned once.
+
 ## Two-edge-connected components: `two_edge_connected_components`
 
 \include graph-components/bridges.cpp

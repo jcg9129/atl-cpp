@@ -143,6 +143,34 @@ row cost and lifetime follow the callable. Asserted: `n <= none` and `u < n`.
 Repeated generation must preserve adjacency order during a traversal. For a
 grid, generating four moves can avoid loading a materialized edge array.
 
+### Reversing a graph: `reversed_csr`
+
+```cpp
+template<detail::scannable_graph Graph>
+    requires (!weighted_adjacency_edge<edge_t<Graph>>
+              || std::copy_constructible<edge_weight_t<edge_t<Graph>>>)
+constexpr auto reversed_csr(Graph const &g);
+```
+
+From `<atl/graph/csr.hpp>`, reverses each arc u→v to v→u in O(n + m)
+time and storage. It accepts the same scannable graphs as `scc`, including stable
+forward rows and generated sized random-access rows. It returns `csr<vertex_id>`
+for unweighted adjacency and `csr<edge<W>>` for weighted adjacency, preserving
+weights, self-loops and every parallel arc. Weights must be copy-constructible;
+default construction and assignment are not required.
+
+Each reversed row is ordered by ascending original source vertex; multiple arcs
+from the same original source preserve their original row order. Reversing twice
+preserves the arc multiset and weights, but can change row order. The asserted
+limits match CSR construction: `n <= none`, `n + 1` fits `size_t`, total arcs fit
+`uint32`, and every target is below n. Shared scanner row limits also apply.
+Documented only: stable adjacency order and reference-row lifetimes throughout
+the call. Graph access and weight copies add their own costs; allocations may
+throw. Two scans count target degrees and fill the final arrays directly.
+
+See the [topological positions recipe](topological-order.md) for a reversal use.
+No timings recorded for reversal.
+
 ## Traversal views and visitors
 
 `visit{vertex, parent, depth}` describes a discovery. A root has itself as

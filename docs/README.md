@@ -73,13 +73,15 @@ where to put guide prose, executable examples and API comments.
 - [Series composition](series-composition.md): composition, power projection and compositional inverse of power series over prime fields.
 - [Polynomial gcd](polynomial-gcd.md): gcd, extended gcd, modular inverses and Pade approximants of polynomials over prime fields.
 - [Online convolution](online-convolution.md): relaxed products of coefficient streams, with feedback, over prime fields.
-- [Graphs](graph.md): edge vocabulary, CSR and generated representations, traversal views and visitors, markers and partitions.
+- [Graphs](graph.md): edge vocabulary, CSR and reversal, generated representations, traversal views and visitors, markers and partitions.
 - [Maximum flow](max-flow.md): maximum flow, minimum-cut certificates and lower bounds.
 - [Min-cost flow](min-cost-flow.md): costs, supplies, lower bounds and dual certificates.
 - [Dense assignment](assignment.md): rectangular matching with exact dual potentials.
 - [Bipartite matching](bipartite-matching.md): matching, vertex sets, edge roles and DAG covers.
 - [Functional graphs](functional-graphs.md): canonical cycle/tree decomposition, k-step successors and ordered edge folds.
-- [Graph components](graph-components.md): directed SCCs, bridge components, edge blocks and articulation points.
+- [Graph components](graph-components.md): directed SCCs, condensation, bridge components, edge blocks and articulation points.
+- [Topological order](topological-order.md): FIFO and priority orders, cycle witnesses and smallest positions.
+- [2-SAT](two-sat.md): binary clauses, implication helpers and sequential at-most-one constraints.
 - [Lowest common ancestors](lca.md): static forest queries and heavy-first path intervals.
 - [Virtual trees](virtual-tree.md): sparse key sets closed under LCA.
 - [Centroid decomposition](centroid-decomposition.md): ranking separators, balanced bisection and ternarization.
