@@ -1,0 +1,343 @@
+#include <atl/ds/static_vector.hpp>
+#include <atl/graph/csr.hpp>
+#include <atl/graph/dijkstra.hpp>
+#include <algorithm>
+#include <array>
+#include <catch2/catch.hpp>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <list>
+#include <memory>
+#include <random>
+#include <ranges>
+#include <type_traits>
+#include <vector>
+#include "../expect_abort.hpp"
+
+namespace dijkstra_traits_fixture {
+	struct entry {
+		atl::graph::vertex_id endpoint;
+		int length;
+
+		entry(atl::graph::vertex_id v, int w) : endpoint(v), length(w) {}
+
+		entry(entry const &) = delete;
+		entry &operator=(entry const &) = delete;
+		entry(entry &&) = default;
+		entry &operator=(entry &&) = default;
+	};
+}
+
+template<>
+struct atl::graph::graph_traits<dijkstra_traits_fixture::entry> {
+	static auto target(dijkstra_traits_fixture::entry const &e) { return e.endpoint; }
+
+	static auto weight(dijkstra_traits_fixture::entry const &e) { return e.length; }
+};
+
+namespace g = atl::graph;
+
+namespace {
+	// Quadratic selection deliberately avoids sharing the library's heap logic.
+	template<typename Dist>
+	auto reference(std::vector<std::vector<g::edge<Dist>>> const &rows, std::vector<g::vertex_id> const &sources) {
+		std::vector<Dist> distance(rows.size(), (std::numeric_limits<Dist>::max)());
+		std::vector<bool> is_done(rows.size());
+		for (auto s : sources) distance[s] = 0;
+		for (std::size_t i = 0; i < rows.size(); ++i) {
+			g::vertex_id best = g::none;
+			for (g::vertex_id v = 0; v < rows.size(); ++v)
+				if (!is_done[v] && distance[v] != (std::numeric_limits<Dist>::max)()
+					&& (best == g::none || distance[v] < distance[best])) best = v;
+			if (best == g::none) break;
+			is_done[best] = true;
+			for (auto e : rows[best]) distance[e.to] = (std::min)(distance[e.to], Dist(distance[best] + e.weight));
+		}
+		return distance;
+	}
+
+	template<typename Dist>
+	void random_checks() {
+		std::mt19937_64 rng(99817);
+		for (unsigned trial = 0; trial < 100; ++trial) {
+			auto n = 1 + rng() % 65;
+			std::vector<std::vector<g::edge<Dist>>> rows(n);
+			std::vector<g::arc<Dist>> arcs;
+			for (std::size_t i = 0, m = rng() % (5 * n); i < m; ++i) {
+				auto u = g::vertex_id(rng() % n), v = g::vertex_id(rng() % n);
+				auto w = Dist(rng() % 33);
+				if constexpr (std::floating_point<Dist>) w /= Dist(4);
+				rows[u].push_back({v, w});
+				arcs.push_back({u, v, w});
+			}
+			std::vector<g::vertex_id> const sources{g::vertex_id(rng() % n), g::vertex_id(rng() % n), 0, 0};
+			auto expected = reference(rows, sources);
+			auto check = [&]<typename Graph>(Graph const &graph) {
+				auto search = g::dijkstra(graph, sources);
+				std::vector<bool> is_seen(n);
+				Dist previous = 0;
+				for (auto [v, parent, distance] : search) {
+					REQUIRE_FALSE(is_seen[v]);
+					is_seen[v] = true;
+					REQUIRE(distance >= previous);
+					previous = distance;
+					REQUIRE(distance == expected[v]);
+					REQUIRE(search.distance(v) == distance);
+					REQUIRE(search.parent(v) == parent);
+					if (v != parent) {
+						REQUIRE(is_seen[parent]);
+						auto const &e = search.edge_to(v);
+						REQUIRE(g::target(e) == v);
+						REQUIRE(search.distance(parent) + g::weight(e) == distance);
+						bool is_in_row = false;
+						for (auto const &arc : g::out_edges(graph, parent)) is_in_row |= std::addressof(arc) == std::addressof(e);
+						REQUIRE(is_in_row);
+					} else
+						REQUIRE(distance == 0);
+				}
+				for (g::vertex_id v = 0; v < n; ++v) {
+					REQUIRE(search.distance(v) == expected[v]);
+					REQUIRE(search.reachable(v) == is_seen[v]);
+				}
+			};
+			check(rows);
+			check(g::csr(n, arcs));
+		}
+	}
+
+	template<typename Graph>
+	concept has_dijkstra = requires(Graph const &graph) { g::dijkstra(graph, 0); };
+	static_assert(!has_dijkstra<std::vector<std::vector<int>>>);
+	static_assert(std::is_aggregate_v<g::settled<int>>);
+	using test_search = decltype(g::dijkstra(std::declval<std::vector<std::vector<g::edge<int>>> const &>(), 0));
+	static_assert(std::ranges::input_range<test_search>);
+	static_assert(std::ranges::view<test_search>);
+	static_assert(std::same_as<decltype(std::declval<test_search const &>().edge_to(0)), g::edge<int> const &>);
+}
+
+TEST_CASE("Dijkstra random integral graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<int>(); }
+
+TEST_CASE("Dijkstra random floating graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<double>(); }
+
+TEST_CASE("Dijkstra random unsigned graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<unsigned>(); }
+
+TEST_CASE("Dijkstra parallel arcs, zero weights, loops and paths", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{0, 0}, {1, 9}, {1, 2}, {2, 7}}, {{1, 3}, {2, 0}}, {{0, 1}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	REQUIRE(&search.finish() == &search);
+	REQUIRE(search.parent(0) == 0);
+	REQUIRE(search.distance(0) == 0);
+	REQUIRE(search.distance(2) == 2);
+	REQUIRE(&search.edge_to(1) == &rows[0][2]);
+	REQUIRE(&search.edge_to(2) == &rows[1][1]);
+	REQUIRE(search.path_to(2) == std::vector<g::vertex_id>{0, 1, 2});
+	REQUIRE(search.path_to(0) == std::vector<g::vertex_id>{0});
+	REQUIRE(search.edges_to(0).empty());
+	auto edges = search.edges_to(2);
+	static_assert(std::same_as<std::ranges::range_reference_t<decltype(edges)>, g::edge<int> const &>);
+	REQUIRE(std::ranges::distance(edges) == 2);
+	auto it = edges.begin();
+	REQUIRE(&*it == &search.edge_to(1));
+	++it;
+	REQUIRE(&*it == &search.edge_to(2));
+	REQUIRE_FALSE(search.reachable(3));
+	REQUIRE(search.distance(3) == (std::numeric_limits<int>::max)());
+	REQUIRE(search.parent(3) == g::none);
+	REQUIRE(search.path_to(3).empty());
+	REQUIRE(search.edges_to(3).empty());
+	REQUIRE(search.begin() == search.end());
+}
+
+TEST_CASE("Dijkstra break exposes only settled results and resumes", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 1}, {2, 10}}, {{2, 2}}, {{3, 1}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	REQUIRE_FALSE(search.reachable(0));
+	for (auto [v, parent, distance] : search) {
+		REQUIRE(parent <= v);
+		REQUIRE(distance == int(v));
+		if (v == 1) break;
+	}
+	REQUIRE(search.path_to(1) == std::vector<g::vertex_id>{0, 1});
+	REQUIRE(search.reachable(1));
+	REQUIRE_FALSE(search.reachable(2));
+	REQUIRE(search.distance(2) == (std::numeric_limits<int>::max)());
+	REQUIRE(search.parent(2) == g::none);
+	REQUIRE(search.path_to(2).empty());
+	REQUIRE(search.edges_to(2).empty());
+	auto cursor = search.begin();
+	REQUIRE((*cursor).vertex == 2);
+	REQUIRE((*cursor).distance == 3);
+	REQUIRE(search.edge_to(2).weight == 2);
+	search.finish();
+	REQUIRE(search.distance(3) == 4);
+	REQUIRE(search.begin() == search.end());
+	search.finish();
+}
+
+TEST_CASE("Dijkstra sources are roots including duplicates and zero links", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 0}}, {{2, 0}}, {{3, 1}}, {}};
+	auto search = g::dijkstra(rows, std::array{0, 1, 0, 1});
+	std::size_t count = 0;
+	for (auto [v, parent, d] : search) {
+		++count;
+		if (v < 2) {
+			REQUIRE(parent == v);
+			REQUIRE(d == 0);
+		}
+	}
+	REQUIRE(count == 4);
+	REQUIRE(search.path_to(3) == std::vector<g::vertex_id>{1, 2, 3});
+	auto empty_sources = g::dijkstra(rows, std::array<g::vertex_id, 0>{});
+	empty_sources.finish();
+	REQUIRE_FALSE(empty_sources.reachable(0));
+}
+
+TEST_CASE("Dijkstra generated inline rows and prvalue edges keep copies", "[graph][dijkstra]") {
+	g::implicit_graph inline_rows(4, [](g::vertex_id v) {
+		atl::static_vector<g::edge<int>, 1> row;
+		if (v < 3) row.push_back({v + 1, int(v + 2)});
+		return row;
+	});
+	auto copied = g::dijkstra(inline_rows, 0);
+	auto cursor = copied.begin();
+	++cursor;
+	auto const &retained = copied.edge_to(1);
+	copied.finish();
+	REQUIRE(retained.to == 1);
+	REQUIRE(retained.weight == 2);
+	REQUIRE(copied.distance(3) == 9);
+	auto values = g::implicit_graph(4, [](g::vertex_id v) {
+		return std::views::iota(v + 1, g::vertex_id(4)) | std::views::transform([](g::vertex_id to) { return g::edge<int>{to, 1}; });
+	});
+	auto search = g::dijkstra(values, 0);
+	search.finish();
+	REQUIRE(search.edge_to(3).to == 3);
+	REQUIRE(search.edge_to(3).weight == 1);
+	REQUIRE(search.distance(3) == 1);
+	int sum = 0;
+	for (auto const &e : copied.edges_to(3)) sum += e.weight;
+	REQUIRE(sum == 9);
+}
+
+TEST_CASE("Dijkstra stable forward rows borrow edges", "[graph][dijkstra]") {
+	std::vector<std::list<g::edge<int>>> rows{{{1, 2}, {1, 1}}, {{2, 3}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	search.finish();
+	REQUIRE(&search.edge_to(1) == &rows[0].back());
+	REQUIRE(search.distance(2) == 4);
+}
+
+TEST_CASE("Dijkstra widens weights before summing and supports narrow distances", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 2000000000}}, {{2, 2000000000}}, {}};
+	auto search = g::dijkstra<std::int64_t>(rows, 0);
+	search.finish();
+	static_assert(std::same_as<decltype(search.distance(0)), std::int64_t>);
+	REQUIRE(search.distance(2) == 4000000000LL);
+	std::vector<std::vector<g::edge<short>>> const narrow_rows{{{1, 2}}, {}};
+	auto narrow_search = g::dijkstra(narrow_rows, 0);
+	narrow_search.finish();
+	REQUIRE(narrow_search.distance(1) == 2);
+}
+
+TEST_CASE("Dijkstra empty graph and million vertex generated path", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> empty;
+	auto empty_search = g::dijkstra(empty, std::array<g::vertex_id, 0>{});
+	REQUIRE(empty_search.begin() == empty_search.end());
+	empty_search.finish();
+	g::implicit_graph path(1000000, [](g::vertex_id v) {
+		atl::static_vector<g::edge<int>, 1> row;
+		if (v + 1 < 1000000) row.push_back({v + 1, 1});
+		return row;
+	});
+	auto search = g::dijkstra(path, 0);
+	search.finish();
+	REQUIRE(search.distance(999999) == 999999);
+	REQUIRE(search.path_to(999999).size() == 1000000);
+	REQUIRE(std::ranges::distance(search.edges_to(999999)) == 999999);
+}
+
+TEST_CASE("Dijkstra asserts sources, targets, queries and negative scanned weights", "[graph][dijkstra]") {
+	using rows_type = std::vector<std::vector<g::edge<int>>>;
+	REQUIRE(atl_test::aborts([] { rows_type rows(1); auto search = g::dijkstra(rows, 1); (void)search; }));
+	REQUIRE(atl_test::aborts([] { rows_type rows(1); auto search = g::dijkstra(rows, std::array{0, 1}); (void)search; }));
+	REQUIRE(atl_test::aborts([] { rows_type rows{{{1, 1}}}; g::dijkstra(rows, 0).finish(); }));
+	REQUIRE(atl_test::aborts([] { rows_type rows{{{0, -1}}}; g::dijkstra(rows, 0).finish(); }));
+	REQUIRE(atl_test::aborts([] { rows_type rows(1); auto search = g::dijkstra(rows, 0); (void)search.distance(1); }));
+	REQUIRE(atl_test::aborts([] { rows_type rows(1); auto search = g::dijkstra(rows, 0); search.finish(); (void)search.edge_to(0); }));
+	REQUIRE(atl_test::aborts([] { rows_type rows{{{1, 1}}, {}}; auto search = g::dijkstra(rows, 0); (void)search.begin(); (void)search.edge_to(1); }));
+	rows_type rows{{{1, -1}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	for (auto s : search) {
+		REQUIRE(s.vertex == 0);
+		break;
+	}
+	// The negative arc is not scanned merely by settling its source.
+	REQUIRE(search.reachable(0));
+}
+
+TEST_CASE("Dijkstra graph_traits, noncopyable stored edges and movable prvalues", "[graph][dijkstra]") {
+	using entry = dijkstra_traits_fixture::entry;
+	std::vector<std::vector<entry>> rows(3);
+	rows[0].emplace_back(1, 2);
+	rows[1].emplace_back(2, 3);
+	auto search = g::dijkstra(rows, 0);
+	search.finish();
+	REQUIRE(search.distance(2) == 5);
+	REQUIRE(&search.edge_to(1) == &rows[0][0]);
+	auto values = g::implicit_graph(3, [](g::vertex_id v) {
+		return std::views::iota(v + 1, g::vertex_id(3)) | std::views::transform([](g::vertex_id to) { return entry(to, 2); });
+	});
+	auto copied = g::dijkstra(values, 0);
+	copied.finish();
+	REQUIRE(copied.distance(2) == 2);
+	REQUIRE(copied.edge_to(2).endpoint == 2);
+}
+
+TEST_CASE("Dijkstra radix boundaries, obsolete entries and fractional weights", "[graph][dijkstra]") {
+	using wide = std::uint64_t;
+	auto const high = wide(1) << 63;
+	std::vector<std::vector<g::edge<wide>>> const rows{{{1, high + 17}, {1, high}, {2, high + 9}}, {{2, 3}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	search.finish();
+	REQUIRE(search.distance(1) == high);
+	REQUIRE(search.distance(2) == high + 3);
+	REQUIRE(&search.edge_to(1) == &rows[0][1]);
+	std::vector<std::vector<g::edge<double>>> const fractions{{{1, 0.1}, {2, 0.8}}, {{2, 0.2}}, {}};
+	auto floating = g::dijkstra(fractions, 0);
+	floating.finish();
+	REQUIRE(floating.distance(2) == Catch::Approx(0.3));
+	REQUIRE(floating.parent(2) == 1);
+	REQUIRE(atl_test::aborts([] {
+		std::vector<std::vector<g::edge<double>>> const negative{{{0, -0.5}}};
+		g::dijkstra(negative, 0).finish();
+	}));
+}
+
+TEST_CASE("Dijkstra input cursor copies share state and referenced take settles an extra vertex", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 1}}, {{2, 1}}, {{3, 1}}, {}};
+	auto search = g::dijkstra(rows, 0);
+	decltype(search.begin()) unbound;
+	REQUIRE(unbound == search.end());
+	auto first = search.begin();
+	auto second = first;
+	first++;
+	REQUIRE((*second).vertex == 1);
+	auto snapshot = search;
+	search.finish();
+	REQUIRE_FALSE(snapshot.reachable(2));
+	snapshot.finish();
+	REQUIRE(snapshot.distance(3) == 3);
+	auto limited = g::dijkstra(rows, 0);
+	unsigned count = 0;
+	for (auto const &node : std::ranges::ref_view(limited) | std::views::take(2)) {
+		(void)node;
+		++count;
+	}
+	REQUIRE(count == 2);
+	REQUIRE(limited.reachable(2));
+	REQUIRE_FALSE(limited.reachable(3));
+	limited.finish();
+	REQUIRE(limited.distance(3) == 3);
+}

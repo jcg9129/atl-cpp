@@ -16,6 +16,7 @@
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/condensation.hpp>
 #include <atl/graph/csr.hpp>
+#include <atl/graph/dijkstra.hpp>
 #include <atl/graph/functional_graph.hpp>
 #include <atl/graph/lca.hpp>
 #include <atl/graph/max_flow.hpp>
@@ -881,4 +882,57 @@ namespace graph_order_checks {
 TEST_CASE("graph orders, condensation and 2-SAT constant-evaluate", "[graph][constexpr]") {
 	REQUIRE(graph_order_checks::orders());
 	REQUIRE(graph_order_checks::clauses());
+}
+
+namespace dijkstra_constexpr_checks {
+	template<typename Dist>
+	constexpr bool settled_paths() {
+		using namespace atl::graph;
+		std::array<arc<Dist>, 4> const arcs{{{0, 1, 8}, {0, 1, 2}, {1, 2, 0}, {2, 3, 1}}};
+		csr const graph(5, arcs);
+		auto search = dijkstra(graph, std::array{0, 0});
+		auto cursor = search.begin();
+		if ((*cursor).vertex != 0 || search.reachable(1)) return false;
+		++cursor;
+		if ((*cursor).vertex != 1 || search.distance(1) != 2 || search.parent(1) != 0) return false;
+		if (&search.edge_to(1) != &graph.out_edges(0)[1]) return false;
+		if (search.distance(2) != (std::numeric_limits<Dist>::max)()) return false;
+		auto resumed = search.begin();
+		if ((*resumed).vertex != 2 || (*resumed).distance != 2) return false;
+		search.finish();
+		if (search.path_to(3) != std::vector<vertex_id>{0, 1, 2, 3} || search.parent(4) != none) return false;
+		Dist total = 0;
+		for (auto const &e : search.edges_to(3)) total = Dist(total + e.weight);
+		return total == 3 && search.edges_to(0).empty() && search.path_to(4).empty() && search.begin() == search.end();
+	}
+
+	constexpr bool copied_paths() {
+		using namespace atl::graph;
+		implicit_graph const graph(3, [](vertex_id v) {
+			atl::static_vector<edge<int>, 1> row;
+			if (v < 2) row.push_back({v + 1, 3});
+			return row;
+		});
+		auto search = dijkstra<long long>(graph, 0);
+		search.finish();
+		if (search.edge_to(2).weight != 3 || search.distance(2) != 6) return false;
+		auto roots = dijkstra(graph, std::array{0, 1, 0});
+		roots.finish();
+		if (roots.parent(1) != 1 || roots.distance(2) != 3) return false;
+		std::vector<std::vector<edge<int>>> const empty;
+		auto no_search = dijkstra(empty, std::array<vertex_id, 0>{});
+		return no_search.finish().begin() == no_search.end();
+	}
+
+	static_assert(settled_paths<int>());
+	static_assert(settled_paths<unsigned>());
+	static_assert(settled_paths<short>());
+	static_assert(settled_paths<double>());
+	static_assert(copied_paths());
+}
+
+TEST_CASE("Dijkstra settlements, resume and borrowed/copied paths constant-evaluate", "[graph][constexpr][dijkstra]") {
+	CHECK(dijkstra_constexpr_checks::settled_paths<int>());
+	CHECK(dijkstra_constexpr_checks::settled_paths<double>());
+	CHECK(dijkstra_constexpr_checks::copied_paths());
 }

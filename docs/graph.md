@@ -500,6 +500,8 @@ iterators; generated rows are owned and resumed by index.
 
 ## Graph pages
 
+- [Shortest paths](shortest-paths.md): lazy Dijkstra, early stop and exact settled paths.
+
 - [Graph components](graph-components.md): strongly connected, two-edge-connected and biconnected components.
 - [Maximum flow](max-flow.md): capacity flow, cut certificates and lower-bound reductions.
 - [Min-cost flow](min-cost-flow.md): costs, supplies, lower bounds and dual certificates.
