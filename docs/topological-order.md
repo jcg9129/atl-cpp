@@ -1,0 +1,87 @@
+# `atl::graph::topological_order`
+
+Order the vertices of a directed acyclic graph, optionally by priority. A cyclic
+graph returns one directed cycle instead. Use this for dependency scheduling;
+use [SCCs](graph-components.md) when cycles should be contracted.
+
+```cpp
+#include <atl/graph/topological_order.hpp>
+```
+
+\include topological-order/positions.cpp
+
+Expected stdout:
+
+\include topological-order/positions.out
+
+## API
+
+```cpp
+struct topological_order_result {
+    std::vector<vertex_id> order;
+    std::vector<vertex_id> cycle;
+    constexpr explicit operator bool() const noexcept;
+};
+template<typename Compare>
+concept vertex_compare = std::strict_weak_order<Compare &, vertex_id, vertex_id>;
+template<detail::scannable_graph Graph>
+constexpr topological_order_result topological_order(Graph const &g);
+template<detail::scannable_graph Graph, vertex_compare Compare>
+constexpr topological_order_result topological_order(Graph const &g, Compare cmp);
+```
+
+`order` contains every vertex exactly once for a DAG. Otherwise it is empty and
+`cycle` lists distinct vertices c0, c1, … with arcs between consecutive vertices
+and a closing arc back to c0. A self-loop returns `{v}`. The explicit boolean
+conversion reports whether the graph is a DAG; the empty graph is a DAG.
+
+The plain overload uses a FIFO ready queue. The comparator overload always takes
+the smallest available vertex under `cmp`: `std::less<>` gives the
+lexicographically smallest order, `std::greater<>` the largest, and a key lambda
+supplies a custom priority. Equivalent keys have unspecified tie order; add the
+vertex id to the key when a deterministic tie break matters.
+
+## Complexity and preconditions
+
+The FIFO overload takes O(n + m) time and O(n) auxiliary storage, without a binary
+heap. The comparator overload uses a binary heap, O((n + m) log(n + 1)) time and
+O(n) storage. Cycle recovery adds O(n + m) time. Both avoid recursion. Comparison,
+graph access and generated-row costs are additional; allocations may throw.
+
+Asserted with `ATL_ASSERT`: `vertex_count(g) < none`, every target is below the
+vertex count, integral endpoints fit `vertex_id`, and index-resumed rows have at
+most `none` arcs. Documented only: adjacency is unchanged, repeated row access
+preserves order, reference rows remain valid, and `cmp` is a strict weak order.
+The same scannable graph types as [SCC](graph-components.md) are supported.
+
+## Measured performance
+
+No timings recorded. [benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
+compares the library, a plain Kahn reference and an SCC-based order on a
+million-vertex random DAG. Benchmarks are built separately from tests.
+
+## Pitfalls and notes
+
+“Smallest positions for small labels” means lexicographically minimizing the
+position vector `(position[0], position[1], …)`, rather than the sequence of labels.
+Run `topological_order(reversed_csr(g), std::greater<>{})` and reverse its `order`
+after checking success. This removes the largest available sink and places it at
+the end, preserving earlier positions for smaller labels.
+
+The example uses 1-based output labels: arc 3→1 with vertex 2 free gives
+lexicographically smallest order `2 3 1`, while the positions recipe gives
+`3 1 2`. Self-loops and parallel arcs work in both overloads. Weights are ignored.
+
+## How it works
+
+Kahn's invariant is that the ready vertices have zero remaining indegree. Each
+arc is counted once and removed once. The FIFO overload reuses its output vector
+as the queue; the priority overload reverses the heap comparator to expose the
+user's smallest ready vertex. If removal stops early, each remaining vertex has
+a remaining predecessor. A linear scan chooses one predecessor per remaining
+vertex, then a walk reaches a repeated vertex. Reversing that cycle's predecessor
+sequence produces forward directed arcs.
+
+## See also
+
+[Graph storage and reversal](graph.md), [condensation and SCC](graph-components.md).
