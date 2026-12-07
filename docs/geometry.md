@@ -13,6 +13,7 @@ its own page:
 - [Delaunay and Voronoi](delaunay.md): triangulations, dual edges, Euclidean MSTs, bichromatic closest pairs and empty circles.
 - [Polygons](polygon.md): signed area, exact point-in-polygon, winding,
   convexity, normalization, the area centroid and lattice-point counts.
+- [Convex polygon queries](convex-polygon-queries.md): logarithmic containment and tangents from a point.
 - [Radial sweep](radial-sweep.md): the most overlapping arcs of directions and
   the most points one circle of a fixed radius covers.
 - [Closest pair](closest-pair.md): the closest pair of a point set, exact for

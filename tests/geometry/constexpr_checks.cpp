@@ -8,7 +8,9 @@
 #include <atl/geometry/calipers.hpp>
 #include <atl/geometry/circle.hpp>
 #include <atl/geometry/convex_layers.hpp>
+#include <atl/geometry/convex_polygon_contains.hpp>
 #include <atl/geometry/convex_polygon_operations.hpp>
+#include <atl/geometry/convex_polygon_tangents.hpp>
 #include <atl/geometry/delaunay.hpp>
 #include <atl/geometry/halfplane.hpp>
 #include <atl/geometry/halfplane_intersection.hpp>
@@ -574,4 +576,61 @@ TEST_CASE("GP constexpr APIs also evaluate at runtime", "[geometry][constexpr]")
 	CHECK(geometry_gp_checks::overlay_sums());
 	CHECK(geometry_gp_checks::concave_ears());
 	CHECK(geometry_gp_checks::wide_incircle());
+}
+
+namespace convex_polygon_query_checks {
+	using namespace atl::geometry;
+	constexpr std::array square{point{0, 0}, point{6, 0}, point{6, 6}, point{0, 6}};
+	static_assert(contains_convex(square, {2, 2}) == containment::inside);
+	static_assert(contains_convex(square, {0, 2}) == containment::boundary);
+	static_assert(contains_convex(square, {8, 8}) == containment::outside);
+	static_assert(contains_convex(square, {3, 3}, fast{}) == containment::inside);
+
+	constexpr bool endpoints() {
+		auto const outside = tangents_from(square, {12, 0});
+		auto const wrapped = tangents_from(square, {-2, -2});
+		auto const edge = tangents_from(square, {0, 3});
+		auto const vertex = tangents_from(square, {6, 6});
+		auto const inside = tangents_from(square, {3, 3});
+		return outside.where == containment::outside && outside.first == 1 && outside.last == 2
+			&& wrapped.first == 3 && wrapped.last == 1
+			&& edge.where == containment::boundary && edge.first == 3 && edge.last == 0
+			&& vertex.first == 2 && vertex.last == 2
+			&& inside.where == containment::inside && inside.first == 0 && inside.last == 0;
+	}
+
+	constexpr bool degenerates() {
+		std::array<point<int>, 0> const empty{};
+		std::array const single{point{2, 2}};
+		std::array const segment_points{point{0, 0}, point{4, 0}};
+		auto const e = tangents_from(empty, {0, 0});
+		auto const s = tangents_from(single, {2, 2});
+		auto const midpoint = tangents_from(segment_points, {2, 0});
+		auto const endpoint = tangents_from(segment_points, {4, 0});
+		auto const collinear = tangents_from(segment_points, {6, 0});
+		auto const off_line = tangents_from(segment_points, {2, 2});
+		return contains_convex(empty, {0, 0}) == containment::outside
+			&& contains_convex(single, {2, 2}) == containment::boundary
+			&& contains_convex(segment_points, {2, 0}) == containment::boundary
+			&& e.where == containment::outside && e.first == 0 && e.last == 0
+			&& s.where == containment::boundary && s.first == 0 && s.last == 0
+			&& midpoint.first == 0 && midpoint.last == 1
+			&& endpoint.first == 1 && endpoint.last == 1
+			&& collinear.where == containment::outside && collinear.first == 1 && collinear.last == 1
+			&& off_line.first == 0 && off_line.last == 1;
+	}
+
+	constexpr std::array wide{point<atl::int64>{0, 0}, point<atl::int64>{6, 0}, point<atl::int64>{0, 6}};
+	static_assert(contains_convex(wide, point{1, 2}) == containment::inside);
+	static_assert(tangents_from(wide, point{6, 6}).first == 1);
+	static_assert(endpoints());
+	static_assert(degenerates());
+	constexpr std::array floating{point{0.0, 0.0}, point{6.0, 0.0}, point{0.0, 6.0}};
+	static_assert(contains_convex(floating, {1.0, 1.0}) == containment::inside);
+	static_assert(tangents_from(floating, {6.0, 6.0}).last == 2);
+}
+
+TEST_CASE("convex polygon queries evaluate at compile time and runtime", "[geometry][constexpr]") {
+	CHECK(convex_polygon_query_checks::endpoints());
+	CHECK(convex_polygon_query_checks::degenerates());
 }
