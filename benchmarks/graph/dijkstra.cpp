@@ -1,12 +1,11 @@
 /** @file
- * @brief Dijkstra throughput, including result storage: lazy binary deletion,
- * indexed binary/4-ary decrease-key, radix buckets and pairing decrease-key.
- * Full and median-target searches on sparse/dense random graphs, grids and
- * paths; setup is excluded. Library finish/iteration and an eager callback
- * with the selected heap measure view overhead. Local indicative measurements
- * (Apple aarch64, GCC 15, -O2, 2026-12-07) are in docs/shortest-paths.md;
- * sparse small-weight radix 110/124 ms versus binary 253/293 ms; loop/eager
- * geometric mean 1.12x/1.11x. Dedicated x86-64 measurements are still required.
+ * @brief Dijkstra search throughput including result storage, excluding setup.
+ * CGR Rand-4, Rand-Len, Rand-1:4, Square, Wide, Long and PHard, plus optional
+ * DIMACS NY roads; full search and median-settled-target stop. Heap contenders
+ * differ in lazy deletion versus indexed or pairing decrease-key, or integral
+ * radix buckets (with/without the singleton shortcut). Library finish/iteration
+ * and the eager callback with the selected heap measure suspension overhead.
+ * No measurements recorded. See docs/shortest-paths.md for inputs and protocol.
  */
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
@@ -17,14 +16,17 @@
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <queue>
-#include <random>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "inputs.hpp"
 
 namespace dijkstra_bench {
 	using namespace atl::graph;
@@ -105,7 +107,7 @@ namespace dijkstra_bench {
 	};
 
 	/** @brief Monotone integral keys partitioned by their highest differing bit. */
-	template<std::integral Dist>
+	template<std::integral Dist, bool UsesSingleton = true>
 	struct dijkstra_by_radix {
 		using key = std::make_unsigned_t<Dist>;
 		using entry = std::pair<Dist, vertex_id>;
@@ -119,14 +121,14 @@ namespace dijkstra_bench {
 		bool empty() const { return count == 0; }
 
 		void update(Dist d, vertex_id v) {
-			auto const i = std::bit_width(key(d) ^ last);
-			singleton_bucket = count == 0 ? std::size_t(i) : buckets.size();
+			auto const i = std::size_t(std::bit_width(key(d) ^ last));
+			if constexpr (UsesSingleton) singleton_bucket = count == 0 ? std::size_t(i) : buckets.size();
 			buckets[i].emplace_back(d, v);
 			++count;
 		}
 
 		entry pop() {
-			if (count == 1 && singleton_bucket != buckets.size()) {
+			if (UsesSingleton && count == 1 && singleton_bucket != buckets.size()) {
 				auto result = buckets[singleton_bucket].back();
 				buckets[singleton_bucket].pop_back();
 				last = key(result.first);
@@ -137,7 +139,7 @@ namespace dijkstra_bench {
 				std::size_t i = 1;
 				while (buckets[i].empty()) ++i;
 				last = key(std::ranges::min(buckets[i]).first);
-				for (auto e : buckets[i]) buckets[std::bit_width(key(e.first) ^ last)].push_back(e);
+				for (auto e : buckets[i]) buckets[std::size_t(std::bit_width(key(e.first) ^ last))].push_back(e);
 				buckets[i].clear();
 			}
 			auto result = buckets[0].back();
@@ -241,12 +243,12 @@ namespace dijkstra_bench {
 
 	/** @brief Eager callback loop with the same result arrays as the library search. */
 	template<typename Dist, typename Heap, std::invocable<vertex_id, vertex_id, Dist> Callback>
-	auto dijkstra_by_eager(csr<edge<Dist>> const &g, vertex_id target_vertex, Callback callback) {
+	auto dijkstra_by_eager(csr<edge<Dist>> const &g, vertex_id source, vertex_id target_vertex, Callback callback) {
 		search_result<Dist> result(g.vertex_count());
 		Heap heap(g.vertex_count());
-		result.distance[0] = 0;
-		result.parent[0] = 0;
-		heap.update(0, 0);
+		result.distance[source] = 0;
+		result.parent[source] = source;
+		heap.update(0, source);
 		while (!heap.empty()) {
 			auto [d, u] = heap.pop();
 			if (!result.settled.try_visit(u)) continue;
@@ -267,11 +269,11 @@ namespace dijkstra_bench {
 
 	/** @brief Plain standard priority queue on nested pair adjacency. */
 	template<typename Dist>
-	auto dijkstra_by_priority_queue(std::vector<std::vector<std::pair<vertex_id, Dist>>> const &g, vertex_id target_vertex) {
+	auto dijkstra_by_priority_queue(std::vector<std::vector<std::pair<vertex_id, Dist>>> const &g, vertex_id source, vertex_id target_vertex) {
 		std::vector<Dist> distance(g.size(), (std::numeric_limits<Dist>::max)());
 		std::priority_queue<std::pair<Dist, vertex_id>, std::vector<std::pair<Dist, vertex_id>>, std::greater<>> heap;
-		distance[0] = 0;
-		heap.emplace(0, 0);
+		distance[source] = 0;
+		heap.emplace(0, source);
 		while (!heap.empty()) {
 			auto [d, u] = heap.top();
 			heap.pop();
@@ -286,116 +288,213 @@ namespace dijkstra_bench {
 		return distance;
 	}
 
+	/** @brief Each callable has its own type, so the timed call can inline. */
+	template<std::invocable Callable>
+	void measure(std::string const &name, Callable callable) {
+		BENCHMARK(std::string(name)) { return std::invoke(callable); };
+	}
+
+	/** @brief Validate structure before CSR construction; aggregate cheap checks. */
 	template<typename Dist>
-	void race(std::string const &shape, int weight_kind) {
-		std::size_t n = shape == "dense" ? 10000 : 1000000;
-		std::size_t m = shape == "dense" ? 10000000 : 4000000;
-		std::mt19937_64 rng(731);
-		std::vector<arc<Dist>> arcs;
-		arcs.reserve(m);
-		auto weight = [&] { return weight_kind == 0 ? Dist(1 + rng() % 10) : weight_kind == 1 ? Dist(1 + rng() % 1000000000)
-																							  : Dist(1 + rng() % 100000) / Dist(100); };
-		if (shape == "path") {
-			for (vertex_id v = 1; v < n; ++v) arcs.push_back({v - 1, v, weight()});
-		} else if (shape == "grid") {
-			for (vertex_id v = 0; v < n; ++v) {
-				if (v % 1000 != 999) {
-					arcs.push_back({v, v + 1, weight()});
-					arcs.push_back({v + 1, v, weight()});
-				}
-				if (v + 1000 < n) {
-					arcs.push_back({v, v + 1000, weight()});
-					arcs.push_back({v + 1000, v, weight()});
-				}
-			}
-		} else {
-			for (std::size_t i = 0; i < m; ++i) arcs.push_back({vertex_id(rng() % n), vertex_id(rng() % n), weight()});
-		}
-		csr<edge<Dist>> graph(n, arcs);
+	void check_input(atl_bench::shortest_path_input<Dist> const &input, std::size_t expected_arcs) {
+		REQUIRE(input.vertex_count > 0);
+		REQUIRE(input.source < input.vertex_count);
+		REQUIRE(input.arcs.size() == expected_arcs);
+		bool has_valid_arcs = true;
+		for (auto const &a : input.arcs)
+			has_valid_arcs &= a.from < input.vertex_count && a.to < input.vertex_count && a.weight >= 0;
+		REQUIRE(has_valid_arcs);
+	}
+
+	template<typename Dist>
+	void race(std::string const &family, atl_bench::shortest_path_input<Dist> input, std::size_t expected_arcs, bool requires_reachability = true, bool includes_pairing = true) {
+		check_input(input, expected_arcs);
+		auto const n = input.vertex_count;
+		auto const source = input.source;
+		csr<edge<Dist>> graph(n, input.arcs);
 		std::vector<std::vector<std::pair<vertex_id, Dist>>> nested(n);
-		for (auto a : arcs) nested[a.from].emplace_back(a.to, a.weight);
-		arcs.clear();
-		arcs.shrink_to_fit();
+		for (auto a : input.arcs) nested[a.from].emplace_back(a.to, a.weight);
+		input.arcs.clear();
+		input.arcs.shrink_to_fit();
 		std::vector<vertex_id> order;
-		auto expected = dijkstra_by_eager<Dist, dijkstra_by_lazy_binary<Dist>>(graph, none, [&](vertex_id v, vertex_id, Dist) { order.push_back(v); });
+		auto expected = dijkstra_by_eager<Dist, dijkstra_by_lazy_binary<Dist>>(graph, source, none, [&](vertex_id v, vertex_id, Dist) { order.push_back(v); });
+		if (requires_reachability) REQUIRE(order.size() == n);
+		REQUIRE_FALSE(order.empty());
 		vertex_id median = order[order.size() / 2];
 		for (bool is_early : {false, true}) {
 			auto target_vertex = is_early ? median : none;
-			std::string prefix = shape + (weight_kind == 0 ? "/small" : weight_kind == 1 ? "/large"
-																						 : "/double")
-							   + (is_early ? "/early " : "/full ");
+			std::string prefix = family + (is_early ? "/early " : "/full ");
 			auto noop = [](vertex_id, vertex_id, Dist) {};
-			auto check = [&]<typename Heap>() {
-				auto result = dijkstra_by_eager<Dist, Heap>(graph, target_vertex, noop);
+			auto contender = [&]<typename Heap>(std::string const &name) {
+				{
+					auto result = dijkstra_by_eager<Dist, Heap>(graph, source, target_vertex, noop);
+					bool has_exact_settlements = true;
+					for (vertex_id v = 0; v < n; ++v)
+						if (result.settled.visited(v)) has_exact_settlements &= result.distance[v] == expected.distance[v];
+					REQUIRE(has_exact_settlements);
+					if (is_early)
+						REQUIRE(result.settled.visited(target_vertex));
+					else
+						REQUIRE(result.distance == expected.distance);
+				}
+				measure(prefix + name, [&] { return dijkstra_by_eager<Dist, Heap>(graph, source, target_vertex, noop); });
+			};
+			{
+				auto view = dijkstra(graph, source);
+				for (auto const &node : view)
+					if (node.vertex == target_vertex) break;
 				bool has_exact_settlements = true;
 				for (vertex_id v = 0; v < n; ++v)
-					if (result.settled.visited(v)) has_exact_settlements &= result.distance[v] == expected.distance[v];
+					has_exact_settlements &= view.distance(v) == (view.reachable(v) ? expected.distance[v] : (std::numeric_limits<Dist>::max)());
 				REQUIRE(has_exact_settlements);
-				if (!is_early) REQUIRE(result.distance == expected.distance);
-			};
-			check.template operator()<dijkstra_by_indexed<Dist, 2>>();
-			check.template operator()<dijkstra_by_indexed<Dist, 4>>();
-			check.template operator()<dijkstra_by_pairing<Dist>>();
-			auto view = dijkstra(graph, 0);
-			for (auto const &node : view)
-				if (node.vertex == target_vertex) break;
-			bool has_exact_settlements = true;
-			for (vertex_id v = 0; v < n; ++v)
-				if (view.reachable(v)) has_exact_settlements &= view.distance(v) == expected.distance[v];
-			REQUIRE(has_exact_settlements);
-			auto plain = dijkstra_by_priority_queue(nested, target_vertex);
-			if (is_early)
-				REQUIRE(plain[target_vertex] == expected.distance[target_vertex]);
-			else
-				REQUIRE(plain == expected.distance);
+				if (is_early)
+					REQUIRE(view.reachable(target_vertex));
+				else {
+					bool has_all_settlements = true;
+					for (auto v : order) has_all_settlements &= view.reachable(v);
+					REQUIRE(has_all_settlements);
+				}
+			}
+			{
+				auto plain = dijkstra_by_priority_queue(nested, source, target_vertex);
+				if (is_early)
+					REQUIRE(plain[target_vertex] == expected.distance[target_vertex]);
+				else
+					REQUIRE(plain == expected.distance);
+			}
 			if (!is_early) {
-				BENCHMARK(prefix + "library finish") {
-					auto search = dijkstra(graph, 0);
+				{
+					auto search = dijkstra(graph, source);
+					search.finish();
+					bool has_exact_distances = true;
+					for (vertex_id v = 0; v < n; ++v) has_exact_distances &= search.distance(v) == expected.distance[v];
+					REQUIRE(has_exact_distances);
+				}
+				measure(prefix + "library finish", [&] {
+					auto search = dijkstra(graph, source);
 					search.finish();
 					return search;
-				};
+				});
 			}
-			BENCHMARK(prefix + "library loop") {
-				auto search = dijkstra(graph, 0);
+			measure(prefix + "library loop", [&] {
+				auto search = dijkstra(graph, source);
 				for (auto const &node : search)
 					if (node.vertex == target_vertex) break;
 				return search;
-			};
-			BENCHMARK(prefix + "by eager selected heap") { return dijkstra_by_eager<Dist, dijkstra_by_selected<Dist>>(graph, target_vertex, noop); };
-
-			BENCHMARK(prefix + "by lazy binary") { return dijkstra_by_eager<Dist, dijkstra_by_lazy_binary<Dist>>(graph, target_vertex, noop); };
-			BENCHMARK(prefix + "by indexed binary") { return dijkstra_by_eager<Dist, dijkstra_by_indexed<Dist, 2>>(graph, target_vertex, noop); };
-			BENCHMARK(prefix + "by indexed 4-ary") { return dijkstra_by_eager<Dist, dijkstra_by_indexed<Dist, 4>>(graph, target_vertex, noop); };
+			});
+			contender.template operator()<dijkstra_by_selected<Dist>>("by eager selected heap");
+			contender.template operator()<dijkstra_by_lazy_binary<Dist>>("by lazy binary");
+			contender.template operator()<dijkstra_by_indexed<Dist, 2>>("by indexed binary");
+			contender.template operator()<dijkstra_by_indexed<Dist, 4>>("by indexed 4-ary");
 			if constexpr (std::integral<Dist>) {
-				check.template operator()<dijkstra_by_radix<Dist>>();
-				BENCHMARK(prefix + "by radix") { return dijkstra_by_eager<Dist, dijkstra_by_radix<Dist>>(graph, target_vertex, noop); };
+				contender.template operator()<dijkstra_by_radix<Dist, true>>("by radix singleton");
+				contender.template operator()<dijkstra_by_radix<Dist, false>>("by radix");
 			}
-			BENCHMARK(prefix + "by pairing") { return dijkstra_by_eager<Dist, dijkstra_by_pairing<Dist>>(graph, target_vertex, noop); };
-			BENCHMARK(prefix + "by std priority_queue, nested pairs") { return dijkstra_by_priority_queue(nested, target_vertex); };
+			if (includes_pairing) contender.template operator()<dijkstra_by_pairing<Dist>>("by pairing");
+			measure(prefix + "by std priority_queue, nested pairs", [&] { return dijkstra_by_priority_queue(nested, source, target_vertex); });
 		}
 	}
 }
 
-TEST_CASE("Dijkstra sparse small", "[dijkstra][benchmark]") { dijkstra_bench::race<int>("sparse", 0); }
+// Pairing exceeded the budget cutoff on integral Rand-4, Rand-Len, Wide and PHard.
+TEST_CASE("Dijkstra Rand-4", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Rand-4/int", atl_bench::sprand(1 << 20, 4 << 20, 10000, 261), 4 << 20, true, false);
+}
 
-TEST_CASE("Dijkstra sparse large", "[dijkstra][benchmark]") { dijkstra_bench::race<long long>("sparse", 1); }
+TEST_CASE("Dijkstra Rand-4 double", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Rand-4/double", atl_bench::sprand<double>(1 << 20, 4 << 20, 10000, 261), 4 << 20);
+}
 
-TEST_CASE("Dijkstra sparse double", "[dijkstra][benchmark]") { dijkstra_bench::race<double>("sparse", 2); }
+TEST_CASE("Dijkstra Rand-Len", "[dijkstra][benchmark]") {
+	for (int c : {1, 100, 1000000})
+		dijkstra_bench::race("Rand-Len/" + std::to_string(c), atl_bench::sprand(1 << 17, 4 << 17, c, 961), 4 << 17, true, false);
+}
 
-TEST_CASE("Dijkstra dense small", "[dijkstra][benchmark]") { dijkstra_bench::race<int>("dense", 0); }
+TEST_CASE("Dijkstra Rand-1:4", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Rand-1:4", atl_bench::sprand(4096, 4096 * 1024, 10000, 551), 4096 * 1024);
+}
 
-TEST_CASE("Dijkstra dense large", "[dijkstra][benchmark]") { dijkstra_bench::race<long long>("dense", 1); }
+TEST_CASE("Dijkstra Square", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Square", atl_bench::spgrid(1024, 1024, {}, 571), 3 * 1024 * 1024);
+}
 
-TEST_CASE("Dijkstra dense double", "[dijkstra][benchmark]") { dijkstra_bench::race<double>("dense", 2); }
+TEST_CASE("Dijkstra Wide", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Wide", atl_bench::spgrid(16, 32768, {}, 181), 3 * 16 * 32768, true, false);
+}
 
-TEST_CASE("Dijkstra grid small", "[dijkstra][benchmark]") { dijkstra_bench::race<int>("grid", 0); }
+TEST_CASE("Dijkstra Long", "[dijkstra][benchmark]") {
+	dijkstra_bench::race("Long", atl_bench::spgrid(32768, 16, {}, 181), 3 * 32768 * 16);
+}
 
-TEST_CASE("Dijkstra grid large", "[dijkstra][benchmark]") { dijkstra_bench::race<long long>("grid", 1); }
+TEST_CASE("Dijkstra PHard", "[dijkstra][benchmark]") {
+	// Sum the five forward offsets (1,6,11,16,21): y * (5*x - 55).
+	dijkstra_bench::race("PHard", atl_bench::spgrid<std::int64_t>(8192, 32, atl_bench::phard_options(), 611),
+						 32 + 8192 * (32 + 64) + 32 * (5 * 8192 - 55), true, false);
+}
 
-TEST_CASE("Dijkstra grid double", "[dijkstra][benchmark]") { dijkstra_bench::race<double>("grid", 2); }
+TEST_CASE("Dijkstra road NY", "[dijkstra][benchmark][road]") {
+	auto directory = std::getenv("ATL_BENCH_DATA");
+	if (directory == nullptr) SKIP("Set ATL_BENCH_DATA to the directory containing USA-road-t.NY.gr");
+	auto input = atl_bench::read_dimacs_gr(std::filesystem::path(directory) / "USA-road-t.NY.gr");
+	if (!input) SKIP("USA-road-t.NY.gr is missing or unreadable");
+	auto const m = input->arcs.size();
+	dijkstra_bench::race("road NY", std::move(*input), m, false);
+}
 
-TEST_CASE("Dijkstra path small", "[dijkstra][benchmark]") { dijkstra_bench::race<int>("path", 0); }
+TEST_CASE("Shortest path generator checks", "[dijkstra][inputs]") {
+	using namespace dijkstra_bench;
+	for (int c : {1, 100, 1000000}) {
+		auto input = atl_bench::sprand(16, 64, c, 961);
+		check_input(input, 64);
+		bool has_cycle = true, has_bounded_lengths = true;
+		for (std::size_t i = 0; i < input.arcs.size(); ++i) {
+			auto const &a = input.arcs[i];
+			if (i < 16) has_cycle &= a.from == i && a.to == (i + 1) % 16 && a.weight == 1;
+			has_bounded_lengths &= a.from != a.to && a.weight <= c && (c != 1 || a.weight == 1);
+		}
+		REQUIRE(has_cycle);
+		REQUIRE(has_bounded_lengths);
+		auto copy = atl_bench::sprand(16, 64, c, 961);
+		bool is_reproducible = true;
+		for (std::size_t i = 0; i < input.arcs.size(); ++i)
+			is_reproducible &= input.arcs[i].from == copy.arcs[i].from && input.arcs[i].to == copy.arcs[i].to && input.arcs[i].weight == copy.arcs[i].weight;
+		REQUIRE(is_reproducible);
+	}
+	for (bool is_phard : {false, true}) {
+		auto input = atl_bench::spgrid<std::int64_t>(32, 4, is_phard ? atl_bench::phard_options() : atl_bench::spgrid_options{}, 611);
+		check_input(input, is_phard ? 4 + 32 * (4 + 64) + 4 * (5 * 32 - 55) : 3 * 32 * 4);
+		csr<edge<std::int64_t>> graph(input.vertex_count, input.arcs);
+		auto search = dijkstra(graph, input.source);
+		search.finish();
+		bool is_reachable = true;
+		for (vertex_id v = 0; v < input.vertex_count; ++v) is_reachable &= search.reachable(v);
+		REQUIRE(is_reachable);
+	}
+	{
+		auto options = atl_bench::phard_options();
+		options.inter_min = options.inter_max = 7;
+		options.linear_multiplier = 2;
+		auto input = atl_bench::spgrid<std::int64_t>(32, 4, options, 611);
+		bool has_exact_lengths = true;
+		for (auto a : input.arcs) {
+			if (a.from == input.source)
+				has_exact_lengths &= a.weight == 7;
+			else if (a.from / 4 != a.to / 4) {
+				auto dx = std::int64_t(a.to / 4 - a.from / 4);
+				has_exact_lengths &= a.from % 4 == a.to % 4 && dx <= 21 && (dx - 1) % 5 == 0 && a.weight == 7 * (2 * dx) * dx * dx;
+			}
+		}
+		REQUIRE(has_exact_lengths);
+	}
 
-TEST_CASE("Dijkstra path large", "[dijkstra][benchmark]") { dijkstra_bench::race<long long>("path", 1); }
-
-TEST_CASE("Dijkstra path double", "[dijkstra][benchmark]") { dijkstra_bench::race<double>("path", 2); }
+	auto acyclic = atl_bench::spacyc(32, 512, 10000, 961);
+	check_input(acyclic, 512);
+	bool is_forward = true;
+	for (auto a : acyclic.arcs) is_forward &= a.from < a.to && a.weight <= 10000;
+	REQUIRE(is_forward);
+	for (std::size_t i = 0; i < 31; ++i) {
+		REQUIRE(acyclic.arcs[i].from == i);
+		REQUIRE(acyclic.arcs[i].to == i + 1);
+		REQUIRE(acyclic.arcs[i].weight == 1);
+	}
+}

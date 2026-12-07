@@ -144,122 +144,77 @@ Allocation failures propagate standard container exceptions.
 
 ## Measured performance
 
+No measurements recorded.
+
 The reproducible [benchmark](../benchmarks/graph/dijkstra.cpp) excludes graph
 construction and includes per-search result and heap storage. It races lazy
-binary deletion, indexed binary and 4-ary decrease-key, integral radix buckets,
-and pool-backed pairing decrease-key. Pairing was uncompetitive on sparse
-inputs and remains only a reference benchmark. A plain `std::priority_queue`
-search uses `vector<vector<pair<vertex_id, Dist>>>` and retains distances only;
-it is a conventional baseline with a different result-storage cost.
+binary deletion, indexed binary and 4-ary decrease-key, integral radix buckets
+with and without the singleton shortcut, and pool-backed pairing decrease-key.
+The plain `std::priority_queue` reference uses nested pair adjacency and retains
+distances only, so its storage cost differs from the other contenders.
+Pairing is omitted on integral Rand-4, all Rand-Len cases, Wide and PHard
+to meet the run budget after exceeding the permitted cutoff in the local pilot.
+Library `finish()`, iteration and an eager callback using the exact selected
+library heap compare the cost of publishing each settlement. `finish()` drains
+the search and therefore has only a full-search row. All other contenders have
+both full-search and early-stop rows. The early target is the median vertex in
+an untimed reference settlement order; ties can change the number of vertices
+settled before the same target. Setup checks arc counts, endpoint ranges,
+nonnegative lengths, generator reachability and candidate distances with `REQUIRE`.
 
-Inputs are sparse random n=1e6/m=4e6, dense random n=1e4/m=1e7, a bidirectional
-1000x1000 grid, and a directed n=1e6 path. Each has integer 1..10 weights,
-64-bit integer 1..1e9 weights, and double weights in 0.01..1000. The early
-stop target is the vertex at the median position of a reference settled order,
-chosen outside timing. Tied distances can change how many vertices each heap
-settles before that same target. Candidate heaps are cross-checked before measurement.
-The eager callback loop uses the exact selected library heap and the same
-result arrays, without suspension between vertices. Finish and loop rows retain
-the whole search, so result storage cannot be discarded.
+The shared [inputs](../benchmarks/graph/inputs.hpp) independently reimplement the
+nonnegative distributions from **SPLIB (1994)** by **Boris V. Cherkassky,
+Andrew V. Goldberg and Tomasz Radzik**, with acknowledgment to their work and
+[source mirror](https://github.com/skvadrik/cherkassky_goldberg_radzik).
+The source and `inputs/*` scripts define the distributions where the prose
+documentation disagrees. Each instance has its own seeded `std::mt19937_64`;
+streams need not match SPLIB bit for bit. Bounds below are inclusive.
 
-Apple aarch64 VM (six vCPUs; CPU model not reported), Linux, GCC 15.2.0,
-2026-12-07. Flags: `-O2 -DNDEBUG -std=c++23`, plain / with
-`-march=native`; assertions off. Each cell is milliseconds, **plain / native**,
-from a single run with three Catch2 samples per row, no analysis or warmup.
-These are indicative local numbers, not stable rankings; dedicated x86-64
-server measurements remain pending. Every run used a hard `timeout 300`.
-No raw results files were recorded.
+| Family | Parameters | Lengths and source |
+|---|---|---|
+| Rand-4 | n=2^20, m=4n, seed=261 | cycle 1; random [0,10000]; source 0; `int` |
+| Rand-4 floating | same graph and seed | same lengths stored as `double`; source 0 |
+| Rand-Len | n=2^17, m=4n, C in {1,100,10^6}, seed=961 | cycle 1; random [0,C], except C=1 uses [1,1]; source 0; `int` |
+| Rand-1:4 | n=4096, m=n²/4, seed=551 | cycle 1; random [0,10000]; source 0; `int` |
+| Square | 1024 layers × 1024 vertices, seed=571 | double rings [0,10000]; forward/source [1000,10000]; `int` |
+| Wide | 16 layers × 32768 vertices, seed=181 | same lengths as Square; `int` |
+| Long | 32768 layers × 16 vertices, seed=181 | same lengths as Square; `int` |
+| PHard | 8192 layers × 32 vertices, seed=611 | single rings 1; 64 extra arcs/layer [0,100]; forward [1000,10000] × dx²; `int64_t` |
 
-### Full search: heap race
+Rand inputs contain a Hamiltonian cycle followed by independent random arcs
+with distinct endpoints; parallel arcs are allowed. Grid inputs have an extra
+source vertex with id X*Y and arcs to all vertices of layer zero. Ordinary
+grids connect aligned vertices in consecutive layers. PHard reproduces
+`-cc -cl1 -cm1 -ax64 -ix5 -ih5 -in0 -is1`: forward offsets are 1, 6, 11, 16,
+21, clipped at the last layer. Its multipliers **multiply** the base length;
+source lengths remain [1000,10000]. The header also provides Acyc-Pos
+(`spacyc(n,m,max_len,seed)`): a length-one Hamiltonian path plus random
+forward arcs with lengths [0,max_len]. Its optional n=2^20, m=16n race is
+omitted to reserve the run budget for the required families. Negative-length
+families are excluded.
 
-| Shape / weights | Lazy binary | Indexed binary | Indexed 4-ary | Radix | Pairing | std priority_queue |
-|---|---|---|---|---|---|---|
-| sparse / small | 253.44 / 293.31 | 281.06 / 325.72 | 267.89 / 271.06 | 110.03 / 124.23 | 777.12 / 920.56 | 316.65 / 300.15 |
-| sparse / large | 416.90 / 431.05 | 464.14 / 461.91 | 440.05 / 436.14 | 259.93 / 263.07 | 1059.63 / 1036.19 | 427.03 / 417.44 |
-| sparse / double | 408.79 / 441.31 | 536.05 / 544.16 | 476.77 / 496.01 | — | 1067.02 / 1171.55 | 437.73 / 460.76 |
-| dense / small | 8.71 / 8.81 | 7.36 / 7.19 | 7.19 / 7.22 | 9.69 / 9.67 | 8.34 / 8.23 | 10.33 / 11.31 |
-| dense / large | 21.09 / 19.85 | 14.97 / 14.17 | 16.36 / 13.99 | 16.18 / 16.09 | 16.57 / 18.72 | 40.46 / 21.08 |
-| dense / double | 20.55 / 20.28 | 15.24 / 15.64 | 15.44 / 15.52 | — | 17.33 / 18.00 | 21.77 / 20.80 |
-| grid / small | 113.15 / 103.72 | 82.19 / 82.75 | 99.76 / 92.48 | 40.51 / 41.77 | 167.12 / 167.24 | 102.75 / 103.65 |
-| grid / large | 119.92 / 126.21 | 74.20 / 77.26 | 73.45 / 73.42 | 93.20 / 96.86 | 151.52 / 157.59 | 128.50 / 123.94 |
-| grid / double | 142.03 / 139.10 | 86.85 / 92.85 | 89.44 / 90.39 | — | 199.83 / 206.43 | 134.09 / 141.19 |
-| path / small | 6.47 / 6.63 | 6.67 / 6.73 | 6.67 / 6.88 | 11.71 / 12.24 | 7.96 / 8.48 | 6.59 / 6.86 |
-| path / large | 6.68 / 6.37 | 6.39 / 6.29 | 6.42 / 6.22 | 12.28 / 12.16 | 8.56 / 8.40 | 5.88 / 6.05 |
-| path / double | 6.24 / 6.16 | 6.18 / 6.28 | 6.15 / 6.35 | — | 7.97 / 8.39 | 5.81 / 6.32 |
+The road input is **USA-road-t.NY**, from the **DIMACS 9th Shortest Paths
+Implementation Challenge**, public domain: **264,346 nodes / 733,846 arcs**.
+Set `ATL_BENCH_DATA` to the directory containing the plain-text
+`USA-road-t.NY.gr`. The reader converts 1-based ids to 0-based ids and uses
+**source vertex 0**, with `int64_t` weights and distances. An unset variable or
+missing/unreadable file produces a Catch2 `SKIP`. Compressed files are not read.
+The benchmark never downloads data. Malformed files fail instead of silently
+skipping. Tiny local fixtures can exercise the same reader and road case.
 
-### Median-target stop: heap race
-
-| Shape / weights | Lazy binary | Indexed binary | Indexed 4-ary | Radix | Pairing | std priority_queue |
-|---|---|---|---|---|---|---|
-| sparse / small | 150.27 / 151.29 | 196.26 / 205.41 | 167.06 / 183.55 | 69.81 / 81.54 | 537.73 / 518.51 | 165.06 / 141.53 |
-| sparse / large | 213.13 / 207.61 | 279.76 / 282.06 | 246.39 / 249.80 | 134.75 / 138.44 | 601.94 / 592.90 | 200.59 / 231.53 |
-| sparse / double | 221.25 / 228.29 | 296.98 / 315.16 | 269.76 / 288.76 | — | 671.92 / 622.92 | 216.79 / 226.58 |
-| dense / small | 3.93 / 4.21 | 3.65 / 3.92 | 3.67 / 3.71 | 4.98 / 6.44 | 4.27 / 4.55 | 4.62 / 5.57 |
-| dense / large | 9.22 / 8.45 | 8.64 / 8.34 | 7.60 / 8.13 | 8.26 / 7.80 | 10.62 / 9.87 | 8.47 / 8.52 |
-| dense / double | 8.62 / 8.29 | 8.75 / 8.31 | 8.01 / 7.97 | — | 9.69 / 9.09 | 8.25 / 8.56 |
-| grid / small | 51.29 / 53.04 | 42.51 / 40.13 | 44.32 / 45.29 | 20.29 / 19.28 | 79.56 / 77.88 | 51.18 / 51.14 |
-| grid / large | 58.49 / 59.39 | 36.42 / 35.53 | 35.30 / 35.26 | 46.58 / 50.22 | 72.19 / 76.52 | 56.45 / 60.32 |
-| grid / double | 74.33 / 67.58 | 43.47 / 42.99 | 43.89 / 43.35 | — | 99.63 / 102.50 | 70.28 / 67.45 |
-| path / small | 3.66 / 3.64 | 3.84 / 3.75 | 3.81 / 3.72 | 6.55 / 6.20 | 5.30 / 5.03 | 3.66 / 3.52 |
-| path / large | 3.53 / 3.50 | 3.68 / 3.44 | 3.56 / 3.44 | 6.50 / 6.37 | 4.94 / 4.99 | 3.15 / 3.04 |
-| path / double | 3.65 / 3.26 | 3.71 / 3.38 | 3.58 / 3.60 | — | 5.12 / 4.92 | 3.27 / 3.23 |
-
-### View overhead
-
-Each ratio is library loop / eager selected heap; the eager loop uses the
-same heap implementation and result arrays. Finish drains the same search
-without publishing each intermediate settlement.
-
-| Shape / weights | Stop | finish ms | loop ms | eager ms | loop / eager |
-|---|---|---|---|---|---|
-| sparse / small | full | 115.42 / 128.03 | 136.19 / 154.83 | 113.13 / 125.75 | 1.20 / 1.23 |
-| sparse / small | early | — | 92.25 / 83.17 | 80.48 / 85.34 | 1.15 / 0.97 |
-| sparse / large | full | 284.05 / 278.18 | 320.18 / 306.12 | 279.66 / 280.65 | 1.14 / 1.09 |
-| sparse / large | early | — | 175.01 / 158.20 | 140.30 / 132.45 | 1.25 / 1.19 |
-| sparse / double | full | 448.41 / 444.22 | 541.91 / 527.54 | 454.11 / 429.51 | 1.19 / 1.23 |
-| sparse / double | early | — | 268.68 / 257.59 | 225.04 / 226.61 | 1.19 / 1.14 |
-| dense / small | full | 9.17 / 10.17 | 9.41 / 10.15 | 8.56 / 9.63 | 1.10 / 1.05 |
-| dense / small | early | — | 5.86 / 6.60 | 5.94 / 6.83 | 0.99 / 0.97 |
-| dense / large | full | 14.37 / 16.77 | 14.32 / 17.26 | 16.55 / 16.13 | 0.87 / 1.07 |
-| dense / large | early | — | 8.28 / 7.90 | 7.78 / 7.77 | 1.07 / 1.02 |
-| dense / double | full | 21.28 / 21.11 | 21.41 / 21.76 | 20.77 / 21.27 | 1.03 / 1.02 |
-| dense / double | early | — | 9.93 / 8.64 | 9.11 / 8.57 | 1.09 / 1.01 |
-| grid / small | full | 41.01 / 43.39 | 47.59 / 46.45 | 45.62 / 41.37 | 1.04 / 1.12 |
-| grid / small | early | — | 23.34 / 22.76 | 21.16 / 21.43 | 1.10 / 1.06 |
-| grid / large | full | 96.22 / 101.40 | 103.66 / 121.06 | 95.09 / 97.96 | 1.09 / 1.24 |
-| grid / large | early | — | 54.59 / 49.46 | 47.87 / 46.17 | 1.14 / 1.07 |
-| grid / double | full | 157.34 / 145.96 | 153.16 / 146.02 | 139.26 / 139.98 | 1.10 / 1.04 |
-| grid / double | early | — | 70.51 / 74.44 | 71.25 / 67.45 | 0.99 / 1.10 |
-| path / small | full | 13.85 / 13.36 | 16.10 / 15.42 | 13.03 / 12.97 | 1.24 / 1.19 |
-| path / small | early | — | 8.20 / 8.08 | 6.93 / 7.02 | 1.18 / 1.15 |
-| path / large | full | 13.84 / 13.47 | 15.77 / 15.30 | 13.24 / 12.95 | 1.19 / 1.18 |
-| path / large | early | — | 8.27 / 7.93 | 6.83 / 6.94 | 1.21 / 1.14 |
-| path / double | full | 6.10 / 5.95 | 10.36 / 9.76 | 8.18 / 7.89 | 1.27 / 1.24 |
-| path / double | early | — | 5.03 / 5.17 | 4.42 / 4.12 | 1.14 / 1.26 |
-
-Across all 24 shape/weight/stop combinations the geometric mean loop/eager
-ratio is 1.12x / 1.11x; finish/eager over full searches is
-0.98x / 1.00x. The per-vertex view has measurable overhead in these local runs;
-finish generally removes it. An eager public visitor remains outside this
-component's scope; the benchmark retains that comparison for a later decision.
-
-Integral distances select radix buckets: sparse small-weight searches take
-110/124 ms versus 253/293 ms for lazy binary deletion; sparse large-weight
-searches take 260/263 ms versus 417/431 ms. Floating distances select lazy
-binary deletion: sparse doubles take 409/441 ms versus 477/496 ms for indexed
-4-ary. These are category-wide choices, with no graph-shape heuristic.
-Indexed heaps win on dense graphs and large-weight grids; lazy binary is
-roughly twice as fast as radix on paths even with the singleton shortcut.
-All alternatives remain reproducible benchmark rows. Pairing is competitive
-on some dense rows but loses badly on sparse inputs and is omitted from the
-library header. Native flags do not consistently improve these workloads.
+Integral distances select monotone radix buckets; floating distances select
+lazy binary deletion. These are category-wide choices, without shape heuristics.
+Dedicated-server measurements will be added here later.
 
 Reproduce after building the benchmark (substitute the external build path):
 
 ```sh
-timeout 300 /tmp/atl-dijkstra-gcc/benchmarks/graph-dijkstra \\
-  --benchmark-samples 3 --benchmark-no-analysis --benchmark-warmup-time 0
+timeout 600 /tmp/atl-dijkstra-gcc/benchmarks/graph-dijkstra \
+  --benchmark-samples 25
 ```
+
+Compare plain `-O2` and `-O2 -march=native`, with assertions disabled, and
+record repeated dedicated-server runs using the repository benchmark recorder.
 
 ## Pitfalls and notes
 
