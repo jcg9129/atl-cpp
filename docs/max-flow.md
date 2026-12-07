@@ -122,6 +122,66 @@ construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
 O(nm²+n+m) and O((n+m)m log(U+1)+n+m) bounds exclude them from timing at these sizes.
 
+### Standard families (dedicated-server measurements pending)
+
+The shared independent generators in `benchmarks/graph/inputs.hpp` extend the
+race without replacing the older shapes or rows. Every timed solver is checked
+for the same flow value before measurement. Each family uses one deterministic
+seed, 13502460 (the deterministic killers and AK need none), and 0-based ids.
+Use `--benchmark-samples 25` for a complete run. The chosen sizes are published
+small study settings, keeping the complete race within a 15-minute local budget;
+no additional size reduction is applied.
+
+| family | parameters | vertices | arcs |
+|---|---|---:|---:|
+| GENRMF-Long | a=8, b=64, c1=1, c2=10000 | 4096 | 18368 |
+| GENRMF-Wide | a=28, b=5, c1=1, c2=10000 | 3920 | 18256 |
+| Washington RLG-Long | mode 2, rows=64, levels=128, cap=10000 | 8194 | 24512 |
+| Washington RLG-Wide | mode 2, rows=128, levels=64, cap=10000 | 8194 | 24448 |
+| Washington Line-Moderate | mode 6, rows=1024, cols=4, degree=16 | 4098 | 65017 |
+| Washington Dinic killer | mode 9, n=1024 | 1024 | 2045 |
+| Washington Goldberg killer | mode 10, k=1024 | 3075 | 4097 |
+| AK | k=1024 | 4102 | 6151 |
+| AC complete acyclic | n=512, increasing arc order | 512 | 130816 |
+| DTU super-resolution | external `dtu-superres_graph.max` | 43522 | 742732 |
+
+GENRMF follows Goldfarb and Grigoriadis (1988), with Tamas Badics's 1991
+construction: square frames with bidirectional grid arcs of fixed capacity
+10000a² and forward random-permutation arcs with capacities uniform in
+[1,10000]. This follows the archived code; the CATS page reverses the two
+capacity roles. Long and Wide are CATS's smallest published settings (the Wide
+shape need not have an exact power-of-two vertex count).
+
+Washington credits Richard Anderson's seminar students. RLG chooses three
+distinct uniform targets in the next level, capacities in [1,10000], with
+fixed terminal capacities 30000, following code rather than CATS's description.
+Long uses CATS's smallest 64-by-128 shape and Wide its transpose. The DIMACS
+Line-Moderate N=4096 setting chooses 16 distinct forward offsets in [1,64],
+clips them at the sink, uses capacities in [1,1000000], and corrected CATS
+terminal capacities 16000000. Modes 9 and 10 respectively stress Dinic and
+Goldberg's original push-relabel algorithm; all contenders remain enabled at
+these sizes. AK credits Boris Cherkassky and Andrew Goldberg (1994); its counts
+and flow value 2051 are checked against an independent oracle. AC credits
+G. Waissi and J. Setubal (1991), with capacities uniform in [1,1000000].
+
+Sources: [DIMACS network generators](https://archive.dimacs.rutgers.edu/pub/netflow/generators/network/),
+[DIMACS core experiments](https://archive.dimacs.rutgers.edu/pub/netflow/general-info/newcore.tex),
+[CATS synthetic families (archived)](https://web.archive.org/web/20080828003922/http://www.avglab.com/andrew/CATS/maxflow_synthetic.htm),
+and Chandran and Hochbaum, *A computational study of the pseudoflow and
+push-relabel algorithms for the maximum flow problem* (2009). These are
+independent distribution implementations; no original generator code is copied.
+The random families use `std::mt19937_64`, without reproducing original streams.
+
+The vision input is from Jensen, Jeppesen, Dahl and Dahl's
+[DTU Min-Cut/Max-Flow Problem Instances for Benchmarking](https://doi.org/10.11583/DTU.17091101.v1)
+(2021/22), licensed CC BY 4.0. It has 87040 terminal arcs and 655692 neighbour
+arcs. Place the DIMACS file at `$ATL_BENCH_DATA/dtu-superres_graph.max`; the case
+skips cleanly when the variable is unset or the file is missing/unreadable.
+The reader preserves zero capacities and parallel arcs, translates 1-based
+ids, and rejects malformed input. Data is not redistributed in the repository.
+All new family performance numbers and algorithm-selection conclusions remain
+pending dedicated-server measurements; existing recorded tables follow.
+
 ### Plain -O2
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,

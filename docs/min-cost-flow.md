@@ -128,6 +128,74 @@ measure complete operations with their local working-storage allocation.
 Separate measurements isolate the solver core and certificate. The isolated rows report those costs directly, without
 subtracting independently measured minima.
 
+### Standard families (dedicated-server measurements pending)
+
+`benchmarks/graph/inputs.hpp` independently implements these distributions.
+The new cases retain every existing contender, including the core and
+certificate rows, and check every solver's flow value and cost. Supply problems
+are reduced to a common source/sink network outside timing, using zero-cost
+arcs of capacity equal to each supply or demand. The original prescribed-supply
+problem is also checked with `min_cost_feasible_flow`. Reported sizes below
+precede this reduction, which adds two vertices and one arc per nonzero supply.
+Use `--benchmark-samples 10`, as in the benchmark's header comment.
+
+| family | parameters | vertices | arcs |
+|---|---|---:|---:|
+| NETGEN-8 | n=1024, s=t=32, total supply=32000 | 1024 | 8192 |
+| GOTO-8 | n=512, m=8n, cap=1000, cost=10000 | 512 | 4096 |
+| GRID-LONG | height=16, width=256, cap=1000, cost=10000 | 4098 | 7952 |
+| GRID-WIDE | height=256, width=16, cap=1000, cost=10000 | 4098 | 8432 |
+
+These are sizes from the LEMON studies' power-of-two ranges, using seed
+13502460 (seed a), one instance per family. Smaller published settings keep
+the complete race within a 15-minute local budget; no further scaling is used.
+
+NETGEN credits Klingman, Napier and Stutz (1974). The Kiraly–Kovacs NETGEN-8
+settings use pure sources/sinks, 100% capacitated arcs and 100% high-cost
+skeleton arcs. Shuffled transshipment nodes form source chains (60% assigned
+round-robin, 40% to random sources); random chain-to-sink branches distribute
+supplies. Skeleton costs are 10000 and capacities equal the originating
+source's supply, which can exceed 1000. This follows the source-code rule;
+extra arcs use capacities uniform in [1,1000] and costs in [1,10000]. Distinct
+heads exclude pure sources and self-arcs; pure sinks have no outgoing arcs.
+The generator also accepts other arc budgets and total supplies for SR, DEG
+and LO settings, although those are not additional timed cases.
+
+GOTO acknowledges Andrew V. Goldberg, copyright 1991, whose generator permits
+use subject to proper acknowledgment. The torus has long x-direction arcs
+with geometrically decreasing capacities and costs in [0,10000), short cheap
+y-direction arcs and chords with costs in [0,8), split x-wrap arcs at the
+terminals, and a high-capacity feasibility snake. It retains the original
+10⁸-modulus RNG and upper-exclusive random bounds. At n=512 the grid is
+64-by-8, so there are no extra vertices. The implementation supports the
+extra-vertex path as well, tested on non-cube sizes.
+
+The report leaves the exact shape/degree loops and extra-node chord selection
+unclear. The chosen interpretation grows x then y from a cube base, increases
+squared x/y degrees then individual degrees, and includes split wraps and the
+snake in the requested arc budget; with extra vertices, chords touch an extra
+vertex and choose a random direction. These details are documented assumptions,
+not a claim of archived-output identity. The cap/cost argument-order discrepancy
+between LEMON's scripts and the archived generator remains unverified: this
+race follows the papers' cap=1000, cost=10000. NETGEN and GRIDGRAPH use
+`std::mt19937_64` rather than their original random streams.
+
+GRIDGRAPH credits Mauricio Resende and Geraldo Veiga. Right/down grid arcs
+have capacities in [1,1000] (the positive-capacity `ggraph1.f` variant) and costs
+in [0,10000]; zero-cost terminal arcs have a finite bound of height*1000,
+which covers a cut between columns. Supply is the computed maximum flow. The report
+read the Fortran header, leaving execution details unverified; we implement
+that stated topology and distribution. Width must be at least two so the
+horizontal-cut bound applies.
+
+Sources: [DIMACS network generators](https://archive.dimacs.rutgers.edu/pub/netflow/generators/network/),
+[LEMON minimum-cost-flow data and parameter scripts](https://lemon.cs.elte.hu/trac/lemon/wiki/MinCostFlowData),
+Kiraly and Kovacs, *Efficient implementations of minimum-cost flow algorithms*
+([2012](https://arxiv.org/abs/1207.6381)), and Kovacs, *Minimum-cost flow
+algorithms: an experimental evaluation* ([2015 technical report](https://egres.elte.hu/tr/egres-13-04.pdf)).
+No original generator code is copied. All new performance numbers and algorithm
+choices remain pending dedicated-server measurements; recorded tables follow.
+
 ### Plain -O2
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,

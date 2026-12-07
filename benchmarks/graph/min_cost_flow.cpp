@@ -30,6 +30,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -271,11 +272,9 @@ namespace {
 	}
 }
 
-TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
-	std::mt19937 rng(1);
-
-	auto race = [&](char const *name, std::size_t n, std::vector<g::flow_arc<int64, int64>> edges,
-					g::vertex_id s, g::vertex_id t, bool spfa_feasible = true) {
+namespace {
+	void race(char const *name, std::size_t n, std::vector<g::flow_arc<int64, int64>> edges,
+			  g::vertex_id s, g::vertex_id t, bool spfa_feasible = true) {
 		auto const want = g::min_cost_max_flow(n, edges, s, t);
 		auto const zkw = ex::min_cost_max_flow_by_zkw(n, edges, s, t);
 		REQUIRE(want.value == zkw.value);
@@ -338,7 +337,11 @@ TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
 		measure(std::string(name) + " | certificate post-pass alone", [&] {
 			return certificate(n, edges, want.edge_flow);
 		});
-	};
+	}
+}
+
+TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
+	std::mt19937 rng(1);
 
 	{
 		std::size_t const n = 20'000;
@@ -436,4 +439,28 @@ TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
 			return ex::detail::network_simplex_by_adjacency(n, circ, zero)->back();
 		});
 	}
+}
+
+TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
+	// Published LEMON sizes, one seed (a). All contenders remain enabled.
+	// Supply-to-terminal reduction is outside timing, identical for every row;
+	// the original supply problem is independently checked with the library API.
+	auto standard = [](char const *name, atl_bench::min_cost_flow_input input) {
+		auto expected = g::min_cost_feasible_flow(input.vertex_count, input.arcs, input.supplies);
+		REQUIRE(expected.has_value());
+		auto n = input.vertex_count;
+		auto s = g::vertex_id(n), t = g::vertex_id(n + 1);
+		for (std::size_t v = 0; v < n; ++v) {
+			if (input.supplies[v] > 0) input.arcs.push_back({s, g::vertex_id(v), input.supplies[v], 0});
+			if (input.supplies[v] < 0) input.arcs.push_back({g::vertex_id(v), t, -input.supplies[v], 0});
+		}
+		auto reduced = g::min_cost_max_flow(n + 2, input.arcs, s, t);
+		REQUIRE(reduced.value == expected->value);
+		REQUIRE(reduced.cost == expected->cost);
+		race(name, n + 2, std::move(input.arcs), s, t);
+	};
+	standard("NETGEN-8 n=1024 m=8192", atl_bench::netgen(1024, 8192, 32, 32, 32000, 13502460));
+	standard("GOTO-8 n=512 m=4096", atl_bench::goto_grid(512, 4096, 1000, 10000, 13502460));
+	standard("GRID-LONG 16x256", atl_bench::gridgraph(16, 256, 1000, 10000, 13502460));
+	standard("GRID-WIDE 256x16", atl_bench::gridgraph(256, 16, 1000, 10000, 13502460));
 }

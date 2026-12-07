@@ -12,6 +12,7 @@
  * sparse random favors ISAP (59.5 / 59.1 versus 111 / 110 ms).
  * Direct debit is noisy; height-first BFS loses the native grid (153 to 161 ms);
  * bucket building loses the grid (2.2 to 3.4 ms) with either flag set.
+ * Standard families use 25 samples per row; dedicated-server numbers pending.
  * Full tables and the remaining shapes: docs/max-flow.md.
  */
 #include <atl/experimental/graph/max_flow_variants.hpp>
@@ -22,6 +23,8 @@
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <random>
@@ -29,6 +32,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -213,11 +217,9 @@ namespace {
 	};
 }
 
-TEST_CASE("max_flow contenders", "[max_flow]") {
-	std::mt19937 rng(1);
-
-	auto race = [&](char const *name, std::size_t n, std::vector<g::flow_arc<int64>> edges,
-					g::vertex_id s, g::vertex_id t) {
+namespace {
+	void race(char const *name, std::size_t n, std::vector<g::flow_arc<int64>> edges,
+			  g::vertex_id s, g::vertex_id t) {
 		auto const expected = g::max_flow(n, edges, s, t).value;
 		auto run = [&]<typename Solve>(char const *label, Solve solve)
 			requires std::is_invocable_r_v<int64, Solve &>
@@ -248,7 +250,11 @@ TEST_CASE("max_flow contenders", "[max_flow]") {
 		};
 		build("residual library", [&] { return g::detail::residual<int64>(n, edges).head.size(); });
 		build("residual by bucket grouping", [&] { return residual_by_bucket_grouping(n, edges).head.size(); });
-	};
+	}
+}
+
+TEST_CASE("max_flow contenders", "[max_flow]") {
+	std::mt19937 rng(1);
 
 	{
 		std::size_t const n = 100'000;
@@ -312,4 +318,32 @@ TEST_CASE("max_flow contenders", "[max_flow]") {
 					edges.push_back({id(l, i), id(l + 1, uint32(rng() % width)), 1});
 		race("layered unit 200x50", n, std::move(edges), s, t);
 	}
+}
+
+TEST_CASE("max_flow standard families", "[max_flow][standard]") {
+	// CATS's smallest Long/Wide and AK settings; DIMACS AC=512 and line N=4096.
+	// RLG long is CATS's smallest 64x128; wide is its transpose.
+	// One fixed seed per family keeps this a <=15-minute complete local race.
+	auto standard = [](char const *name, atl_bench::max_flow_input input) {
+		race(name, input.vertex_count, std::move(input.arcs), input.source, input.sink);
+	};
+	standard("GENRMF-Long a=8 b=64", atl_bench::genrmf(8, 64, 1, 10000, 13502460));
+	standard("GENRMF-Wide a=28 b=5", atl_bench::genrmf(28, 5, 1, 10000, 13502460));
+	standard("Washington RLG-Long 64x128", atl_bench::washington_rlg(64, 128, 10000, 13502460));
+	standard("Washington RLG-Wide 128x64", atl_bench::washington_rlg(128, 64, 10000, 13502460));
+	standard("Washington Line-Moderate 1024x4 deg=16", atl_bench::washington_line(1024, 4, 16, 13502460));
+	standard("Washington Dinic killer n=1024", atl_bench::washington_dinic_killer(1024));
+	standard("Washington Goldberg killer k=1024", atl_bench::washington_goldberg_killer(1024));
+	standard("AK k=1024", atl_bench::ak(1024));
+	standard("AC n=512", atl_bench::ac(512, 13502460));
+}
+
+TEST_CASE("max_flow DTU super-resolution", "[max_flow][vision]") {
+	auto directory = std::getenv("ATL_BENCH_DATA");
+	if (directory == nullptr) SKIP("Set ATL_BENCH_DATA to the directory containing dtu-superres_graph.max");
+	auto input = atl_bench::read_dimacs_max(std::filesystem::path(directory) / "dtu-superres_graph.max");
+	if (!input) SKIP("dtu-superres_graph.max is missing or unreadable");
+	REQUIRE(input->vertex_count == 43522);
+	REQUIRE(input->arcs.size() == 742732);
+	race("DTU superres n=43522 m=742732", input->vertex_count, std::move(input->arcs), input->source, input->sink);
 }
