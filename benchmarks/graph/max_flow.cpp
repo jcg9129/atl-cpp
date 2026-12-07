@@ -3,8 +3,8 @@
  * @brief End-to-end maximum-flow latency including residual construction:
  * library two-phase HLPP versus Dinic, capacity-scaling Dinic and ISAP;
  * value-only HLPP versus discharge debit and BFS predicate orders;
- * residual scatter versus bucket grouping. Each sample solves one sparse
- * random, bipartite unit, grid, dense high-capacity or layered unit network.
+ * residual scatter versus bucket grouping on the original sparse random,
+ * bipartite unit, grid, dense high-capacity and layered unit shapes.
  * Edmonds-Karp is a correctness oracle excluded from timing at these sizes.
  * Intel Xeon Platinum 8358, GCC 15.2, RelWithDebInfo, assertions disabled,
  * 2026-10-15, -O2 -g -DNDEBUG -std=c++23, with/without -march=native:
@@ -12,7 +12,8 @@
  * sparse random favors ISAP (59.5 / 59.1 versus 111 / 110 ms).
  * Direct debit is noisy; height-first BFS loses the native grid (153 to 161 ms);
  * bucket building loses the grid (2.2 to 3.4 ms) with either flag set.
- * Standard families use 25 samples per row; dedicated-server numbers pending.
+ * Standard families time complete solvers only, at 25 samples per row.
+ * Scaled study sizes and local ARM64 results: docs/max-flow.md; server data pending.
  * Full tables and the remaining shapes: docs/max-flow.md.
  */
 #include <atl/experimental/graph/max_flow_variants.hpp>
@@ -321,21 +322,50 @@ TEST_CASE("max_flow contenders", "[max_flow]") {
 }
 
 TEST_CASE("max_flow standard families", "[max_flow][standard]") {
-	// CATS's smallest Long/Wide and AK settings; DIMACS AC=512 and line N=4096.
-	// RLG long is CATS's smallest 64x128; wide is its transpose.
-	// One fixed seed per family keeps this a <=15-minute complete local race.
-	auto standard = [](char const *name, atl_bench::max_flow_input input) {
-		race(name, input.vertex_count, std::move(input.arcs), input.source, input.sink);
+	// Study progressions, one fixed seed; complete solvers only at 25 samples.
+	// Family-specific exclusions and the <=20-minute full run: docs/max-flow.md.
+	struct contenders {
+		bool dinic = true, scaling = true, isap = true;
 	};
-	standard("GENRMF-Long a=8 b=64", atl_bench::genrmf(8, 64, 1, 10000, 13502460));
-	standard("GENRMF-Wide a=28 b=5", atl_bench::genrmf(28, 5, 1, 10000, 13502460));
-	standard("Washington RLG-Long 64x128", atl_bench::washington_rlg(64, 128, 10000, 13502460));
-	standard("Washington RLG-Wide 128x64", atl_bench::washington_rlg(128, 64, 10000, 13502460));
-	standard("Washington Line-Moderate 1024x4 deg=16", atl_bench::washington_line(1024, 4, 16, 13502460));
-	standard("Washington Dinic killer n=1024", atl_bench::washington_dinic_killer(1024));
-	standard("Washington Goldberg killer k=1024", atl_bench::washington_goldberg_killer(1024));
-	standard("AK k=1024", atl_bench::ak(1024));
-	standard("AC n=512", atl_bench::ac(512, 13502460));
+
+	auto standard = [](char const *name, atl_bench::max_flow_input input, contenders keep = {}) {
+		auto const n = input.vertex_count;
+		auto const s = input.source, t = input.sink;
+		auto const &edges = input.arcs;
+		auto const expected = g::max_flow(n, edges, s, t).value;
+		auto run = [&](char const *label, auto solve) {
+			REQUIRE(solve() == expected);
+			BENCHMARK(std::string(name) + " | " + label) { return solve(); };
+		};
+		BENCHMARK(std::string(name) + " | library") { return g::max_flow(n, edges, s, t).value; };
+		run("library value", [&] { return g::max_flow_value(n, edges, s, t); });
+		if (keep.dinic) run("by dinic", [&] { return ex::max_flow_by_dinic(n, edges, s, t).value; });
+		if (keep.scaling) run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
+		if (keep.isap) run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });
+	};
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 0.58 s).
+	standard("GENRMF-Long a=32 b=1024", atl_bench::genrmf(32, 1024, 1, 10000, 13502460),
+			 {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 1.52 s).
+	standard("GENRMF-Wide a=147 b=12", atl_bench::genrmf(147, 12, 1, 10000, 13502460),
+			 {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 0.28 s).
+	standard("Washington RLG-Long 64x16384", atl_bench::washington_rlg(64, 16384, 10000, 13502460),
+			 {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 1.34 s).
+	standard("Washington RLG-Wide 8192x64", atl_bench::washington_rlg(8192, 64, 10000, 13502460),
+			 {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: scaling Dinic exceeds 12 s (value-only HLPP 0.25 s).
+	standard("Washington Line-Moderate 32768x4 deg=91", atl_bench::washington_line(32768, 4, 91, 13502460), {.scaling = false});
+	// ARM64 pilot: Dinic and ISAP exceed 12 s; capacity-scaling Dinic remains fast.
+	standard("Washington Dinic killer n=8388608", atl_bench::washington_dinic_killer(8388608), {.dinic = false, .isap = false});
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s.
+	standard("Washington Goldberg killer k=4194304", atl_bench::washington_goldberg_killer(4194304),
+			 {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 7.01 s).
+	standard("AK k=32768", atl_bench::ak(32768), {.dinic = false, .scaling = false, .isap = false});
+	// ARM64 pilot: scaling Dinic takes 2.18 s versus Dinic's 0.079 s (>20x).
+	standard("AC n=2048", atl_bench::ac(2048, 13502460), {.scaling = false});
 }
 
 TEST_CASE("max_flow DTU super-resolution", "[max_flow][vision]") {

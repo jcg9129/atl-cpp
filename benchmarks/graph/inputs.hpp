@@ -252,7 +252,8 @@ namespace atl_bench {
 	 * have FIXED capacity c2*a*a; forward random-permutation arcs use U[c1,c2].
 	 * This follows both archived implementations, rather than CATS's reversed
 	 * capacity description. Requires 1 <= c1 <= c2 and 4*c2*n fitting int64.
-	 * Long: (a,b)=(8,64); Wide: (28,5), CATS's smallest published settings.
+	 * Study sizes N=2^x: Long a=round(N^(1/4)), b=round(N^(1/2));
+	 * Wide a=round(N^(2/5)), b=round(N^(1/5)). See docs/max-flow.md.
 	 * std::mt19937_64 and ranges::shuffle replace drand48, including its seed bug.
 	 */
 	[[nodiscard]] inline max_flow_input genrmf(std::size_t a, std::size_t b, std::int64_t c1, std::int64_t c2, std::uint64_t seed) {
@@ -286,7 +287,7 @@ namespace atl_bench {
 	 * cols >= 1 levels, plus terminals 0 and n-1. Three DISTINCT uniform targets
 	 * in the next level, caps U[1,cap]; terminal caps fixed 3*cap, following code
 	 * rather than the CATS page. Requires cap >= 1 and 3*rows*cap fitting int64.
-	 * RLG-Long (64,128), RLG-Wide (128,64), cap=10000.
+	 * RLG-Long (rows,cols)=(64,N/64), RLG-Wide (N/64,64), cap=10000.
 	 */
 	[[nodiscard]] inline max_flow_input washington_rlg(std::size_t rows, std::size_t cols, std::int64_t cap, std::uint64_t seed) {
 		auto n = flow_detail::product(rows, cols, 2);
@@ -318,7 +319,7 @@ namespace atl_bench {
 	 * keeping i+offset < sink, caps U[1,1000000]. Terminal arcs to the first/last
 	 * cols vertices have degree*1000000 capacity (the corrected CATS value).
 	 * Distinct offsets imply no parallel pair, so Washington's capacity merging
-	 * is a no-op. Line-Moderate: (rows,cols,degree)=(1024,4,16).
+	 * is a no-op. Line-Moderate: (rows,cols,degree)=(N/4,4,round(sqrt(N)/4)).
 	 * Requires positive dimensions/degree, degree <= rows*cols, and terminal
 	 * capacity sum fitting int64. Source: washington.c, as washington_rlg.
 	 */
@@ -644,7 +645,7 @@ namespace atl_bench {
 	 * terminal arcs enter the first and leave the last column; their finite
 	 * infinity h*cap bounds a horizontal cut. Supply equals computed max flow.
 	 * h >= 1, w >= 2, cap >= 1, cost >= 0, h*h*cap must fit int64.
-	 * LEMON GRID-LONG: (h,w)=(16,256); GRID-WIDE: (256,16), cap=1000,cost=10000.
+	 * LEMON GRID-LONG: (h,w)=(16,N/16); GRID-WIDE: (N/16,16), cap=1000,cost=10000.
 	 * The report only read the original Fortran header; use the stated right/
 	 * down topology and positive-capacity variant, with independent mt19937_64.
 	 */

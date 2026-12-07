@@ -131,9 +131,11 @@ subtracting independently measured minima.
 ### Standard families (dedicated-server measurements pending)
 
 `benchmarks/graph/inputs.hpp` independently implements these distributions.
-The new cases retain every existing contender, including the core and
-certificate rows, and check every solver's flow value and cost. Supply problems
-are reduced to a common source/sink network outside timing, using zero-cost
+The standard cases time complete solvers only: library, SPFA, Dijkstra, zkw,
+capacity scaling, cost scaling and cost scaling with price updates, subject to
+the family-specific pilot exclusions below. They check every retained solver's
+flow value and cost; the older shapes retain their core and certificate rows.
+Supply problems are reduced to a common source/sink network outside timing, using zero-cost
 arcs of capacity equal to each supply or demand. The original prescribed-supply
 problem is also checked with `min_cost_feasible_flow`. Reported sizes below
 precede this reduction, which adds two vertices and one arc per nonzero supply.
@@ -141,14 +143,37 @@ Use `--benchmark-samples 10`, as in the benchmark's header comment.
 
 | family | parameters | vertices | arcs |
 |---|---|---:|---:|
-| NETGEN-8 | n=1024, s=t=32, total supply=32000 | 1024 | 8192 |
-| GOTO-8 | n=512, m=8n, cap=1000, cost=10000 | 512 | 4096 |
-| GRID-LONG | height=16, width=256, cap=1000, cost=10000 | 4098 | 7952 |
-| GRID-WIDE | height=256, width=16, cap=1000, cost=10000 | 4098 | 8432 |
+| NETGEN-8 | n=131072, s=t=362, total supply=362000 | 131072 | 1048576 |
+| GOTO-8 | n=65536, m=8n, cap=1000, cost=10000 | 65536 | 524288 |
+| GRID-LONG | height=16, width=8192, cap=1000, cost=10000 | 131074 | 253968 |
+| GRID-WIDE | height=8192, width=16, cap=1000, cost=10000 | 131074 | 270320 |
 
-These are sizes from the LEMON studies' power-of-two ranges, using seed
-13502460 (seed a), one instance per family. Smaller published settings keep
-the complete race within a 15-minute local budget; no further scaling is used.
+These sizes follow the LEMON studies' power-of-two progressions, using seed
+13502460 (seed a), one instance per family. NETGEN and GOTO keep m=8n;
+GRID-LONG keeps height=16 and grows width=N/16, while GRID-WIDE transposes it.
+The 20-minute budget covers the entire binary, including the older cases,
+generation, supply reduction and correctness checks.
+
+Local ARM64 pilots (GCC 15.2, `-O2 -g -DNDEBUG -std=c++23`, assertions off)
+exclude a contender only on the named family when it exceeds 10 seconds per
+solve or 20 times the fastest row. The library always stays. Generation and
+supply reduction are outside the per-solve pilot timer. The NETGEN generator
+takes about 81 s at n=131072; that time counts toward the complete-run budget.
+
+| family | omitted contenders | pilot evidence |
+|---|---|---|
+| NETGEN-8 | SPFA, Dijkstra, zkw, capacity scaling, cost scaling | each exceeded the 12 s solve timeout; library 10.1 s, price update 7.84 s |
+| GOTO-8 | every contender | SPFA, Dijkstra, zkw, both scalings exceeded 12 s; price update took 10.9 s |
+| GRID-LONG | cost scaling | exceeded 12 s; SPFA 0.327 s |
+| GRID-WIDE | every contender | each exceeded 12 s; library 0.432 s |
+
+NETGEN and both grids reach the top of the requested vertex range. GOTO uses
+n=65536: its library pilot takes 36.5 s and is retained, while at n=131072 it
+exceeds a 75 s solve timeout. Repeating that larger library row plus the other
+families and existing cases would exceed the full-run budget. The price-update
+contender is retained for NETGEN and GRID-LONG, but its 10.9 s GOTO pilot crosses
+the per-contender cutoff. No family falls below 2^14 vertices, and sample counts
+are global, with no per-case overrides.
 
 NETGEN credits Klingman, Napier and Stutz (1974). The Kiraly–Kovacs NETGEN-8
 settings use pure sources/sinks, 100% capacitated arcs and 100% high-cost
@@ -166,9 +191,8 @@ use subject to proper acknowledgment. The torus has long x-direction arcs
 with geometrically decreasing capacities and costs in [0,10000), short cheap
 y-direction arcs and chords with costs in [0,8), split x-wrap arcs at the
 terminals, and a high-capacity feasibility snake. It retains the original
-10⁸-modulus RNG and upper-exclusive random bounds. At n=512 the grid is
-64-by-8, so there are no extra vertices. The implementation supports the
-extra-vertex path as well, tested on non-cube sizes.
+10⁸-modulus RNG and upper-exclusive random bounds. Non-cube sizes can
+include an extra-vertex path; this path is covered by the generator tests.
 
 The report leaves the exact shape/degree loops and extra-node chord selection
 unclear. The chosen interpretation grows x then y from a cube base, increases
@@ -193,8 +217,9 @@ Sources: [DIMACS network generators](https://archive.dimacs.rutgers.edu/pub/netf
 Kiraly and Kovacs, *Efficient implementations of minimum-cost flow algorithms*
 ([2012](https://arxiv.org/abs/1207.6381)), and Kovacs, *Minimum-cost flow
 algorithms: an experimental evaluation* ([2015 technical report](https://egres.elte.hu/tr/egres-13-04.pdf)).
-No original generator code is copied. All new performance numbers and algorithm
-choices remain pending dedicated-server measurements; recorded tables follow.
+No original generator code is copied. Dedicated-server family measurements
+and algorithm choices remain pending; these local ARM64 results are indicative.
+Existing recorded tables follow.
 
 ### Plain -O2
 

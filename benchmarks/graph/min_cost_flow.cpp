@@ -11,7 +11,9 @@
  * Supplied complete-workload record: library 65.3/10.9/86.1/2.6/53.3 ms,
  * faster than every contender on those five shapes. Core and certificate are
  * timed separately here; solve-only timings need a fresh record.
- * Full tables: docs/min-cost-flow.md. Minima of three per-run means, ten samples.
+ * Standard families time complete solvers only, at ten samples per row.
+ * Scaled sizes, local ARM64 results and full tables: docs/min-cost-flow.md;
+ * dedicated-server standard-family measurements remain pending.
  */
 #include <atl/experimental/graph/min_cost_flow_variants.hpp>
 #include <atl/graph/min_cost_flow.hpp>
@@ -442,10 +444,15 @@ TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
 }
 
 TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
-	// Published LEMON sizes, one seed (a). All contenders remain enabled.
+	// LEMON study progressions, one seed (a), complete solvers only at ten samples.
 	// Supply-to-terminal reduction is outside timing, identical for every row;
 	// the original supply problem is independently checked with the library API.
-	auto standard = [](char const *name, atl_bench::min_cost_flow_input input) {
+	struct contenders {
+		bool spfa = true, dijkstra = true, zkw = true, capacity_scaling = true;
+		bool cost_scaling = true, price_update = true;
+	};
+
+	auto standard = [](char const *name, atl_bench::min_cost_flow_input input, contenders keep = {}) {
 		auto expected = g::min_cost_feasible_flow(input.vertex_count, input.arcs, input.supplies);
 		REQUIRE(expected.has_value());
 		auto n = input.vertex_count;
@@ -457,10 +464,29 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		auto reduced = g::min_cost_max_flow(n + 2, input.arcs, s, t);
 		REQUIRE(reduced.value == expected->value);
 		REQUIRE(reduced.cost == expected->cost);
-		race(name, n + 2, std::move(input.arcs), s, t);
+		auto run = [&](char const *label, auto solve) {
+			auto const result = solve();
+			REQUIRE(result.value == reduced.value);
+			REQUIRE(result.cost == reduced.cost);
+			measure(std::string(name) + " | " + label, [&] { return solve().cost; });
+		};
+		measure(std::string(name) + " | library", [&] { return g::min_cost_max_flow(n + 2, input.arcs, s, t).cost; });
+		if (keep.spfa) run("by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
+		if (keep.dijkstra) run("by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
+		if (keep.zkw) run("by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
+		if (keep.capacity_scaling) run("by capacity scaling", [&] { return ex::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
+		if (keep.cost_scaling) run("by cost scaling", [&] { return ex::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
+		if (keep.price_update) run("by cost scaling price update", [&] { return ex::min_cost_max_flow_by_cost_scaling_price_update(n + 2, input.arcs, s, t); });
 	};
-	standard("NETGEN-8 n=1024 m=8192", atl_bench::netgen(1024, 8192, 32, 32, 32000, 13502460));
-	standard("GOTO-8 n=512 m=4096", atl_bench::goto_grid(512, 4096, 1000, 10000, 13502460));
-	standard("GRID-LONG 16x256", atl_bench::gridgraph(16, 256, 1000, 10000, 13502460));
-	standard("GRID-WIDE 256x16", atl_bench::gridgraph(256, 16, 1000, 10000, 13502460));
+	// ARM64 pilot: SPFA/Dijkstra/zkw/capacity scaling and cost scaling exceed 12 s.
+	standard("NETGEN-8 n=131072 m=1048576", atl_bench::netgen(131072, 1048576, 362, 362, 362000, 13502460),
+			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false});
+	// ARM64 pilot: SPFA/Dijkstra/zkw/both scalings exceed 12 s; price update takes 10.9 s.
+	standard("GOTO-8 n=65536 m=524288", atl_bench::goto_grid(65536, 524288, 1000, 10000, 13502460),
+			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false});
+	// ARM64 pilot: cost scaling exceeds 12 s (SPFA 0.33 s); keep the other solvers.
+	standard("GRID-LONG 16x8192", atl_bench::gridgraph(16, 8192, 1000, 10000, 13502460), {.cost_scaling = false});
+	// ARM64 pilot: every contender exceeds 12 s; the library takes 0.43 s.
+	standard("GRID-WIDE 8192x16", atl_bench::gridgraph(8192, 16, 1000, 10000, 13502460),
+			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false});
 }
