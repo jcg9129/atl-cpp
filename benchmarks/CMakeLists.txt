@@ -1,12 +1,19 @@
 add_custom_target(${ATL_TARGET_PREFIX}benchmarks COMMENT "Build all benchmarks.")
 
+include(ExternalDijkstra.cmake)
+
 file(GLOB_RECURSE atl_benchmarks CONFIGURE_DEPENDS "*.cpp")
+# Adapter translation units are libraries, never standalone Catch executables.
+list(FILTER atl_benchmarks EXCLUDE REGEX "/graph/external/")
 foreach(_file IN LISTS atl_benchmarks)
     target_name_for(_target _output "${_file}")
     add_executable(${_target} "${_file}")
     add_dependencies(${ATL_TARGET_PREFIX}benchmarks ${_target})
     set_target_properties(${_target} PROPERTIES OUTPUT_NAME ${_output})
     target_link_libraries(${_target} PUBLIC atl atl_experimental atl_catch2 atl_project_options)
+    if(_output STREQUAL "graph-dijkstra")
+        atl_dijkstra_external(${_target})
+    endif()
     if(ATL_BENCHMARK_ASSERTS)
         target_compile_definitions(${_target} PRIVATE ATL_ASSERT)
     endif()

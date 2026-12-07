@@ -5,8 +5,15 @@
  * differ in lazy deletion versus indexed or pairing decrease-key, or integral
  * radix buckets (with/without the singleton shortcut). Library finish/iteration
  * and the eager callback with the selected heap measure suspension overhead.
- * No measurements recorded. See docs/shortest-paths.md for inputs and protocol.
+ * Optional LEMON/BGL/OR-Tools rows use static graphs built and sorted once in
+ * setup. Timed calls include fresh library distance/predecessor maps, heap and
+ * search initialization, but exclude graph conversion and correctness queries.
+ * External result storage differs from atl's; no extra distance copy/checksum is
+ * timed. LEMON also expands the target's outgoing arcs before stopping. Version
+ * suffixes in row names survive record.sh unchanged. No measurements recorded.
+ * See docs/shortest-paths.md for inputs and protocol.
  */
+#include "external/dijkstra.hpp"
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
 #include <atl/graph/traversal.hpp>
@@ -314,6 +321,25 @@ namespace dijkstra_bench {
 		csr<edge<Dist>> graph(n, input.arcs);
 		std::vector<std::vector<std::pair<vertex_id, Dist>>> nested(n);
 		for (auto a : input.arcs) nested[a.from].emplace_back(a.to, a.weight);
+#if defined(ATL_BENCH_HAS_LEMON) || defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_ORTOOLS)
+		REQUIRE(n <= std::size_t((std::numeric_limits<int>::max)()));
+		REQUIRE(input.arcs.size() <= std::size_t((std::numeric_limits<int>::max)()));
+		std::vector<external::arc<Dist>> external_arcs;
+		external_arcs.reserve(input.arcs.size());
+		for (auto a : input.arcs) external_arcs.push_back({a.from, a.to, a.weight});
+		std::ranges::sort(external_arcs, [](auto a, auto b) { return std::pair{a.from, a.to} < std::pair{b.from, b.to}; });
+#ifdef ATL_BENCH_HAS_LEMON
+		auto lemon = external::prepare_lemon(n, source, external_arcs);
+#endif
+#ifdef ATL_BENCH_HAS_BGL
+		auto bgl = external::prepare_bgl(n, source, external_arcs);
+#endif
+#ifdef ATL_BENCH_HAS_ORTOOLS
+		auto ortools = external::prepare_ortools(n, source, external_arcs);
+#endif
+		external_arcs.clear();
+		external_arcs.shrink_to_fit();
+#endif
 		input.arcs.clear();
 		input.arcs.shrink_to_fit();
 		std::vector<vertex_id> order;
@@ -324,6 +350,34 @@ namespace dijkstra_bench {
 		for (bool is_early : {false, true}) {
 			auto target_vertex = is_early ? median : none;
 			std::string prefix = family + (is_early ? "/early " : "/full ");
+#if defined(ATL_BENCH_HAS_LEMON) || defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_ORTOOLS)
+			auto external_contender = [&](auto const &prepared, std::string const &name, external::heap method = external::heap::binary) {
+				{
+					auto result = prepared->run(target_vertex, method);
+					if (is_early)
+						REQUIRE(result->distance(target_vertex) == expected.distance[target_vertex]);
+					else {
+						bool has_exact_distances = true;
+						for (vertex_id v = 0; v < n; ++v) has_exact_distances &= result->distance(v) == expected.distance[v];
+						REQUIRE(has_exact_distances);
+					}
+				}
+				measure(prefix + name, [&] { return prepared->run(target_vertex, method); });
+			};
+#ifdef ATL_BENCH_HAS_LEMON
+			auto lemon_suffix = " [LEMON " + external::lemon_version() + "; C++17]";
+			external_contender(lemon, "lemon binary heap" + lemon_suffix);
+			external_contender(lemon, "lemon 4-ary heap" + lemon_suffix, external::heap::four_ary);
+			// LEMON 1.3.1's RadixHeap has int priorities, not a generic key type.
+			if constexpr (std::same_as<Dist, int>) external_contender(lemon, "lemon radix heap" + lemon_suffix, external::heap::radix);
+#endif
+#ifdef ATL_BENCH_HAS_BGL
+			external_contender(bgl, "bgl [Boost " + external::bgl_version() + "]");
+#endif
+#ifdef ATL_BENCH_HAS_ORTOOLS
+			external_contender(ortools, "ortools bounded dijkstra [OR-Tools " + external::ortools_version() + "]");
+#endif
+#endif
 			auto noop = [](vertex_id, vertex_id, Dist) {};
 			auto contender = [&]<typename Heap>(std::string const &name) {
 				{
@@ -498,3 +552,41 @@ TEST_CASE("Shortest path generator checks", "[dijkstra][inputs]") {
 		REQUIRE(acyclic.arcs[i].weight == 1);
 	}
 }
+
+#if defined(ATL_BENCH_HAS_LEMON) || defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_ORTOOLS)
+TEST_CASE("External Dijkstra edge cases", "[dijkstra][inputs]") {
+	using namespace dijkstra_bench;
+	auto check = []<typename Dist>() {
+		// Parallel unequal arcs, zero cycle, a self-loop and an isolated vertex;
+		// fractional doubles and 64-bit lengths also detect accidental narrowing.
+		Dist weight = 7;
+		if constexpr (std::same_as<Dist, double>) weight = 0.5;
+		if constexpr (std::same_as<Dist, std::int64_t>) weight = std::int64_t(1) << 33;
+		std::vector<external::arc<Dist>> arcs{{0, 0, 0}, {0, 1, Dist(weight + 2)}, {0, 1, weight}, {1, 2, 0}, {2, 1, 0}};
+		std::vector<Dist> expected{0, weight, weight, (std::numeric_limits<Dist>::max)()};
+		auto verify = [&](auto const &graph, external::heap method = external::heap::binary) {
+			auto full = graph->run(external::no_target, method);
+			for (external::vertex v = 0; v < expected.size(); ++v) REQUIRE(full->distance(v) == expected[v]);
+			for (external::vertex v = 0; v < expected.size(); ++v) {
+				auto early = graph->run(v, method);
+				REQUIRE(early->distance(v) == expected[v]);
+			}
+		};
+#ifdef ATL_BENCH_HAS_LEMON
+		auto lemon = external::prepare_lemon(4, 0, arcs);
+		verify(lemon);
+		verify(lemon, external::heap::four_ary);
+		if constexpr (std::same_as<Dist, int>) verify(lemon, external::heap::radix);
+#endif
+#ifdef ATL_BENCH_HAS_BGL
+		verify(external::prepare_bgl(4, 0, arcs));
+#endif
+#ifdef ATL_BENCH_HAS_ORTOOLS
+		verify(external::prepare_ortools(4, 0, arcs));
+#endif
+	};
+	check.template operator()<int>();
+	check.template operator()<double>();
+	check.template operator()<std::int64_t>();
+}
+#endif

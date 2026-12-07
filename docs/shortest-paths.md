@@ -144,7 +144,7 @@ Allocation failures propagate standard container exceptions.
 
 ## Measured performance
 
-No measurements recorded.
+No measurements recorded. External comparison numbers are pending.
 
 The reproducible [benchmark](../benchmarks/graph/dijkstra.cpp) excludes graph
 construction and includes per-search result and heap storage. It races lazy
@@ -161,6 +161,49 @@ both full-search and early-stop rows. The early target is the median vertex in
 an untimed reference settlement order; ties can change the number of vertices
 settled before the same target. Setup checks arc counts, endpoint ranges,
 nonnegative lengths, generator reachability and candidate distances with `REQUIRE`.
+
+Optional external rows use the same arcs, source, distance type and early target:
+
+| Library | Static representation and search | Early stop |
+|---|---|---|
+| LEMON | `StaticDigraph`, `Dijkstra` with default `BinHeap`, `DHeap` of arity 4, and `RadixHeap` for `int` | `init(); addSource(s); processNextNode()` until the target is processed |
+| Boost Graph Library | directed `compressed_sparse_row_graph`, `dijkstra_shortest_paths_no_color_map` with its default indexed 4-ary heap | visitor throws a private exception from `examine_vertex(target)`, caught at the search boundary |
+| OR-Tools | `util::StaticGraph<>`, `BoundedDijkstraWrapper::RunBoundedDijkstra` with the maximum distance limit | `OneToOneShortestPath` on the same wrapper |
+
+Each external row includes its library version in its name, so the benchmark
+recorder retains versions with every run without a separate metadata format.
+LEMON 1.3.1 uses allocator APIs removed in C++20; all its code is isolated in a
+C++17 translation unit behind a header with no LEMON includes. Its radix heap
+only supports `int` priorities, so it is omitted for `double` and `int64_t`.
+The BGL and OR-Tools adapters compile as C++23. LEMON and BGL use the Boost
+Software License 1.0; OR-Tools uses Apache 2.0.
+
+Graph conversion, arc sorting and static graph construction happen once per
+input outside timing. Each timed call constructs fresh library search state,
+including its distance/predecessor arrays and heap: OR-Tools does not reuse a
+wrapper's allocations between samples. The returned search owns the results;
+copying distances or computing a checksum is unnecessary. Result storage differs
+between libraries (atl also retains incoming edges and a settled marker).
+Every full distance, or the target distance for early stop, is checked against
+the reference in untimed setup. LEMON processes the target's outgoing arcs before
+returning; atl and BGL stop before that expansion. OR-Tools uses its documented
+one-to-one stopping implementation. BGL's early rows include one exception per
+search; their cost is measured along with the search. The no-color-map API avoids
+a separate color array, so the plain color-map Dijkstra is not duplicated.
+The direct OR-Tools wrapper avoids the thread-pool and many-to-many container
+setup of `shortest_paths.h` and supports both integral and floating distances.
+
+`ATL_BENCH_EXTERNAL` defaults to ON when at least one library is discoverable,
+OFF otherwise. Missing libraries emit a configure message and omit their rows;
+`-DATL_BENCH_EXTERNAL=OFF` builds without any external dependency. Fresh server
+builds find Ubuntu's `liblemon-dev` and `libboost-graph-dev` in system locations
+and OR-Tools under `/opt/or-tools`, so the recorder needs no additional flags.
+For unpacked libraries, set `ATL_BENCH_EXTERNAL_PREFIX` to the prefix containing
+`include` and `lib`, and `ATL_BENCH_ORTOOLS_PREFIX` to the OR-Tools prefix
+(default `/opt/or-tools`). A previously configured OFF option needs explicitly
+enabling after installing libraries. OR-Tools uses its CMake package when its
+dependencies resolve, otherwise its shared libraries and Abseil libraries;
+the benchmark has a build rpath for the library directory.
 
 The shared [inputs](../benchmarks/graph/inputs.hpp) independently reimplement the
 nonnegative distributions from **SPLIB (1994)** by **Boris V. Cherkassky,
@@ -209,7 +252,7 @@ Dedicated-server measurements will be added here later.
 Reproduce after building the benchmark (substitute the external build path):
 
 ```sh
-timeout 600 /tmp/atl-dijkstra-gcc/benchmarks/graph-dijkstra \
+timeout 1200 /tmp/atl-dijkstra-gcc/benchmarks/graph-dijkstra \
   --benchmark-samples 25
 ```
 
