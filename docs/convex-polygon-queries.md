@@ -117,11 +117,40 @@ invariants; a dead zone that changes them invalidates binary search.
 
 ## Measured performance
 
-No measurements recorded. `benchmarks/geometry/convex_polygon_queries.cpp`
-compares containment against linear `contains` and tangents against a linear
-edge scan on integer circle hulls with 1e3, 1e4, 1e5 and 1e6 vertices. Every row
-uses the same mixed inside/outside queries; benchmarks are built without
-`ATL_ASSERT` by default.
+`benchmarks/geometry/convex_polygon_queries.cpp` compares containment against
+linear `contains` and tangents against a linear edge scan on integer circle
+hulls with 1e3, 1e4, 1e5 and 1e6 vertices. Every row answers the same 16 mixed
+inside/outside queries; benchmarks are built without `ATL_ASSERT` by default.
+
+AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-07.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds for all 16 queries; 3 runs of 25
+samples per row. The O(log n) rows are near the timer resolution (0.001 ms).
+
+| Operation | n | -O2 | native |
+|---|---:|---:|---:|
+| `contains_convex` | 1e3 | 0.001 | 0.001 |
+| linear `contains` | 1e3 | 0.062 | 0.063 |
+| `tangents_from` | 1e3 | 0.002 | 0.002 |
+| linear tangent scan | 1e3 | 0.104 | 0.105 |
+| `contains_convex` | 1e4 | 0.001 | 0.001 |
+| linear `contains` | 1e4 | 0.622 | 0.623 |
+| `tangents_from` | 1e4 | 0.003 | 0.003 |
+| linear tangent scan | 1e4 | 1.0 | 1.0 |
+| `contains_convex` | 1e5 | 0.002 | 0.002 |
+| linear `contains` | 1e5 | 6.2 | 6.3 |
+| `tangents_from` | 1e5 | 0.005 | 0.005 |
+| linear tangent scan | 1e5 | 10.4 | 10.4 |
+| `contains_convex` | 1e6 | 0.002 | 0.002 |
+| linear `contains` | 1e6 | 62.5 | 62.7 |
+| `tangents_from` | 1e6 | 0.006 | 0.007 |
+| linear tangent scan | 1e6 | 104 | 104 |
+
+At 1e6 vertices one containment query takes about 0.1 µs and one tangent query
+about 0.4 µs, against 3.9 ms and 6.5 ms for the linear scans. `-march=native`
+makes no measurable difference.
 
 ## Pitfalls and notes
 
