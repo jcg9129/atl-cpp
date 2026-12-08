@@ -128,7 +128,7 @@ measure complete operations with their local working-storage allocation.
 Separate measurements isolate the solver core and certificate. The isolated rows report those costs directly, without
 subtracting independently measured minima.
 
-### Standard families (dedicated-server measurements pending)
+### Standard families
 
 `benchmarks/graph/inputs.hpp` independently implements these distributions.
 The standard cases time complete solvers only: library, SPFA, Dijkstra, zkw,
@@ -175,6 +175,28 @@ contender is retained for NETGEN and GRID-LONG, but its 10.9 s GOTO pilot crosse
 the per-contender cutoff. No family falls below 2^14 vertices, and sample counts
 are global, with no per-case overrides.
 
+AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-08, commit 5ce13b1.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain), `-march=native -O2 -g -DNDEBUG -std=c++23`
+(native column). Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
+The fastest value in each row is bold; n/a marks a contender omitted on that family.
+
+| family | library | by spfa | by dijkstra | by zkw | by capacity scaling | by cost scaling price update | native library ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NETGEN-8 | 13726 | n/a | n/a | n/a | n/a | **8786** | 12966 |
+| GOTO-8 | **37396** | n/a | n/a | n/a | n/a | n/a | 37004 |
+| GRID-LONG | 7810 | **327** | 426 | 458 | 485 | 3346 | 8373 |
+| GRID-WIDE | **468** | n/a | n/a | n/a | n/a | n/a | 460 |
+
+Observations. On GRID-LONG the default network simplex (7810 ms) is about 24 times
+slower than successive shortest paths with SPFA (327 ms); Dijkstra, zkw and capacity
+scaling take 426 to 485 ms, and cost scaling with price update 3346 ms. The same
+simplex solves the transposed GRID-WIDE in 468 ms. On NETGEN-8 cost scaling with
+price update (8786 ms) is faster than the default (13726 ms), about 1.6 times.
+The slowdown on GRID-LONG is a known limitation of the default solver. Native
+`library` times are within 6% of the plain times on the other three families and
+7.2% slower on GRID-LONG (8373 against 7810 ms).
+
 NETGEN credits Klingman, Napier and Stutz (1974). The Kiraly–Kovacs NETGEN-8
 settings use pure sources/sinks, 100% capacitated arcs and 100% high-cost
 skeleton arcs. Shuffled transshipment nodes form source chains (60% assigned
@@ -217,9 +239,7 @@ Sources: [DIMACS network generators](https://archive.dimacs.rutgers.edu/pub/netf
 Kiraly and Kovacs, *Efficient implementations of minimum-cost flow algorithms*
 ([2012](https://arxiv.org/abs/1207.6381)), and Kovacs, *Minimum-cost flow
 algorithms: an experimental evaluation* ([2015 technical report](https://egres.elte.hu/tr/egres-13-04.pdf)).
-No original generator code is copied. Dedicated-server family measurements
-and algorithm choices remain pending; these local ARM64 results are indicative.
-Existing recorded tables follow.
+No original generator code is copied. Existing recorded tables follow.
 
 ### Plain -O2
 

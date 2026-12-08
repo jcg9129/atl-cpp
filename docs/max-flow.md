@@ -122,7 +122,7 @@ construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
 O(nm²+n+m) and O((n+m)m log(U+1)+n+m) bounds exclude them from timing at these sizes.
 
-### Standard families (dedicated-server measurements pending)
+### Standard families
 
 The shared independent generators in `benchmarks/graph/inputs.hpp` extend the
 race without replacing the older shapes or rows. The library computes a reference
@@ -177,30 +177,37 @@ slowest retained solver exceeds 0.5 s: pilot library/value times are
 AC is the intentional dense exception to the vertex target. No generated sparse
 standard family falls below 2^17 vertices, and no per-case sample overrides are used.
 
-The complete local ARM64 binary finished in **1177.46 s (19 min 37 s)** on
-2026-12-07, below the 1200 s limit, with 25 samples in every row. Command:
-`timeout --kill-after=5s 1200s <build>/benchmarks/graph-max_flow --benchmark-samples 25`.
-All 78 rows ran (55 unchanged shape/micro rows and 23 standard rows); all
-74 value/structure assertions passed. The optional DTU case skipped because
-`ATL_BENCH_DATA` was unset. Generation, validation and Catch2 calibration and
-analysis count toward wall time. No builds or other benchmarks ran concurrently.
+AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off. Standard families: 2026-12-07,
+commit 5ce13b1; DTU super-resolution: 2026-12-08, commit 2fa639f.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain), `-march=native -O2 -g -DNDEBUG -std=c++23`
+(native column). Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
+The fastest value in each row is bold; n/a marks a contender omitted on that family.
 
-| family | local winner among retained rows | mean ms |
-|---|---|---:|
-| GENRMF-Long | library value | 505 |
-| GENRMF-Wide | library value | 1595 |
-| RLG-Long | library value | 185 |
-| RLG-Wide | library | 1511 |
-| Line-Moderate | library value | 229 |
-| Dinic killer | capacity scaling Dinic | 335 |
-| Goldberg killer | library value | 624 |
-| AK | library value | 7041 |
-| AC | library value | 54.7 |
+| family | library | library value | by dinic | by capacity scaling dinic | by isap | native library ms |
+|---|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 1120 | **883** | n/a | n/a | n/a | 1116 |
+| GENRMF-Wide | 1522 | **1453** | n/a | n/a | n/a | 1471 |
+| RLG-Long | 503 | **343** | n/a | n/a | n/a | 503 |
+| RLG-Wide | 1453 | **1373** | n/a | n/a | n/a | 1486 |
+| Line-Moderate | 755 | **551** | 2474 | n/a | 1194 | 772 |
+| Dinic killer | 1268 | 935 | n/a | **749** | n/a | 1345 |
+| Goldberg killer | 1644 | **1199** | n/a | n/a | n/a | 1730 |
+| AK | **6910** | 6915 | n/a | n/a | n/a | 6881 |
+| AC | 138 | 103 | **89.1** | n/a | 275 | 138 |
+| DTU super-resolution | 19.8 | **13.3** | 63.7 | 270 | 38.6 | 29.8 |
 
-These are means from one complete run, with no dedicated CPU reservation.
-Small leads, such as AK's 7041 versus 7059 ms, do not establish a stable ranking.
-The full-run slowest retained killer rows take 0.640 s (Dinic killer) and
-0.801 s (Goldberg killer), meeting the 0.5 s sizing threshold.
+Observations. Among the complete solvers retained on each family, the default
+`library` is the fastest on every standard family except two: on the Dinic killer
+capacity-scaling Dinic takes 749 ms against 1268 ms, and on AC Dinic takes 89.1 ms
+against 138 ms. On DTU super-resolution `library` (19.8 ms) is the fastest complete
+solver, ahead of ISAP (38.6 ms), Dinic (63.7 ms) and capacity-scaling Dinic (270 ms).
+The value-only phase (`library value`) is faster than `library` on every family
+except AK, where the two are within 0.1% (6910 and 6915 ms). The native build is
+slower than the plain build on DTU: `library` takes 29.8 ms against 19.8 ms,
+`library value` 17.6 against 13.3 ms, Dinic 73.3 against 63.7 ms, capacity-scaling
+Dinic 313 against 270 ms and ISAP 41.1 against 38.6 ms. On the other families the
+native `library` time is within 7% of the plain time, in either direction.
 
 GENRMF follows Goldfarb and Grigoriadis (1988), with Tamas Badics's 1991
 construction: square frames with bidirectional grid arcs of fixed capacity
@@ -238,8 +245,7 @@ skips cleanly when the variable is unset or the file is missing/unreadable.
 The reader preserves zero capacities and parallel arcs, translates 1-based
 ids, accepts the DTU files' `a u v cap reverse_cap` lines (a nonzero reverse
 capacity becomes its own arc; the header counts arc lines), and rejects malformed input. Data is not redistributed in the repository.
-Dedicated-server family measurements and algorithm-selection conclusions remain
-pending; these local ARM64 results are indicative. Existing recorded tables follow.
+Existing recorded tables follow.
 
 ### Plain -O2
 
