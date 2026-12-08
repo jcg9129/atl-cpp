@@ -99,11 +99,16 @@ namespace graph_checks {
 		auto const both = atl::graph::undirected_csr(3, arcs);
 		std::array<atl::graph::arc<int>, 2> const weighted{{{0, 1, 5}, {1, 2, 7}}};
 		atl::graph::csr weights(3, weighted);
+		std::array<atl::graph::arc<atl::int64>, 3> const wide{{{1, 1, -7}, {0, 1, atl::int64(1) << 40}, {1, 0, 5}}};
+		auto const wide_both = atl::graph::undirected_csr(3, wide);
 		auto const adopted = atl::graph::csr<atl::graph::vertex_id>::adopt({0, 1, 1}, {1});
 		return rows.vertex_count() == 3 && rows.edge_count() == 3 && rows.out_degree(0) == 2
 			&& out[0] == 2 && out[1] == 1 && both.edge_count() == 6 && both.out_degree(0) == 3
 			&& both.out_edges(0)[1] == 1 && weights.out_edges(1)[0].to == 2
-			&& weights.out_edges(1)[0].weight == 7 && adopted.out_edges(1).empty();
+			&& weights.out_edges(1)[0].weight == 7 && adopted.out_edges(1).empty()
+			&& wide_both.edge_count() == 6 && wide_both.out_edges(2).empty()
+			&& wide_both.out_edges(1)[0].weight == -7 && wide_both.out_edges(1)[1].weight == -7
+			&& wide_both.out_edges(1)[2].weight == (atl::int64(1) << 40) && wide_both.out_edges(1)[3].weight == 5;
 	}
 
 	constexpr bool partitions() {

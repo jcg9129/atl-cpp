@@ -3,7 +3,9 @@
 #include <atl/graph/traversal.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
+#include <atl/utils/prefetch.hpp>
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -128,10 +130,54 @@ namespace atl::graph {
 			// offset_[u] doubles as u's write cursor, ending at u's slice end =
 			// the start of u + 1; one shift right restores the starts (cheaper
 			// than a separate cursor copy, measured in benchmarks/graph/csr.cpp)
-			for (auto const &a : arcs) {
-				vertex_id const s = graph::source(a), t = graph::target(a);
-				edges_[offset_[s]++] = std::invoke(proj, a, t);
-				if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+			auto scatter = [&] {
+				for (auto const &a : arcs) {
+					vertex_id const s = graph::source(a), t = graph::target(a);
+					edges_[offset_[s]++] = std::invoke(proj, a, t);
+					if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+				}
+			};
+			if constexpr (HasBothDirections && weighted_adjacency_edge<Edge> && std::is_trivially_copyable_v<Edge> && sizeof(Edge) == sizeof(edge<int64>)
+						  && std::ranges::contiguous_range<R const> && std::ranges::sized_range<R const>
+						  && !atl::detail::uses_prefetch_fallback) {
+				constexpr std::size_t batch = 128;
+				if consteval {
+					scatter();
+				} else {
+					if (stored < batch) {
+						scatter();
+					} else {
+						// Reserve destinations in input order, then give their cache lines
+						// time to arrive before storing the larger weighted records.
+						std::array<uint32, batch * 2> slots;
+						auto const first = std::ranges::data(arcs);
+						auto const count = std::ranges::size(arcs);
+						auto *const data = edges_.data();
+						auto *const cursor = offset_.data();
+						for (std::size_t base = 0; base < count;) {
+							auto const size = (std::ranges::min)(batch, std::size_t(count - base));
+							for (std::size_t k = 0; k < size; ++k) {
+								auto const &a = first[base + k];
+								auto const slot = cursor[graph::source(a)]++;
+								slots[k * 2] = slot;
+								atl::prefetch<true>(&data[slot]);
+								auto const reverse = cursor[graph::target(a)]++;
+								slots[k * 2 + 1] = reverse;
+								atl::prefetch<true>(&data[reverse]);
+							}
+							for (std::size_t k = 0; k < size; ++k) {
+								auto const &a = first[base + k];
+								Edge first_edge = std::invoke(proj, a, graph::target(a));
+								Edge second_edge = std::invoke(proj, a, graph::source(a));
+								data[slots[k * 2]] = std::move(first_edge);
+								data[slots[k * 2 + 1]] = std::move(second_edge);
+							}
+							base += size;
+						}
+					}
+				}
+			} else {
+				scatter();
 			}
 			std::ranges::copy_backward(offset_.begin(), offset_.end() - 1, offset_.end());
 			offset_[0] = 0;

@@ -2,7 +2,9 @@
 #include <atl/graph/csr.hpp>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <list>
 #include <random>
+#include <ranges>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -128,4 +130,35 @@ TEST_CASE("csr::adopt: broken invariants trip the asserts", "[graph]") {
 TEST_CASE("csr: narrow stored targets are checked", "[graph]") {
 	std::vector<g::arc<>> const arcs{{0, 40000}};
 	REQUIRE(atl_test::aborts([&] { g::csr<short> const rows(40001, arcs); (void)rows; }));
+}
+
+TEST_CASE("csr: weighted scatter boundaries, projections and multipass ranges", "[graph]") {
+	auto const m = GENERATE(0U, 1U, 63U, 64U, 65U, 127U, 128U, 129U, 255U, 256U, 257U);
+	std::size_t const n = 11;
+	std::vector<g::arc<int64>> arcs;
+	std::vector<std::vector<g::edge<int64>>> directed(n), both(n), projected(n);
+	for (uint32 i = 0; i < m; ++i) {
+		auto const from = i % 9;
+		auto const to = i % 4 == 0 ? from : (i * 7) % 10;
+		int64 const weight = (int64(1) << 40) - int64(i) * 17;
+		arcs.push_back({from, to, weight});
+		directed[from].push_back({to, weight});
+		both[from].push_back({to, weight});
+		both[to].push_back({from, weight});
+		projected[from].push_back({to, int64(i)});
+	}
+	same_rows(g::csr(n, arcs), directed);
+	same_rows(g::undirected_csr(n, arcs), both);
+	std::list<g::arc<int64>> const linked(arcs.begin(), arcs.end());
+	same_rows(g::csr(n, linked), directed);
+	same_rows(g::undirected_csr(n, linked), both);
+	auto const generated = arcs | std::views::transform([](g::arc<int64> const &a) { return a; });
+	same_rows(g::csr(n, generated), directed);
+	same_rows(g::undirected_csr(n, generated), both);
+	int64 sequence = 0;
+	g::csr<g::edge<int64>> const with_projection(n, arcs, [&](g::arc<int64> const &a) {
+		return g::edge<int64>{a.to, sequence++};
+	});
+	REQUIRE(sequence == m);
+	same_rows(with_projection, projected);
 }

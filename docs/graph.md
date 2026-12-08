@@ -531,6 +531,20 @@ edge access prefers integral targets, explicit traits, then named members.
 CSR counts each source degree, prefix-sums the offsets and scatters in input
 order. During scatter the offsets serve as write cursors; shifting them right
 restores row starts without allocating a separate cursor array.
+For trivially copyable weighted records of `sizeof(edge<int64>)` bytes from sized contiguous lists,
+the undirected runtime build reserves a bounded batch of destinations and prefetches their
+cache lines before writing the records. Forward and reverse destinations are
+reserved in input order, including consecutive slots for a self-loop. Both
+projections are evaluated before either direction is stored. The scratch space
+is a fixed stack buffer of indices; there is no expanded undirected arc list or
+heap cursor copy. Small builds, other input and edge types, constant evaluation,
+and platforms without prefetch use direct scatter.
+
+Weighted adjacency records retain their normal alignment padding. Consequently,
+weighted output can occupy more than twice the space of bare vertex targets;
+the undirected output has twice as many records as the directed output. The
+allocation probe includes these final arrays and output value-initialization
+remains part of construction.
 
 BFS queues discoveries and resumes a paused edge scan at each yield. All seeds
 are delivered at depth zero prior to expansion. Eager BFS queues ids and gets
