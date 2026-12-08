@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
 #include <array>
@@ -89,7 +90,7 @@ namespace atl {
 		constexpr std::size_t size() const { return size_; }
 
 		/** @brief Insert a key and payload. @pre Key is at least the last popped key (asserted). @complexity O(1) amortized. */
-		constexpr void push(Key key, Value value) {
+		ATL_ALWAYS_INLINE constexpr void push(Key key, Value value) {
 			if constexpr (std::floating_point<Key>) atl_assert(key == key);
 			atl_assert(ordered(key) >= last_);
 			auto i = bucket(key);
@@ -146,7 +147,7 @@ namespace atl {
 		 */
 		template<typename Predicate>
 			requires std::predicate<Predicate &, entry_type const &>
-		constexpr std::optional<entry_type> pop_valid(Predicate accepts) {
+		ATL_ALWAYS_INLINE constexpr std::optional<entry_type> pop_valid(Predicate accepts) {
 			while (!empty()) {
 				if (buckets_[0].empty()) {
 					auto i = first_bucket();

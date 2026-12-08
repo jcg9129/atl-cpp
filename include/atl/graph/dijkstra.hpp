@@ -152,12 +152,13 @@ namespace atl::graph {
 		// Indexed queues retain every discovered, unsettled id exactly once.
 		static constexpr bool uses_heap_marks = detail::is_indexed_dijkstra_heap<std::remove_reference_t<Queue>>;
 		dense_marker settled_;
-		std::conditional_t<std::is_lvalue_reference_v<Queue>,
-						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
-			heap_;
+		// Keep per-yield state at short offsets regardless of the queue size.
 		settled<Dist> current_{none, none, 0};
 		// Set once the queue drains; a borrowed queue may then serve another search.
 		bool exhausted_ = false;
+		std::conditional_t<std::is_lvalue_reference_v<Queue>,
+						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
+			heap_;
 
 		constexpr auto &queue() {
 			if constexpr (std::is_lvalue_reference_v<Queue>)
@@ -187,7 +188,11 @@ namespace atl::graph {
 		}
 
 		// A draining run keeps its frontier local instead of publishing each yield.
+		// Inline the queue operations too; otherwise extraction can remain a call per yield.
 		template<bool Finishes>
+#if defined(__GNUC__)
+		[[gnu::flatten]]
+#endif
 		ATL_ALWAYS_INLINE constexpr void advance() {
 			auto *const distance = distance_.data();
 			auto *const predecessors = predecessor_.data();
@@ -290,7 +295,7 @@ namespace atl::graph {
 		}
 
 		/** @brief Settle the next vertex, resuming past the last yield; invalidates older cursors. */
-		ATL_ALWAYS_INLINE constexpr iterator begin() {
+		constexpr iterator begin() {
 			advance<false>();
 			return iterator(*this);
 		}
