@@ -9,6 +9,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <list>
 #include <memory>
@@ -130,7 +131,11 @@ namespace {
 
 TEST_CASE("Dijkstra random integral graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<int>(); }
 
-TEST_CASE("Dijkstra random floating graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<double>(); }
+TEST_CASE("Dijkstra random floating graphs agree with quadratic reference", "[graph][dijkstra]") {
+	random_checks<float>();
+	random_checks<double>();
+	random_checks<long double>();
+}
 
 TEST_CASE("Dijkstra random unsigned graphs agree with quadratic reference", "[graph][dijkstra]") { random_checks<unsigned>(); }
 
@@ -489,4 +494,54 @@ TEST_CASE("Dijkstra view deduction preserves queue ownership and key type", "[gr
 	static_assert(std::same_as<decltype(owned), g::dijkstra_view<decltype(graph), long long, wide_queue>>);
 	owned.finish();
 	REQUIRE(owned.distance(1) == 7);
+}
+
+TEST_CASE("Dijkstra exact incoming arcs in noncontiguous random-access rows survive resumption", "[graph][dijkstra]") {
+	std::vector<std::deque<g::edge<int>>> rows(3);
+	for (int w = 300; w > 0; --w) rows[0].push_back({1, w});
+	rows[1].push_back({2, 2});
+	auto search = g::dijkstra(rows, 0);
+	for (auto const &node : search)
+		if (node.vertex == 1) break;
+	auto const *incoming = &search.edge_to(1);
+	REQUIRE(incoming == &rows[0].back());
+	auto snapshot = search;
+	auto moved = std::move(search);
+	moved.finish();
+	snapshot.finish();
+	REQUIRE(&moved.edge_to(1) == incoming);
+	REQUIRE(&snapshot.edge_to(1) == incoming);
+	REQUIRE(&moved.edge_to(2) == &rows[1][0]);
+	REQUIRE(moved.path_to(2) == std::vector<g::vertex_id>{0, 1, 2});
+}
+
+TEST_CASE("Dijkstra incoming coordinates use the same const row as the scan", "[graph][dijkstra]") {
+	struct row {
+		std::array<g::edge<int>, 1> writable{}, readable{};
+
+		auto begin() { return writable.begin(); }
+
+		auto end() { return writable.end(); }
+
+		auto begin() const { return readable.begin(); }
+
+		auto end() const { return readable.end(); }
+	};
+
+	struct graph {
+		mutable std::array<row, 2> rows;
+
+		std::size_t vertex_count() const { return rows.size(); }
+
+		row &out_edges(g::vertex_id v) const { return rows[v]; }
+	};
+
+	graph input;
+	input.rows[0].writable[0] = {1, 99};
+	input.rows[0].readable[0] = {1, 2};
+	input.rows[1].writable[0] = input.rows[1].readable[0] = {1, 0};
+	auto search = g::dijkstra(input, 0);
+	search.finish();
+	REQUIRE(search.distance(1) == 2);
+	REQUIRE(&search.edge_to(1) == &input.rows[0].readable[0]);
 }

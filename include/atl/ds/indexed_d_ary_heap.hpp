@@ -19,12 +19,12 @@ namespace atl {
 		requires std::movable<Key> && (Arity >= 2)
 	class indexed_d_ary_heap {
 		using entry = std::pair<Key, uint32>;
-		static constexpr std::size_t absent = std::size_t(-1);
+		static constexpr uint32 absent = uint32(-1);
 		std::vector<entry> heap_;
-		std::vector<std::size_t> position_;
+		std::vector<uint32> position_;
 
 		constexpr void put(std::size_t i, entry e) {
-			position_[e.second] = i;
+			position_[e.second] = uint32(i);
 			heap_[i] = std::move(e);
 		}
 
@@ -61,7 +61,7 @@ namespace atl {
 		 */
 		constexpr void push(Key key, id_type id) {
 			atl_assert(id < position_.size());
-			auto i = position_[id];
+			auto i = std::size_t(position_[id]);
 			if (i == absent) {
 				i = heap_.size();
 				heap_.emplace_back(std::move(key), id);
@@ -70,14 +70,14 @@ namespace atl {
 				heap_[i].first = std::move(key);
 			}
 			auto e = std::move(heap_[i]);
-			while (i && e < heap_[(i - 1) / Arity]) {
+			while (i && e.first < heap_[(i - 1) / Arity].first) {
 				put(i, std::move(heap_[(i - 1) / Arity]));
 				i = (i - 1) / Arity;
 			}
 			put(i, std::move(e));
 		}
 
-		/** @brief Minimum key and id, ties ordered by id. @pre Nonempty (asserted). @complexity O(1).
+		/** @brief Minimum key and id, equal-key order unspecified. @pre Nonempty (asserted). @complexity O(1).
 		 * @return Reference invalidated by a mutating operation.
 		 */
 		[[nodiscard]] constexpr entry_type const &top() const {
@@ -102,8 +102,8 @@ namespace atl {
 				auto best = i * Arity + 1;
 				auto end = best + (std::min)(Arity, heap_.size() - best);
 				for (auto j = best + 1; j < end; ++j)
-					if (heap_[j] < heap_[best]) best = j;
-				if (!(heap_[best] < e)) break;
+					if (heap_[j].first < heap_[best].first) best = j;
+				if (!(heap_[best].first < e.first)) break;
 				put(i, std::move(heap_[best]));
 				i = best;
 			}

@@ -40,9 +40,10 @@ namespace {
 					std::pair candidate{*reference[id], id};
 					if (!best || candidate < *best) best = candidate;
 				}
-				REQUIRE(heap.top() == *best);
+				REQUIRE(heap.top().first == best->first);
 				auto entry = heap.pop();
-				REQUIRE(entry == *best);
+				REQUIRE(entry.first == best->first);
+				REQUIRE(reference[entry.second] == entry.first);
 				reference[entry.second].reset();
 				--count;
 				REQUIRE_FALSE(heap.contains(entry.second));

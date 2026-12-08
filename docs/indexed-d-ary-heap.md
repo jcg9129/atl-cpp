@@ -16,7 +16,7 @@ frontier storage are useful, including [Dijkstra](shortest-paths.md).
 std::movable<Key> && (Arity >= 2) class indexed_d_ary_heap` lives in `atl`.
 Aliases are `key_type = Key`, `id_type = uint32`, and
 `entry_type = std::pair<Key, uint32>`. All operations are constexpr when
-key operations permit. Equal priorities are ordered by id.
+key operations permit. Equal-priority extraction order is unspecified.
 
 | Signature | Meaning / complexity |
 |---|---|
@@ -58,8 +58,9 @@ with a higher key.
 
 ## How it works
 
-A vector stores key/id pairs in a d-ary heap; a second vector maps each id to
-its position or an absent sentinel. Every move updates this position map.
+A vector stores key/id pairs in a d-ary heap; a second vector of 32-bit
+positions maps each id to its position or an absent sentinel. Comparisons
+inspect keys alone. Every move updates this position map.
 Insertion and decrease sift upward. Pop removes the root and sifts the last
 entry down through the smallest child. Clear touches only present ids.
 

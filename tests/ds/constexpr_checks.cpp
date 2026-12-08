@@ -1887,11 +1887,28 @@ namespace heap_constexpr_checks {
 		return heap.pop().second == 3;
 	}
 
+	constexpr bool floating_radix() {
+		atl::radix_heap<double, int> heap;
+		heap.push(0.25, 1);
+		heap.push(-0.5, 2);
+		heap.push(-0.0, 3);
+		if (heap.top().first != -0.5 || heap.pop().second != 2) return false;
+		heap.push(0.0, 4);
+		auto accepted = heap.pop_valid([](auto const &e) { return e.second == 4; });
+		if (!accepted || accepted->first != 0 || accepted->second != 4) return false;
+		if (heap.pop_valid([](auto const &) { return false; }) || !heap.empty()) return false;
+		heap.clear();
+		heap.push(-1.5, 5);
+		return heap.pop().first == -1.5;
+	}
+
 	static_assert(radix());
 	static_assert(indexed());
+	static_assert(floating_radix());
 }
 
 TEST_CASE("Public heaps constant-evaluate", "[ds][constexpr][heap]") {
 	CHECK(heap_constexpr_checks::radix());
 	CHECK(heap_constexpr_checks::indexed());
+	CHECK(heap_constexpr_checks::floating_radix());
 }

@@ -19,6 +19,7 @@
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
 #include <atl/graph/traversal.hpp>
+#include <atl/types/alias.hpp>
 #include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <queue>
 #include <string>
 #include <type_traits>
@@ -141,16 +143,25 @@ namespace dijkstra_bench {
 		void update(Dist d, vertex_id v) { heap.push(d, v); }
 
 		auto pop() { return heap.pop(); }
+
+		template<std::predicate<std::pair<Dist, vertex_id> const &> Predicate>
+			requires requires(typename detail::dijkstra_heap<Dist>::type &queue, Predicate accepts) { queue.pop_valid(accepts); }
+		auto pop_valid(Predicate accepts) { return heap.pop_valid(std::move(accepts)); }
 	};
 
 	template<typename Dist>
 	struct search_result {
 		std::vector<Dist> distance;
-		std::vector<vertex_id> parent;
-		std::vector<edge<Dist> const *> incoming;
+
+		struct predecessor {
+			vertex_id parent = none;
+			atl::uint32 incoming = 0;
+		};
+
+		std::vector<predecessor> predecessors;
 		dense_marker settled;
 
-		explicit search_result(std::size_t n) : distance(n, (std::numeric_limits<Dist>::max)()), parent(n, none), incoming(n), settled(n) {}
+		explicit search_result(std::size_t n) : distance(n, (std::numeric_limits<Dist>::max)()), predecessors(n), settled(n) {}
 	};
 
 	/** @brief Eager callback loop with the same result arrays as the library search. */
@@ -159,21 +170,29 @@ namespace dijkstra_bench {
 		search_result<Dist> result(g.vertex_count());
 		Heap heap(g.vertex_count());
 		result.distance[source] = 0;
-		result.parent[source] = source;
+		result.predecessors[source].parent = source;
 		heap.update(0, source);
+		auto accepts = [distance = result.distance.data()](auto const &entry) { return entry.first == distance[entry.second]; };
 		while (!heap.empty()) {
-			auto [d, u] = heap.pop();
+			auto entry = [&] {
+				if constexpr (requires { heap.pop_valid(accepts); })
+					return heap.pop_valid(accepts);
+				else
+					return std::optional(heap.pop());
+			}();
+			if (!entry) break;
+			auto [d, u] = *entry;
 			if (!result.settled.try_visit(u)) continue;
-			std::invoke(callback, u, result.parent[u], d);
+			std::invoke(callback, u, result.predecessors[u].parent, d);
 			if (u == target_vertex) break;
-			for (auto const &e : g.out_edges(u)) {
+			for (atl::uint32 index = 0; auto const &e : g.out_edges(u)) {
 				auto nd = Dist(d + e.weight);
 				if (nd < result.distance[e.to]) {
 					result.distance[e.to] = nd;
-					result.parent[e.to] = u;
-					result.incoming[e.to] = &e;
+					result.predecessors[e.to] = {u, index};
 					heap.update(nd, e.to);
 				}
+				++index;
 			}
 		}
 		return result;
@@ -371,7 +390,7 @@ namespace dijkstra_bench {
 			};
 			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 4>>("library indexed 4-ary");
 			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 2>>("library indexed binary");
-			if constexpr (std::integral<Dist>)
+			if constexpr (requires { typename atl::radix_heap<Dist, vertex_id>; })
 				library_contender.template operator()<atl::radix_heap<Dist, vertex_id>>("library radix heap");
 			if (includes_pairing) contender.template operator()<dijkstra_by_pairing<Dist>>("by pairing");
 			measure(prefix + "by std priority_queue, nested pairs", [&] { return dijkstra_by_priority_queue(nested, source, target_vertex); });

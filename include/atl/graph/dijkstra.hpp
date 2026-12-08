@@ -3,6 +3,7 @@
 #include <atl/ds/radix_heap.hpp>
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/traversal.hpp>
+#include <atl/types/alias.hpp>
 #include <atl/types/vertex.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -41,10 +42,22 @@ namespace atl::graph {
 			using type = atl::indexed_d_ary_heap<Dist>;
 		};
 
+		template<atl::detail::radix_key Dist>
+			requires std::floating_point<Dist>
+		struct dijkstra_heap<Dist, false> {
+			using type = atl::radix_heap<Dist, vertex_id>;
+		};
+
 		template<dijkstra_distance Dist>
 		struct dijkstra_heap<Dist, true> {
 			using type = atl::radix_heap<Dist, vertex_id>;
 		};
+
+		template<typename Queue>
+		inline constexpr bool is_radix_dijkstra_heap = false;
+
+		template<atl::detail::radix_key Key>
+		inline constexpr bool is_radix_dijkstra_heap<atl::radix_heap<Key, vertex_id>> = true;
 
 		template<typename Dist, typename Graph>
 		using dijkstra_distance_t = std::conditional_t<std::is_void_v<Dist>, weight_t<Graph>, Dist>;
@@ -115,12 +128,19 @@ namespace atl::graph {
 	class dijkstra_view : public std::ranges::view_interface<dijkstra_view<Graph, Dist, Queue>> {
 		using Edge = edge_t<Graph>;
 		static constexpr bool borrows_edges = detail::borrows_dijkstra_edge<Graph>;
-		using stored_edge = std::conditional_t<borrows_edges, Edge const *, std::optional<Edge>>;
+		static constexpr bool indexes_edges = borrows_edges && detail::has_indexable_edges<Graph>;
+		using stored_edge = std::conditional_t<indexes_edges, uint32,
+											   std::conditional_t<borrows_edges, Edge const *, std::optional<Edge>>>;
+
+		// Stable random-access rows need only two 32-bit coordinates per predecessor.
+		struct predecessor {
+			vertex_id parent = none;
+			stored_edge incoming{};
+		};
 
 		Graph const *g_;
 		std::vector<Dist> distance_;
-		std::vector<vertex_id> parent_;
-		std::vector<stored_edge> incoming_;
+		std::vector<predecessor> predecessor_;
 		dense_marker settled_;
 		std::conditional_t<std::is_lvalue_reference_v<Queue>,
 						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
@@ -143,46 +163,57 @@ namespace atl::graph {
 			atl_assert(s < distance_.size());
 			if (distance_[s] == 0) return;
 			distance_[s] = 0;
-			parent_[s] = s;
+			predecessor_[s].parent = s;
 			queue().push(0, s);
 		}
 
 		// A draining run keeps its frontier local instead of publishing each yield.
 		template<bool Finishes>
 		constexpr void advance() {
+			auto *const distance = distance_.data();
+			auto *const predecessors = predecessor_.data();
+			auto &heap = queue();
 			auto u = current_.vertex;
 			auto d = current_.distance;
 			do {
 				if (u != none) {
-					for (detail::edge_scan<Graph> scan(*g_, u); !scan.exhausted(); scan.advance()) {
+					for (detail::edge_scan<Graph, indexes_edges> scan(*g_, u); !scan.exhausted(); scan.advance()) {
 						auto &&e = scan.current();
 						auto const v = graph::target(e);
 						atl_assert(v < distance_.size());
 						auto const w = graph::weight(e);
 						atl_assert(w >= 0);
 						auto const next = Dist(d + Dist(w));
-						if (next < distance_[v]) {
-							distance_[v] = next;
-							parent_[v] = u;
-							if constexpr (borrows_edges)
-								incoming_[v] = std::addressof(e);
+						if (next < distance[v]) {
+							distance[v] = next;
+							predecessors[v].parent = u;
+							if constexpr (indexes_edges)
+								predecessors[v].incoming = scan.index();
+							else if constexpr (borrows_edges)
+								predecessors[v].incoming = std::addressof(e);
 							else
-								incoming_[v].emplace(std::forward<decltype(e)>(e));
-							queue().push(next, v);
+								predecessors[v].incoming.emplace(std::forward<decltype(e)>(e));
+							heap.push(next, v);
 						}
 					}
 				}
 				u = none;
-				while (!queue().empty()) {
-					auto const entry = queue().pop();
-					if (!settled_.try_visit(entry.second)) continue;
-					u = entry.second;
-					d = entry.first;
+				while (!heap.empty()) {
+					auto const entry = [&] {
+						if constexpr (detail::is_radix_dijkstra_heap<std::remove_reference_t<Queue>>)
+							return heap.pop_valid([distance](auto const &e) { return e.first == distance[e.second]; });
+						else
+							return std::optional(heap.pop());
+					}();
+					if (!entry) break;
+					if (!settled_.try_visit(entry->second)) continue;
+					u = entry->second;
+					d = entry->first;
 					break;
 				}
 				if constexpr (!Finishes) break;
 			} while (u != none);
-			current_ = {u, u == none ? none : parent_[u], d};
+			current_ = {u, u == none ? none : predecessors[u].parent, d};
 		}
 
 	public:
@@ -222,7 +253,7 @@ namespace atl::graph {
 		/** @brief Initialize a search from a valid source; no arcs are scanned. */
 		constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			  predecessor_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			seed(source);
 		}
@@ -232,7 +263,7 @@ namespace atl::graph {
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			  predecessor_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			for (auto const &s : sources) seed(vertex_id(s));
 		}
@@ -264,22 +295,27 @@ namespace atl::graph {
 		}
 
 		/** @brief Settled predecessor, self for a root, none if unsettled. @pre v is valid. @complexity O(1). */
-		[[nodiscard]] constexpr vertex_id parent(vertex_id v) const { return reachable(v) ? parent_[v] : none; }
+		[[nodiscard]] constexpr vertex_id parent(vertex_id v) const { return reachable(v) ? predecessor_[v].parent : none; }
 
 		/** @brief The exact arc parent(v) -> v used by this search. @pre v is settled and not a root (asserted). @complexity O(1). */
 		[[nodiscard]] constexpr Edge const &edge_to(vertex_id v) const {
-			atl_assert(reachable(v) && parent_[v] != v);
-			if constexpr (!borrows_edges) atl_assert(incoming_[v].has_value());
-			return *incoming_[v];
+			atl_assert(reachable(v) && predecessor_[v].parent != v);
+			if constexpr (indexes_edges) {
+				auto const &row = graph::out_edges(*g_, predecessor_[v].parent);
+				return std::ranges::begin(row)[predecessor_[v].incoming];
+			} else {
+				if constexpr (!borrows_edges) atl_assert(predecessor_[v].incoming.has_value());
+				return *predecessor_[v].incoming;
+			}
 		}
 
 		/** @brief Source-to-t vertices, or empty if unsettled. @pre t is valid. @complexity O(path length + 1) time/storage. */
 		[[nodiscard]] constexpr std::vector<vertex_id> path_to(vertex_id t) const {
 			std::vector<vertex_id> path;
 			if (!reachable(t)) return path;
-			while (parent_[t] != t) {
+			while (predecessor_[t].parent != t) {
 				path.push_back(t);
-				t = parent_[t];
+				t = predecessor_[t].parent;
 			}
 			path.push_back(t);
 			std::ranges::reverse(path);
@@ -292,9 +328,9 @@ namespace atl::graph {
 		[[nodiscard]] constexpr auto edges_to(vertex_id t) const {
 			std::vector<std::reference_wrapper<Edge const>> path;
 			if (reachable(t)) {
-				while (parent_[t] != t) {
+				while (predecessor_[t].parent != t) {
 					path.push_back(std::cref(edge_to(t)));
-					t = parent_[t];
+					t = predecessor_[t].parent;
 				}
 				std::ranges::reverse(path);
 			}
