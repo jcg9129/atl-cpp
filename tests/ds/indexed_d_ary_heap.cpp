@@ -4,6 +4,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <random>
@@ -13,10 +14,10 @@
 #include "../expect_abort.hpp"
 
 namespace {
-	template<typename Key, std::size_t Arity>
-	void differential() {
+	template<typename Key, std::size_t Arity, typename Compare = std::less<>>
+	void differential(Compare compare = Compare()) {
 		constexpr std::size_t n = 129;
-		atl::indexed_d_ary_heap<Key, Arity> heap(n);
+		atl::indexed_d_ary_heap<Key, Arity, Compare> heap(n, compare);
 		std::vector<std::optional<Key>> reference(n);
 		std::mt19937_64 rng(98123);
 		std::size_t count = 0;
@@ -29,7 +30,7 @@ namespace {
 				if (!reference[id]) {
 					reference[id] = key;
 					++count;
-				} else if (key < *reference[id])
+				} else if (compare(key, *reference[id]))
 					reference[id] = key;
 				REQUIRE(heap.contains(id));
 				REQUIRE(heap.key(id) == *reference[id]);
@@ -38,11 +39,13 @@ namespace {
 				for (atl::uint32 id = 0; id < n; ++id) {
 					if (!reference[id]) continue;
 					std::pair candidate{*reference[id], id};
-					if (!best || candidate < *best) best = candidate;
+					if (!best || compare(candidate.first, best->first)) best = candidate;
 				}
-				REQUIRE(heap.top().first == best->first);
+				// Keys that tie under Compare (e.g. equally near a pivot) may surface in either order.
+				auto const equivalent = [&](Key const &a, Key const &b) { return !compare(a, b) && !compare(b, a); };
+				REQUIRE(equivalent(heap.top().first, best->first));
 				auto entry = heap.pop();
-				REQUIRE(entry.first == best->first);
+				REQUIRE(equivalent(entry.first, best->first));
 				REQUIRE(reference[entry.second] == entry.first);
 				reference[entry.second].reset();
 				--count;
@@ -107,4 +110,42 @@ TEST_CASE("Indexed heap accepts nonnumeric and nondefault move-only keys", "[ds]
 	REQUIRE(heap.top().first.value == 1);
 	REQUIRE(heap.pop().second == 0);
 	REQUIRE(heap.pop().first.value == 3);
+}
+
+namespace {
+	/** @brief A stateful order: by distance from a pivot, so the top is the key nearest to it. */
+	struct nearest_to {
+		int pivot = 0;
+
+		constexpr bool operator()(int a, int b) const {
+			auto const da = a < pivot ? pivot - a : a - pivot, db = b < pivot ? pivot - b : b - pivot;
+			return da < db;
+		}
+	};
+}
+
+TEST_CASE("Indexed heap comparators: max-heap and stateful orders", "[ds][indexed_d_ary_heap]") {
+	differential<int, 4, std::greater<>>();
+	differential<double, 2, std::greater<>>();
+	differential<int, 3, nearest_to>(nearest_to{500});
+
+	atl::indexed_d_ary_heap<int, 4, std::greater<>> max_heap(4);
+	static_assert(std::same_as<decltype(max_heap)::key_compare, std::greater<>>);
+	max_heap.push(3, 0);
+	max_heap.push(9, 1);
+	max_heap.push(5, 2);
+	max_heap.push(1, 1); // does not compare before 9: ignored
+	REQUIRE(max_heap.key(1) == 9);
+	max_heap.push(12, 2); // compares before 5: moves toward the top
+	REQUIRE(max_heap.pop() == std::pair{12, atl::uint32(2)});
+	REQUIRE(max_heap.pop() == std::pair{9, atl::uint32(1)});
+	REQUIRE(max_heap.pop() == std::pair{3, atl::uint32(0)});
+
+	atl::indexed_d_ary_heap<int, 4, nearest_to> near(3, nearest_to{10});
+	REQUIRE(near.key_comp().pivot == 10);
+	near.push(4, 0);
+	near.push(13, 1);
+	near.push(30, 2);
+	REQUIRE(near.pop().first == 13);
+	REQUIRE(near.pop().first == 4);
 }

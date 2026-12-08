@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -11,18 +12,23 @@
 
 namespace atl {
 	/**
-	 * @brief Indexed min-priority queue with at most one entry per id in [0, n).
-	 * @tparam Key Totally ordered movable priority; floating keys must not be NaN.
+	 * @brief Indexed priority queue with at most one entry per id in [0, n); the top is the key that
+	 *        compares before all others (the minimum with the default `std::less<>`).
+	 * @tparam Key Movable priority; floating keys must not be NaN.
 	 * @tparam Arity Number of children per node, at least two; defaults to four.
+	 * @tparam Compare Strict weak order on keys; `std::greater<>` gives a max-heap.
 	 * @complexity O(n) storage; push O(log_Arity n), pop O(Arity log_Arity n).
 	 */
-	template<std::totally_ordered Key, std::size_t Arity = 4>
-		requires std::movable<Key> && (Arity >= 2)
+	template<typename Key, std::size_t Arity = 4, typename Compare = std::less<>>
+		requires std::movable<Key> && (Arity >= 2) && std::strict_weak_order<Compare const &, Key const &, Key const &>
 	class indexed_d_ary_heap {
 		using entry = std::pair<Key, uint32>;
 		static constexpr uint32 absent = uint32(-1);
 		std::vector<entry> heap_;
 		std::vector<uint32> position_;
+		[[no_unique_address]] Compare compare_;
+
+		[[nodiscard]] constexpr bool before(Key const &a, Key const &b) const { return std::invoke(compare_, a, b); }
 
 		constexpr void put(std::size_t i, entry e) {
 			position_[e.second] = uint32(i);
@@ -30,12 +36,19 @@ namespace atl {
 		}
 
 	public:
-		using key_type = Key;	  ///< Priority type.
-		using id_type = uint32;	  ///< Id in [0, n).
-		using entry_type = entry; ///< Returned key and id.
+		using key_type = Key;		 ///< Priority type.
+		using key_compare = Compare; ///< Key order; the top compares before every other key.
+		using id_type = uint32;		 ///< Id in [0, n).
+		using entry_type = entry;	 ///< Returned key and id.
 
 		/** @brief Empty queue over ids in [0, n). @pre n fits id_type (asserted). @complexity O(n). */
-		constexpr explicit indexed_d_ary_heap(std::size_t n = 0) { reset(n); }
+		constexpr explicit indexed_d_ary_heap(std::size_t n = 0, Compare compare = Compare())
+			: compare_(std::move(compare)) {
+			reset(n);
+		}
+
+		/** @brief The key order. @complexity O(1). */
+		[[nodiscard]] constexpr Compare key_comp() const { return compare_; }
 
 		/** @brief Whether the queue is empty. @complexity O(1). */
 		constexpr bool empty() const { return heap_.empty(); }
@@ -57,7 +70,7 @@ namespace atl {
 			return heap_[position_[id]].first;
 		}
 
-		/** @brief Insert id or decrease its key; equal or larger keys leave it unchanged.
+		/** @brief Insert id or move its key toward the top; keys that do not compare before the current one leave it unchanged.
 		 * @pre id is in the domain (asserted). @complexity O(log_Arity n), amortized for allocation.
 		 */
 		constexpr void push(Key key, id_type id) {
@@ -67,18 +80,18 @@ namespace atl {
 				i = heap_.size();
 				heap_.emplace_back(std::move(key), id);
 			} else {
-				if (!(key < heap_[i].first)) return;
+				if (!before(key, heap_[i].first)) return;
 				heap_[i].first = std::move(key);
 			}
 			auto e = std::move(heap_[i]);
-			while (i && e.first < heap_[(i - 1) / Arity].first) {
+			while (i && before(e.first, heap_[(i - 1) / Arity].first)) {
 				put(i, std::move(heap_[(i - 1) / Arity]));
 				i = (i - 1) / Arity;
 			}
 			put(i, std::move(e));
 		}
 
-		/** @brief Minimum key and id, equal-key order unspecified. @pre Nonempty (asserted). @complexity O(1).
+		/** @brief Top key and id, equal-key order unspecified. @pre Nonempty (asserted). @complexity O(1).
 		 * @return Reference invalidated by a mutating operation.
 		 */
 		[[nodiscard]] constexpr entry_type const &top() const {
@@ -86,7 +99,7 @@ namespace atl {
 			return heap_.front();
 		}
 
-		/** @brief Remove and return a minimum key and id. @pre Nonempty (asserted). @complexity O(Arity log_Arity n). */
+		/** @brief Remove and return a top key and id. @pre Nonempty (asserted). @complexity O(Arity log_Arity n). */
 		constexpr entry_type pop() {
 			atl_assert(!empty());
 			auto result = std::move(heap_.front());
@@ -107,16 +120,16 @@ namespace atl {
 					auto best_key = heap_[best].first;
 					for (auto j = best + 1; j < end; ++j) {
 						auto const key = heap_[j].first;
-						if (key < best_key) {
+						if (before(key, best_key)) {
 							best = j;
 							best_key = key;
 						}
 					}
-					has_smaller_child = best_key < e.first;
+					has_smaller_child = before(best_key, e.first);
 				} else {
 					for (auto j = best + 1; j < end; ++j)
-						if (heap_[j].first < heap_[best].first) best = j;
-					has_smaller_child = heap_[best].first < e.first;
+						if (before(heap_[j].first, heap_[best].first)) best = j;
+					has_smaller_child = before(heap_[best].first, e.first);
 				}
 				if (!has_smaller_child) break;
 				put(i, std::move(heap_[best]));

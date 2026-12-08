@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <list>
 #include <memory>
@@ -620,4 +621,11 @@ TEST_CASE("Dijkstra finish on a temporary moves the search out", "[graph][dijkst
 
 	auto owned = g::dijkstra(rows, 0, move_only_queue{}).finish();
 	REQUIRE(owned.distance(3) == 4);
+}
+
+TEST_CASE("Dijkstra accepts indexed heaps ordered by any spelling of less", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 4}, {2, 1}}, {{3, 1}}, {{1, 2}}, {}};
+	REQUIRE(g::dijkstra(rows, 0, atl::indexed_d_ary_heap<int, 4, std::less<int>>{}).finish().distance(3) == 4);
+	REQUIRE(g::dijkstra(rows, 0, atl::indexed_d_ary_heap<int, 2, std::ranges::less>{}).finish().distance(3) == 4);
+	// A std::greater<> heap is rejected at compile time by a static_assert in dijkstra_view.
 }

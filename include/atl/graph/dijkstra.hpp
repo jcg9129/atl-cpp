@@ -63,9 +63,22 @@ namespace atl::graph {
 		template<typename Queue>
 		inline constexpr bool is_indexed_dijkstra_heap = false;
 
-		template<std::totally_ordered Key, std::size_t Arity>
-			requires std::movable<Key> && (Arity >= 2)
-		inline constexpr bool is_indexed_dijkstra_heap<atl::indexed_d_ary_heap<Key, Arity>> = true;
+		/** @brief Comparators under which the indexed heap's top is the minimum, as Dijkstra needs. */
+		template<typename Compare, typename Key>
+		inline constexpr bool is_min_order = std::same_as<Compare, std::less<>> || std::same_as<Compare, std::less<Key>>
+										  || std::same_as<Compare, std::ranges::less>;
+
+		template<typename Key, std::size_t Arity, typename Compare>
+			requires std::movable<Key> && (Arity >= 2) && std::strict_weak_order<Compare const &, Key const &, Key const &>
+		inline constexpr bool is_indexed_dijkstra_heap<atl::indexed_d_ary_heap<Key, Arity, Compare>> = true;
+
+		/** @brief Rejects indexed heaps ordered other than by `<`: Dijkstra must extract minima. */
+		template<typename Queue>
+		inline constexpr bool is_min_dijkstra_queue = true;
+
+		template<typename Key, std::size_t Arity, typename Compare>
+			requires std::movable<Key> && (Arity >= 2) && std::strict_weak_order<Compare const &, Key const &, Key const &>
+		inline constexpr bool is_min_dijkstra_queue<atl::indexed_d_ary_heap<Key, Arity, Compare>> = is_min_order<Compare, Key>;
 
 		template<typename Dist, typename Graph>
 		using dijkstra_distance_t = std::conditional_t<std::is_void_v<Dist>, weight_t<Graph>, Dist>;
@@ -134,6 +147,8 @@ namespace atl::graph {
 			 dijkstra_queue Queue = typename detail::dijkstra_heap<Dist>::type>
 		requires std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
 	class dijkstra_view : public std::ranges::view_interface<dijkstra_view<Graph, Dist, Queue>> {
+		static_assert(detail::is_min_dijkstra_queue<std::remove_cvref_t<Queue>>,
+					  "Dijkstra extracts minimum distances: pass an indexed heap ordered by std::less");
 		using Edge = edge_t<Graph>;
 		static constexpr bool borrows_edges = detail::borrows_dijkstra_edge<Graph>;
 		static constexpr bool indexes_edges = borrows_edges && detail::has_indexable_edges<Graph>;
