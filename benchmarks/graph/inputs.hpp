@@ -430,7 +430,7 @@ namespace atl_bench {
 		std::ifstream file(path);
 		if (!file) return std::nullopt;
 		max_flow_input result{0, atl::graph::none, atl::graph::none, {}};
-		std::size_t arc_count = 0;
+		std::size_t arc_count = 0, arc_lines = 0;
 		std::string line;
 		auto malformed = [] { throw std::runtime_error("malformed DIMACS .max file"); };
 		while (std::getline(file, line)) {
@@ -454,15 +454,21 @@ namespace atl_bench {
 				std::size_t u = 0, v = 0;
 				std::int64_t cap = 0;
 				if (!(fields >> u >> v >> cap) || u == 0 || v == 0 || u > result.vertex_count || v > result.vertex_count
-					|| cap < 0 || result.arcs.size() >= arc_count) malformed();
+					|| cap < 0 || arc_lines >= arc_count) malformed();
+				// The DTU instances write some arcs as `a u v cap reverse_cap` (their BK-style export); a nonzero
+				// reverse capacity becomes its own arc v -> u. The header counts arc lines.
+				std::int64_t reverse_cap = 0;
+				if (!(fields >> std::ws).eof() && (!(fields >> reverse_cap) || reverse_cap < 0)) malformed();
+				++arc_lines;
 				flow_detail::add(result, u - 1, v - 1, cap);
+				if (reverse_cap != 0) flow_detail::add(result, v - 1, u - 1, reverse_cap);
 			} else
 				malformed();
 			std::string extra;
 			if (fields >> extra) malformed();
 		}
 		if (file.bad()) return std::nullopt;
-		if (result.vertex_count == 0 || result.arcs.size() != arc_count || result.source == atl::graph::none
+		if (result.vertex_count == 0 || arc_lines != arc_count || result.source == atl::graph::none
 			|| result.sink == atl::graph::none || result.source == result.sink) malformed();
 		return result;
 	}

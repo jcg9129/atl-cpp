@@ -183,6 +183,12 @@ TEST_CASE("DIMACS max reader validates records", "[graph][benchmark_inputs]") {
 	REQUIRE(input->sink == 2);
 	REQUIRE(input->arcs.size() == 4);
 	REQUIRE(g::max_flow_value(input->vertex_count, input->arcs, input->source, input->sink) == 5);
+	// DTU-style arc lines with a reverse capacity: zero adds nothing, nonzero adds the arc v -> u.
+	write("p max 3 3\nn 1 s\nn 3 t\na 1 2 4 0\na 3 2 0 3\na 1 3 1 0\n");
+	input = in::read_dimacs_max(file.path);
+	REQUIRE(input.has_value());
+	REQUIRE(input->arcs.size() == 4);
+	REQUIRE(g::max_flow_value(input->vertex_count, input->arcs, input->source, input->sink) == 4);
 	for (auto content : {
 			 "p max 2 1\nn 1 s\nn 2 t\na 0 2 1\n",
 			 "p max 2 1\nn 1 s\nn 2 t\na 1 3 1\n",
@@ -196,7 +202,10 @@ TEST_CASE("DIMACS max reader validates records", "[graph][benchmark_inputs]") {
 			 "p sp 2 0\nn 1 s\nn 2 t\n",
 			 "p max 2 0\np max 2 0\nn 1 s\nn 2 t\n",
 			 "n 1 s\np max 2 0\nn 2 t\n",
-			 "p max 2 0 extra\nn 1 s\nn 2 t\n"}) {
+			 "p max 2 0 extra\nn 1 s\nn 2 t\n",
+			 "p max 2 1\nn 1 s\nn 2 t\na 1 2 1 -1\n",
+			 "p max 2 1\nn 1 s\nn 2 t\na 1 2 1 0 0\n",
+			 "p max 2 1\nn 1 s\nn 2 t\na 1 2 1 x\n"}) {
 		CAPTURE(content);
 		write(content);
 		REQUIRE_THROWS_AS(in::read_dimacs_max(file.path), std::runtime_error);

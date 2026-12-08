@@ -236,7 +236,8 @@ The vision input is from Jensen, Jeppesen, Dahl and Dahl's
 arcs. Place the DIMACS file at `$ATL_BENCH_DATA/dtu-superres_graph.max`; the case
 skips cleanly when the variable is unset or the file is missing/unreadable.
 The reader preserves zero capacities and parallel arcs, translates 1-based
-ids, and rejects malformed input. Data is not redistributed in the repository.
+ids, accepts the DTU files' `a u v cap reverse_cap` lines (a nonzero reverse
+capacity becomes its own arc; the header counts arc lines), and rejects malformed input. Data is not redistributed in the repository.
 Dedicated-server family measurements and algorithm-selection conclusions remain
 pending; these local ARM64 results are indicative. Existing recorded tables follow.
 
