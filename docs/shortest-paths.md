@@ -121,7 +121,8 @@ For `dijkstra_view<Graph, Dist, Queue>`, let `Edge = edge_t<Graph>`:
 | `constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})` | same multi-source search, requires `vertex_range<Sources const>` |
 | `constexpr iterator begin()` | advance to the next settlement; resume past the last yield |
 | `constexpr std::default_sentinel_t end() const` | exhaustion sentinel |
-| `constexpr dijkstra_view &finish()` | settle and expand everything left, return `*this`; repeated calls are harmless |
+| `constexpr dijkstra_view &finish() &` | settle and expand everything left, return `*this`; repeated calls are harmless |
+| `constexpr dijkstra_view finish() &&` | on a temporary: finish, then return the search by move, so `auto s = dijkstra(g, src).finish();` costs no copy and `auto &s = dijkstra(g, src).finish();` does not compile |
 | `constexpr bool reachable(vertex_id v) const` | whether `v` has settled |
 | `constexpr Dist distance(vertex_id v) const` | exact settled distance, otherwise `std::numeric_limits<Dist>::max()` |
 | `constexpr vertex_id parent(vertex_id v) const` | settled predecessor, self for roots, `none` for unsettled vertices |

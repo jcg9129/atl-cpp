@@ -903,6 +903,9 @@ namespace dijkstra_constexpr_checks {
 		if ((*resumed).vertex != 2 || (*resumed).distance != 2) return false;
 		search.finish();
 		if (search.path_to(3) != std::vector<vertex_id>{0, 1, 2, 3} || search.parent(4) != none) return false;
+		if (dijkstra(graph, 0).finish().distance(3) != 3) return false;
+		auto moved = dijkstra(graph, std::array{0}).finish();
+		if (moved.path_to(3) != std::vector<vertex_id>{0, 1, 2, 3}) return false;
 		Dist total = 0;
 		for (auto const &e : search.edges_to(3)) total = Dist(total + e.weight);
 		return total == 3 && search.edges_to(0).empty() && search.path_to(4).empty() && search.begin() == search.end();

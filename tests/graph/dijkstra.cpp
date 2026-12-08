@@ -593,3 +593,31 @@ TEST_CASE("Dijkstra indexed queues expose settlements across zero-distance ties 
 	check.template operator()<double, 4>();
 	check.template operator()<long double, 4>();
 }
+
+TEST_CASE("Dijkstra finish on a temporary moves the search out", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> const rows{{{1, 4}, {2, 1}}, {{3, 1}}, {{1, 2}}, {}};
+	using search_t = decltype(g::dijkstra(rows, 0));
+	// A temporary yields a prvalue (moved, never copied); a named search still chains by reference.
+	static_assert(std::same_as<decltype(g::dijkstra(rows, 0).finish()), search_t>);
+	static_assert(std::same_as<decltype(std::declval<search_t &>().finish()), search_t &>);
+	// `auto &s = dijkstra(...).finish();` must not compile: a prvalue cannot bind to a non-const reference.
+	static_assert(!std::is_lvalue_reference_v<decltype(g::dijkstra(rows, 0).finish())>);
+	auto search = g::dijkstra(rows, 0).finish();
+	REQUIRE(search.distance(3) == 4);
+	REQUIRE(search.path_to(3) == std::vector<g::vertex_id>{0, 2, 1, 3});
+	REQUIRE(&search.edge_to(3) == &rows[1][0]);
+	REQUIRE(search.begin() == search.end());
+	REQUIRE(g::dijkstra(rows, 0).finish().distance(1) == 3);
+
+	// Copies of a finished temporary are never made: a move-only queue still works.
+	struct move_only_queue : atl::radix_heap<int, g::vertex_id> {
+		move_only_queue() = default;
+		move_only_queue(move_only_queue &&) = default;
+		move_only_queue &operator=(move_only_queue &&) = default;
+		move_only_queue(move_only_queue const &) = delete;
+		move_only_queue &operator=(move_only_queue const &) = delete;
+	};
+
+	auto owned = g::dijkstra(rows, 0, move_only_queue{}).finish();
+	REQUIRE(owned.distance(3) == 4);
+}

@@ -309,9 +309,19 @@ namespace atl::graph {
 		[[nodiscard]] constexpr std::default_sentinel_t end() const { return {}; }
 
 		/** @brief Settle and expand everything remaining. @return This search. */
-		constexpr dijkstra_view &finish() {
+		constexpr dijkstra_view &finish() & {
 			advance<true>();
 			return *this;
+		}
+
+		/**
+		 * @brief Finish a temporary search and move it out, so `auto s = dijkstra(g, src).finish();`
+		 * moves instead of copying and `auto &s = dijkstra(g, src).finish();` does not compile.
+		 * @return The finished search.
+		 */
+		constexpr dijkstra_view finish() && {
+			advance<true>();
+			return std::move(*this);
 		}
 
 		/** @brief Whether v is settled, including roots already yielded. @pre v is valid. @complexity O(1). */
