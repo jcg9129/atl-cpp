@@ -98,7 +98,7 @@ commit="$(git -C "$root" rev-parse --short HEAD)"
 git -C "$root" diff --quiet HEAD -- include experimental benchmarks || commit="$commit + uncommitted changes"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -r "$work"' EXIT
 for run in $(seq "$runs"); do
 	# a hang is a failure, never a wait
 	timeout "${ATL_BENCH_TIMEOUT:-1800}" "$binary" ${ATL_BENCH_FILTER:+"$ATL_BENCH_FILTER"} --reporter xml ${ATL_BENCH_SAMPLES:+--benchmark-samples "$ATL_BENCH_SAMPLES"} >"$work/run$run.xml"
@@ -116,6 +116,13 @@ for run in $(seq "$runs"); do
 			mean = $0; sub(/.*<mean value="/, "", mean); sub(/".*/, "", mean)
 			printf "%s\t%s\n", name, mean; name = ""
 		}' "$work/run$run.xml" >>"$work/rows.tsv"
+	# Catch2 XML captures stdout and escapes row names in its StdOut element.
+	awk '
+		/ATL_BENCH_MEMORY\t/ {
+			sub(/.*ATL_BENCH_MEMORY\t/, "")
+			gsub(/&quot;/, "\""); gsub(/&lt;/, "<"); gsub(/&gt;/, ">"); gsub(/&amp;/, "\\&")
+			print
+		}' "$work/run$run.xml" >>"$work/memory.tsv"
 done
 
 {
@@ -127,10 +134,21 @@ done
 	echo "- runs: $runs${ATL_BENCH_SAMPLES:+ of $ATL_BENCH_SAMPLES samples per row}; each row is the minimum of the per-run means, spread = slowest run / fastest run"
 	[ -n "${ATL_BENCH_NOTE:-}" ] && echo "- note: $ATL_BENCH_NOTE"
 	[ -n "${ATL_BENCH_FILTER:-}" ] && echo "- filter: only the test cases matching \`$ATL_BENCH_FILTER\`"
+	[ -n "${ATL_BENCH_ROW:-}" ] && echo "- row filter: \`$ATL_BENCH_ROW\`"
 	echo
-	echo "| row | min ms | spread |"
-	echo "|---|---|---|"
+	if [ -s "$work/memory.tsv" ]; then
+		echo "| row | min ms | spread | peak MB |"
+		echo "|---|---|---|---|"
+	else
+		echo "| row | min ms | spread |"
+		echo "|---|---|---|"
+	fi
 	awk -F'\t' '
+		FILENAME == ARGV[1] {
+			row = $3; for (j = 4; j <= NF; ++j) row = row FS $j
+			if (!(row in peak) || $1 + 0 > peak[row]) peak[row] = $1 + 0
+			has_memory = 1; next
+		}
 		!($1 in low) { order[++count] = $1; low[$1] = $2 + 0; high[$1] = $2 + 0 }
 		{ if ($2 + 0 < low[$1]) low[$1] = $2 + 0; if ($2 + 0 > high[$1]) high[$1] = $2 + 0 }
 		END {
@@ -145,9 +163,14 @@ done
 				format = ms >= 100 ? "%.0f" : ms >= 1 ? "%.1f" : "%.3f"
 				# a bare ">" in a printf argument list is an output redirection
 				flag = (spread > 1.5) ? " (unstable)" : ""
-				printf("| %s | " format " | %.2fx%s |\n", label, ms, spread, flag)
+				printf("| %s | " format " | %.2fx%s |", label, ms, spread, flag)
+				if (has_memory) {
+					if (row in peak) printf(" %.3f |", peak[row] / 1e6)
+					else printf(" - |")
+				}
+				printf("\n")
 			}
-		}' "$work/rows.tsv"
+		}' "$work/memory.tsv" "$work/rows.tsv"
 	echo
 } >"$work/section.md"
 

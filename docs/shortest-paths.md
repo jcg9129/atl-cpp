@@ -318,6 +318,15 @@ skipping. Tiny local fixtures can exercise the same reader and road case.
 Integral and IEEE binary32/binary64 distances select monotone radix buckets;
 other floating representations select indexed 4-ary decrease-key. Queue
 selection does not inspect graph shape.
+
+Every timed row also uses the shared benchmark memory probe. The recorder's
+`peak MB` column counts extra peak live `operator new` bytes in an untimed
+search with the returned result alive, including fresh search arrays and heap,
+excluding the prepared graph. See [benchmark conventions](conventions.md#benchmarks)
+for units, allocation overhead, RSS cross-checks and lower-bound labeling.
+Boost early-stop rows use a throwing visitor: exception-runtime storage bypasses
+`new`, so their peak is a lower bound.
+
 Dedicated-server measurements will be added here later.
 
 Reproduce after building the benchmark (substitute the external build path):

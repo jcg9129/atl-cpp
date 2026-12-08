@@ -346,52 +346,62 @@ and measured separately.
 
 ### CSR construction
 
-[benchmarks/graph/csr.cpp](../benchmarks/graph/csr.cpp) races library in-place
-row-offset cursors against a separate cursor copy, bucket indices plus gather,
-and nested vectors. Construction alone is timed, directed or doubled.
+[benchmarks/graph/csr.cpp](../benchmarks/graph/csr.cpp) times construction from
+an unsorted edge list already in memory. Every callable returns the constructed
+graph; generation, adapter-independent input preparation and correctness checks
+are untimed. Each family is passed to one shared row runner so additional input
+families can be added independently of the contenders.
 
+The reproducible random families retain the existing `mt19937` seed: unweighted
+and signed 64-bit weighted inputs with n=1e6, m=2e6, and an unweighted input with
+n=1e7, m=1e7. Endpoints are independent uniform draws modulo n; self-loops and
+parallel arcs remain. Unweighted inputs use `vector<pair<uint32_t,uint32_t>>`;
+weighted inputs store endpoints and weights together. R-MAT and SNAP inputs are
+reserved for a follow-up comparison.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+Rows compare `csr` and `undirected_csr` with the in-house cursor-copy,
+bucket-gather and nested-vector builders (nested vectors on the smaller
+families). Optional external rows are:
 
-| Shape | Direction | Contender | ms plain / native | spread plain / native |
-|---|---|---|---|---|
-| n=1e6 m=2e6 `arc<>` | directed | library | 4.9 / 8.1 | 1.86 / 1.30 |
-| same | directed | by cursor copy | 5.7 / 9 | 2.03 / 1.21 |
-| same | directed | by bucket gather | 9.4 / 14.7 | 2.26 / 1.73 |
-| same | undirected | library | 11.3 / 19.1 | 2.18 / 1.29 |
-| same | undirected | by cursor copy | 10.5 / 20.5 | 2.31 / 1.24 |
-| same | undirected | by bucket gather | 26.5 / 35.7 | 2.46 / 1.55 |
-| same | directed | by nested vectors | 193 / 236 | 1.97 / 1.55 |
-| same | undirected | by nested vectors | 374 / 438 | 1.75 / 1.49 |
-| n=1e6 m=2e6 `arc<int64>` | directed | library | 14.5 / 19.8 | 1.28 / 1.29 |
-| same | directed | by cursor copy | 15.5 / 20.8 | 1.32 / 1.35 |
-| same | directed | by bucket gather | 22.4 / 26.4 | 1.34 / 1.37 |
-| same | undirected | library | 64.1 / 74.9 | 1.11 / 1.30 |
-| same | undirected | by cursor copy | 64 / 75.8 | 1.11 / 1.26 |
-| same | undirected | by bucket gather | 87 / 96.9 | 1.25 / 1.09 |
-| same | directed | by nested vectors | 295 / 319 | 1.49 / 1.41 |
-| same | undirected | by nested vectors | 558 / 569 | 1.38 / 1.30 |
-| n=1e7 m=1e7 `arc<>` | directed | library | 172 / 211 | 1.14 / 1.11 |
-| same | directed | by cursor copy | 197 / 234 | 1.12 / 1.09 |
-| same | directed | by bucket gather | 246 / 298 | 1.11 / 1.11 |
-| same | undirected | library | 288 / 401 | 1.17 / 1.13 |
-| same | undirected | by cursor copy | 312 / 422 | 1.16 / 1.12 |
-| same | undirected | by bucket gather | 583 / 632 | 1.16 / 1.11 |
+- Boost `compressed_sparse_row_graph<directedS>` with
+  `edges_are_unsorted_multi_pass`, and `adjacency_list<vecS,vecS,directedS>`
+  and `bidirectionalS` populated by `add_edge` (the optional bidirectional
+  row, like nested vectors, is limited to smaller families).
+- LEMON `StaticDigraph` with **copy + sort + build timed together**,
+  `SmartDigraph` and `ListDigraph` populated by `addNode`/`addArc`.
+- OR-Tools `StaticGraph` and `ReverseArcStaticGraph` with `AddArc` + `Build`,
+  and `ListGraph` with `AddArc`.
 
-At n=1e6, undirected cursor copy beats the library plain (10.5 versus
-11.3 ms unweighted, 64 versus 64.1 ms weighted); native favors the library.
-Several n=1e6 rows vary between runs, including the unweighted library
-(1.86x/1.30x directed, 2.18x/1.29x undirected), so these minima do not
-establish stable rankings. At n=1e7 the library wins both directions and
-flag sets. Bucket gather writes and rereads an m-entry index array absent
-from direct scatter. These contenders remain in
-`experimental/atl/experimental/graph/csr_variants.hpp` as
-`csr_by_cursor_copy` and `csr_by_bucket_gather`, cross-checked against nested
-vector rows, including their stable order.
+Directed rows store one arc per input; undirected rows store both directions,
+including two entries for self-loops. External builders add reverse arcs during
+construction; Boost CSR's temporary expansion and LEMON's expansion/sort are
+included. Reverse-arc OR-Tools rows count forward outgoing arcs; their implicit
+reverse indices are additional representation storage. Weighted rows include
+property storage and any permutation required by construction. Version suffixes
+identify each external dependency; LEMON adapters compile separately as C++17
+and never link atl. Existing external CMake options also control the CSR rows.
+
+Before timing, each result is checked against atl for stored edge count and
+order-independent target/weight checksums over several source rows. Small edge
+cases check every source, including empty rows, isolated vertices, parallel arcs
+and loops. In-house flat builders additionally check stable order over all rows.
+
+Each row uses the shared [memory probe](../benchmarks/memory.hpp). The recorder
+adds `peak MB`: peak extra live `operator new` bytes (allocator block sizes, so
+malloc rounding counts) during one additional untimed construction, including
+the returned graph and construction scratch, excluding prebuilt input.
+Allocation counts are emitted alongside bytes in the machine-readable output.
+MB means decimal megabytes. The recorder takes the maximum peak across runs;
+rows without a probe show `-`. Counting is off during timed passes, which
+allocate through plain `malloc`/`free`. Allocator metadata and direct
+`malloc`/`mmap` storage do not count. OR-Tools `ReverseArcStaticGraph` uses
+`malloc` for its symmetric vector, so its labels explicitly mark peaks as lower
+bounds. Optional `ATL_BENCH_RSS=1` cross-checks external rows using isolated
+`getrusage` peak RSS; RSS also includes allocator/page overhead and can differ
+from requested heap bytes.
+
+Dedicated-server timings and memory tables will be added after measurement.
+
 ### Traversal throughput
 
 [benchmarks/graph/traversal.cpp](../benchmarks/graph/traversal.cpp) compares

@@ -35,6 +35,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "../memory.hpp"
 #include "inputs.hpp"
 
 namespace dijkstra_bench {
@@ -219,11 +220,7 @@ namespace dijkstra_bench {
 		return distance;
 	}
 
-	/** @brief Each callable has its own type, so the timed call can inline. */
-	template<std::invocable Callable>
-	void measure(std::string const &name, Callable callable) {
-		BENCHMARK(std::string(name)) { return std::invoke(callable); };
-	}
+	using atl_bench::measure;
 
 	/** @brief Validate structure before CSR construction; aggregate cheap checks. */
 	template<typename Dist>
@@ -286,7 +283,7 @@ namespace dijkstra_bench {
 						REQUIRE(has_exact_distances);
 					}
 				}
-				measure(prefix + name, [&] { return prepared->run(target_vertex, method); });
+				measure(prefix + name, [&] { return prepared->run(target_vertex, method); }, true);
 			};
 #ifdef ATL_BENCH_HAS_LEMON
 			auto lemon_suffix = " [LEMON " + external::lemon_version() + "; C++17]";
@@ -296,6 +293,8 @@ namespace dijkstra_bench {
 			if constexpr (std::same_as<Dist, int>) external_contender(lemon, "lemon radix heap" + lemon_suffix, external::heap::radix);
 #endif
 #ifdef ATL_BENCH_HAS_BGL
+			// Early stop: exception-runtime storage used by the stop visitor bypasses new, so that
+			// row's peak MB is a lower bound (docs/shortest-paths.md). Names stay stable for records.
 			external_contender(bgl, "bgl [Boost " + external::bgl_version() + "]");
 #endif
 #ifdef ATL_BENCH_HAS_ORTOOLS
