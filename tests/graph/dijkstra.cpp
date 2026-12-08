@@ -153,6 +153,8 @@ TEST_CASE("Dijkstra parallel arcs, zero weights, loops and paths", "[graph][dijk
 	REQUIRE(search.edges_to(0).empty());
 	auto edges = search.edges_to(2);
 	static_assert(std::same_as<std::ranges::range_reference_t<decltype(edges)>, g::edge<int> const &>);
+	// Settlements are prvalues: `for (auto &node : search)` must not compile.
+	static_assert(std::same_as<std::ranges::range_reference_t<decltype(search)>, g::settled<int>>);
 	REQUIRE(std::ranges::distance(edges) == 2);
 	auto it = edges.begin();
 	REQUIRE(&*it == &search.edge_to(1));

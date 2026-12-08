@@ -135,7 +135,8 @@ deduction uses the graph weight type and its default queue.
 
 The input iterator has `value_type = settled<Dist>`,
 `difference_type = std::ptrdiff_t`, `iterator_concept = std::input_iterator_tag`,
-read-only `operator*() const`, prefix increment returning `iterator &`, void
+`operator*() const` returning `settled<Dist>` by value (the parent is read on
+dereference, so loops that ignore it never load it), prefix increment returning `iterator &`, void
 postfix increment and equality with `std::default_sentinel_t`. The default
 iterator compares equal to the sentinel. Iterator copies share one cursor.
 
@@ -150,8 +151,9 @@ until yielded. Settled results are exact and survive resumption.
 A new `begin()` continues after the last yielded vertex; it invalidates prior
 cursors. This state belongs to the search, whereas BFS stores state in its
 cursor and starts a fresh traversal on `begin()`. The search must outlive its
-iterators. Increment, `begin()` and `finish()` invalidate retained settlement
-references; moving or assigning the search invalidates iterators as well.
+iterators. Settlements are yielded by value: bind them with `auto` or
+`auto const &`; `auto &` does not compile. Moving or assigning the search
+invalidates iterators.
 Copying a copyable search snapshots its result state and owned queue; a borrowed
 queue is shared. Cursors still belong to the original search. Range adapters
 may copy views: adapt
