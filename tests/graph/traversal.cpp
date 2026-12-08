@@ -3,10 +3,12 @@
 #include <atl/graph/traversal.hpp>
 #include <array>
 #include <catch2/catch.hpp>
+#include <concepts>
 #include <limits>
 #include <map>
 #include <queue>
 #include <random>
+#include <ranges>
 #include <set>
 #include <utility>
 #include <vector>
@@ -36,6 +38,54 @@ namespace {
 		}
 		return dist;
 	}
+}
+
+using traversal_rows_type = g::csr<g::vertex_id>;
+static_assert(std::same_as<std::ranges::range_reference_t<g::bfs_view<traversal_rows_type>>, g::visit>);
+static_assert(std::same_as<std::ranges::range_reference_t<g::dfs_view<traversal_rows_type>>, g::visit>);
+static_assert(std::same_as<std::ranges::range_reference_t<g::bfs_view<traversal_rows_type, g::epoch_marker>>, g::visit>);
+static_assert(std::same_as<std::ranges::range_reference_t<g::dfs_view<traversal_rows_type, g::epoch_marker>>, g::visit>);
+
+namespace {
+	struct unsized_traversal_end {
+		g::vertex_id const *at{};
+
+		friend constexpr bool operator==(g::vertex_id const *it, unsized_traversal_end last) { return it == last.at; }
+	};
+}
+
+TEST_CASE("traversal accepts contiguous rows with unsized sentinels", "[graph]") {
+	using row = std::ranges::subrange<g::vertex_id const *, unsized_traversal_end>;
+	static_assert(std::ranges::contiguous_range<row const>);
+	static_assert(!std::ranges::sized_range<row const>);
+	std::array<g::vertex_id, 3> const targets{1, 2, 3};
+	auto const *data = targets.data();
+	std::vector<row> const rows{{data, {data + 2}}, {data + 2, {data + 3}}, {data, {data}}, {data, {data}}};
+	std::vector<g::vertex_id> breadth, depth;
+	for (auto node : g::bfs(rows, 0)) breadth.push_back(node.vertex);
+	for (auto node : g::dfs(rows, 0)) depth.push_back(node.vertex);
+	REQUIRE(breadth == std::vector<g::vertex_id>{0, 1, 2, 3});
+	REQUIRE(depth == std::vector<g::vertex_id>{0, 1, 3, 2});
+}
+
+TEST_CASE("traversal visits are independent values", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1, 2}, {3}, {}, {}};
+	auto check = [](auto view) {
+		auto cursor = view.begin();
+		auto const &root = *cursor;
+		++cursor;
+		REQUIRE(root.vertex == 0);
+		REQUIRE(root.parent == 0);
+		REQUIRE(root.depth == 0);
+		auto child = *cursor;
+		REQUIRE(child.vertex == 1);
+		REQUIRE(child.parent == 0);
+		REQUIRE(child.depth == 1);
+		++cursor;
+		REQUIRE(child.vertex == 1);
+	};
+	check(g::bfs(rows, 0));
+	check(g::dfs(rows, 0));
 }
 
 TEST_CASE("bfs view: visits once, in depth order, with true distances", "[graph]") {
@@ -344,6 +394,34 @@ struct atl::graph::graph_traits<std::pair<atl::graph::vertex_id const, int>> {
 
 	static int weight(std::pair<vertex_id const, int> const &e) { return e.second; }
 };
+
+TEST_CASE("bfs seeds stay lazy across duplicates and level boundaries", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {3}, {4}, {}, {}};
+	std::array<g::vertex_id, 4> const sources{0, 0, 2, 2};
+	g::epoch_marker marks(rows.size());
+	auto cursor = g::bfs(rows, sources, marks).begin();
+	REQUIRE((*cursor).vertex == 0);
+	REQUIRE_FALSE(marks.visited(2));
+	++cursor;
+	auto const seed = *cursor;
+	REQUIRE(seed.vertex == 2);
+	REQUIRE(seed.parent == 2);
+	REQUIRE(seed.depth == 0);
+	REQUIRE_FALSE(marks.visited(1));
+	std::vector<g::visit> remaining;
+	while (++cursor != std::default_sentinel) remaining.push_back(*cursor);
+	REQUIRE(remaining.size() == 3);
+	REQUIRE(remaining[0].vertex == 1);
+	REQUIRE(remaining[0].parent == 0);
+	REQUIRE(remaining[0].depth == 1);
+	REQUIRE(remaining[1].vertex == 4);
+	REQUIRE(remaining[1].parent == 2);
+	REQUIRE(remaining[1].depth == 1);
+	REQUIRE(remaining[2].vertex == 3);
+	REQUIRE(remaining[2].parent == 1);
+	REQUIRE(remaining[2].depth == 2);
+	REQUIRE(seed.vertex == 2);
+}
 
 TEST_CASE("set- and map-backed adjacency traverse via stable iterators", "[graph]") {
 	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));

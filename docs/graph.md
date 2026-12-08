@@ -257,11 +257,14 @@ traversal scans O(r + e) reached vertices and their outgoing edges. An owned
 marker adds O(n / 64 + 1) initialization; whole-graph DFS is O(n + m).
 For K supplied sources, duplicates included, multi-source BFS takes
 O(K + r + e) traversal time. Its view stores O(K + r) copied source ids,
-pending seeds and queue records. Eager BFS stores O(r) queue ids with an
-external marker, or reserves O(n) queue capacity with an owned marker.
-Single-source BFS holds O(r) queue records; DFS holds O(depth) frames. `dfs_fold` also has
-O(depth) live accumulators **plus** its O(n / 64 + 1) dense marker. Generating a
-row repeatedly adds its generation cost; callbacks add their own cost.
+pending seeds and queue ids. With an owned marker, the view reserves O(n)
+queue capacity; with an external marker it grows with the reached set.
+Eager BFS stores O(r) queue ids with an external marker, or reserves O(n) queue
+capacity with an owned marker.
+Single-source BFS stores vertex ids; depths follow from level boundaries,
+and the scanning vertex supplies the parent. DFS holds O(depth) frames;
+parents and depths follow from the stack. `dfs_fold` also has O(depth) live
+accumulators **plus** its O(n / 64 + 1) dense marker. Generating a row repeatedly adds its generation cost; callbacks add their own cost.
 `operator++` scans only until the next discovery, so a view permits early
 exit without expanding an entire adjacency row at each yield. One increment
 can still scan many edges; O(1) worst-case increment is not promised.
@@ -277,7 +280,9 @@ including forward-only rows. Targets and source-range values must already fit
 the graph's domain; source-range conversion narrows. Markers must cover every
 vertex they may see. Graphs, their adjacency storage and external markers must
 outlive iteration; callbacks must not mutate adjacency order or invalidate rows.
-A yielded `visit const &` lasts only until cursor increment or destruction.
+Dereferencing either view returns a `visit` value. Use `auto` or `auto const &`
+in range-for loops; `auto &` cannot bind to the returned value. Retaining a
+visit value (including one bound to a local const reference) is safe across increments.
 A cursor may outlive its originating view object,
 but it still borrows the graph and any external marker.
 
@@ -502,10 +507,9 @@ Storing the returned view beyond that full-expression leaves a dangling
 graph reference. Keep a named graph alive for stored views and their cursors.
 External markers preserve state; use `reset`, `next_run` or `clear` when
 starting an independent traversal. Previsited vertices cut off exploration
-through those vertices. Iterator increments can invalidate a retained visit
-reference. CSR uses 32-bit offsets even on 64-bit systems, and a doubled input
-must fit that stored-edge limit. On 32-bit systems the terminal row offset also
-requires a representable `n + 1`. Forward-only adjacency retains stable
+through those vertices. Traversal visits are independent values. CSR uses
+32-bit offsets even on 64-bit systems, and a doubled input must fit that
+stored-edge limit. On 32-bit systems the terminal row offset also requires a representable `n + 1`. Forward-only adjacency retains stable
 iterators; generated rows are owned and resumed by index.
 
 ## Graph pages

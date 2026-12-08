@@ -124,6 +124,28 @@ namespace graph_checks {
 			&& depth == std::vector<atl::graph::vertex_id>{0, 1, 3, 2};
 	}
 
+	constexpr bool traversal_values_and_levels() {
+		using namespace atl::graph;
+		std::array<arc<>, 5> const arcs{{{0, 1}, {0, 2}, {1, 3}, {2, 4}, {3, 4}}};
+		csr const rows(5, arcs);
+		std::array<vertex_id, 3> const sources{0, 2, 0};
+		std::array<atl::uint32, 5> depths{};
+		std::array<vertex_id, 5> parents{};
+		for (auto node : bfs(rows, sources)) {
+			depths[node.vertex] = node.depth;
+			parents[node.vertex] = node.parent;
+		}
+		auto cursor = dfs(rows, 0).begin();
+		auto const &root = *cursor;
+		++cursor;
+		auto const child = *cursor;
+		return root.vertex == 0 && root.depth == 0 && child.vertex == 1 && child.parent == 0 && child.depth == 1
+			&& depths == std::array<atl::uint32, 5>{0, 1, 0, 2, 1}
+			&& parents == std::array<vertex_id, 5>{0, 0, 2, 1, 2};
+	}
+
+	static_assert(traversal_values_and_levels());
+
 	constexpr bool overloads() {
 		using namespace atl::graph;
 		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {3}, {}, {}};

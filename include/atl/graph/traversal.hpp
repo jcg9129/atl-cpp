@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/flat_hash_set.hpp>
 #include <atl/graph/concepts.hpp>
 #include <atl/types/alias.hpp>
@@ -291,6 +292,36 @@ namespace atl::graph {
 			[[nodiscard]] constexpr position const &pos() const { return at; }
 		};
 
+		/** @brief Stable contiguous rows can be paused using only a pointer pair. */
+		template<scannable_graph Graph>
+		struct contiguous_scan {
+			using pointer = decltype(std::ranges::data(std::declval<out_edges_t<Graph> const &>()));
+			pointer next{};
+			pointer last{};
+
+			contiguous_scan() = default;
+
+			constexpr contiguous_scan(Graph const &g, vertex_id u) {
+				auto const &row = graph::out_edges(g, u);
+				atl_assert(std::ranges::size(row) <= none);
+				next = std::ranges::data(row);
+				last = next + std::ranges::size(row);
+			}
+
+			[[nodiscard]] constexpr bool exhausted() const { return next == last; }
+
+			[[nodiscard]] constexpr decltype(auto) current() const { return *next; }
+
+			constexpr void advance() { ++next; }
+		};
+
+		template<scannable_graph Graph>
+		using traversal_scan = std::conditional_t<
+			std::ranges::contiguous_range<out_edges_t<Graph> const>
+				&& std::ranges::sized_range<out_edges_t<Graph> const>
+				&& (has_edges_by_reference<Graph> || std::ranges::borrowed_range<out_edges_t<Graph>>),
+			contiguous_scan<Graph>, edge_scan<Graph, true>>;
+
 		/**
 		 * @brief Marker storage for a traversal iterator: an owned dense_marker
 		 *        when the caller passed none (Marker = void), else a pointer to
@@ -332,13 +363,14 @@ namespace atl::graph {
 	 * keeps that temporary graph alive through the loop. Storing the view beyond
 	 * that full-expression leaves a dangling graph reference. Otherwise the graph
 	 * must outlive use of the view and its iterators; adjacency order and storage
-	 * stay unchanged. Dereferenced visits are invalidated by incrementing or
-	 * destroying the iterator. Targets are in `[0, vertex_count(g))`, vertex
-	 * count is at most `none`, and each row has at most `none` edges.
+	 * stay unchanged. Dereferencing yields a visit by value; `auto` and
+	 * `auto const &` loop variables work, while `auto &` does not. Targets are in
+	 * `[0, vertex_count(g))`, vertex count is at most `none`, and each row has at most `none` edges.
 	 * Graph access is assumed O(1); regenerating rows adds its own cost.
 	 * O(K + reached vertices) storage for copied sources, pending seeds and the
 	 * queue, plus the marker; construction copies K ids in O(K) time. An owned
-	 * dense marker adds O(n / 64 + 1) initialization time and words. No recursion.
+	 * dense marker adds O(n / 64 + 1) initialization time and words and O(n)
+	 * reserved queue capacity. No recursion.
 	 * Single-pass input range; each `begin()` runs a traversal against the
 	 * marker: the default is a fresh internal @ref atl::graph::dense_marker; an external
 	 * @ref atl::graph::visit_marker (see `bfs(g, s, marker)`) is used as-is, so its
@@ -375,19 +407,21 @@ namespace atl::graph {
 	public:
 		/** @brief Single-pass traversal cursor; increments may allocate heap storage. */
 		class iterator {
-			Graph const *g_ = nullptr;
-			/** @brief Every vertex discovered so far; `back()` is the current element. */
-			std::vector<visit> order_;
-			/**
-			 * @brief Up to K supplied seeds not yet yielded, reversed; drained before any
-			 *        expansion so all sources share depth 0.
-			 */
-			std::vector<vertex_id> pending_;
-			/** @brief Index into `order_` of the vertex whose adjacency `edges_` is consuming. */
-			std::size_t scan_ = 0;
-			detail::edge_scan<Graph> edges_;
-			[[no_unique_address]] detail::marks_of<Marker> marks_;
+			// Counts fit vertex_id: each successful mark appends a distinct vertex.
+			// Dereference need not follow the queue's end pointer.
+			vertex_id current_ = 0;
+			uint32 scan_ = 0;
+			uint32 level_end_ = 0;
+			// Depth zero keeps pending-seed handling out of the edge-scanning phase.
+			uint32 depth_ = 0;
 			bool is_done_ = false;
+			Graph const *g_ = nullptr;
+			detail::traversal_scan<Graph> edges_;
+			/** @brief Discovered ids; metadata comes from the scan and level boundaries. */
+			std::vector<vertex_id> order_;
+			/** @brief Remaining seeds, reversed; yielded before expanding any adjacency. */
+			std::vector<vertex_id> pending_;
+			[[no_unique_address]] detail::marks_of<Marker> marks_;
 
 			constexpr void seed(std::span<vertex_id const> sources) {
 				atl_assert(graph::vertex_count(*g_) <= none);
@@ -398,9 +432,12 @@ namespace atl::graph {
 					is_done_ = true;
 					return;
 				}
-				pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
-				order_.push_back({sources[first], sources[first], 0});
-				edges_ = detail::edge_scan<Graph>(*g_, sources[first]);
+				if (first + 1 < sources.size())
+					pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
+				if constexpr (owns_marks) order_.reserve(graph::vertex_count(*g_));
+				order_.push_back(sources[first]);
+				current_ = sources[first];
+				edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
 			}
 
 		public:
@@ -429,17 +466,29 @@ namespace atl::graph {
 			}
 
 			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
-			[[nodiscard]] constexpr visit const &operator*() const { return order_.back(); }
+			[[nodiscard]] constexpr visit operator*() const {
+				auto const v = current_;
+				bool const is_seed = depth_ == 0;
+				return {v, is_seed ? v : order_[scan_], is_seed ? 0 : depth_};
+			}
 
-			/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
-			constexpr iterator &operator++() {
-				while (!pending_.empty()) [[unlikely]] {
-					vertex_id const s = pending_.back();
-					pending_.pop_back();
-					if (marks_.get().try_visit(s)) {
-						order_.push_back({s, s, 0});
-						return *this;
+/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
+#if defined(__GNUC__)
+			[[gnu::flatten]]
+#endif
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
+				if (depth_ == 0) [[unlikely]] {
+					while (!pending_.empty()) [[unlikely]] {
+						vertex_id const s = pending_.back();
+						pending_.pop_back();
+						if (marks_.get().try_visit(s)) {
+							order_.push_back(s);
+							current_ = s;
+							return *this;
+						}
 					}
+					depth_ = 1;
+					level_end_ = uint32(order_.size());
 				}
 				for (;;) {
 					while (edges_.exhausted()) {
@@ -447,12 +496,17 @@ namespace atl::graph {
 							is_done_ = true;
 							return *this;
 						}
-						edges_ = detail::edge_scan<Graph>(*g_, order_[scan_].vertex);
+						if (scan_ == level_end_) {
+							++depth_;
+							level_end_ = uint32(order_.size());
+						}
+						edges_ = detail::traversal_scan<Graph>(*g_, order_[scan_]);
 					}
 					vertex_id const v = graph::target(edges_.current());
 					edges_.advance();
 					if (marks_.get().try_visit(v)) {
-						order_.push_back({v, order_[scan_].vertex, order_[scan_].depth + 1});
+						order_.push_back(v);
+						current_ = v;
 						return *this;
 					}
 				}
@@ -540,7 +594,8 @@ namespace atl::graph {
 	/**
 	 * @brief Depth-first traversal as a lazy range: yields each reachable
 	 *        vertex exactly once, in recursive preorder (children in
-	 *        adjacency order), as a @ref atl::graph::visit.
+	 *        adjacency order), as a @ref atl::graph::visit value. `auto` and
+	 * `auto const &` loop variables work; `auto &` cannot bind to the value.
 	 *
 	 * Iterative — one slim frame per path vertex, no recursion. `operator++`
 	 * is edge-granular like @ref atl::graph::bfs_view; markers, lifetimes and graph
@@ -572,13 +627,11 @@ namespace atl::graph {
 			 */
 			struct frame {
 				vertex_id v;
-				[[no_unique_address]] detail::scan_position_t<Graph> at;
-				uint32 depth;
+				[[no_unique_address]] detail::scan_position_t<Graph, true> at;
 			};
 
 			Graph const *g_ = nullptr;
 			std::vector<frame> stack_;
-			visit current_{};
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 			bool is_done_ = false;
 
@@ -587,8 +640,7 @@ namespace atl::graph {
 					is_done_ = true;
 					return;
 				}
-				current_ = {source, source, 0};
-				stack_.push_back({source, detail::edge_scan<Graph>::initial(*g_, source), 0});
+				stack_.push_back({source, detail::edge_scan<Graph, true>::initial(*g_, source)});
 			}
 
 		public:
@@ -621,20 +673,22 @@ namespace atl::graph {
 			}
 
 			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
-			[[nodiscard]] constexpr visit const &operator*() const { return current_; }
+			[[nodiscard]] constexpr visit operator*() const {
+				auto const size = stack_.size();
+				return {stack_.back().v, stack_[size > 1 ? size - 2 : 0].v, uint32(size - 1)};
+			}
 
 			/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
-			constexpr iterator &operator++() {
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				while (!stack_.empty()) {
 					frame &f = stack_.back();
-					auto scan = detail::edge_scan<Graph>(*g_, f.v, f.at);
+					auto scan = detail::edge_scan<Graph, true>(*g_, f.v, f.at);
 					while (!scan.exhausted()) {
 						vertex_id const v = graph::target(scan.current());
 						scan.advance();
 						if (marks_.get().try_visit(v)) {
 							f.at = scan.pos(); // write back before f can dangle
-							current_ = {v, f.v, f.depth + 1};
-							stack_.push_back({v, detail::edge_scan<Graph>::initial(*g_, v), current_.depth});
+							stack_.push_back({v, detail::edge_scan<Graph, true>::initial(*g_, v)});
 							return *this;
 						}
 					}
