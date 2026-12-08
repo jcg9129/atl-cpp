@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -58,7 +59,8 @@ namespace atl_bench::memory {
 			return scope.finish();
 		} else {
 			decltype(auto) result = std::invoke(run);
-			Catch::Benchmark::deoptimize_value(result);
+			// Through a pointer: MSVC's deoptimize_value cannot take a const object directly.
+			Catch::Benchmark::deoptimize_value(std::addressof(result));
 			return scope.finish();
 		}
 	}

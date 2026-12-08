@@ -13,9 +13,12 @@
 namespace meter = atl_bench::memory;
 
 namespace {
-	/** @brief Allocator block sizes exceed the request by at most malloc rounding per block. */
+	/**
+	 * @brief Allocator block sizes exceed the request by at most malloc rounding per block
+	 *        (macOS rounds its small region to 512-byte quanta).
+	 */
 	bool near(std::size_t measured, std::size_t requested, std::size_t blocks = 1) {
-		return measured >= requested && measured <= requested + 64 * blocks;
+		return measured >= requested && measured <= requested + 512 * blocks;
 	}
 }
 

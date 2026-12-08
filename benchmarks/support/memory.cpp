@@ -5,13 +5,16 @@
 #include "../memory.hpp"
 #include <atomic>
 #include <cstdlib>
-#if defined(__GLIBC__)
+#if defined(_WIN32)
+#include <malloc.h>
+#elif defined(__GLIBC__)
 #include <malloc.h>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #else
-#error "benchmark memory census needs malloc_usable_size or malloc_size"
+#error "benchmark memory census needs malloc_usable_size, malloc_size or _msize"
 #endif
+#include <cstddef>
 #include <cstdint>
 #include <new>
 
@@ -23,12 +26,34 @@ namespace atl_bench::memory {
 		constinit std::atomic<std::ptrdiff_t> live{0}, peak{0};
 		constinit std::atomic<std::size_t> allocations{0};
 
-		std::size_t block_size(void *pointer) noexcept {
-#if defined(__GLIBC__)
+		constexpr std::size_t default_alignment = alignof(std::max_align_t);
+
+		// Over-aligned blocks need the matching platform free; aligned deletes pass the alignment.
+		std::size_t block_size(void *pointer, [[maybe_unused]] std::size_t alignment) noexcept {
+#if defined(_WIN32)
+			return alignment > default_alignment ? _aligned_msize(pointer, alignment, 0) : _msize(pointer);
+#elif defined(__GLIBC__)
 			return malloc_usable_size(pointer);
 #else
 			return malloc_size(pointer);
 #endif
+		}
+
+		void *raw_allocate(std::size_t bytes, std::size_t alignment) noexcept {
+#if defined(_WIN32)
+			return alignment > default_alignment ? _aligned_malloc(bytes, alignment) : std::malloc(bytes);
+#else
+			if (alignment <= default_alignment) return std::malloc(bytes);
+			void *result = nullptr;
+			return posix_memalign(&result, alignment, bytes) == 0 ? result : nullptr;
+#endif
+		}
+
+		void raw_free(void *pointer, [[maybe_unused]] std::size_t alignment) noexcept {
+#if defined(_WIN32)
+			if (alignment > default_alignment) return _aligned_free(pointer);
+#endif
+			std::free(pointer);
 		}
 
 		void record(std::ptrdiff_t bytes) noexcept {
@@ -40,31 +65,28 @@ namespace atl_bench::memory {
 
 		void *allocate(std::size_t bytes, std::size_t alignment) {
 			auto payload = bytes == 0 ? std::size_t(1) : bytes;
-			void *result = nullptr;
-			for (;;) {
-				if (alignment <= alignof(std::max_align_t))
-					result = std::malloc(payload);
-				else if (posix_memalign(&result, alignment, payload) != 0)
-					result = nullptr;
-				if (result) break;
+			// Impossible sizes fail as bad_alloc without reaching malloc (sanitizers abort on them).
+			if (payload > std::size_t(PTRDIFF_MAX)) throw std::bad_alloc();
+			void *result;
+			while (!(result = raw_allocate(payload, alignment))) {
 				auto handler = std::get_new_handler();
 				if (!handler) throw std::bad_alloc();
 				handler();
 			}
 			if (counting.load(std::memory_order_relaxed)) [[unlikely]] {
-				record(std::ptrdiff_t(block_size(result)));
+				record(std::ptrdiff_t(block_size(result, alignment)));
 				allocations.fetch_add(1, std::memory_order_relaxed);
 			}
 			return result;
 		}
 
-		void release(void *pointer) noexcept {
+		void release(void *pointer, std::size_t alignment = default_alignment) noexcept {
 			if (!pointer) return;
 			// Freeing a block that predates the pass lowers the net figure, as intended:
 			// the column reports the peak of (live bytes - live bytes at the start).
 			if (counting.load(std::memory_order_relaxed)) [[unlikely]]
-				record(-std::ptrdiff_t(block_size(pointer)));
-			std::free(pointer);
+				record(-std::ptrdiff_t(block_size(pointer, alignment)));
+			raw_free(pointer, alignment);
 		}
 	}
 
@@ -119,18 +141,18 @@ void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
 
 void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
 
-void operator delete(void *p, std::align_val_t) noexcept { ::operator delete(p); }
+void operator delete(void *p, std::align_val_t a) noexcept { atl_bench::memory::release(p, static_cast<std::size_t>(a)); }
 
-void operator delete[](void *p, std::align_val_t) noexcept { ::operator delete(p); }
+void operator delete[](void *p, std::align_val_t a) noexcept { ::operator delete(p, a); }
 
-void operator delete(void *p, std::size_t, std::align_val_t) noexcept { ::operator delete(p); }
+void operator delete(void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
 
-void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { ::operator delete(p); }
+void operator delete[](void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
 
 void operator delete(void *p, std::nothrow_t const &) noexcept { ::operator delete(p); }
 
 void operator delete[](void *p, std::nothrow_t const &) noexcept { ::operator delete(p); }
 
-void operator delete(void *p, std::align_val_t, std::nothrow_t const &) noexcept { ::operator delete(p); }
+void operator delete(void *p, std::align_val_t a, std::nothrow_t const &) noexcept { ::operator delete(p, a); }
 
-void operator delete[](void *p, std::align_val_t, std::nothrow_t const &) noexcept { ::operator delete(p); }
+void operator delete[](void *p, std::align_val_t a, std::nothrow_t const &) noexcept { ::operator delete(p, a); }

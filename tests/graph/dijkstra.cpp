@@ -66,10 +66,10 @@ namespace {
 	void random_checks() {
 		std::mt19937_64 rng(99817);
 		for (unsigned trial = 0; trial < 100; ++trial) {
-			auto n = 1 + rng() % 65;
+			auto n = std::size_t(1 + rng() % 65);
 			std::vector<std::vector<g::edge<Dist>>> rows(n);
 			std::vector<g::arc<Dist>> arcs;
-			for (std::size_t i = 0, m = rng() % (5 * n); i < m; ++i) {
+			for (std::size_t i = 0, m = std::size_t(rng() % (5 * n)); i < m; ++i) {
 				auto u = g::vertex_id(rng() % n), v = g::vertex_id(rng() % n);
 				auto w = Dist(rng() % 33);
 				if constexpr (std::floating_point<Dist>) w /= Dist(4);
