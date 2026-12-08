@@ -944,6 +944,11 @@ namespace dijkstra_heap_constexpr_checks {
 		std::vector<std::vector<atl::graph::edge<int>>> graph{{{1, 3}}, {{2, 2}}, {}};
 		atl::indexed_d_ary_heap<long long> heap;
 		auto single = atl::graph::dijkstra(graph, 0, heap);
+		if (single.reachable(0) || single.reachable(2)) return false;
+		auto cursor = single.begin();
+		if ((*cursor).vertex != 0 || !single.reachable(0) || single.reachable(1)) return false;
+		++cursor;
+		if ((*cursor).vertex != 1 || single.distance(1) != 3 || single.reachable(2)) return false;
 		single.finish();
 		if (single.distance(2) != 5 || !heap.empty()) return false;
 		auto multi = atl::graph::dijkstra<long long>(graph, std::array{0, 1}, heap);

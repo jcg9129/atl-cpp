@@ -545,3 +545,49 @@ TEST_CASE("Dijkstra incoming coordinates use the same const row as the scan", "[
 	REQUIRE(search.distance(1) == 2);
 	REQUIRE(&search.edge_to(1) == &input.rows[0].readable[0]);
 }
+
+TEST_CASE("Dijkstra indexed queues expose settlements across zero-distance ties and copies", "[graph][dijkstra]") {
+	auto check = []<typename Dist, std::size_t Arity>() {
+		std::vector<std::vector<g::edge<Dist>>> const rows{{{1, 0}, {2, 5}}, {{2, 0}}, {}, {}};
+		atl::indexed_d_ary_heap<Dist, Arity> heap;
+		auto search = g::dijkstra(rows, 0, std::move(heap));
+		REQUIRE_FALSE(search.reachable(0));
+		REQUIRE_FALSE(search.reachable(3));
+		auto cursor = search.begin();
+		REQUIRE((*cursor).vertex == 0);
+		REQUIRE(search.reachable(0));
+		REQUIRE_FALSE(search.reachable(1));
+		++cursor;
+		REQUIRE((*cursor).vertex == 1);
+		REQUIRE(search.distance(1) == 0);
+		REQUIRE_FALSE(search.reachable(2));
+		REQUIRE(search.distance(2) == (std::numeric_limits<Dist>::max)());
+		auto snapshot = search;
+		auto moved = std::move(search);
+		moved.finish();
+		snapshot.finish();
+		for (auto const *result : {&moved, &snapshot}) {
+			REQUIRE(result->distance(2) == 0);
+			REQUIRE(result->parent(2) == 1);
+			REQUIRE(result->path_to(2) == std::vector<g::vertex_id>{0, 1, 2});
+			REQUIRE_FALSE(result->reachable(3));
+		}
+		auto borrowed = g::dijkstra(rows, std::array{0, 1, 0}, heap);
+		for (auto const &node : borrowed) {
+			REQUIRE(borrowed.reachable(node.vertex));
+			REQUIRE_FALSE(heap.contains(node.vertex));
+		}
+		REQUIRE(borrowed.distance(2) == 0);
+		REQUIRE_FALSE(borrowed.reachable(3));
+		// A finished search releases its borrowed heap; reuse must not change its answers.
+		auto again = g::dijkstra(rows, 1, heap);
+		REQUIRE(heap.contains(1));
+		REQUIRE(borrowed.reachable(1));
+		REQUIRE(borrowed.reachable(2));
+		again.finish();
+	};
+	check.template operator()<int, 2>();
+	check.template operator()<unsigned, 4>();
+	check.template operator()<double, 4>();
+	check.template operator()<long double, 4>();
+}

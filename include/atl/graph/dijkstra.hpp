@@ -60,6 +60,13 @@ namespace atl::graph {
 		template<atl::detail::radix_key Key>
 		inline constexpr bool is_radix_dijkstra_heap<atl::radix_heap<Key, vertex_id>> = true;
 
+		template<typename Queue>
+		inline constexpr bool is_indexed_dijkstra_heap = false;
+
+		template<std::totally_ordered Key, std::size_t Arity>
+			requires std::movable<Key> && (Arity >= 2)
+		inline constexpr bool is_indexed_dijkstra_heap<atl::indexed_d_ary_heap<Key, Arity>> = true;
+
 		template<typename Dist, typename Graph>
 		using dijkstra_distance_t = std::conditional_t<std::is_void_v<Dist>, weight_t<Graph>, Dist>;
 	}
@@ -142,13 +149,24 @@ namespace atl::graph {
 		Graph const *g_;
 		std::vector<Dist> distance_;
 		std::vector<predecessor> predecessor_;
+		// Indexed queues retain every discovered, unsettled id exactly once.
+		static constexpr bool uses_heap_marks = detail::is_indexed_dijkstra_heap<std::remove_reference_t<Queue>>;
 		dense_marker settled_;
 		std::conditional_t<std::is_lvalue_reference_v<Queue>,
 						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
 			heap_;
 		settled<Dist> current_{none, none, 0};
+		// Set once the queue drains; a borrowed queue may then serve another search.
+		bool exhausted_ = false;
 
 		constexpr auto &queue() {
+			if constexpr (std::is_lvalue_reference_v<Queue>)
+				return heap_.get();
+			else
+				return heap_;
+		}
+
+		constexpr auto const &queue() const {
 			if constexpr (std::is_lvalue_reference_v<Queue>)
 				return heap_.get();
 			else
@@ -207,13 +225,15 @@ namespace atl::graph {
 							return std::optional(heap.pop());
 					}();
 					if (!entry) break;
-					if (!settled_.try_visit(entry->second)) continue;
+					if constexpr (!uses_heap_marks)
+						if (!settled_.try_visit(entry->second)) continue;
 					u = entry->second;
 					d = entry->first;
 					break;
 				}
 				if constexpr (!Finishes) break;
 			} while (u != none);
+			if (u == none) exhausted_ = true;
 			current_ = {u, u == none ? none : predecessors[u].parent, d};
 		}
 
@@ -254,7 +274,7 @@ namespace atl::graph {
 		/** @brief Initialize a search from a valid source; no arcs are scanned. */
 		constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  predecessor_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			seed(source);
 		}
@@ -264,7 +284,7 @@ namespace atl::graph {
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  predecessor_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			for (auto const &s : sources) seed(vertex_id(s));
 		}
@@ -287,7 +307,10 @@ namespace atl::graph {
 		/** @brief Whether v is settled, including roots already yielded. @pre v is valid. @complexity O(1). */
 		[[nodiscard]] constexpr bool reachable(vertex_id v) const {
 			atl_assert(v < distance_.size());
-			return settled_.visited(v);
+			if constexpr (uses_heap_marks)
+				return distance_[v] != (std::numeric_limits<Dist>::max)() && (exhausted_ || !queue().contains(v));
+			else
+				return settled_.visited(v);
 		}
 
 		/** @brief Exact settled distance, else `std::numeric_limits<Dist>::max()`. @pre v is valid. @complexity O(1). */

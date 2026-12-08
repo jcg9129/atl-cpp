@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -101,9 +102,23 @@ namespace atl {
 			while (i <= (heap_.size() - 1) / Arity && i * Arity + 1 < heap_.size()) {
 				auto best = i * Arity + 1;
 				auto end = best + (std::min)(Arity, heap_.size() - best);
-				for (auto j = best + 1; j < end; ++j)
-					if (heap_[j].first < heap_[best].first) best = j;
-				if (!(heap_[best].first < e.first)) break;
+				bool has_smaller_child;
+				if constexpr (std::is_trivially_copyable_v<Key> && std::copyable<Key>) {
+					auto best_key = heap_[best].first;
+					for (auto j = best + 1; j < end; ++j) {
+						auto const key = heap_[j].first;
+						if (key < best_key) {
+							best = j;
+							best_key = key;
+						}
+					}
+					has_smaller_child = best_key < e.first;
+				} else {
+					for (auto j = best + 1; j < end; ++j)
+						if (heap_[j].first < heap_[best].first) best = j;
+					has_smaller_child = heap_[best].first < e.first;
+				}
+				if (!has_smaller_child) break;
 				put(i, std::move(heap_[best]));
 				i = best;
 			}

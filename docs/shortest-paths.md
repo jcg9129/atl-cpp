@@ -252,7 +252,8 @@ input outside timing. Each timed call constructs fresh library search state,
 including its distance/predecessor arrays and heap: OR-Tools does not reuse a
 wrapper's allocations between samples. The returned search owns the results;
 copying distances or computing a checksum is unnecessary. Result storage differs
-between libraries (atl also retains incoming edges and a settled marker).
+between libraries (atl also retains incoming edges and uses a settled marker
+except with its built-in indexed heaps).
 Every full distance, or the target distance for early stop, is checked against
 the reference in untimed setup. LEMON processes the target's outgoing arcs before
 returning; atl and BGL stop before that expansion. OR-Tools uses its documented
@@ -341,9 +342,10 @@ identity, so a parent vertex alone cannot identify the chosen arc.
 
 Result arrays hold tentative distances and predecessors, including exact incoming
 arc coordinates for stable random-access rows.
-A dense settled marker gates every public query. Removing a minimum key
-settles a vertex; its row is deferred until the next increment. Strict
-relaxation preserves roots and prevents zero-weight parent cycles. The indexed
+A finite distance and absence from a built-in indexed heap identify a settled
+vertex; other queues use a dense settled marker to gate public queries.
+Removing a minimum key settles a vertex; its row is deferred until the next
+increment. Strict relaxation preserves roots and prevents zero-weight parent cycles. The indexed
 heap decreases an existing entry on improvement; the radix heap
 pushes a new entry. Filtered radix extraction drops obsolete distances while
 redistributing buckets, avoiding repeated moves of stale entries. Other lazy
