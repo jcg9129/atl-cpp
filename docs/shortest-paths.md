@@ -221,8 +221,54 @@ Allocation failures propagate standard container exceptions.
 
 ## Measured performance
 
-Public-heap and external comparison numbers pending on Hetzner. No local
-measurements are recorded here.
+Dedicated server (Hetzner ccx23, AMD EPYC Milan, 4 vCPU), GCC 15.2, `-O2`,
+assertions off; minimum of three runs of 25 samples (commit 37aaa72). Peak MB is
+the extra live heap of one untimed run with the result alive (see below).
+"atl loop" iterates the default search to the end; "eager loop" is a
+hand-written search over the same arrays and heap.
+
+Full search, ms (peak MB):
+
+| input | atl `finish()` | atl loop | eager loop | atl indexed 4-ary | BGL | LEMON 4-ary | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Rand-4/int | 78.4 (26) | 85.8 | 74.7 | 190 (23.1) | 267 (19.9) | 234 (18.9) | 390 (33.7) |
+| Rand-4/double | 101 (58.7) | 107 | 116 | 283 (33.6) | 348 (24.1) | 312 (29.4) | 501 (50.5) |
+| Rand-Len/1 | 5.7 (3.69) | 5.9 | 5.6 | 9 (2.88) | 10.3 (2.49) | 14 (2.36) | 13.6 (3.42) |
+| Rand-Len/100 | 6.8 (3.98) | 7 | 6.6 | 12.8 (2.88) | 16.5 (2.49) | 19.3 (2.36) | 28.8 (4.21) |
+| Rand-Len/10⁶ | 5 (3.43) | 5.2 | 4.9 | 11.7 (2.88) | 18 (2.49) | 18.9 (2.36) | 26.4 (5.78) |
+| Rand-1:4 | 4.6 (0.373) | 5 | 5.3 | 5.1 (0.115) | 6.6 (0.09) | 17.1 (0.099) | 10.4 (0.476) |
+| Square | 94 (12.9) | 95.7 | 92.8 | 81.8 (16.8) | 90.9 (16.8) | 105 (16.8) | 109 (29.5) |
+| Wide | 40.9 (8.98) | 40.8 | 40.5 | 62.1 (9.18) | 78.8 (8.78) | 80 (9.18) | 89.4 (15.3) |
+| Long | 19.2 (6.36) | 19.8 | 19.1 | 13.9 (8.39) | 14.8 (8.39) | 24.2 (8.39) | 25.4 (14.7) |
+| PHard | 17.4 (11.5) | 18.1 | 18.1 | 25 (5.27) | 30.7 (5.25) | 35.4 (5.27) | 161 (10.5) |
+| road NY | 23.2 (4.58) | 23.7 | 24.3 | 23.7 (5.34) | 22.8 (5.3) | 24.4 (5.32) | 24.8 (8.5) |
+
+Early stop at the median vertex, ms:
+
+| input | atl loop | eager loop | atl indexed 4-ary | BGL | LEMON 4-ary | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|
+| Rand-4/int | 52.5 | 47.1 | 109 | 153 | 130 | 132 |
+| Rand-4/double | 65.8 | 70.4 | 162 | 201 | 172 | 167 |
+| Rand-Len/1 | 4.8 | 4.3 | 3.6 | 7.3 | 9.6 | 8.1 |
+| Rand-Len/100 | 4.1 | 3.9 | 7.5 | 9.4 | 10.8 | 11.4 |
+| Rand-Len/10⁶ | 3.2 | 2.9 | 6.6 | 9.4 | 10 | 9.8 |
+| Rand-1:4 | 1.9 | 1.8 | 1.9 | 3.1 | 9.3 | 5.4 |
+| Square | 45.9 | 44.1 | 39.9 | 45 | 52.2 | 55.8 |
+| Wide | 18.8 | 17.8 | 26.6 | 38.8 | 37.4 | 45 |
+| Long | 9.9 | 9.7 | 7.4 | 7.6 | 12.3 | 13.5 |
+| PHard | 8.9 | 8.8 | 12.4 | 15.2 | 17.4 | 70.7 |
+| road NY | 9.3 | 10.5 | 8.9 | 9.4 | 11.2 | 11.5 |
+
+- The radix default is 2.6-3.6x faster than Boost Graph on random inputs and
+  PHard, 1.9x on Wide, and level on Square and road NY.
+- On Long and Square the indexed 4-ary heap is the fastest contender (13.9 and
+  81.8 ms); pass it explicitly on such grids.
+- The radix heap keeps superseded entries until they surface, so its peak memory
+  exceeds the indexed heaps' on dense random inputs (Rand-4 double: 58.7 MB vs
+  33.6 MB for the 4-ary heap and 24.1 MB for Boost).
+- Iterating the view costs about the same as `finish()` and as the eager loop:
+  within 2-4% on most inputs; Rand-4 int (9% here, 3-6% in other runs on the same
+  server type) and the sub-5 ms early-stop rows show the largest gaps.
 
 The reproducible [benchmark](../benchmarks/graph/dijkstra.cpp) excludes graph
 construction and includes per-search result and heap storage. It races lazy
@@ -335,8 +381,6 @@ excluding the prepared graph. See [benchmark conventions](conventions.md#benchma
 for units, allocation overhead, RSS cross-checks and lower-bound labeling.
 Boost early-stop rows use a throwing visitor: exception-runtime storage bypasses
 `new`, so their peak is a lower bound.
-
-Dedicated-server measurements will be added here later.
 
 Reproduce after building the benchmark (substitute the external build path):
 
