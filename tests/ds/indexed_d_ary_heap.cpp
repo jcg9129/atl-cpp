@@ -141,11 +141,11 @@ TEST_CASE("Indexed heap comparators: max-heap and stateful orders", "[ds][indexe
 	REQUIRE(max_heap.pop() == std::pair{9, atl::uint32(1)});
 	REQUIRE(max_heap.pop() == std::pair{3, atl::uint32(0)});
 
-	atl::indexed_d_ary_heap<int, 4, nearest_to> near(3, nearest_to{10});
-	REQUIRE(near.key_comp().pivot == 10);
-	near.push(4, 0);
-	near.push(13, 1);
-	near.push(30, 2);
-	REQUIRE(near.pop().first == 13);
-	REQUIRE(near.pop().first == 4);
+	atl::indexed_d_ary_heap<int, 4, nearest_to> nearest(3, nearest_to{10});
+	REQUIRE(nearest.key_comp().pivot == 10);
+	nearest.push(4, 0);
+	nearest.push(13, 1);
+	nearest.push(30, 2);
+	REQUIRE(nearest.pop().first == 13);
+	REQUIRE(nearest.pop().first == 4);
 }

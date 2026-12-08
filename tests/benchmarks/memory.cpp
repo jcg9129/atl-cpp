@@ -17,7 +17,7 @@ namespace {
 	 * @brief Allocator block sizes exceed the request by at most malloc rounding per block
 	 *        (macOS rounds its small region to 512-byte quanta).
 	 */
-	bool near(std::size_t measured, std::size_t requested, std::size_t blocks = 1) {
+	bool close_to(std::size_t measured, std::size_t requested, std::size_t blocks = 1) {
 		return measured >= requested && measured <= requested + 512 * blocks;
 	}
 }
@@ -32,11 +32,11 @@ TEST_CASE("memory census retains returned results and excludes existing inputs")
 		return result;
 	};
 	auto stats = meter::probe(run);
-	REQUIRE(near(stats.peak_bytes, 500 * sizeof(int), 2));
+	REQUIRE(close_to(stats.peak_bytes, 500 * sizeof(int), 2));
 	REQUIRE(stats.allocations == 2);
 	auto retained = [] { return std::vector<int>(700); };
 	stats = meter::probe(retained);
-	REQUIRE(near(stats.peak_bytes, 700 * sizeof(int)));
+	REQUIRE(close_to(stats.peak_bytes, 700 * sizeof(int)));
 	REQUIRE(stats.allocations == 1);
 }
 
@@ -51,7 +51,7 @@ TEST_CASE("all replaceable allocation and deallocation forms share the census") 
 		auto stats = meter::end();
 		REQUIRE(p != nullptr);
 		REQUIRE(reinterpret_cast<std::uintptr_t>(p) % alignment == 0);
-		REQUIRE(near(stats.peak_bytes, 123));
+		REQUIRE(close_to(stats.peak_bytes, 123));
 		REQUIRE(stats.allocations == 1);
 		REQUIRE(during == std::ptrdiff_t(stats.peak_bytes));
 		REQUIRE(after == 0);
@@ -87,7 +87,7 @@ TEST_CASE("allocation edge cases and exception paths") {
 	REQUIRE_THROWS_AS(meter::probe(run), std::runtime_error);
 	auto succeeds = [] { return std::vector<int>(10); };
 	auto stats = meter::probe(succeeds);
-	REQUIRE(near(stats.peak_bytes, 10 * sizeof(int)));
+	REQUIRE(close_to(stats.peak_bytes, 10 * sizeof(int)));
 	REQUIRE(stats.allocations == 1);
 }
 
@@ -104,7 +104,7 @@ TEST_CASE("probe endpoint precedes destruction and reference results stay borrow
 	auto run = [] { return owned_result{}; };
 	auto stats = meter::probe(run);
 	REQUIRE(stats.allocations == 1);
-	REQUIRE(near(stats.peak_bytes, 10 * sizeof(int)));
+	REQUIRE(close_to(stats.peak_bytes, 10 * sizeof(int)));
 	std::vector<int> input(100);
 	auto borrow = [&]() -> auto const & { return input; };
 	stats = meter::probe(borrow);
