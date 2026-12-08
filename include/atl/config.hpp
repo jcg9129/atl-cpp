@@ -25,3 +25,15 @@
 #else
 #define ATL_HAS_INT128 0
 #endif
+
+/**
+ * @brief Force inlining of a hot step function on GCC and Clang; empty elsewhere.
+ *
+ * For resumable views whose per-element step must compile to the same loop as a
+ * hand-written one. Use only where a measurement shows the call boundary costs time.
+ */
+#if defined(__GNUC__)
+#define ATL_ALWAYS_INLINE [[gnu::always_inline]]
+#else
+#define ATL_ALWAYS_INLINE
+#endif
