@@ -112,8 +112,8 @@ namespace atl::graph {
 	 * yielded vertex, resuming after break; it invalidates previous cursors.
 	 * Increment expands the previous vertex's entire row, then settles the next.
 	 * Breaking performs no further scans. Equal-distance order is unspecified.
-	 * Iterators borrow this search and share its cursor; increment, begin(),
-	 * finish(), moving or destroying the search invalidate retained visit references.
+	 * Iterators borrow this search and share its cursor. Settlements are yielded
+	 * by value (bind with auto or auto const&; auto& does not compile).
 	 * Iterators must not outlive or be used after moving the search.
 	 *
 	 * The graph and adjacency storage must remain alive and unchanged. Incoming
@@ -260,7 +260,7 @@ namespace atl::graph {
 			/** @brief Bind to the current settlement of search. */
 			constexpr explicit iterator(dijkstra_view &search) : search_(&search) {}
 
-			/** @brief Current settlement; invalidated by cursor advancement. @pre Not at end. */
+			/** @brief Current settlement by value; the parent is read here. @pre Not at end. */
 			[[nodiscard]] constexpr value_type operator*() const {
 				auto const &c = search_->current_;
 				return {c.vertex, search_->predecessor_[c.vertex].parent, c.distance};
