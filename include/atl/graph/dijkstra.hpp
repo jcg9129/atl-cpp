@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/indexed_d_ary_heap.hpp>
 #include <atl/ds/radix_heap.hpp>
 #include <atl/graph/concepts.hpp>
@@ -149,7 +150,7 @@ namespace atl::graph {
 
 		// A draining run keeps its frontier local instead of publishing each yield.
 		template<bool Finishes>
-		constexpr void advance() {
+		ATL_ALWAYS_INLINE constexpr void advance() {
 			auto u = current_.vertex;
 			auto d = current_.distance;
 			do {
@@ -205,7 +206,7 @@ namespace atl::graph {
 			[[nodiscard]] constexpr value_type const &operator*() const { return search_->current_; }
 
 			/** @brief Expand the current row and settle the next vertex. @pre Not at end. */
-			constexpr iterator &operator++() {
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				search_->template advance<false>();
 				return *this;
 			}
@@ -238,7 +239,7 @@ namespace atl::graph {
 		}
 
 		/** @brief Settle the next vertex, resuming past the last yield; invalidates older cursors. */
-		constexpr iterator begin() {
+		ATL_ALWAYS_INLINE constexpr iterator begin() {
 			advance<false>();
 			return iterator(*this);
 		}
