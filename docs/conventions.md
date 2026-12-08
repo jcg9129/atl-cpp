@@ -69,6 +69,24 @@ Document new conventions here alongside their technical rationale.
   convention — reason from these conventions and first principles; external
   libs are correctness data points only.
 
+## Search view iteration
+
+`bfs`, `dfs` and `dijkstra` views restart from their sources on every `begin()`,
+retaining storage. Their input iterators borrow the view and share its current
+position; visits and settlements are yielded by value (`auto &` is rejected).
+Continuation after `break` is explicit: keep and increment the iterator, or
+use `rest()`, a subrange including the current yield. `finish() &` consumes
+what remains and returns `*this`; `finish() &&` returns the finished view by
+move. `restart(source)` and `restart(sources)` reseed in retained storage.
+
+BFS resets marks using its discovery queue. DFS records discovered vertices;
+Dijkstra records each vertex on its first distance write. Reset restores only
+those vertices and clears the frontier, retaining capacity; there are no
+per-edge stamps or O(n) reset scans. The first begin pays no reset. External
+markers are never cleared by a view; `epoch_marker::next_run()` before restart
+is the strict O(1) marker reset path, except on epoch wrap. BFS/DFS
+`reachable(v)` means discovered according to the marker; Dijkstra means settled.
+
 ## Performance
 
 - Efficiency-first: the fastest correct implementation, constant factors

@@ -185,6 +185,8 @@ DFS never recurses per vertex, including on a million-vertex path.
 | `constexpr auto bfs(Graph const &g, Sources const &sources, Marker &marker)` | multiple sources and persistent marks |
 | `constexpr auto dfs(Graph const &g, vertex_id source)` | `dfs_view<Graph>` in recursive preorder, children in adjacency order |
 | `constexpr auto dfs(Graph const &g, vertex_id source, Marker &marker)` | preorder with persistent visited state |
+| `constexpr auto dfs(Graph const &g, Sources const &sources)` | successive preorder trees in source order |
+| `constexpr auto dfs(Graph const &g, Sources const &sources, Marker &marker)` | successive trees with persistent marks |
 | `constexpr void bfs_visit(Graph const &g, vertex_id source, Step step)` | eager `step(v, parent, depth)` per discovery |
 | `constexpr void bfs_visit(Graph const &g, vertex_id source, Marker &marker, Step step)` | eager with persistent marks |
 | `constexpr void bfs_visit(Graph const &g, Sources const &sources, Step step)` | eager multiple sources |
@@ -194,12 +196,36 @@ All graph parameters satisfy the resumable-scan constraints described above;
 `Sources const` satisfies `vertex_range`; `Marker` satisfies `visit_marker`;
 `Step` satisfies `bfs_step_event` (`std::invocable<Step &, vertex_id, vertex_id, uint32>`).
 The views may also be constructed directly with these source/marker combinations.
-`begin() const` creates a cursor and `end() const` returns `std::default_sentinel_t`.
+`begin()` starts over from the view's sources using retained storage;
+`end() const` returns `std::default_sentinel_t`. With owned marks, two full
+iterations yield the same sequence. `restart(source)` and `restart(sources)`
+replace the sources in the same storage; DFS roots successive trees in source
+order. Both views also accept multiple sources at construction.
+
+Keep an iterator to continue after `break`, or use `view.rest()`: it returns
+a `std::ranges::subrange` of the current iterator and `std::default_sentinel`,
+including the current yield. Increment a kept iterator to move past that yield.
+Before the first begin, `rest()` starts from the sources. `finish() &` consumes
+the remaining traversal and returns `*this`; `finish() &&` finishes a temporary
+and returns it by move. `reachable(v)` reports discovery from the marker,
+including caller-supplied marks (for custom markers this query requires
+`visited(v) const`). Dijkstra instead reports settlement.
+
+Reset visits only the previous run's discovered vertices: BFS clears marks
+using its queue; DFS keeps one touched id per discovery, clears those marks
+and empties its stack. Capacity is reused; repeating a run needs no allocation
+after the first run. The first begin pays no reset. Caller-supplied marks are
+never cleared, preserving component labels. With `epoch_marker`, the caller
+uses `marker.next_run()` before `view.restart(source)` for the strict O(1)
+marker reset path (apart from epoch wrap); replacing K sources still costs
+O(K). Owned-marker reset costs O(previous discoveries), never O(n).
 Their iterators have `value_type = visit`, `difference_type = std::ptrdiff_t`,
 `iterator_concept = std::input_iterator_tag`, read-only dereference, prefix
-increment, void postfix increment and sentinel equality. When marker storage permits default construction, the unbound cursor must
-be assigned a bound cursor prior to use. Copying a cursor does not create a
-multipass range.
+increment, void postfix increment and sentinel equality. An unbound cursor
+equals the sentinel. Cursors borrow the view and share its position; copying
+a cursor does not create independent traversal state. The view must outlive
+its iterators. A new `begin()`, `restart()`, move or assignment invalidates
+previous cursors.
 
 ### DFS events and folds
 
@@ -262,8 +288,9 @@ queue capacity; with an external marker it grows with the reached set.
 Eager BFS stores O(r) queue ids with an external marker, or reserves O(n) queue
 capacity with an owned marker.
 Single-source BFS stores vertex ids; depths follow from level boundaries,
-and the scanning vertex supplies the parent. DFS holds O(depth) frames;
-parents and depths follow from the stack. `dfs_fold` also has O(depth) live
+and the scanning vertex supplies the parent. DFS holds O(depth) frames and
+O(r) touched ids (plus O(K) source and pending ids for a forest); parents and
+depths follow from the stack. `dfs_fold` also has O(depth) live
 accumulators **plus** its O(n / 64 + 1) dense marker. Generating a row repeatedly adds its generation cost; callbacks add their own cost.
 `operator++` scans only until the next discovery, so a view permits early
 exit without expanding an entire adjacency row at each yield. One increment
@@ -300,6 +327,7 @@ refer to the resulting search when marks are prepopulated.
 | `constexpr explicit dense_marker(std::size_t n)` | one bit per vertex; O(n / 64 + 1) initialization |
 | `constexpr bool try_visit(vertex_id v)` / `constexpr bool visited(vertex_id v) const` | O(1), asserted `v < n` |
 | `constexpr void reset()` | clear dense bits, O(n / 64 + 1) |
+| `constexpr void reset(vertex_id v)` | clear one dense mark, O(1), asserted `v < n` |
 | `constexpr explicit epoch_marker(std::size_t n)` | one `uint32` stamp per vertex; O(n) initialization |
 | epoch `try_visit` / `visited` | O(1), asserted `v < n` |
 | `constexpr void next_run()` | O(1), with an O(n) clear on epoch wrap |
@@ -408,6 +436,12 @@ from requested heap bytes.
 Dedicated-server timings and memory tables will be added after measurement.
 
 ### Traversal throughput
+
+Restart rows retain one view and reseed it for each invocation, beside the
+existing fresh-view rows. The largest random input also runs batches of 1000
+searches from different sources, stopping after 64 visits: fresh view, restart,
+and caller `epoch_marker::next_run()` plus restart. These rows have no
+published timing table yet.
 
 [benchmarks/graph/traversal.cpp](../benchmarks/graph/traversal.cpp) compares
 complete traversal loops, lazy yields, eager event delivery, allocated seed
@@ -538,7 +572,7 @@ restores row starts without allocating a separate cursor array.
 
 BFS queues discoveries and resumes a paused edge scan at each yield. All seeds
 are delivered at depth zero prior to expansion. Eager BFS queues ids and gets
-depth from level boundaries. DFS frames retain only a vertex, depth and resume
+depth from level boundaries. DFS retains a touched-id list in addition to frames holding a vertex and resume
 position; rows are reloaded as a span or reference when a frame resumes.
 A fold adds an accumulator and its incoming edge to each frame, merging the
 child into the parent as it completes. Dense bits or generation stamps control

@@ -87,6 +87,8 @@ namespace atl::graph {
 	/** @brief Queue contract for Dijkstra: numeric key_type, push(key, vertex),
 	 * pop() returning `std::pair<key_type, vertex_id>`, empty(), and reset(n).
 	 * reset(n) empties the queue for ids in [0, n), restoring its insertion bound.
+	 * For an unchanged domain it must reuse capacity and cost O(queued entries + 1),
+	 * with a constant depending on key width for radix queues.
 	 * push inserts or decreases a key; keys are at least the last popped key.
 	 * pop extracts a minimum. Duplicate vertices are allowed; the search skips
 	 * already-settled vertices. empty() is const and convertible to bool.
@@ -114,15 +116,18 @@ namespace atl::graph {
 	};
 
 	/**
-	 * @brief Stateful, resumable single-pass shortest-path view for nonnegative weights.
+	 * @brief Stateful, restartable shortest-path view for nonnegative weights.
 	 * @tparam Graph Weighted graph supporting traversal's resumable row scans.
 	 * @tparam Dist Integral (except bool) or floating distance, defaulting to the weight type.
 	 * @tparam Queue Deduced queue storage; lvalue references borrow, values own.
 	 * A borrowed queue must remain alive and exclusively used by this search,
 	 * including across resumption. Construction resets it for the graph size.
 	 *
-	 * Only settled results are visible. Each begin() advances past the last
-	 * yielded vertex, resuming after break; it invalidates previous cursors.
+	 * Only settled results are visible. Each begin() starts over from the sources,
+	 * invalidating previous cursors and reusing storage. rest() includes the current
+	 * settlement; increment a kept iterator to continue past it after break.
+	 * Reset restores only vertices whose distance was written, once per vertex;
+	 * the first begin() pays no reset. Sources and touched ids retain capacity.
 	 * Increment expands the previous vertex's entire row, then settles the next.
 	 * Breaking performs no further scans. Equal-distance order is unspecified.
 	 * Iterators borrow this search and share its cursor. Settlements are yielded
@@ -133,7 +138,7 @@ namespace atl::graph {
 	 * edges are borrowed when scans yield storage lvalues (including CSR spans),
 	 * otherwise copied into the search. Borrowed edge references last while the
 	 * graph is alive and unchanged; copied references last while the search lives
-	 * without being moved or assigned. Settled edge references survive resumption.
+	 * without being moved or assigned. Settled edge references survive resumption, but restart invalidates copied edges.
 	 * @pre Vertex count at most none; valid sources/targets and row lengths at most
 	 * none (asserted). Every scanned weight is nonnegative (asserted). Conversions
 	 * and sums fit Dist, and finite distances are below `std::numeric_limits<Dist>::max()`.
@@ -163,6 +168,11 @@ namespace atl::graph {
 
 		Graph const *g_;
 		std::vector<Dist> distance_;
+		std::vector<vertex_id> touched_;
+		std::vector<vertex_id> sources_;
+		vertex_id source_ = none;
+		bool has_begun_ = false;
+		friend struct detail::search_view_test_access;
 		std::vector<predecessor> predecessor_;
 		// Indexed queues retain every discovered, unsettled id exactly once.
 		static constexpr bool uses_heap_marks = detail::is_indexed_dijkstra_heap<std::remove_reference_t<Queue>>;
@@ -197,9 +207,30 @@ namespace atl::graph {
 		constexpr void seed(vertex_id s) {
 			atl_assert(s < distance_.size());
 			if (distance_[s] == 0) return;
+			touched_.push_back(s);
 			distance_[s] = 0;
 			predecessor_[s].parent = s;
 			queue().push(0, s);
+		}
+
+		constexpr void reset() {
+			for (auto v : touched_) {
+				distance_[v] = (std::numeric_limits<Dist>::max)();
+				predecessor_[v] = {};
+				if constexpr (!uses_heap_marks) settled_.reset(v);
+			}
+			touched_.clear();
+			queue().reset(distance_.size());
+			current_ = {none, none, 0};
+			exhausted_ = false;
+			has_begun_ = false;
+		}
+
+		constexpr void seed_sources() {
+			if (source_ != none)
+				seed(source_);
+			else
+				for (auto s : sources_) seed(s);
 		}
 
 		// A draining run keeps its frontier local instead of publishing each yield.
@@ -224,6 +255,7 @@ namespace atl::graph {
 						atl_assert(w >= 0);
 						auto const next = Dist(d + Dist(w));
 						if (next < distance[v]) {
+							if (distance[v] == (std::numeric_limits<Dist>::max)()) touched_.push_back(v);
 							distance[v] = next;
 							predecessors[v].parent = u;
 							if constexpr (indexes_edges)
@@ -301,6 +333,7 @@ namespace atl::graph {
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
 			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
+			source_ = source;
 			seed(source);
 		}
 
@@ -311,13 +344,50 @@ namespace atl::graph {
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
 			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
-			for (auto const &s : sources) seed(vertex_id(s));
+			for (auto const &s : sources) sources_.push_back(vertex_id(s));
+			seed_sources();
 		}
 
-		/** @brief Settle the next vertex, resuming past the last yield; invalidates older cursors. */
+		/** @brief Start over from the sources, reusing all storage. */
 		constexpr iterator begin() {
+			if (has_begun_) {
+				reset();
+				seed_sources();
+			}
+			has_begun_ = true;
 			advance<false>();
 			return iterator(*this);
+		}
+
+		/** @brief Range from the current settlement, or the start if never begun. */
+		[[nodiscard]] constexpr auto rest() {
+			if (!has_begun_) {
+				has_begun_ = true;
+				advance<false>();
+			}
+			return std::ranges::subrange(iterator(*this), std::default_sentinel);
+		}
+
+		/** @brief Reseed in the same storage. */
+		constexpr dijkstra_view &restart(vertex_id source) {
+			atl_assert(source < distance_.size());
+			reset();
+			sources_.clear();
+			source_ = source;
+			seed_sources();
+			return *this;
+		}
+
+		/** @brief Reseed with multiple sources in the same storage. */
+		template<typename Sources>
+			requires vertex_range<Sources const>
+		constexpr dijkstra_view &restart(Sources const &sources) {
+			reset();
+			sources_.clear();
+			source_ = none;
+			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+			seed_sources();
+			return *this;
 		}
 
 		/** @brief Sentinel for exhaustion. */
@@ -325,7 +395,8 @@ namespace atl::graph {
 
 		/** @brief Settle and expand everything remaining. @return This search. */
 		constexpr dijkstra_view &finish() & {
-			advance<true>();
+			has_begun_ = true;
+			if (!exhausted_) advance<true>();
 			return *this;
 		}
 
@@ -335,7 +406,8 @@ namespace atl::graph {
 		 * @return The finished search.
 		 */
 		constexpr dijkstra_view finish() && {
-			advance<true>();
+			has_begun_ = true;
+			if (!exhausted_) advance<true>();
 			return std::move(*this);
 		}
 

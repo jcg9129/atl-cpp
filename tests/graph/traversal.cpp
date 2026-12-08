@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "search_view_test_access.hpp"
 
 namespace g = atl::graph;
 using atl::uint32;
@@ -214,13 +215,14 @@ TEST_CASE("bfs retains generated rows across yields and cursor copies", "[graph]
 			return row{};
 		}
 	});
-	auto cursor = g::bfs(graph, 0).begin();
+	auto view = g::bfs(graph, 0);
+	auto cursor = view.begin();
 	++cursor;
 	REQUIRE((*cursor).vertex == 1);
 	auto copied = cursor;
 	auto moved = std::move(cursor);
 	++copied;
-	++moved;
+	// Both cursors observe the view's shared current position.
 	REQUIRE((*copied).vertex == 2);
 	REQUIRE((*moved).vertex == 2);
 	REQUIRE(generated == std::array<std::size_t, 6>{1, 0, 0, 0, 0, 0});
@@ -468,7 +470,8 @@ TEST_CASE("bfs seeds stay lazy across duplicates and level boundaries", "[graph]
 	std::vector<std::vector<g::vertex_id>> const rows{{1}, {3}, {4}, {}, {}};
 	std::array<g::vertex_id, 4> const sources{0, 0, 2, 2};
 	g::epoch_marker marks(rows.size());
-	auto cursor = g::bfs(rows, sources, marks).begin();
+	auto view = g::bfs(rows, sources, marks);
+	auto cursor = view.begin();
 	REQUIRE((*cursor).vertex == 0);
 	REQUIRE_FALSE(marks.visited(2));
 	++cursor;
@@ -805,4 +808,123 @@ TEST_CASE("traversal: sentinel sources and out-of-range marker queries are asser
 	REQUIRE(atl_test::aborts([&] { (void)marker.visited(1); }));
 	g::dense_marker dense(1);
 	REQUIRE(atl_test::aborts([&] { (void)dense.visited(1); }));
+}
+
+TEST_CASE("search traversals restart, resume and finish in retained storage", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1, 2, 1}, {3}, {3}, {}, {5}, {}};
+	auto collect = [](auto &&range) {
+		std::vector<std::array<g::vertex_id, 3>> result;
+		for (auto [v, p, d] : range) result.push_back({v, p, d});
+		return result;
+	};
+	auto check = [&](auto make) {
+		auto view = make(0);
+		REQUIRE_FALSE(view.reachable(0));
+		auto expected = collect(view);
+		REQUIRE(collect(view) == expected);
+		REQUIRE(view.reachable(3));
+		REQUIRE_FALSE(view.reachable(4));
+		for (auto node : view)
+			if (node.vertex == 1) break;
+		REQUIRE(view.reachable(1));
+		REQUIRE_FALSE(view.reachable(3));
+		auto remaining = collect(view.rest());
+		REQUIRE(remaining == std::vector(expected.begin() + 1, expected.end()));
+		auto cursor = view.begin();
+		++cursor;
+		auto copy = cursor;
+		++cursor;
+		REQUIRE((*copy).vertex == expected[2][0]);
+		REQUIRE(&view.finish() == &view);
+		REQUIRE(view.rest().empty());
+		REQUIRE(view.reachable(3));
+		for (bool is_partial : {true, false}) {
+			view.restart(0);
+			if (is_partial)
+				(void)view.begin();
+			else
+				view.finish();
+			view.restart(4);
+			REQUIRE_FALSE(view.reachable(0));
+			REQUIRE(collect(view) == collect(make(4)));
+			std::array<g::vertex_id, 3> sources{4, 0, 4};
+			view.restart(sources);
+			REQUIRE(collect(view) == collect(make(sources)));
+		}
+		using view_type = decltype(view);
+		static_assert(std::same_as<decltype(make(0).finish()), view_type>);
+		static_assert(std::same_as<decltype(view.finish()), view_type &>);
+		auto moved = make(0).finish();
+		REQUIRE(moved.reachable(3));
+		REQUIRE(moved.rest().empty());
+		REQUIRE(collect(moved) == expected);
+	};
+	check([&](auto source) { return g::bfs(rows, source); });
+	check([&](auto source) { return g::dfs(rows, source); });
+}
+
+TEST_CASE("search traversal restart preserves external markers and supports epochs", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}, {4}, {}};
+	auto check = [&](auto make) {
+		g::dense_marker marks(rows.size());
+		marks.try_visit(4);
+		auto view = make(0, marks);
+		(void)view.begin();
+		view.restart(3).finish();
+		REQUIRE(marks.visited(0));
+		REQUIRE(marks.visited(3));
+		REQUIRE(marks.visited(4));
+		REQUIRE_FALSE(marks.visited(1));
+		view.restart(0);
+		REQUIRE(view.begin() == view.end());
+		REQUIRE(view.reachable(4));
+		g::epoch_marker epochs(rows.size());
+		auto repeated = make(0, epochs);
+		repeated.finish();
+		epochs.next_run();
+		repeated.restart(std::array{g::vertex_id(3), g::vertex_id(0)}).finish();
+		for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE(repeated.reachable(v));
+		epochs.next_run();
+		repeated.restart(3);
+		REQUIRE_FALSE(repeated.reachable(0));
+		repeated.finish();
+		REQUIRE(repeated.reachable(4));
+	};
+	check([&](auto source, auto &marks) { return g::bfs(rows, source, marks); });
+	check([&](auto source, auto &marks) { return g::dfs(rows, source, marks); });
+}
+
+TEST_CASE("traversal reset tracks vertices once and retains capacity", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> rows(1000);
+	rows[0] = {0, 1, 1, 1};
+	rows[1] = {0, 2, 2};
+	auto check = [&](auto view) {
+		using access = g::detail::search_view_test_access;
+		REQUIRE(access::touched_size(view) == 0);
+		view.finish();
+		REQUIRE(access::touched_size(view) == 3);
+		auto const storage = access::storage(view);
+		view.restart(900).finish();
+		REQUIRE(access::touched_size(view) == 1);
+		REQUIRE(access::storage(view) == storage);
+		REQUIRE_FALSE(view.reachable(0));
+		view.restart(0).finish();
+		REQUIRE(access::touched_size(view) == 3);
+		REQUIRE(access::storage(view) == storage);
+	};
+	check(g::bfs(rows, 0));
+	check(g::dfs(rows, 0));
+}
+
+TEST_CASE("DFS forest skips premarked roots and preserves source order", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {}, {3}, {}, {}};
+	g::dense_marker marks(rows.size());
+	marks.try_visit(4);
+	auto view = g::dfs(rows, std::array{4, 2, 2, 0}, marks);
+	std::vector<g::vertex_id> found;
+	for (auto node : view) found.push_back(node.vertex);
+	REQUIRE(found == std::vector<g::vertex_id>{2, 3, 0, 1});
+	view.restart(std::array<int, 0>{});
+	REQUIRE(view.rest().empty());
+	REQUIRE(view.reachable(4));
 }

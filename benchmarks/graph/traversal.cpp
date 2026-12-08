@@ -329,6 +329,21 @@ namespace {
 					}
 					return acc;
 				});
+
+				if constexpr (owns_marker) {
+					auto reusable = g::bfs(h, 0);
+					auto run = [&] {
+						reusable.restart(0);
+						uint64 acc = 0;
+						for (auto node : reusable) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+						return acc;
+					};
+					REQUIRE(run() == bfs_expected);
+					measure(prefix + " | bfs view restart" + suffix, bfs_expected, run);
+				}
 				measure(prefix + " | bfs eager" + suffix, bfs_expected, eager_bfs);
 				measure(prefix + " | bfs_visit" + suffix, bfs_expected, [&] {
 					uint64 acc = 0;
@@ -368,11 +383,78 @@ namespace {
 					}
 					return acc;
 				});
+
+				if constexpr (owns_marker) {
+					auto reusable = g::dfs(h, 0);
+					auto run = [&] {
+						reusable.restart(0);
+						uint64 acc = 0;
+						for (auto node : reusable) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+						return acc;
+					};
+					REQUIRE(run() == dfs_expected);
+					measure(prefix + " | dfs view restart" + suffix, dfs_expected, run);
+				}
 				measure(prefix + " | dfs eager" + suffix, dfs_expected, eager_dfs);
 			};
 			marker_rows.template operator()<g::dense_marker>("owned bit");
 			marker_rows.template operator()<visit_marker_by_bytes>("byte");
 		}
+	}
+
+	/** @brief Repeated short searches on the largest input, stopping without an extra increment. */
+	template<g::detail::scannable_graph Graph>
+	void many_search_rows(Graph const &h) {
+		auto race = [&](std::string const &name, auto make, auto make_external) {
+			auto consume = [](auto &view) {
+				uint64 acc = 0;
+				unsigned count = 0;
+				for (auto node : view) {
+					acc += node.vertex;
+					if (++count == 64) break;
+				}
+				return acc;
+			};
+			auto fresh = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					auto view = make(source);
+					acc += consume(view);
+				}
+				return acc;
+			};
+			auto const expected = fresh();
+			measure(name + " | many small searches fresh", expected, fresh);
+			auto view = make(0);
+			auto restart = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					view.restart(source);
+					acc += consume(view);
+				}
+				return acc;
+			};
+			REQUIRE(restart() == expected);
+			measure(name + " | many small searches restart", expected, restart);
+			g::epoch_marker marks(g::vertex_count(h));
+			auto external = make_external(marks);
+			auto epoch_restart = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					marks.next_run();
+					external.restart(source);
+					acc += consume(external);
+				}
+				return acc;
+			};
+			REQUIRE(epoch_restart() == expected);
+			measure(name + " | many small searches epoch_marker+restart", expected, epoch_restart);
+		};
+		race("bfs", [&](auto source) { return g::bfs(h, source); }, [&](auto &marks) { return g::bfs(h, 0, marks); });
+		race("dfs", [&](auto source) { return g::dfs(h, source); }, [&](auto &marks) { return g::dfs(h, 0, marks); });
 	}
 
 	/** @brief A connected-ish random sparse digraph: a random tree plus random arcs up to @p m. */
@@ -659,7 +741,9 @@ TEST_CASE("bfs_visit queue", "[graph]") {
 		for (uint32 v = 1; v < n; ++v) arcs.push_back({v - 1, v});
 		bfs_visit_rows("path n=1e6", g::csr<g::vertex_id>(n, arcs));
 	}
-	bfs_visit_rows("random n=4e6 m=1.6e7", random_digraph(4'000'000, 16'000'000));
+	auto const largest = random_digraph(4'000'000, 16'000'000);
+	bfs_visit_rows("random n=4e6 m=1.6e7", largest);
+	many_search_rows(largest);
 }
 
 TEST_CASE("bfs over tiny components", "[graph]") {
