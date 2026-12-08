@@ -122,6 +122,131 @@ construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
 O(nm²+n+m) and O((n+m)m log(U+1)+n+m) bounds exclude them from timing at these sizes.
 
+### Standard families
+
+The shared independent generators in `benchmarks/graph/inputs.hpp` extend the
+race without replacing the older shapes or rows. The library computes a reference
+flow value before measurement; every retained contender is checked against it
+before its timing. Each family uses one deterministic
+seed, 13502460 (the deterministic killers and AK need none), and 0-based ids.
+Use `--benchmark-samples 25` for a complete run. Standard families time only
+`library`, `library value`, Dinic, capacity-scaling Dinic and ISAP, subject to
+the family-specific pilot exclusions below. The older shapes retain all their
+microbenchmark rows. The optional DTU case retains its existing rows and size.
+Sizes follow the study progressions, with a 20-minute
+budget for the entire binary, including construction and correctness checks.
+
+| family | parameters | vertices | arcs |
+|---|---|---:|---:|
+| GENRMF-Long | a=32, b=1024, c1=1, c2=10000 | 1048576 | 5110784 |
+| GENRMF-Wide | a=147, b=12, c1=1, c2=10000 | 259308 | 1267875 |
+| Washington RLG-Long | mode 2, rows=64, levels=16384, cap=10000 | 1048578 | 3145664 |
+| Washington RLG-Wide | mode 2, rows=8192, levels=64, cap=10000 | 524290 | 1564672 |
+| Washington Line-Moderate | mode 6, rows=32768, cols=4, degree=91 | 131074 | 11910996 |
+| Washington Dinic killer | mode 9, n=8388608 | 8388608 | 16777213 |
+| Washington Goldberg killer | mode 10, k=4194304 | 12582915 | 16777217 |
+| AK | k=32768 | 131078 | 196615 |
+| AC complete acyclic | n=2048, increasing arc order | 2048 | 2096128 |
+| DTU super-resolution | external `dtu-superres_graph.max` | 43522 | 742732 |
+
+Local ARM64 pilots use GCC 15.2, `-O2 -g -DNDEBUG -std=c++23`, assertions off.
+A contender is omitted only on a family where a solve exceeds 10 seconds or
+20 times the fastest row. The library always stays; all retained rows are
+checked against its flow value. Generator time is outside the pilot solve timer.
+
+| family | omitted contenders | pilot evidence |
+|---|---|---|
+| GENRMF-Long | Dinic, scaling Dinic, ISAP | each exceeded 15 s; library 0.584 s |
+| GENRMF-Wide | Dinic, scaling Dinic, ISAP | each exceeded 12 s; library 1.52 s |
+| RLG-Long | Dinic, scaling Dinic, ISAP | each exceeded 12 s; library 0.285 s |
+| RLG-Wide | Dinic, scaling Dinic, ISAP | each exceeded 12 s; library 1.34 s |
+| Line-Moderate | scaling Dinic | exceeded 12 s; value-only HLPP 0.249 s |
+| Dinic killer | Dinic, ISAP | each exceeded 12 s already at n=4194304 |
+| Goldberg killer | Dinic, scaling Dinic, ISAP | each exceeded 12 s already at k=2097152 |
+| AK | Dinic, scaling Dinic, ISAP | each exceeded 12 s; library 7.01 s |
+| AC | scaling Dinic | 2.18 s versus Dinic's 0.079 s, over 20 times slower |
+
+The full-run budget balances the families: GENRMF-Wide uses nominal N=2^18
+instead of 2^19 (library/value pilots rise from 1.52/1.40 s to 4.12/4.08 s),
+and RLG-Wide uses N=2^19 instead of 2^20 (1.34/1.26 s versus 4.86/4.16 s).
+Line-Moderate uses N=2^17; the next N=2^18 setting has 33521660 arcs and
+Dinic takes 8.87 s rather than 2.88 s. AK keeps k=32768, about 2^17 vertices.
+The two Washington killers grow beyond the general target range until their
+slowest retained solver exceeds 0.5 s: pilot library/value times are
+0.664/0.502 s for the Dinic killer and 1.35/0.640 s for the Goldberg killer.
+AC is the intentional dense exception to the vertex target. No generated sparse
+standard family falls below 2^17 vertices, and no per-case sample overrides are used.
+
+AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off. Standard families: 2026-12-07,
+commit 5ce13b1; DTU super-resolution: 2026-12-08, commit 2fa639f.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain), `-march=native -O2 -g -DNDEBUG -std=c++23`
+(native column). Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
+The fastest value in each row is bold; n/a marks a contender omitted on that family.
+
+| family | library | library value | by dinic | by capacity scaling dinic | by isap | native library ms |
+|---|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 1120 | **883** | n/a | n/a | n/a | 1116 |
+| GENRMF-Wide | 1522 | **1453** | n/a | n/a | n/a | 1471 |
+| RLG-Long | 503 | **343** | n/a | n/a | n/a | 503 |
+| RLG-Wide | 1453 | **1373** | n/a | n/a | n/a | 1486 |
+| Line-Moderate | 755 | **551** | 2474 | n/a | 1194 | 772 |
+| Dinic killer | 1268 | 935 | n/a | **749** | n/a | 1345 |
+| Goldberg killer | 1644 | **1199** | n/a | n/a | n/a | 1730 |
+| AK | **6910** | 6915 | n/a | n/a | n/a | 6881 |
+| AC | 138 | 103 | **89.1** | n/a | 275 | 138 |
+| DTU super-resolution | 19.8 | **13.3** | 63.7 | 270 | 38.6 | 29.8 |
+
+Observations. Among the complete solvers retained on each family, the default
+`library` is the fastest on every standard family except two: on the Dinic killer
+capacity-scaling Dinic takes 749 ms against 1268 ms, and on AC Dinic takes 89.1 ms
+against 138 ms. On DTU super-resolution `library` (19.8 ms) is the fastest complete
+solver, ahead of ISAP (38.6 ms), Dinic (63.7 ms) and capacity-scaling Dinic (270 ms).
+The value-only phase (`library value`) is faster than `library` on every family
+except AK, where the two are within 0.1% (6910 and 6915 ms). The native build is
+slower than the plain build on DTU: `library` takes 29.8 ms against 19.8 ms,
+`library value` 17.6 against 13.3 ms, Dinic 73.3 against 63.7 ms, capacity-scaling
+Dinic 313 against 270 ms and ISAP 41.1 against 38.6 ms. On the other families the
+native `library` time is within 7% of the plain time, in either direction.
+
+GENRMF follows Goldfarb and Grigoriadis (1988), with Tamas Badics's 1991
+construction: square frames with bidirectional grid arcs of fixed capacity
+10000a² and forward random-permutation arcs with capacities uniform in
+[1,10000]. This follows the archived code; the CATS page reverses the two
+capacity roles. For nominal N=2^x, Long uses a=round(N^(1/4)), b=round(sqrt(N));
+Wide uses a=round(N^(2/5)), b=round(N^(1/5)). Rounding can change the vertex count.
+
+Washington credits Richard Anderson's seminar students. RLG chooses three
+distinct uniform targets in the next level, capacities in [1,10000], with
+fixed terminal capacities 30000, following code rather than CATS's description.
+Long keeps 64 vertices per level and grows the number of levels as N/64; Wide
+transposes that shape. DIMACS Line-Moderate uses rows=N/4, cols=4 and
+degree=round(sqrt(N)/4), chooses that many distinct forward offsets in
+[1,4*degree], clips them at the sink, and uses capacities in [1,1000000] with
+corrected CATS terminal capacities degree*1000000. Modes 9 and 10 respectively
+stress Dinic and Goldberg's original push-relabel algorithm. AK credits Boris
+Cherkassky and Andrew Goldberg (1994); its 4k+6 vertices, 6k+7 arcs and flow
+value 2k+3 are checked against an independent oracle at small k. AC credits
+G. Waissi and J. Setubal (1991), with capacities uniform in [1,1000000].
+
+Sources: [DIMACS network generators](https://archive.dimacs.rutgers.edu/pub/netflow/generators/network/),
+[DIMACS core experiments](https://archive.dimacs.rutgers.edu/pub/netflow/general-info/newcore.tex),
+[CATS synthetic families (archived)](https://web.archive.org/web/20080828003922/http://www.avglab.com/andrew/CATS/maxflow_synthetic.htm),
+and Chandran and Hochbaum, *A computational study of the pseudoflow and
+push-relabel algorithms for the maximum flow problem* (2009). These are
+independent distribution implementations; no original generator code is copied.
+The random families use `std::mt19937_64`, without reproducing original streams.
+
+The vision input is from Jensen, Jeppesen, Dahl and Dahl's
+[DTU Min-Cut/Max-Flow Problem Instances for Benchmarking](https://doi.org/10.11583/DTU.17091101.v1)
+(2021/22), licensed CC BY 4.0. It has 87040 terminal arcs and 655692 neighbour
+arcs. Place the DIMACS file at `$ATL_BENCH_DATA/dtu-superres_graph.max`; the case
+skips cleanly when the variable is unset or the file is missing/unreadable.
+The reader preserves zero capacities and parallel arcs, translates 1-based
+ids, accepts the DTU files' `a u v cap reverse_cap` lines (a nonzero reverse
+capacity becomes its own arc; the header counts arc lines), and rejects malformed input. Data is not redistributed in the repository.
+Existing recorded tables follow.
+
 ### Plain -O2
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,

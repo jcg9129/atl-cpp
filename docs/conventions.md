@@ -109,6 +109,26 @@ Document new conventions here alongside their technical rationale.
   machine, compiler, build type, assertion state, minimum and spread per row.
   Records go to `<dir>`, which must exist outside the repository: they are
   local artifacts, while the benchmark sources are part of the library.
+- Binaries opting into [benchmarks/memory.hpp](../benchmarks/memory.hpp) link
+  one shared global `new`/`delete` replacement, covering scalar, array, sized,
+  aligned and nothrow forms. `atl_bench::measure(name, run)` registers the normal
+  timed Catch2 row and runs one extra untimed pass. `peak MB` is peak live
+  allocator block bytes (requested plus malloc rounding) minus live bytes before that pass, in decimal MB;
+  the returned result remains alive at the endpoint. Inputs outside the callable
+  are excluded. Allocation counts are also emitted on stdout as
+  `ATL_BENCH_MEMORY<TAB>bytes<TAB>allocations<TAB>row`.
+  The recorder reports maximum peak bytes across runs and `-` for unprobed rows;
+  when no row has a probe its original three-column table is unchanged.
+  The global replacement adds accounting overhead to timed allocations too.
+  Requested bytes exclude allocator/probe metadata and direct `malloc`/`mmap`
+  allocations. Check external libraries against peak RSS and label known
+  bypasses as lower bounds (including exception-runtime storage in Boost
+  Dijkstra early-stop rows). `ATL_BENCH_RSS=1` enables the Unix external-row
+  cross-check in an isolated child after releasing free allocator pages where
+  supported; RSS includes allocator overhead and page effects.
+  `ATL_BENCH_ROW` optionally selects a row-name substring for short runs and is
+  recorded in metadata. `ATL_BENCH_PROBE_ONLY=1` runs probes without timing for
+  diagnostics; it is not a timing record.
 - Quoted numbers must come from reproducible benchmark implementations. Cite the source,
   measurement date, CPU and flags; distinguish measurements from hypotheses.
 - A benchmark file explains itself. It starts with an `@file` comment stating

@@ -47,6 +47,8 @@ where to put guide prose, executable examples and API comments.
 - [Subtree link-cut tree](subtree-link-cut-tree.md): commutative group subtree folds.
 - [Euler tour tree](euler-tour-tree.md): dynamic component and edge-side updates.
 - [Top tree](top-tree.md): cluster algebras for mixed path and subtree queries.
+- [Radix heap](radix-heap.md): monotone integral priorities with movable payloads.
+- [Indexed d-ary heap](indexed-d-ary-heap.md): push-or-decrease priorities over a fixed id domain.
 - [Meldable heaps](meldable-heap-forest.md): pool-backed priority queues, lazy shifts and handles.
 - [Persistent heaps](persistent-heap.md): branching meldable priority queues.
 - [Persistent lists](persistent-list.md): front operations and random access.
@@ -74,6 +76,7 @@ where to put guide prose, executable examples and API comments.
 - [Polynomial gcd](polynomial-gcd.md): gcd, extended gcd, modular inverses and Pade approximants of polynomials over prime fields.
 - [Online convolution](online-convolution.md): relaxed products of coefficient streams, with feedback, over prime fields.
 - [Graphs](graph.md): edge vocabulary, CSR and reversal, generated representations, traversal views and visitors, markers and partitions.
+- [Shortest paths](shortest-paths.md): resumable Dijkstra searches, settled queries and path arcs.
 - [Maximum flow](max-flow.md): maximum flow, minimum-cut certificates and lower bounds.
 - [Min-cost flow](min-cost-flow.md): costs, supplies, lower bounds and dual certificates.
 - [Dense assignment](assignment.md): rectangular matching with exact dual potentials.

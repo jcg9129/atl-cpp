@@ -1,0 +1,7 @@
+0 via 0 at 0
+1 via 0 at 2
+2 via 1 at 5
+path: 0 1 2
+weights: 2 3
+settled(3): 0
+distance(3): 6
