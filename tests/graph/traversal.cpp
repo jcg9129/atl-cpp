@@ -171,6 +171,75 @@ TEST_CASE("traversal over an implicit grid graph", "[graph]") {
 	REQUIRE(dfs_visited == W * H);
 }
 
+TEST_CASE("bfs preserves const vertex arguments to custom markers", "[graph]") {
+	struct marker {
+		std::array<bool, 4> seen{};
+		std::size_t mutable_calls = 0;
+
+		bool try_visit(g::vertex_id const &v) { return !std::exchange(seen[v], true); }
+
+		bool try_visit(g::vertex_id &) {
+			++mutable_calls;
+			return false;
+		}
+	};
+
+	std::vector<std::vector<g::vertex_id>> const rows{{0, 1, 2}, {3}, {3}, {}};
+	auto check = [&](auto const &graph) {
+		marker marks;
+		std::vector<g::vertex_id> vertices;
+		for (auto node : g::bfs(graph, 0, marks)) vertices.push_back(node.vertex);
+		REQUIRE(vertices == std::vector<g::vertex_id>{0, 1, 2, 3});
+		REQUIRE(marks.mutable_calls == 0);
+	};
+	check(rows);
+	check(g::implicit_graph(rows.size(), [&](g::vertex_id u) { return rows[u]; }));
+}
+
+TEST_CASE("bfs retains generated rows across yields and cursor copies", "[graph]") {
+	std::array<std::size_t, 6> generated{};
+	auto graph = g::implicit_graph(generated.size(), [&](g::vertex_id u) {
+		++generated[u];
+		using row = atl::static_vector<g::vertex_id, 4>;
+		switch (u) {
+		case 0:
+			return row{0, 1, 1, 2};
+		case 1:
+			return row{0, 3};
+		case 2:
+			return row{3, 4};
+		case 3:
+			return row{5};
+		default:
+			return row{};
+		}
+	});
+	auto cursor = g::bfs(graph, 0).begin();
+	++cursor;
+	REQUIRE((*cursor).vertex == 1);
+	auto copied = cursor;
+	auto moved = std::move(cursor);
+	++copied;
+	++moved;
+	REQUIRE((*copied).vertex == 2);
+	REQUIRE((*moved).vertex == 2);
+	REQUIRE(generated == std::array<std::size_t, 6>{1, 0, 0, 0, 0, 0});
+
+	std::vector<g::visit> remaining;
+	while (++moved != std::default_sentinel) remaining.push_back(*moved);
+	REQUIRE(remaining.size() == 3);
+	REQUIRE(remaining[0].vertex == 3);
+	REQUIRE(remaining[0].parent == 1);
+	REQUIRE(remaining[0].depth == 2);
+	REQUIRE(remaining[1].vertex == 4);
+	REQUIRE(remaining[1].parent == 2);
+	REQUIRE(remaining[1].depth == 2);
+	REQUIRE(remaining[2].vertex == 5);
+	REQUIRE(remaining[2].parent == 3);
+	REQUIRE(remaining[2].depth == 3);
+	REQUIRE(generated == std::array<std::size_t, 6>{1, 1, 1, 1, 1, 1});
+}
+
 TEST_CASE("bfs view composes with range adaptors", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> adj{{1, 2}, {3}, {3}, {}};
 	auto got = g::bfs(adj, 0) | std::views::transform([](g::visit const &v) { return v.depth; })

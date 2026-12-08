@@ -126,6 +126,16 @@ namespace graph_checks {
 
 	constexpr bool traversal_values_and_levels() {
 		using namespace atl::graph;
+		implicit_graph generated(4, [](vertex_id u) { return std::array{u, u == 3 ? u : u + 1}; });
+		auto pending = bfs(generated, 0).begin();
+		++pending;
+		auto copied = pending;
+		auto moved = std::move(pending);
+		++copied;
+		++moved;
+		if ((*copied).vertex != 2 || (*copied).parent != 1 || (*copied).depth != 2
+			|| (*moved).vertex != 2 || (*moved).parent != 1 || (*moved).depth != 2)
+			return false;
 		std::array<arc<>, 5> const arcs{{{0, 1}, {0, 2}, {1, 3}, {2, 4}, {3, 4}}};
 		csr const rows(5, arcs);
 		std::array<vertex_id, 3> const sources{0, 2, 0};
