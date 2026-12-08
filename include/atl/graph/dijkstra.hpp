@@ -239,7 +239,9 @@ namespace atl::graph {
 				if constexpr (!Finishes) break;
 			} while (u != none);
 			if (u == none) exhausted_ = true;
-			current_ = {u, u == none ? none : predecessors[u].parent, d};
+			// The parent is read on dereference, so loops that ignore it never load it.
+			current_.vertex = u;
+			current_.distance = d;
 		}
 
 	public:
@@ -259,7 +261,10 @@ namespace atl::graph {
 			constexpr explicit iterator(dijkstra_view &search) : search_(&search) {}
 
 			/** @brief Current settlement; invalidated by cursor advancement. @pre Not at end. */
-			[[nodiscard]] constexpr value_type const &operator*() const { return search_->current_; }
+			[[nodiscard]] constexpr value_type operator*() const {
+				auto const &c = search_->current_;
+				return {c.vertex, search_->predecessor_[c.vertex].parent, c.distance};
+			}
 
 			/** @brief Expand the current row and settle the next vertex. @pre Not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
