@@ -3,7 +3,7 @@
  * CGR Rand-4, Rand-Len, Rand-1:4, Square, Wide, Long and PHard, plus optional
  * DIMACS NY roads; full search and median-settled-target stop. Heap contenders
  * differ in lazy deletion versus indexed or pairing decrease-key, or integral
- * radix buckets (with/without the singleton shortcut). Library finish/iteration
+ * radix buckets. Library finish/iteration
  * and the eager callback with the selected heap measure suspension overhead.
  * Optional LEMON/BGL/OR-Tools rows use static graphs built and sorted once in
  * setup. Timed calls include fresh library distance/predecessor maps, heap and
@@ -14,12 +14,12 @@
  * See docs/shortest-paths.md for inputs and protocol.
  */
 #include "external/dijkstra.hpp"
+#include <atl/ds/indexed_d_ary_heap.hpp>
+#include <atl/ds/radix_heap.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
 #include <atl/graph/traversal.hpp>
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
@@ -57,101 +57,6 @@ namespace dijkstra_bench {
 			std::ranges::pop_heap(heap, std::greater<>{});
 			auto result = heap.back();
 			heap.pop_back();
-			return result;
-		}
-	};
-
-	/** @brief One live entry per vertex with indexed d-ary decrease-key. */
-	template<typename Dist, std::size_t Arity>
-	struct dijkstra_by_indexed {
-		using entry = std::pair<Dist, vertex_id>;
-		std::vector<entry> heap;
-		std::vector<std::size_t> position;
-
-		explicit dijkstra_by_indexed(std::size_t n) : position(n, std::size_t(-1)) {}
-
-		bool empty() const { return heap.empty(); }
-
-		void put(std::size_t i, entry e) {
-			heap[i] = e;
-			position[e.second] = i;
-		}
-
-		void update(Dist d, vertex_id v) {
-			auto i = position[v];
-			if (i == std::size_t(-1)) {
-				i = heap.size();
-				heap.emplace_back(d, v);
-			}
-			entry e{d, v};
-			while (i && e < heap[(i - 1) / Arity]) {
-				put(i, heap[(i - 1) / Arity]);
-				i = (i - 1) / Arity;
-			}
-			put(i, e);
-		}
-
-		entry pop() {
-			auto result = heap.front();
-			auto e = heap.back();
-			heap.pop_back();
-			position[result.second] = std::size_t(-1);
-			if (!heap.empty()) {
-				std::size_t i = 0;
-				while (i * Arity + 1 < heap.size()) {
-					auto best = i * Arity + 1;
-					auto const end = (std::min)(best + Arity, heap.size());
-					for (auto j = best + 1; j < end; ++j)
-						if (heap[j] < heap[best]) best = j;
-					if (!(heap[best] < e)) break;
-					put(i, heap[best]);
-					i = best;
-				}
-				put(i, e);
-			}
-			return result;
-		}
-	};
-
-	/** @brief Monotone integral keys partitioned by their highest differing bit. */
-	template<std::integral Dist, bool UsesSingleton = true>
-	struct dijkstra_by_radix {
-		using key = std::make_unsigned_t<Dist>;
-		using entry = std::pair<Dist, vertex_id>;
-		std::array<std::vector<entry>, std::numeric_limits<key>::digits + 1> buckets;
-		key last = 0;
-		std::size_t count = 0;
-		std::size_t singleton_bucket = 0;
-
-		explicit dijkstra_by_radix(std::size_t) {}
-
-		bool empty() const { return count == 0; }
-
-		void update(Dist d, vertex_id v) {
-			auto const i = std::size_t(std::bit_width(key(d) ^ last));
-			if constexpr (UsesSingleton) singleton_bucket = count == 0 ? std::size_t(i) : buckets.size();
-			buckets[i].emplace_back(d, v);
-			++count;
-		}
-
-		entry pop() {
-			if (UsesSingleton && count == 1 && singleton_bucket != buckets.size()) {
-				auto result = buckets[singleton_bucket].back();
-				buckets[singleton_bucket].pop_back();
-				last = key(result.first);
-				--count;
-				return result;
-			}
-			if (buckets[0].empty()) {
-				std::size_t i = 1;
-				while (buckets[i].empty()) ++i;
-				last = key(std::ranges::min(buckets[i]).first);
-				for (auto e : buckets[i]) buckets[std::size_t(std::bit_width(key(e.first) ^ last))].push_back(e);
-				buckets[i].clear();
-			}
-			auto result = buckets[0].back();
-			buckets[0].pop_back();
-			--count;
 			return result;
 		}
 	};
@@ -229,7 +134,7 @@ namespace dijkstra_bench {
 	struct dijkstra_by_selected {
 		typename detail::dijkstra_heap<Dist>::type heap;
 
-		explicit dijkstra_by_selected(std::size_t) {}
+		explicit dijkstra_by_selected(std::size_t n) { heap.reset(n); }
 
 		bool empty() const { return heap.empty(); }
 
@@ -438,12 +343,36 @@ namespace dijkstra_bench {
 			});
 			contender.template operator()<dijkstra_by_selected<Dist>>("by eager selected heap");
 			contender.template operator()<dijkstra_by_lazy_binary<Dist>>("by lazy binary");
-			contender.template operator()<dijkstra_by_indexed<Dist, 2>>("by indexed binary");
-			contender.template operator()<dijkstra_by_indexed<Dist, 4>>("by indexed 4-ary");
-			if constexpr (std::integral<Dist>) {
-				contender.template operator()<dijkstra_by_radix<Dist, true>>("by radix singleton");
-				contender.template operator()<dijkstra_by_radix<Dist, false>>("by radix");
-			}
+			auto library_contender = [&]<dijkstra_queue Heap>(std::string const &name) {
+				auto run = [&] {
+					auto search = dijkstra(graph, source, Heap{});
+					if (is_early) {
+						for (auto const &node : search)
+							if (node.vertex == target_vertex) break;
+					} else
+						search.finish();
+					return search;
+				};
+				{
+					auto result = run();
+					bool has_exact_distances = true;
+					for (vertex_id v = 0; v < n; ++v)
+						has_exact_distances &= result.distance(v) == (result.reachable(v) ? expected.distance[v] : (std::numeric_limits<Dist>::max)());
+					REQUIRE(has_exact_distances);
+					if (is_early)
+						REQUIRE(result.reachable(target_vertex));
+					else {
+						bool has_all_settlements = true;
+						for (auto v : order) has_all_settlements &= result.reachable(v);
+						REQUIRE(has_all_settlements);
+					}
+				}
+				measure(prefix + name, run);
+			};
+			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 4>>("library indexed 4-ary");
+			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 2>>("library indexed binary");
+			if constexpr (std::integral<Dist>)
+				library_contender.template operator()<atl::radix_heap<Dist, vertex_id>>("library radix heap");
 			if (includes_pairing) contender.template operator()<dijkstra_by_pairing<Dist>>("by pairing");
 			measure(prefix + "by std priority_queue, nested pairs", [&] { return dijkstra_by_priority_queue(nested, source, target_vertex); });
 		}

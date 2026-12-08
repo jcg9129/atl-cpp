@@ -31,9 +31,15 @@ struct settled {
 };
 
 template<detail::dijkstra_graph Graph,
-         detail::dijkstra_distance Dist = weight_t<Graph>>
+         detail::dijkstra_distance Dist = weight_t<Graph>,
+         dijkstra_queue Queue = typename detail::dijkstra_heap<Dist>::type>
+    requires std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
 class dijkstra_view;
+```
 
+The factory signatures are:
+
+```cpp
 template<typename Dist = void, detail::dijkstra_graph Graph>
     requires detail::dijkstra_distance<detail::dijkstra_distance_t<Dist, Graph>>
 constexpr auto dijkstra(Graph const &g, vertex_id source);
@@ -42,21 +48,79 @@ template<typename Dist = void, detail::dijkstra_graph Graph, typename Sources>
     requires vertex_range<Sources const>
           && detail::dijkstra_distance<detail::dijkstra_distance_t<Dist, Graph>>
 constexpr auto dijkstra(Graph const &g, Sources const &sources);
+
+template<detail::dijkstra_graph Graph, dijkstra_queue Queue>
+constexpr auto dijkstra(Graph const &g, vertex_id source, Queue &&heap);
+
+template<typename Dist, detail::dijkstra_graph Graph, dijkstra_queue Queue>
+    requires std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
+constexpr auto dijkstra(Graph const &g, vertex_id source, Queue &&heap);
+
+template<detail::dijkstra_graph Graph, typename Sources, dijkstra_queue Queue>
+    requires vertex_range<Sources const>
+constexpr auto dijkstra(Graph const &g, Sources const &sources, Queue &&heap);
+
+template<typename Dist, detail::dijkstra_graph Graph, typename Sources,
+         dijkstra_queue Queue>
+    requires vertex_range<Sources const>
+          && std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
+constexpr auto dijkstra(Graph const &g, Sources const &sources, Queue &&heap);
 ```
 
-`Dist = void` selects `weight_t<Graph>`. Request wider sums with
-`dijkstra<std::int64_t>(g, source)`; conversion happens before addition.
-There are no heap or policy template arguments. Each source is a root with
-`parent == vertex` and distance zero, including sources joined by zero-weight
+Each accepts either a single `vertex_id` or a range of sources:
+
+| Call | Distance type / queue |
+|---|---|
+| `dijkstra(g, sources)` | graph weight type / default heap |
+| `dijkstra<Dist>(g, sources)` | explicit Dist / default heap for Dist |
+| `dijkstra(g, sources, heap)` | heap's key_type / supplied heap |
+| `dijkstra<Dist>(g, sources, heap)` | explicit Dist must equal heap's key_type; otherwise rejected by constraints |
+
+The heap overloads take `Queue &&heap`, preserving lvalue references and
+moving rvalues into the view. Without a heap, `Dist = void` selects the graph
+weight type. With a heap, an omitted Dist is deduced from its key type; an
+explicit Dist, including void, must equal that key type. Request
+wider sums with `dijkstra<std::int64_t>(g, source)` or a heap with
+`key_type = std::int64_t`; conversion happens before addition.
+
+Defaults are [`atl::radix_heap<Dist, vertex_id>`](radix-heap.md) for integral
+Dist and [`atl::indexed_d_ary_heap<Dist, 4>`](indexed-d-ary-heap.md) for
+floating Dist. For integral weights on long thin grids or PHard-style inputs,
+pass an indexed 4-ary heap explicitly. The measured predecessor contenders
+on Hetzner favor radix on random graphs and indexed 4-ary on those structured
+inputs; public-heap numbers are pending. There are no heap policy template
+parameters on the factory.
+
+\include shortest-paths/heap.cpp
+
+### Queue contract
+
+The public `template<typename Queue> concept dijkstra_queue` requires a
+numeric `key_type`, `void push(key_type, vertex_id)`,
+`std::pair<key_type, vertex_id> pop()`, a const `empty()` convertible to bool,
+and `void reset(std::size_t n)`. Integral keys exclude bool; floating keys
+are supported. Reset empties the queue for ids in [0, n) and restores its
+insertion bound; Dijkstra calls it before inserting any sources. Push may
+insert a duplicate or decrease the existing vertex's key. Pop returns a
+minimum key and vertex. Pushed keys are at least the last popped key.
+Lazy queues may return a vertex more than once; Dijkstra skips already-settled
+vertices. Both public heaps model this contract.
+
+A supplied lvalue heap is borrowed: keep it alive and exclusively available
+to the search until the search is finished or destroyed, including across
+early stops and moves. An rvalue heap is owned by the search. Copying a
+search with a borrowed heap shares that heap; only one such copy may use it.
+
+Each source is a root with `parent == vertex` and distance zero, including sources joined by zero-weight
 arcs. Duplicate sources are ignored. Equal-distance settlement order and
 choices among equally short paths are unspecified.
 
-For `dijkstra_view<Graph, Dist>`, let `Edge = edge_t<Graph>`:
+For `dijkstra_view<Graph, Dist, Queue>`, let `Edge = edge_t<Graph>`:
 
 | Signature | Result |
 |---|---|
-| `constexpr dijkstra_view(Graph const &g, vertex_id source)` | same search as the single-source factory |
-| `constexpr dijkstra_view(Graph const &g, Sources const &sources)` | same multi-source search, requires `vertex_range<Sources const>` |
+| `constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})` | same search as the single-source factory |
+| `constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})` | same multi-source search, requires `vertex_range<Sources const>` |
 | `constexpr iterator begin()` | advance to the next settlement; resume past the last yield |
 | `constexpr std::default_sentinel_t end() const` | exhaustion sentinel |
 | `constexpr dijkstra_view &finish()` | settle and expand everything left, return `*this`; repeated calls are harmless |
@@ -66,6 +130,10 @@ For `dijkstra_view<Graph, Dist>`, let `Edge = edge_t<Graph>`:
 | `constexpr Edge const &edge_to(vertex_id v) const` | the particular arc `parent(v) -> v` used by the search |
 | `constexpr std::vector<vertex_id> path_to(vertex_id t) const` | vertices from a nearest source through `t`; empty if unsettled |
 | `constexpr auto edges_to(vertex_id t) const` | owning range of reference wrappers transformed to `Edge const &`, in path order; empty for roots or unsettled vertices |
+
+Direct `dijkstra_view(g, sources, heap)` deduction also uses the heap key type
+and preserves borrowed lvalues versus owned rvalues. Without a heap, direct
+deduction uses the graph weight type and its default queue.
 
 The input iterator has `value_type = settled<Dist>`,
 `difference_type = std::ptrdiff_t`, `iterator_concept = std::input_iterator_tag`,
@@ -86,8 +154,9 @@ cursors. This state belongs to the search, whereas BFS stores state in its
 cursor and starts a fresh traversal on `begin()`. The search must outlive its
 iterators. Increment, `begin()` and `finish()` invalidate retained settlement
 references; moving or assigning the search invalidates iterators as well.
-Copying a copyable search snapshots its state; cursors still belong to the
-original search. Range adapters may copy views: adapt
+Copying a copyable search snapshots its result state and owned queue; a borrowed
+queue is shared. Cursors still belong to the original search. Range adapters
+may copy views: adapt
 `std::ranges::ref_view(search)` when queries must observe the original search.
 Fully consuming `std::ranges::ref_view(search) | std::views::take(k)` performs
 an increment after the k-th yield, so it may settle one additional vertex; `take(0)` can still settle a root.
@@ -114,15 +183,15 @@ time and O(n + K) storage without scanning. Queries are O(1); `path_to` and
 Each increment expands one row and may discard many stale heap entries;
 constant-time increments are not promised.
 
-Floating distances use a binary heap with lazy deletion: total time
-O(n + K + (e + K) log(e + K + 1)). Integral distances use monotone radix
-buckets: O(n + K + (e + K) b), with b the unsigned distance bit width.
-Binary-heap storage is O(n + K + e), including stale entries. Retained radix
-bucket capacities have the conservative bound O(n + (e + K) b): a bucket keeps
-its allocation after redistribution, so historical peaks in different buckets
-can coexist. For a fixed built-in distance type b is constant. Copied-edge
-storage adds O(n) elements. Graph generation,
-edge copies and accessors add their own costs.
+Floating distances default to an indexed 4-ary heap: total time
+O(n + K + (e + K) log(n + 1)) and O(n) storage. Integral distances default to
+monotone radix buckets: O(n + K + (e + K) b), with b the unsigned distance
+bit width. Retained radix bucket capacities have the conservative bound
+O(n + (e + K) b): a bucket keeps its allocation after redistribution, so
+historical peaks in different buckets can coexist. For a fixed built-in
+distance type b is constant. A supplied queue adds its own initialization,
+update, extraction and retained-capacity costs. Copied-edge storage adds
+O(n) elements. Graph generation, edge copies and accessors add their own costs.
 
 ## Preconditions
 
@@ -144,12 +213,13 @@ Allocation failures propagate standard container exceptions.
 
 ## Measured performance
 
-No measurements recorded. External comparison numbers are pending.
+Public-heap and external comparison numbers pending on Hetzner. No local
+measurements are recorded here.
 
 The reproducible [benchmark](../benchmarks/graph/dijkstra.cpp) excludes graph
 construction and includes per-search result and heap storage. It races lazy
-binary deletion, indexed binary and 4-ary decrease-key, integral radix buckets
-with and without the singleton shortcut, and pool-backed pairing decrease-key.
+binary deletion, indexed binary and 4-ary decrease-key, the public integral radix heap, and pool-backed pairing decrease-key.
+The public indexed heaps are passed directly to the library search.
 The plain `std::priority_queue` reference uses nested pair adjacency and retains
 distances only, so its storage cost differs from the other contenders.
 Pairing is omitted on integral Rand-4, all Rand-Len cases, Wide and PHard
@@ -246,7 +316,7 @@ The benchmark never downloads data. Malformed files fail instead of silently
 skipping. Tiny local fixtures can exercise the same reader and road case.
 
 Integral distances select monotone radix buckets; floating distances select
-lazy binary deletion. These are category-wide choices, without shape heuristics.
+indexed 4-ary decrease-key. These are category-wide choices, without shape heuristics.
 Dedicated-server measurements will be added here later.
 
 Reproduce after building the benchmark (substitute the external build path):
@@ -272,16 +342,16 @@ identity, so a parent vertex alone cannot identify the chosen arc.
 Result arrays hold tentative distances, predecessors and incoming arcs.
 A dense settled marker gates every public query. Removing a minimum key
 settles a vertex; its row is deferred until the next increment. Strict
-relaxation preserves roots and prevents zero-weight parent cycles. Both heaps
-push a new entry for every improvement, skipping already settled vertices on
-extraction. Radix buckets partition keys by their highest bit differing from
+relaxation preserves roots and prevents zero-weight parent cycles. The indexed heap decreases an existing entry on improvement; the radix heap
+pushes a new entry, skipping already settled vertices on extraction. Radix buckets partition keys by their highest bit differing from
 the last extracted distance, moving entries to lower buckets as that minimum
-advances. A lone insertion remembers its bucket and can be extracted directly,
-avoiding redistribution on path frontiers. Storage selection checks both the
+advances. Storage selection checks both the
 scan reference type and row ownership, preventing references into destroyed
 generated rows. Paths follow predecessors iteratively and reverse the sequence.
 
 ## See also
 
 - [Graphs](graph.md): traits, CSR, generated rows and BFS.
+- [Radix heap](radix-heap.md): monotone integral priority queue.
+- [Indexed d-ary heap](indexed-d-ary-heap.md): bounded frontier storage and decrease-key.
 - [Persistent heaps](persistent-heap.md): experimental k shortest walks.

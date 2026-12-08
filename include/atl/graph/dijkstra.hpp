@@ -1,11 +1,11 @@
 #pragma once
+#include <atl/ds/indexed_d_ary_heap.hpp>
+#include <atl/ds/radix_heap.hpp>
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/types/vertex.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -36,87 +36,38 @@ namespace atl::graph {
 								  || (std::movable<edge_t<Graph>>
 									  && std::constructible_from<edge_t<Graph>, decltype(std::declval<edge_scan<Graph> const &>().current())>));
 
-		template<dijkstra_distance Dist>
-		class dijkstra_binary_heap {
-			using entry = std::pair<Dist, vertex_id>;
-			std::vector<entry> heap_;
-
-		public:
-			[[nodiscard]] constexpr bool empty() const { return heap_.empty(); }
-
-			constexpr void push(Dist d, vertex_id v) {
-				heap_.emplace_back(d, v);
-				std::ranges::push_heap(heap_, std::greater<>{});
-			}
-
-			constexpr entry pop() {
-				std::ranges::pop_heap(heap_, std::greater<>{});
-				auto result = heap_.back();
-				heap_.pop_back();
-				return result;
-			}
-		};
-
-		// Nonnegative signed distances have the same ordering as their unsigned
-		// representation. New keys are at least the last extracted key.
-		template<std::integral Dist>
-			requires(!std::same_as<Dist, bool>)
-		class dijkstra_radix_heap {
-			using key = std::make_unsigned_t<Dist>;
-			using entry = std::pair<Dist, vertex_id>;
-			std::array<std::vector<entry>, std::numeric_limits<key>::digits + 1> buckets_;
-			key last_ = 0;
-			std::size_t size_ = 0;
-			std::size_t singleton_bucket_ = 0;
-
-			[[nodiscard]] constexpr std::size_t bucket(Dist d) const { return std::size_t(std::bit_width(key(key(d) ^ last_))); }
-
-		public:
-			[[nodiscard]] constexpr bool empty() const { return size_ == 0; }
-
-			constexpr void push(Dist d, vertex_id v) {
-				// Remember a lone insertion to avoid redistribution on path frontiers.
-				auto const i = bucket(d);
-				singleton_bucket_ = size_ == 0 ? std::size_t(i) : buckets_.size();
-				buckets_[i].emplace_back(d, v);
-				++size_;
-			}
-
-			constexpr entry pop() {
-				if (size_ == 1 && singleton_bucket_ != buckets_.size()) {
-					auto result = buckets_[singleton_bucket_].back();
-					buckets_[singleton_bucket_].pop_back();
-					last_ = key(result.first);
-					--size_;
-					return result;
-				}
-				if (buckets_[0].empty()) {
-					std::size_t i = 1;
-					while (buckets_[i].empty()) ++i;
-					last_ = key(std::ranges::min(buckets_[i]).first);
-					for (auto e : buckets_[i]) buckets_[bucket(e.first)].push_back(e);
-					buckets_[i].clear();
-				}
-				auto result = buckets_[0].back();
-				buckets_[0].pop_back();
-				--size_;
-				return result;
-			}
-		};
-
 		template<dijkstra_distance Dist, bool IsIntegral = std::integral<Dist>>
 		struct dijkstra_heap {
-			using type = dijkstra_binary_heap<Dist>;
+			using type = atl::indexed_d_ary_heap<Dist>;
 		};
 
 		template<dijkstra_distance Dist>
 		struct dijkstra_heap<Dist, true> {
-			using type = dijkstra_radix_heap<Dist>;
+			using type = atl::radix_heap<Dist, vertex_id>;
 		};
 
 		template<typename Dist, typename Graph>
 		using dijkstra_distance_t = std::conditional_t<std::is_void_v<Dist>, weight_t<Graph>, Dist>;
 	}
+
+	/** @brief Queue contract for Dijkstra: numeric key_type, push(key, vertex),
+	 * pop() returning `std::pair<key_type, vertex_id>`, empty(), and reset(n).
+	 * reset(n) empties the queue for ids in [0, n), restoring its insertion bound.
+	 * push inserts or decreases a key; keys are at least the last popped key.
+	 * pop extracts a minimum. Duplicate vertices are allowed; the search skips
+	 * already-settled vertices. empty() is const and convertible to bool.
+	 */
+	template<typename Queue>
+	concept dijkstra_queue = requires(std::remove_reference_t<Queue> &queue,
+									  std::remove_reference_t<Queue> const &constant_queue,
+									  typename std::remove_reference_t<Queue>::key_type key,
+									  vertex_id vertex, std::size_t n) {
+		requires detail::dijkstra_distance<typename std::remove_reference_t<Queue>::key_type>;
+		{ queue.push(key, vertex) } -> std::same_as<void>;
+		{ queue.pop() } -> std::same_as<std::pair<typename std::remove_reference_t<Queue>::key_type, vertex_id>>;
+		{ constant_queue.empty() } -> std::convertible_to<bool>;
+		{ queue.reset(n) } -> std::same_as<void>;
+	};
 
 	/** @brief One settled vertex, its shortest-path predecessor and exact distance.
 	 * @tparam Dist Integral (except bool) or floating distance type.
@@ -132,6 +83,9 @@ namespace atl::graph {
 	 * @brief Stateful, resumable single-pass shortest-path view for nonnegative weights.
 	 * @tparam Graph Weighted graph supporting traversal's resumable row scans.
 	 * @tparam Dist Integral (except bool) or floating distance, defaulting to the weight type.
+	 * @tparam Queue Deduced queue storage; lvalue references borrow, values own.
+	 * A borrowed queue must remain alive and exclusively used by this search,
+	 * including across resumption. Construction resets it for the graph size.
 	 *
 	 * Only settled results are visible. Each begin() advances past the last
 	 * yielded vertex, resuming after break; it invalidates previous cursors.
@@ -150,12 +104,15 @@ namespace atl::graph {
 	 * none (asserted). Every scanned weight is nonnegative (asserted). Conversions
 	 * and sums fit Dist, and finite distances are below `std::numeric_limits<Dist>::max()`.
 	 * Floating weights and sums are finite. Overflow is the caller's responsibility.
-	 * @complexity Construction O(n + K), no edge scans. Binary-heap storage is O(n + K + m); retained
-	 * radix bucket capacity is O(n + (m + K) b). Binary-heap time O(n + K + (m + K) log(m + K + 1)), integral radix
-	 * time O(n + K + (m + K) b), b the distance's bit width. Graph access costs extra.
+	 * @complexity Construction O(n + K) for default queues. Indexed-heap time
+	 * O(n + K + (m + K) log(n + 1)), storage O(n). Radix time
+	 * O(n + K + (m + K) b), retained storage O(n + (m + K) b), b the key bit width.
+	 * Custom queue and graph access costs add their own bounds.
 	 */
-	template<detail::dijkstra_graph Graph, detail::dijkstra_distance Dist = weight_t<Graph>>
-	class dijkstra_view : public std::ranges::view_interface<dijkstra_view<Graph, Dist>> {
+	template<detail::dijkstra_graph Graph, detail::dijkstra_distance Dist = weight_t<Graph>,
+			 dijkstra_queue Queue = typename detail::dijkstra_heap<Dist>::type>
+		requires std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
+	class dijkstra_view : public std::ranges::view_interface<dijkstra_view<Graph, Dist, Queue>> {
 		using Edge = edge_t<Graph>;
 		static constexpr bool borrows_edges = detail::borrows_dijkstra_edge<Graph>;
 		using stored_edge = std::conditional_t<borrows_edges, Edge const *, std::optional<Edge>>;
@@ -165,8 +122,17 @@ namespace atl::graph {
 		std::vector<vertex_id> parent_;
 		std::vector<stored_edge> incoming_;
 		dense_marker settled_;
-		typename detail::dijkstra_heap<Dist>::type heap_;
+		std::conditional_t<std::is_lvalue_reference_v<Queue>,
+						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
+			heap_;
 		settled<Dist> current_{none, none, 0};
+
+		constexpr auto &queue() {
+			if constexpr (std::is_lvalue_reference_v<Queue>)
+				return heap_.get();
+			else
+				return heap_;
+		}
 
 		[[nodiscard]] static constexpr std::size_t checked_count(Graph const &g) {
 			atl_assert(graph::vertex_count(g) <= none);
@@ -178,7 +144,7 @@ namespace atl::graph {
 			if (distance_[s] == 0) return;
 			distance_[s] = 0;
 			parent_[s] = s;
-			heap_.push(0, s);
+			queue().push(0, s);
 		}
 
 		// A draining run keeps its frontier local instead of publishing each yield.
@@ -202,13 +168,13 @@ namespace atl::graph {
 								incoming_[v] = std::addressof(e);
 							else
 								incoming_[v].emplace(std::forward<decltype(e)>(e));
-							heap_.push(next, v);
+							queue().push(next, v);
 						}
 					}
 				}
 				u = none;
-				while (!heap_.empty()) {
-					auto const entry = heap_.pop();
+				while (!queue().empty()) {
+					auto const entry = queue().pop();
 					if (!settled_.try_visit(entry.second)) continue;
 					u = entry.second;
 					d = entry.first;
@@ -254,16 +220,20 @@ namespace atl::graph {
 		};
 
 		/** @brief Initialize a search from a valid source; no arcs are scanned. */
-		constexpr dijkstra_view(Graph const &g, vertex_id source)
+		constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()) { seed(source); }
+			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			queue().reset(distance_.size());
+			seed(source);
+		}
 
 		/** @brief Initialize all supplied sources as roots; duplicates are ignored. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
-		constexpr dijkstra_view(Graph const &g, Sources const &sources)
+		constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})
 			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
-			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()) {
+			  parent_(distance_.size(), none), incoming_(distance_.size()), settled_(distance_.size()), heap_(std::forward<Queue>(heap)) {
+			queue().reset(distance_.size());
 			for (auto const &s : sources) seed(vertex_id(s));
 		}
 
@@ -332,6 +302,17 @@ namespace atl::graph {
 		}
 	};
 
+	/** @brief Deduce distance and borrowed/owned storage from a single-source queue argument. */
+	template<detail::dijkstra_graph Graph, dijkstra_queue Queue>
+	dijkstra_view(Graph const &, vertex_id, Queue &&)
+		-> dijkstra_view<Graph, typename std::remove_reference_t<Queue>::key_type, Queue>;
+
+	/** @brief Deduce distance and borrowed/owned storage from a multi-source queue argument. */
+	template<detail::dijkstra_graph Graph, typename Sources, dijkstra_queue Queue>
+		requires vertex_range<Sources const>
+	dijkstra_view(Graph const &, Sources const &, Queue &&)
+		-> dijkstra_view<Graph, typename std::remove_reference_t<Queue>::key_type, Queue>;
+
 	/** @brief Lazy Dijkstra search from source. Use bfs for unweighted graphs.
 	 * @tparam Dist Distance type, or void (default) to use `weight_t<Graph>`.
 	 * @pre As for dijkstra_view. @return A resumable dijkstra_view; no arcs scanned yet.
@@ -351,5 +332,52 @@ namespace atl::graph {
 		requires vertex_range<Sources const> && detail::dijkstra_distance<detail::dijkstra_distance_t<Dist, Graph>>
 	[[nodiscard]] constexpr auto dijkstra(Graph const &g, Sources const &sources) {
 		return dijkstra_view<Graph, detail::dijkstra_distance_t<Dist, Graph>>(g, sources);
+	}
+
+	/** @brief Lazy search with a borrowed lvalue queue or an owned, moved rvalue queue.
+	 * Distance is deduced from the queue key_type.
+	 * @pre As for dijkstra_view. A borrowed queue must outlive the search and be
+	 * exclusively used by it; it is reset(n) before seeding.
+	 * @return A resumable search; no arcs scanned yet.
+	 */
+	template<detail::dijkstra_graph Graph, dijkstra_queue Queue>
+	[[nodiscard]] constexpr auto dijkstra(Graph const &g, vertex_id source, Queue &&heap) {
+		return dijkstra_view<Graph, typename std::remove_reference_t<Queue>::key_type, Queue>(g, source, std::forward<Queue>(heap));
+	}
+
+	/** @brief Single-source search with an explicit distance and supplied queue.
+	 * @tparam Dist Must equal the queue key_type.
+	 * @pre As for dijkstra_view, including borrowed queue lifetime and exclusive use.
+	 * @return A resumable search; no arcs scanned yet.
+	 */
+	template<typename Dist, detail::dijkstra_graph Graph, dijkstra_queue Queue>
+		requires std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
+	[[nodiscard]] constexpr auto dijkstra(Graph const &g, vertex_id source, Queue &&heap) {
+		return dijkstra(g, source, std::forward<Queue>(heap));
+	}
+
+	/** @brief Multi-source search with a borrowed lvalue queue or an owned, moved rvalue queue.
+	 * Distance is deduced from the queue key_type.
+	 * @pre As for dijkstra_view; Sources const models vertex_range. The borrowed
+	 * queue lifetime and exclusive-use contract is the same as the single-source overload.
+	 * @return A resumable search; duplicate sources ignored, no arcs scanned yet.
+	 */
+	template<detail::dijkstra_graph Graph, typename Sources, dijkstra_queue Queue>
+		requires vertex_range<Sources const>
+	[[nodiscard]] constexpr auto dijkstra(Graph const &g, Sources const &sources, Queue &&heap) {
+		return dijkstra_view<Graph, typename std::remove_reference_t<Queue>::key_type, Queue>(g, sources, std::forward<Queue>(heap));
+	}
+
+	/** @brief Multi-source search with an explicit distance and supplied queue.
+	 * @tparam Dist Must equal the queue key_type.
+	 * @pre As for dijkstra_view; Sources const models vertex_range, and borrowed
+	 * queues follow the single-source lifetime and exclusive-use contract.
+	 * @return A resumable search; duplicate sources ignored, no arcs scanned yet.
+	 */
+	template<typename Dist, detail::dijkstra_graph Graph, typename Sources, dijkstra_queue Queue>
+		requires vertex_range<Sources const>
+			  && std::same_as<Dist, typename std::remove_reference_t<Queue>::key_type>
+	[[nodiscard]] constexpr auto dijkstra(Graph const &g, Sources const &sources, Queue &&heap) {
+		return dijkstra(g, sources, std::forward<Queue>(heap));
 	}
 }

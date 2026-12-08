@@ -12,8 +12,10 @@
 #include <atl/ds/flat_hash_map.hpp>
 #include <atl/ds/flat_hash_set.hpp>
 #include <atl/ds/hierarchical_bitset.hpp>
+#include <atl/ds/indexed_d_ary_heap.hpp>
 #include <atl/ds/persistent_array.hpp>
 #include <atl/ds/persistent_dsu.hpp>
+#include <atl/ds/radix_heap.hpp>
 #include <atl/ds/rollback_dsu.hpp>
 #include <atl/ds/rollback_weighted_dsu.hpp>
 #include <atl/ds/static_vector.hpp>
@@ -1851,4 +1853,45 @@ namespace {
 	static_assert(integer_key_table_constant_evaluation<atl::uint32>());
 	static_assert(integer_key_table_constant_evaluation<atl::uint8>());
 	static_assert(integer_key_table_constant_evaluation<std::array<atl::uint32, 2>>());
+}
+
+namespace heap_constexpr_checks {
+	constexpr bool radix() {
+		atl::radix_heap<signed char, int> heap;
+		heap.push(127, 1);
+		heap.push(-128, 2);
+		if (heap.size() != 2 || heap.top() != std::pair<signed char, int>{-128, 2}) return false;
+		if (heap.pop().first != -128) return false;
+		heap.push(-1, 3);
+		if (heap.pop().first != -1 || heap.pop().first != 127 || !heap.empty()) return false;
+		heap.clear();
+		heap.push(-128, 0);
+		heap.reset(10);
+		return heap.empty();
+	}
+
+	constexpr bool indexed() {
+		atl::indexed_d_ary_heap<double, 2> heap(3);
+		heap.push(7, 0);
+		heap.push(3, 1);
+		heap.push(1.5, 0);
+		heap.push(9, 0);
+		if (!heap.contains(0) || heap.key(0) != 1.5 || heap.size() != 2) return false;
+		if (heap.top() != std::pair{1.5, atl::uint32(0)} || heap.pop().second != 0) return false;
+		if (heap.contains(0) || heap.pop().second != 1 || !heap.empty()) return false;
+		heap.push(-3, 2);
+		heap.clear();
+		if (heap.contains(2)) return false;
+		heap.reset(4);
+		heap.push(-5, 3);
+		return heap.pop().second == 3;
+	}
+
+	static_assert(radix());
+	static_assert(indexed());
+}
+
+TEST_CASE("Public heaps constant-evaluate", "[ds][constexpr][heap]") {
+	CHECK(heap_constexpr_checks::radix());
+	CHECK(heap_constexpr_checks::indexed());
 }

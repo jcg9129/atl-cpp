@@ -47,6 +47,8 @@ where to put guide prose, executable examples and API comments.
 - [Subtree link-cut tree](subtree-link-cut-tree.md): commutative group subtree folds.
 - [Euler tour tree](euler-tour-tree.md): dynamic component and edge-side updates.
 - [Top tree](top-tree.md): cluster algebras for mixed path and subtree queries.
+- [Radix heap](radix-heap.md): monotone integral priorities with movable payloads.
+- [Indexed d-ary heap](indexed-d-ary-heap.md): push-or-decrease priorities over a fixed id domain.
 - [Meldable heaps](meldable-heap-forest.md): pool-backed priority queues, lazy shifts and handles.
 - [Persistent heaps](persistent-heap.md): branching meldable priority queues.
 - [Persistent lists](persistent-list.md): front operations and random access.

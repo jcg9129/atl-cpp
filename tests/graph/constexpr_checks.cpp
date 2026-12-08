@@ -1,3 +1,5 @@
+#include <atl/ds/indexed_d_ary_heap.hpp>
+#include <atl/ds/radix_heap.hpp>
 #include <atl/experimental/graph/biconnected_components_variants.hpp>
 #include <atl/experimental/graph/centroid_bisect_variants.hpp>
 #include <atl/experimental/graph/centroid_variants.hpp>
@@ -935,4 +937,26 @@ TEST_CASE("Dijkstra settlements, resume and borrowed/copied paths constant-evalu
 	CHECK(dijkstra_constexpr_checks::settled_paths<int>());
 	CHECK(dijkstra_constexpr_checks::settled_paths<double>());
 	CHECK(dijkstra_constexpr_checks::copied_paths());
+}
+
+namespace dijkstra_heap_constexpr_checks {
+	constexpr bool queues() {
+		std::vector<std::vector<atl::graph::edge<int>>> graph{{{1, 3}}, {{2, 2}}, {}};
+		atl::indexed_d_ary_heap<long long> heap;
+		auto single = atl::graph::dijkstra(graph, 0, heap);
+		single.finish();
+		if (single.distance(2) != 5 || !heap.empty()) return false;
+		auto multi = atl::graph::dijkstra<long long>(graph, std::array{0, 1}, heap);
+		multi.finish();
+		if (multi.distance(2) != 2) return false;
+		auto owned = atl::graph::dijkstra(graph, std::array{0}, atl::radix_heap<int, atl::graph::vertex_id>{});
+		owned.finish();
+		return owned.distance(2) == 5;
+	}
+
+	static_assert(queues());
+}
+
+TEST_CASE("Dijkstra supplied heaps constant-evaluate", "[graph][constexpr][dijkstra]") {
+	CHECK(dijkstra_heap_constexpr_checks::queues());
 }

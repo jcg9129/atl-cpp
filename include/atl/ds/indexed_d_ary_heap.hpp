@@ -1,0 +1,127 @@
+#pragma once
+#include <atl/types/alias.hpp>
+#include <atl/utils/assert.hpp>
+#include <algorithm>
+#include <concepts>
+#include <cstddef>
+#include <limits>
+#include <utility>
+#include <vector>
+
+namespace atl {
+	/**
+	 * @brief Indexed min-priority queue with at most one entry per id in [0, n).
+	 * @tparam Key Totally ordered movable priority; floating keys must not be NaN.
+	 * @tparam Arity Number of children per node, at least two; defaults to four.
+	 * @complexity O(n) storage; push O(log_Arity n), pop O(Arity log_Arity n).
+	 */
+	template<std::totally_ordered Key, std::size_t Arity = 4>
+		requires std::movable<Key> && (Arity >= 2)
+	class indexed_d_ary_heap {
+		using entry = std::pair<Key, uint32>;
+		static constexpr std::size_t absent = std::size_t(-1);
+		std::vector<entry> heap_;
+		std::vector<std::size_t> position_;
+
+		constexpr void put(std::size_t i, entry e) {
+			position_[e.second] = i;
+			heap_[i] = std::move(e);
+		}
+
+	public:
+		using key_type = Key;	  ///< Priority type.
+		using id_type = uint32;	  ///< Id in [0, n).
+		using entry_type = entry; ///< Returned key and id.
+
+		/** @brief Empty queue over ids in [0, n). @pre n fits id_type (asserted). @complexity O(n). */
+		constexpr explicit indexed_d_ary_heap(std::size_t n = 0) { reset(n); }
+
+		/** @brief Whether the queue is empty. @complexity O(1). */
+		constexpr bool empty() const { return heap_.empty(); }
+
+		/** @brief Number of present ids. @complexity O(1). */
+		constexpr std::size_t size() const { return heap_.size(); }
+
+		/** @brief Whether id is present. @pre id is in the domain (asserted). @complexity O(1). */
+		[[nodiscard]] constexpr bool contains(id_type id) const {
+			atl_assert(id < position_.size());
+			return position_[id] != absent;
+		}
+
+		/** @brief Priority of a present id. @pre id is valid and present (asserted). @complexity O(1).
+		 * @return Reference invalidated by a mutating operation.
+		 */
+		[[nodiscard]] constexpr Key const &key(id_type id) const {
+			atl_assert(contains(id));
+			return heap_[position_[id]].first;
+		}
+
+		/** @brief Insert id or decrease its key; equal or larger keys leave it unchanged.
+		 * @pre id is in the domain (asserted). @complexity O(log_Arity n), amortized for allocation.
+		 */
+		constexpr void push(Key key, id_type id) {
+			atl_assert(id < position_.size());
+			auto i = position_[id];
+			if (i == absent) {
+				i = heap_.size();
+				heap_.emplace_back(std::move(key), id);
+			} else {
+				if (!(key < heap_[i].first)) return;
+				heap_[i].first = std::move(key);
+			}
+			auto e = std::move(heap_[i]);
+			while (i && e < heap_[(i - 1) / Arity]) {
+				put(i, std::move(heap_[(i - 1) / Arity]));
+				i = (i - 1) / Arity;
+			}
+			put(i, std::move(e));
+		}
+
+		/** @brief Minimum key and id, ties ordered by id. @pre Nonempty (asserted). @complexity O(1).
+		 * @return Reference invalidated by a mutating operation.
+		 */
+		[[nodiscard]] constexpr entry_type const &top() const {
+			atl_assert(!empty());
+			return heap_.front();
+		}
+
+		/** @brief Remove and return a minimum key and id. @pre Nonempty (asserted). @complexity O(Arity log_Arity n). */
+		constexpr entry_type pop() {
+			atl_assert(!empty());
+			auto result = std::move(heap_.front());
+			position_[result.second] = absent;
+			if (heap_.size() == 1) {
+				heap_.pop_back();
+				return result;
+			}
+			auto e = std::move(heap_.back());
+			heap_.pop_back();
+			std::size_t i = 0;
+			// Division bounds the multiplication even for a very large arity.
+			while (i <= (heap_.size() - 1) / Arity && i * Arity + 1 < heap_.size()) {
+				auto best = i * Arity + 1;
+				auto end = best + (std::min)(Arity, heap_.size() - best);
+				for (auto j = best + 1; j < end; ++j)
+					if (heap_[j] < heap_[best]) best = j;
+				if (!(heap_[best] < e)) break;
+				put(i, std::move(heap_[best]));
+				i = best;
+			}
+			put(i, std::move(e));
+			return result;
+		}
+
+		/** @brief Empty the queue, retaining its id domain and capacity. @complexity O(size()). */
+		constexpr void clear() {
+			for (auto const &e : heap_) position_[e.second] = absent;
+			heap_.clear();
+		}
+
+		/** @brief Empty the queue and set the id domain to [0, n). @pre n fits id_type (asserted). @complexity O(n + size()). */
+		constexpr void reset(std::size_t n) {
+			atl_assert(n <= (std::numeric_limits<id_type>::max)());
+			heap_.clear();
+			position_.assign(n, absent);
+		}
+	};
+}

@@ -1,3 +1,5 @@
+#include <atl/ds/indexed_d_ary_heap.hpp>
+#include <atl/ds/radix_heap.hpp>
 #include <atl/ds/static_vector.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
@@ -13,6 +15,7 @@
 #include <random>
 #include <ranges>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -104,6 +107,14 @@ namespace {
 			};
 			check(rows);
 			check(g::csr(n, arcs));
+			auto queue_check = [&](auto heap) {
+				auto search = g::dijkstra(rows, sources, std::move(heap));
+				search.finish();
+				for (g::vertex_id v = 0; v < n; ++v) REQUIRE(search.distance(v) == expected[v]);
+			};
+			queue_check(atl::indexed_d_ary_heap<Dist, 2>{});
+			queue_check(atl::indexed_d_ary_heap<Dist, 4>{});
+			if constexpr (std::integral<Dist>) queue_check(atl::radix_heap<Dist, g::vertex_id>{});
 		}
 	}
 
@@ -340,4 +351,142 @@ TEST_CASE("Dijkstra input cursor copies share state and referenced take settles 
 	REQUIRE_FALSE(limited.reachable(3));
 	limited.finish();
 	REQUIRE(limited.distance(3) == 3);
+}
+
+namespace {
+	template<typename Dist, typename Sources, typename Heap>
+	concept accepts_dijkstra_heap = requires(std::vector<std::vector<g::edge<int>>> const &graph,
+											 Sources const &sources, Heap &&heap) {
+		g::dijkstra<Dist>(graph, sources, std::forward<Heap>(heap));
+	};
+
+	using wide_queue = atl::indexed_d_ary_heap<long long>;
+	static_assert(g::dijkstra_queue<wide_queue>);
+	static_assert(g::dijkstra_queue<wide_queue &>);
+	static_assert(g::dijkstra_queue<atl::radix_heap<int, g::vertex_id>>);
+	static_assert(!g::dijkstra_queue<atl::radix_heap<int, int>>);
+	static_assert(!g::dijkstra_queue<wide_queue const &>);
+	static_assert(accepts_dijkstra_heap<long long, g::vertex_id, wide_queue>);
+	static_assert(accepts_dijkstra_heap<long long, std::array<int, 2>, wide_queue &>);
+	static_assert(!accepts_dijkstra_heap<int, g::vertex_id, wide_queue>);
+	static_assert(!accepts_dijkstra_heap<void, g::vertex_id, wide_queue>);
+	static_assert(!accepts_dijkstra_heap<void, std::array<int, 2>, wide_queue &>);
+	static_assert(!accepts_dijkstra_heap<double, std::array<int, 2>, wide_queue &>);
+
+	struct observed_queue {
+		using key_type = long long;
+		atl::indexed_d_ary_heap<long long> heap;
+		std::unique_ptr<int> ownership = std::make_unique<int>(1);
+		int *moves;
+		int *resets;
+		std::size_t *domain;
+
+		observed_queue(int &move_count, int &reset_count, std::size_t &n)
+			: moves(&move_count), resets(&reset_count), domain(&n) {}
+
+		observed_queue(observed_queue &&other) noexcept
+			: heap(std::move(other.heap)), ownership(std::move(other.ownership)),
+			  moves(other.moves), resets(other.resets), domain(other.domain) { ++*moves; }
+
+		observed_queue &operator=(observed_queue &&) = default;
+
+		void reset(std::size_t n) {
+			++*resets;
+			*domain = n;
+			heap.reset(n);
+		}
+
+		void push(long long key, g::vertex_id vertex) { heap.push(key, vertex); }
+
+		auto pop() { return heap.pop(); }
+
+		bool empty() const { return heap.empty(); }
+	};
+}
+
+TEST_CASE("Dijkstra heap arguments deduce or check distance for single and multiple sources", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> graph{{{1, 7}, {2, 20}}, {{2, 2}}, {}};
+	auto verify = [](auto search, long long target) {
+		static_assert(std::same_as<decltype(search.distance(0)), long long>);
+		search.finish();
+		REQUIRE(search.distance(2) == target);
+	};
+	verify(g::dijkstra<long long>(graph, 0), 9);
+	verify(g::dijkstra<long long>(graph, std::array{0, 1}), 2);
+	verify(g::dijkstra(graph, 0, wide_queue{}), 9);
+	verify(g::dijkstra<long long>(graph, 0, wide_queue{}), 9);
+	verify(g::dijkstra(graph, std::array{0, 1}, wide_queue{}), 2);
+	verify(g::dijkstra<long long>(graph, std::array{0, 1}, wide_queue{}), 2);
+	wide_queue heap(20);
+	heap.push(-99, 19);
+	verify(g::dijkstra(graph, 0, heap), 9);
+	REQUIRE(heap.empty());
+	verify(g::dijkstra<long long>(graph, 0, heap), 9);
+	verify(g::dijkstra(graph, std::array{0, 1}, heap), 2);
+	verify(g::dijkstra<long long>(graph, std::array{0, 1}, heap), 2);
+	auto floating = g::dijkstra(graph, 0, atl::indexed_d_ary_heap<double>{});
+	static_assert(std::same_as<decltype(floating.distance(0)), double>);
+	floating.finish();
+	REQUIRE(floating.distance(2) == 9);
+}
+
+TEST_CASE("Dijkstra borrows lvalues and owns moved queues", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> graph{{{1, 3}}, {{2, 2}}, {}};
+	int moves = 0, resets = 0;
+	std::size_t domain = 0;
+	observed_queue heap(moves, resets, domain);
+	{
+		auto search = g::dijkstra(graph, 0, heap);
+		static_assert(std::ranges::view<decltype(search)>);
+		static_assert(std::copyable<decltype(search)>);
+		REQUIRE(moves == 0);
+		REQUIRE(resets == 1);
+		REQUIRE(domain == 3);
+		REQUIRE(heap.heap.contains(0));
+		auto it = search.begin();
+		REQUIRE((*it).vertex == 0);
+		REQUIRE(heap.empty());
+		auto resumed = std::move(search);
+		resumed.finish();
+		REQUIRE(resumed.distance(2) == 5);
+		REQUIRE(moves == 0);
+	}
+	{
+		auto search = g::dijkstra(graph, std::array{0, 0}, std::move(heap));
+		static_assert(std::ranges::view<decltype(search)>);
+		static_assert(!std::copyable<decltype(search)>);
+		REQUIRE(moves > 0);
+		REQUIRE(heap.ownership == nullptr);
+		REQUIRE(resets == 2);
+		auto resumed = std::move(search);
+		resumed.finish();
+		REQUIRE(resumed.distance(2) == 5);
+	}
+}
+
+TEST_CASE("Dijkstra skips stale lazy entries with an explicit radix heap", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> graph{{{1, 10}, {2, 1}}, {}, {{1, 1}}};
+	atl::radix_heap<int, g::vertex_id> heap;
+	heap.push(100, 99);
+	heap.pop();
+	auto search = g::dijkstra(graph, 0, heap);
+	std::vector<g::vertex_id> order;
+	for (auto const &node : search) order.push_back(node.vertex);
+	REQUIRE(order == std::vector<g::vertex_id>{0, 2, 1});
+	REQUIRE(search.distance(1) == 2);
+	REQUIRE(heap.empty());
+}
+
+TEST_CASE("Dijkstra view deduction preserves queue ownership and key type", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> graph{{{1, 7}}, {}};
+	wide_queue heap;
+	auto borrowed = g::dijkstra_view(graph, 0, heap);
+	static_assert(std::same_as<decltype(borrowed), g::dijkstra_view<decltype(graph), long long, wide_queue &>>);
+	borrowed.finish();
+	REQUIRE(borrowed.distance(1) == 7);
+	REQUIRE(heap.empty());
+	auto owned = g::dijkstra_view(graph, std::array{0, 0}, wide_queue{});
+	static_assert(std::same_as<decltype(owned), g::dijkstra_view<decltype(graph), long long, wide_queue>>);
+	owned.finish();
+	REQUIRE(owned.distance(1) == 7);
 }
