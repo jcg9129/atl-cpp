@@ -1,35 +1,59 @@
 #pragma once
 #include <atl/utils/assert.hpp>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace atl {
+	namespace detail {
+		template<typename Key>
+		concept radix_key = (std::integral<Key> && !std::same_as<Key, bool>)
+						 || (std::floating_point<Key> && std::numeric_limits<Key>::is_iec559
+							 && std::numeric_limits<Key>::radix == 2
+							 && ((sizeof(Key) == sizeof(std::uint32_t) && std::numeric_limits<Key>::digits == 24 && std::numeric_limits<Key>::max_exponent == 128)
+								 || (sizeof(Key) == sizeof(std::uint64_t) && std::numeric_limits<Key>::digits == 53 && std::numeric_limits<Key>::max_exponent == 1024)));
+	}
+
 	/**
-	 * @brief Monotone min-priority queue over integral keys; equal-key order is unspecified.
-	 * @tparam Key Integral key other than bool, including signed keys.
+	 * @brief Monotone min-priority queue; equal-key order is unspecified.
+	 * @tparam Key Integral other than bool, or IEEE binary floating type of 32 or 64 bits.
+	 * Floating keys must not be NaN; signed zeros compare equal.
 	 * @tparam Value Movable payload; no ordering of values is required.
 	 * @pre Every pushed key is at least the last popped key (asserted).
 	 * @complexity Push O(1) amortized; pop O(b) amortized, b the key bit width.
 	 * Retained bucket capacities use O((p + 1) b) storage for p pushes since construction.
 	 */
-	template<std::integral Key, std::movable Value>
-		requires(!std::same_as<Key, bool>)
+	template<detail::radix_key Key, std::movable Value>
 	class radix_heap {
-		using unsigned_key = std::make_unsigned_t<Key>;
+		using unsigned_key = std::make_unsigned_t<std::conditional_t<std::integral<Key>, Key,
+																	 std::conditional_t<sizeof(Key) == sizeof(std::uint32_t), std::uint32_t, std::uint64_t>>>;
 		using entry = std::pair<Key, Value>;
 		static constexpr auto bits = std::numeric_limits<unsigned_key>::digits;
 		std::array<std::vector<entry>, bits + 1> buckets_;
+		std::array<unsigned_key, bits + 1> minimum_ = [] {
+			std::array<unsigned_key, bits + 1> result{};
+			result.fill((std::numeric_limits<unsigned_key>::max)());
+			return result;
+		}();
+		unsigned_key occupied_ = 0;
 		unsigned_key last_ = 0;
 		std::size_t size_ = 0;
 
 		[[nodiscard]] static constexpr unsigned_key ordered(Key key) {
-			if constexpr (std::is_signed_v<Key>)
+			if constexpr (std::floating_point<Key>) {
+				auto raw = std::bit_cast<unsigned_key>(key == 0 ? Key(0) : key);
+				auto sign = unsigned_key(1) << (bits - 1);
+				return (raw & sign) != 0 ? unsigned_key(~raw) : unsigned_key(raw ^ sign);
+			} else if constexpr (std::is_signed_v<Key>)
 				return unsigned_key(unsigned_key(key) ^ (unsigned_key(1) << (bits - 1)));
 			else
 				return key;
@@ -40,9 +64,7 @@ namespace atl {
 		}
 
 		[[nodiscard]] constexpr std::size_t first_bucket() const {
-			std::size_t i = 0;
-			while (buckets_[i].empty()) ++i;
-			return i;
+			return buckets_[0].empty() ? std::size_t(std::countr_zero(occupied_)) + 1 : 0;
 		}
 
 		[[nodiscard]] constexpr std::size_t minimum(std::size_t i) const {
@@ -68,8 +90,12 @@ namespace atl {
 
 		/** @brief Insert a key and payload. @pre Key is at least the last popped key (asserted). @complexity O(1) amortized. */
 		constexpr void push(Key key, Value value) {
+			if constexpr (std::floating_point<Key>) atl_assert(key == key);
 			atl_assert(ordered(key) >= last_);
-			buckets_[bucket(key)].emplace_back(key, std::move(value));
+			auto i = bucket(key);
+			buckets_[i].emplace_back(key, std::move(value));
+			minimum_[i] = (std::min)(minimum_[i], ordered(key));
+			if (i != 0) occupied_ |= unsigned_key(unsigned_key(1) << (i - 1));
 			++size_;
 		}
 
@@ -88,9 +114,25 @@ namespace atl {
 			atl_assert(!empty());
 			if (buckets_[0].empty()) {
 				auto i = first_bucket();
-				last_ = ordered(buckets_[i][minimum(i)].first);
-				for (auto &e : buckets_[i]) buckets_[bucket(e.first)].push_back(std::move(e));
+				if (buckets_[i].size() == 1) {
+					auto result = std::move(buckets_[i].back());
+					buckets_[i].pop_back();
+					minimum_[i] = (std::numeric_limits<unsigned_key>::max)();
+					occupied_ &= unsigned_key(~(unsigned_key(1) << (i - 1)));
+					last_ = ordered(result.first);
+					--size_;
+					return result;
+				}
+				last_ = minimum_[i];
+				for (auto &e : buckets_[i]) {
+					auto j = bucket(e.first);
+					minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
+					if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
+					buckets_[j].push_back(std::move(e));
+				}
 				buckets_[i].clear();
+				minimum_[i] = (std::numeric_limits<unsigned_key>::max)();
+				occupied_ &= unsigned_key(~(unsigned_key(1) << (i - 1)));
 			}
 			auto result = std::move(buckets_[0].back());
 			buckets_[0].pop_back();
@@ -98,9 +140,45 @@ namespace atl {
 			return result;
 		}
 
+		/** @brief Discard rejected entries and extract the next accepted minimum, or nullopt.
+		 * Discarded bucket minima may advance the insertion bound as extraction does.
+		 * @complexity O(b) amortized per removed entry plus predicate calls.
+		 */
+		template<typename Predicate>
+			requires std::predicate<Predicate &, entry_type const &>
+		constexpr std::optional<entry_type> pop_valid(Predicate accepts) {
+			while (!empty()) {
+				if (buckets_[0].empty()) {
+					auto i = first_bucket();
+					last_ = minimum_[i];
+					for (auto &e : buckets_[i]) {
+						if (!std::invoke(accepts, std::as_const(e))) {
+							--size_;
+							continue;
+						}
+						auto j = bucket(e.first);
+						minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
+						if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
+						buckets_[j].push_back(std::move(e));
+					}
+					buckets_[i].clear();
+					minimum_[i] = (std::numeric_limits<unsigned_key>::max)();
+					occupied_ &= unsigned_key(~(unsigned_key(1) << (i - 1)));
+					continue;
+				}
+				auto result = std::move(buckets_[0].back());
+				buckets_[0].pop_back();
+				--size_;
+				if (std::invoke(accepts, std::as_const(result))) return result;
+			}
+			return std::nullopt;
+		}
+
 		/** @brief Empty the queue and restore the entire key domain; retain capacity. @complexity O(b + size()). */
 		constexpr void clear() {
 			for (auto &bucket_entries : buckets_) bucket_entries.clear();
+			minimum_.fill((std::numeric_limits<unsigned_key>::max)());
+			occupied_ = 0;
 			last_ = 0;
 			size_ = 0;
 		}

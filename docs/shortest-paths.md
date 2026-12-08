@@ -84,11 +84,9 @@ wider sums with `dijkstra<std::int64_t>(g, source)` or a heap with
 `key_type = std::int64_t`; conversion happens before addition.
 
 Defaults are [`atl::radix_heap<Dist, vertex_id>`](radix-heap.md) for integral
-Dist and [`atl::indexed_d_ary_heap<Dist, 4>`](indexed-d-ary-heap.md) for
-floating Dist. For integral weights on long thin grids or PHard-style inputs,
-pass an indexed 4-ary heap explicitly. The measured predecessor contenders
-on Hetzner favor radix on random graphs and indexed 4-ary on those structured
-inputs; public-heap numbers are pending. There are no heap policy template
+Dist and IEEE binary32/binary64 floating Dist. Other floating representations
+use [`atl::indexed_d_ary_heap<Dist, 4>`](indexed-d-ary-heap.md). Supplied queues
+retain their own extraction strategy. There are no heap policy template
 parameters on the factory.
 
 \include shortest-paths/heap.cpp
@@ -165,10 +163,11 @@ Keep the graph alive and unchanged while using the search. C++23 range-for
 extends a temporary graph's lifetime through that loop; storing a search made
 from a temporary graph leaves a dangling graph reference.
 
-Incoming edges are pointers internally when the scan yields an actual `Edge`
-lvalue and the row is a graph reference or a borrowed range (CSR spans,
-for example). `edge_to` returns only a const reference, valid while that graph
-storage lives unchanged. Owning generated rows, including inline arrays whose
+Incoming edges are borrowed when the scan yields an actual `Edge` lvalue and
+the row is a graph reference or a borrowed range (CSR spans, for example).
+Stable random-access rows store the parent id and exact row offset together;
+other borrowed rows store an edge pointer. `edge_to` returns only a const
+reference, valid while that graph storage lives unchanged. Owning generated rows, including inline arrays whose
 iterators yield lvalues, and generated prvalue edges instead store copies.
 Those references last while the search lives without moving or assignment.
 Settled copies never change during continuation. `edges_to` owns its sequence
@@ -183,10 +182,10 @@ time and O(n + K) storage without scanning. Queries are O(1); `path_to` and
 Each increment expands one row and may discard many stale heap entries;
 constant-time increments are not promised.
 
-Floating distances default to an indexed 4-ary heap: total time
-O(n + K + (e + K) log(n + 1)) and O(n) storage. Integral distances default to
-monotone radix buckets: O(n + K + (e + K) b), with b the unsigned distance
-bit width. Retained radix bucket capacities have the conservative bound
+With an indexed 4-ary heap, total time
+O(n + K + (e + K) log(n + 1)) and O(n) storage. Radix queues take
+O(n + K + (e + K) b), with b the distance encoding bit width. Retained radix
+bucket capacities have the conservative bound
 O(n + (e + K) b): a bucket keeps its allocation after redistribution, so
 historical peaks in different buckets can coexist. For a fixed built-in
 distance type b is constant. A supplied queue adds its own initialization,
@@ -315,8 +314,9 @@ missing/unreadable file produces a Catch2 `SKIP`. Compressed files are not read.
 The benchmark never downloads data. Malformed files fail instead of silently
 skipping. Tiny local fixtures can exercise the same reader and road case.
 
-Integral distances select monotone radix buckets; floating distances select
-indexed 4-ary decrease-key. These are category-wide choices, without shape heuristics.
+Integral and IEEE binary32/binary64 distances select monotone radix buckets;
+other floating representations select indexed 4-ary decrease-key. Queue
+selection does not inspect graph shape.
 Dedicated-server measurements will be added here later.
 
 Reproduce after building the benchmark (substitute the external build path):
@@ -339,13 +339,17 @@ identity, so a parent vertex alone cannot identify the chosen arc.
 
 ## How it works
 
-Result arrays hold tentative distances, predecessors and incoming arcs.
+Result arrays hold tentative distances and predecessors, including exact incoming
+arc coordinates for stable random-access rows.
 A dense settled marker gates every public query. Removing a minimum key
 settles a vertex; its row is deferred until the next increment. Strict
-relaxation preserves roots and prevents zero-weight parent cycles. The indexed heap decreases an existing entry on improvement; the radix heap
-pushes a new entry, skipping already settled vertices on extraction. Radix buckets partition keys by their highest bit differing from
-the last extracted distance, moving entries to lower buckets as that minimum
-advances. Storage selection checks both the
+relaxation preserves roots and prevents zero-weight parent cycles. The indexed
+heap decreases an existing entry on improvement; the radix heap
+pushes a new entry. Filtered radix extraction drops obsolete distances while
+redistributing buckets, avoiding repeated moves of stale entries. Other lazy
+queues skip already settled vertices on extraction. Radix buckets partition
+keys by their highest bit differing from the last extracted distance, moving
+entries to lower buckets as that minimum advances. Storage selection checks both the
 scan reference type and row ownership, preventing references into destroyed
 generated rows. Paths follow predecessors iteratively and reverse the sequence.
 

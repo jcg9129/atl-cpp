@@ -1,7 +1,7 @@
 # `atl::radix_heap`
 
-A monotone min-priority queue for integral keys and movable payloads. Use it
-when newly inserted keys never precede the last extracted key, as in
+A monotone min-priority queue for integral or IEEE binary32/binary64 keys
+and movable payloads. Use it when newly inserted keys never precede the last extracted key, as in
 [Dijkstra](shortest-paths.md). Use an indexed heap when ids need decrease-key.
 
 ```cpp
@@ -12,11 +12,13 @@ when newly inserted keys never precede the last extracted key, as in
 
 ## API
 
-`template<std::integral Key, std::movable Value> requires
-(!std::same_as<Key, bool>) class radix_heap` lives in namespace `atl`.
+`template<detail::radix_key Key, std::movable Value> class radix_heap` lives
+in namespace `atl`. Keys are integral types other than bool, or IEEE binary32
+and binary64 floating types.
 Aliases are `key_type = Key`, `value_type = Value`, and
 `entry_type = std::pair<Key, Value>`. Values need no comparison operation.
-Signed keys support their entire domain, including negative keys.
+Signed keys support their entire domain, including negative keys. Floating
+keys support infinities and signed zeros, which compare equal; NaNs are forbidden.
 All operations are constexpr when the payload operations permit.
 
 | Signature | Meaning / complexity |
@@ -24,6 +26,7 @@ All operations are constexpr when the payload operations permit.
 | `constexpr radix_heap()` | empty queue, entire key domain accepted; O(b) |
 | `constexpr void push(Key key, Value value)` | insert a key and payload; O(1) amortized |
 | `constexpr entry_type pop()` | remove and return a minimum; O(b) amortized |
+| `constexpr std::optional<entry_type> pop_valid(Predicate accepts)` | discard rejected entries and extract the next accepted minimum, or nullopt; O(b) amortized per removed entry plus predicate costs |
 | `constexpr entry_type const &top() const` | observe a minimum without changing the insertion bound; O(b + k), k the first nonempty bucket's size |
 | `constexpr bool empty() const`, `constexpr std::size_t size() const` | emptiness / entry count; O(1) |
 | `constexpr void clear()` | empty and restore the entire key domain, retaining capacity; O(b + size()) |
@@ -37,18 +40,25 @@ retained bucket capacity is conservatively O((p + 1) b): cleared buckets keep
 allocations from their historical peaks. Clear/reset retain those allocations.
 Top scans without redistribution, so repeated top calls can cost linear time.
 
+`pop_valid` accepts a predicate invocable with `entry_type const &`. It can
+also reject entries during redistribution, before they reach the minimum
+bucket. A predicate can be called repeatedly on a retained entry; it must not
+mutate the heap. Discarded bucket minima may advance the insertion bound,
+even when no entry is returned. Clear/reset restore the entire key domain.
+
 ## Preconditions
 
 Asserted under `ATL_ASSERT`: top/pop require a nonempty queue; push requires
-`key >= last popped key`. Before the first pop and after clear/reset, any key
-is accepted. Emptying by popping does not reset the insertion bound. Equal
-keys and duplicate payloads are allowed; their extraction order is unspecified.
+`key >= last popped key`. Before the first pop and after clear/reset, any
+non-NaN key is accepted. Floating NaNs are rejected under `ATL_ASSERT`.
+Emptying by popping does not reset the insertion bound. Equal keys and
+duplicate payloads are allowed; their extraction order is unspecified.
 
 ## Measured performance
 
 Numbers pending for the public heap on Hetzner. The
 [Dijkstra benchmark](../benchmarks/graph/dijkstra.cpp) includes a
-`library radix heap` row on every integral input.
+`library radix heap` row on every input with a supported key type.
 
 ## Pitfalls and notes
 
@@ -59,10 +69,12 @@ the last-pop bound. Payloads are moved during redistribution and extraction.
 ## How it works
 
 Keys are mapped to order-preserving unsigned values by flipping the sign bit
-for signed types. Buckets group entries by the highest differing bit from
-the last extracted key. Pop selects the first nonempty bucket, finds its
-minimum using keys alone, and redistributes into lower buckets. Bucket zero
-holds keys equal to the last extracted key. There is no singleton shortcut.
+for signed integers. IEEE floating keys use their bit representation, reversing
+negative encodings and canonicalizing signed zeros. Buckets group entries by
+the highest differing bit from the last extracted key. A bitmap selects the
+first nonempty bucket and cached bucket minima avoid a second scan before redistribution into lower buckets. Bucket zero holds
+keys equal to the last extracted key. Ordinary pop extracts singleton buckets
+directly. Filtered extraction also discards rejected entries during redistribution.
 
 ## See also
 
