@@ -87,7 +87,13 @@ Defaults are [`atl::radix_heap<Dist, vertex_id>`](radix-heap.md) for integral
 Dist and IEEE binary32/binary64 floating Dist. Other floating representations
 use [`atl::indexed_d_ary_heap<Dist, 4>`](indexed-d-ary-heap.md). Supplied queues
 retain their own extraction strategy. There are no heap policy template
-parameters on the factory.
+parameters on the factory, and the default never depends on graph shape.
+
+The radix default is fastest on random and road-like inputs. On long, thin or
+square grids (many vertices with few, similar-length arcs) the indexed 4-ary heap
+is faster; pass it explicitly there, e.g.
+`dijkstra(g, s, atl::indexed_d_ary_heap<Dist>{})`. See
+[measured performance](#measured-performance).
 
 \include shortest-paths/heap.cpp
 
