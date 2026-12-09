@@ -1266,3 +1266,83 @@ TEST_CASE("BFS owned queue fills its reservation across levels and duplicate see
 	REQUIRE(count == n);
 	REQUIRE(view.rest().empty());
 }
+
+TEST_CASE("BFS generated scans survive view copies and moves mid-row", "[graph]") {
+	std::array<unsigned, 9> generated{};
+	auto graph = g::implicit_graph(9, [&](g::vertex_id u) {
+		++generated[u];
+		atl::static_vector<g::vertex_id, 4> row;
+		row.push_back(u);
+		if (u + 1 < 9) row.push_back(u + 1);
+		if (u + 3 < 9) row.push_back(u + 3);
+		row.push_back(u);
+		return row;
+	});
+	auto view = g::bfs(graph, 0);
+	{
+		auto cursor = view.begin();
+		++cursor;
+		REQUIRE((*cursor).vertex == 1);
+	}
+	auto const before_copy = generated;
+	auto copy = view;
+	auto moved = std::move(copy);
+	auto assigned = g::bfs(graph, 8);
+	assigned = moved;
+	auto move_assigned = g::bfs(graph, 8);
+	move_assigned = std::move(assigned);
+	REQUIRE(generated == before_copy);
+
+	auto suffix = [](auto &remaining) {
+		std::vector<std::array<g::vertex_id, 3>> nodes;
+		for (auto node : remaining.rest()) nodes.push_back({node.vertex, node.parent, node.depth});
+		return nodes;
+	};
+	auto const expected = suffix(view);
+	REQUIRE(suffix(moved) == expected);
+	REQUIRE(suffix(move_assigned) == expected);
+	REQUIRE(expected.front() == std::array<g::vertex_id, 3>{1, 0, 1});
+	REQUIRE(expected[1] == std::array<g::vertex_id, 3>{3, 0, 1});
+	REQUIRE(generated[0] == 1); // The partially scanned row was copied, never regenerated.
+
+	// Completed and unseeded scans also have valid copy/move representations.
+	auto completed = view;
+	auto completed_move = std::move(completed);
+	REQUIRE(completed_move.rest().empty());
+	std::array<g::vertex_id, 0> sources{};
+	auto empty = g::bfs(graph, sources);
+	empty.finish();
+	auto empty_copy = empty;
+	auto empty_move = std::move(empty_copy);
+	REQUIRE(empty_move.rest().empty());
+}
+
+namespace {
+	constexpr bool generated_bfs_view_transfer() {
+		auto graph = g::implicit_graph(5, [](g::vertex_id v) {
+			atl::static_vector<g::vertex_id, 4> row;
+			row.push_back(v);
+			if (v + 1 < 5) row.push_back(v + 1);
+			if (v + 2 < 5) row.push_back(v + 2);
+			return row;
+		});
+		auto view = g::bfs(graph, 0);
+		{
+			auto cursor = view.begin();
+			++cursor;
+		}
+		auto copy = view;
+		auto moved = std::move(copy);
+		auto assigned = g::bfs(graph, 4);
+		assigned = moved;
+		view = std::move(assigned);
+		g::vertex_id expected = 1;
+		for (auto node : view.rest()) {
+			if (node.vertex != expected++) return false;
+			if (node.depth != (node.vertex + 1) / 2) return false;
+		}
+		return expected == 5;
+	}
+
+	static_assert(generated_bfs_view_transfer());
+}

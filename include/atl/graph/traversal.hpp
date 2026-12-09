@@ -503,14 +503,38 @@ namespace atl::graph {
 			}
 		};
 
+		/** @brief Keep owned contiguous rows outside the private cursor so row access cannot alias its indices. */
+		static constexpr bool retains_row = !detail::has_edges_by_reference<Graph>
+										 && !std::ranges::borrowed_range<out_edges_t<Graph>>
+										 && std::ranges::contiguous_range<out_edges_t<Graph> const>;
+
+		/** @brief Index cursor kept separate from the retained generated row. */
+		struct generated_scan {
+			uint32 next = 0; ///< Index of the next edge.
+			uint32 last = 0; ///< Number of edges in the retained row.
+
+			/** @brief Whether the retained row is exhausted. */
+			[[nodiscard]] constexpr bool exhausted() const { return next == last; }
+
+			/** @brief Consume the current edge. */
+			constexpr void advance() { ++next; }
+		};
+
+		/** @brief Scan representation selected without changing stored-row scans. */
+		using scan_type = std::conditional_t<retains_row, generated_scan, detail::traversal_scan<Graph>>;
+		/** @brief Only owned contiguous rows need separate stable storage. */
+		using row_type = std::conditional_t<retains_row, out_edges_t<Graph>, detail::nothing>;
+		/** @brief Copying a view also copies its retained generated row. */
+		static constexpr bool copyable_cursor = std::is_copy_constructible_v<scan_type> && std::is_copy_constructible_v<row_type>;
+
 		struct cursor {
-			uint32 scan_ = 0;					  ///< Queue row being expanded.
-			uint32 level_end_ = 0;				  ///< First row of the next level.
-			uint32 depth_ = 0;					  ///< Depth of the current discovery.
-			bool is_done_ = false;				  ///< Whether traversal has exhausted the queue.
-			bool seeding_ = true;				  ///< Whether remaining sources precede row expansion.
-			detail::traversal_scan<Graph> edges_; ///< Resumable scan of the current row.
-			queue_cursor order_;				  ///< Working queue descriptor.
+			uint32 scan_ = 0;	   ///< Queue row being expanded.
+			uint32 level_end_ = 0; ///< First row of the next level.
+			uint32 depth_ = 0;	   ///< Depth of the current discovery.
+			bool is_done_ = false; ///< Whether traversal has exhausted the queue.
+			bool seeding_ = true;  ///< Whether remaining sources precede row expansion.
+			scan_type edges_;	   ///< Resumable scan of the current row.
+			queue_cursor order_;   ///< Working queue descriptor.
 
 			/** @brief Reconstruct the current discovery metadata. */
 			constexpr visit read() const {
@@ -535,6 +559,7 @@ namespace atl::graph {
 			using cursor::level_end_;
 			using cursor::order_;
 			using cursor::scan_;
+			[[no_unique_address]] row_type generated_{}; ///< Stable owner of a generated row.
 			Graph const *g_ = nullptr;
 			// A private iterator owns the working cursor until it is copied or destroyed.
 			bool active_ = false;
@@ -542,6 +567,23 @@ namespace atl::graph {
 			std::size_t cursors_ = 0;
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
+
+			/** @brief Generate into retained storage and reset its working indices. */
+			ATL_ALWAYS_INLINE constexpr void reset_scan(cursor &work, vertex_id u) {
+				if constexpr (retains_row) {
+					generated_ = graph::out_edges(*g_, u);
+					atl_assert(std::ranges::size(generated_) <= none);
+					work.edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
+				}
+			}
+
+			/** @brief Read the working scan's current edge. */
+			ATL_ALWAYS_INLINE constexpr decltype(auto) current_edge(cursor const &work) const {
+				if constexpr (retains_row)
+					return std::ranges::begin(std::as_const(generated_))[work.edges_.next];
+				else
+					return work.edges_.current();
+			}
 
 			ATL_ALWAYS_INLINE constexpr void seed(std::span<vertex_id const> sources) {
 				atl_assert(graph::vertex_count(*g_) <= none);
@@ -556,7 +598,10 @@ namespace atl::graph {
 					pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
 				if constexpr (owns_marks) order_.reserve(graph::vertex_count(*g_));
 				order_.push_back(sources[first]);
-				edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
+				if constexpr (retains_row)
+					reset_scan(*this, sources[first]);
+				else
+					edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
 			}
 
 			constexpr void reset(std::span<vertex_id const> sources) {
@@ -588,9 +633,9 @@ namespace atl::graph {
 
 			/** @brief Copy the current position and retained storage independently. */
 			constexpr state(state const &other)
-				requires std::is_copy_constructible_v<cursor>
+				requires(copyable_cursor)
 				: cursor(static_cast<cursor const &>(other)),
-				  g_(other.g_), pending_(other.pending_), marks_(other.marks_) {
+				  generated_(other.generated_), g_(other.g_), pending_(other.pending_), marks_(other.marks_) {
 				atl_assert(!other.active_);
 				auto const source = order_;
 				order_ = {};
@@ -601,14 +646,15 @@ namespace atl::graph {
 			/** @brief Transfer storage; existing iterators into the source are invalidated. */
 			constexpr state(state &&other)
 				: cursor(std::move(static_cast<cursor &>(other))),
-				  g_(other.g_), pending_(std::move(other.pending_)), marks_(std::move(other.marks_)) {
+				  generated_(std::move(other.generated_)), g_(other.g_),
+				  pending_(std::move(other.pending_)), marks_(std::move(other.marks_)) {
 				atl_assert(!other.active_);
 				other.order_ = {};
 			}
 
 			/** @brief Replace the position with an independent copy. */
 			constexpr state &operator=(state const &other)
-				requires std::is_copy_constructible_v<cursor>
+				requires(copyable_cursor)
 			{
 				if (this != &other) {
 					state replacement(other);
@@ -622,7 +668,8 @@ namespace atl::graph {
 				if (this != &other) {
 					atl_assert(!active_ && !other.active_);
 					auto *previous = order_.data_;
-					// The queue is the last cursor member: a throwing row move leaves it owned here.
+					if constexpr (retains_row) generated_ = std::move(other.generated_);
+					// A throwing row move leaves the queue owned here.
 					static_cast<cursor &>(*this) = std::move(static_cast<cursor &>(other));
 					other.order_ = {};
 					delete[] previous;
@@ -682,7 +729,7 @@ namespace atl::graph {
 			using marker_type = std::conditional_t<owns_marks, dense_marker, Marker>;
 			marker_type *marks_ = nullptr;
 			mutable bool primary_ = false;
-			static constexpr bool local_cursor = std::is_nothrow_move_assignable_v<cursor>;
+			static constexpr bool local_cursor = std::is_nothrow_move_assignable_v<cursor> && std::is_nothrow_move_assignable_v<row_type>;
 
 			constexpr cursor const &position() const {
 				return *state_;
@@ -846,9 +893,12 @@ namespace atl::graph {
 							++work.depth_;
 							work.level_end_ = uint32(work.order_.size());
 						}
-						work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
+						if constexpr (retains_row)
+							retained.reset_scan(work, work.order_[work.scan_]);
+						else
+							work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
 					}
-					vertex_id const v = graph::target(work.edges_.current());
+					vertex_id const v = graph::target(retained.current_edge(work));
 					work.edges_.advance();
 					if (marks.try_visit(v)) {
 						append(work, retained, primary, v);
@@ -886,21 +936,21 @@ namespace atl::graph {
 
 		/** @brief Copy a view and its retained traversal independently. */
 		constexpr bfs_view(bfs_view const &)
-			requires std::is_copy_constructible_v<cursor>
+			requires(copyable_cursor)
 		= default;
 		/** @brief Noncopyable generated rows cannot be copied with the view. */
 		constexpr bfs_view(bfs_view const &)
-			requires(!std::is_copy_constructible_v<cursor>)
+			requires(!copyable_cursor)
 		= delete;
 		/** @brief Move a view and its retained traversal. */
 		constexpr bfs_view(bfs_view &&) = default;
 		/** @brief Copy a view and its retained traversal independently. */
 		constexpr bfs_view &operator=(bfs_view const &)
-			requires std::is_copy_constructible_v<cursor>
+			requires(copyable_cursor)
 		= default;
 		/** @brief Noncopyable generated rows cannot be copied with the view. */
 		constexpr bfs_view &operator=(bfs_view const &)
-			requires(!std::is_copy_constructible_v<cursor>)
+			requires(!copyable_cursor)
 		= delete;
 		/** @brief Move a view and its retained traversal. */
 		constexpr bfs_view &operator=(bfs_view &&) = default;
