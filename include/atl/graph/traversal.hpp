@@ -839,7 +839,9 @@ namespace atl::graph {
 				: view_(&owner), graph_(owner.state_->g_), marks_(&owner.state_->marks_.get()), run_(owner.run_) {
 				auto &current = *owner.state_;
 				atl_assert(!current.active_);
-				if (local_cursor && !std::is_constant_evaluated()) {
+				bool use_local = false; // a plain `if` on local_cursor trips MSVC C4127
+				if constexpr (local_cursor) use_local = !std::is_constant_evaluated();
+				if (use_local) {
 					cursor_.take(std::move(static_cast<cursor &>(current)));
 					if (!cursor_.is_done_) current_ = cursor_.order_[cursor_.order_.size() - 1];
 					cursor_.active_ = true;
@@ -864,7 +866,9 @@ namespace atl::graph {
 				auto &current = *owner.state_;
 				atl_assert(!current.active_);
 				++current.cursors_;
-				if (local_cursor && !current.shared_ && !std::is_constant_evaluated()) {
+				bool use_local = false; // a plain `if` on local_cursor trips MSVC C4127
+				if constexpr (local_cursor) use_local = !current.shared_ && !std::is_constant_evaluated();
+				if (use_local) {
 					cursor_.take(std::move(static_cast<cursor &>(current)));
 					if (!cursor_.is_done_) current_ = cursor_.order_[cursor_.order_.size() - 1];
 					cursor_.active_ = true;
