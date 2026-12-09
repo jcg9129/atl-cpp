@@ -167,10 +167,14 @@ increment it to continue after `break`, or iterate `search.rest()`, a
 `std::ranges::subrange` including the current settlement. `finish()` expands
 the current vertex and runs to exhaustion; before the first begin it runs
 from the sources. `restart(source)` and `restart(sources)` replace the roots.
-Reset restores distance, predecessor and settlement state only for vertices
-whose distance was first written in the previous run, then clears the queue.
-The touched list receives one entry per vertex, never per relaxation. Reset
-cost is O(previously touched vertices + queued entries + 1), with a key-width
+For sparse runs, reset restores distance, predecessor and settlement state
+only for vertices whose distance was first written, then clears the queue.
+The touched list receives one entry per vertex, never per relaxation, and its
+capacity is capped at n/64 IDs without an upfront reserve. Once the run exceeds
+that bound, recording stops and the next reset clears the arrays. The dense
+clear is bounded by a constant times the preceding run's discoveries, and the
+next run starts with sparse bookkeeping again. Reset cost remains
+O(previously touched vertices + queued entries + 1), with a key-width
 constant for radix buckets; the first begin pays no reset. Capacity is retained
 so repeating a run allocates no storage after the first run. Custom queues
 must meet the same reset contract for an unchanged vertex domain. The search

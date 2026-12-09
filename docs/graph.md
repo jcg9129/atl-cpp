@@ -211,14 +211,20 @@ and returns it by move. `reachable(v)` reports discovery from the marker,
 including caller-supplied marks (for custom markers this query requires
 `visited(v) const`). Dijkstra instead reports settlement.
 
-Reset visits only the previous run's discovered vertices: BFS clears marks
-using its queue; DFS keeps one touched id per discovery, clears those marks
-and empties its stack. Capacity is reused; repeating a run needs no allocation
+BFS resets marks using the previous run's queue for sparse runs, or clears all
+marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs
+one touched id per discovery while the run is sparse, capping capacity at
+n/1024 IDs without an upfront reserve. After exceeding that bound it stops
+recording; the next reset clears the n/64 marker words and empties the stack.
+That clear is bounded by a constant times the preceding run's discoveries.
+The next run starts sparse again. DFS with external marks keeps no touched log.
+Capacity is reused; repeating a run needs no allocation
 after the first run. The first begin pays no reset. Caller-supplied marks are
 never cleared, preserving component labels. With `epoch_marker`, the caller
 uses `marker.next_run()` before `view.restart(source)` for the strict O(1)
 marker reset path (apart from epoch wrap); replacing K sources still costs
-O(K). Owned-marker reset costs O(previous discoveries), never O(n).
+O(K). Owned-marker reset costs O(previous discoveries + 1); a run below the sparse bound
+never requires a whole-graph clear.
 Their iterators have `value_type = visit`, `difference_type = std::ptrdiff_t`,
 `iterator_concept = std::input_iterator_tag`, read-only dereference, prefix
 increment, void postfix increment and sentinel equality. An unbound cursor
@@ -289,7 +295,8 @@ Eager BFS stores O(r) queue ids with an external marker, or reserves O(n) queue
 capacity with an owned marker.
 Single-source BFS stores vertex ids; depths follow from level boundaries,
 and the scanning vertex supplies the parent. DFS holds O(depth) frames and
-O(r) touched ids (plus O(K) source and pending ids for a forest); parents and
+O(min(r, n/1024)) touched ids with owned marks (plus O(K) source and pending
+ids for a forest); parents and
 depths follow from the stack. `dfs_fold` also has O(depth) live
 accumulators **plus** its O(n / 64 + 1) dense marker. Generating a row repeatedly adds its generation cost; callbacks add their own cost.
 `operator++` scans only until the next discovery, so a view permits early
@@ -572,8 +579,8 @@ restores row starts without allocating a separate cursor array.
 
 BFS queues discoveries and resumes a paused edge scan at each yield. All seeds
 are delivered at depth zero prior to expansion. Eager BFS queues ids and gets
-depth from level boundaries. DFS retains a touched-id list in addition to frames holding a vertex and resume
-position; rows are reloaded as a span or reference when a frame resumes.
+depth from level boundaries. DFS retains a bounded touched-id list with owned
+marks, in addition to frames holding a vertex and resume position; rows are reloaded as a span or reference when a frame resumes.
 A fold adds an accumulator and its incoming edge to each frame, merging the
 child into the parent as it completes. Dense bits or generation stamps control
 discovery without recursive calls. Partition grouping counts component sizes,

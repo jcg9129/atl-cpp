@@ -895,7 +895,7 @@ TEST_CASE("search traversal restart preserves external markers and supports epoc
 }
 
 TEST_CASE("traversal reset tracks vertices once and retains capacity", "[graph]") {
-	std::vector<std::vector<g::vertex_id>> rows(1000);
+	std::vector<std::vector<g::vertex_id>> rows(4096);
 	rows[0] = {0, 1, 1, 1};
 	rows[1] = {0, 2, 2};
 	auto check = [&](auto view) {
@@ -927,4 +927,64 @@ TEST_CASE("DFS forest skips premarked roots and preserves source order", "[graph
 	view.restart(std::array<int, 0>{});
 	REQUIRE(view.rest().empty());
 	REQUIRE(view.reachable(4));
+}
+
+TEST_CASE("DFS dense reset falls back to sparse bookkeeping on the next run", "[graph]") {
+	using access = g::detail::search_view_test_access;
+	std::vector<std::vector<g::vertex_id>> rows(5120);
+	for (g::vertex_id v = 0; v < 127; ++v) rows[v] = {v + 1, v + 1};
+	rows[1000] = {1001};
+	auto collect = [](auto &&view) {
+		std::vector<std::tuple<g::vertex_id, g::vertex_id, atl::uint32>> result;
+		for (auto [v, p, d] : view) result.emplace_back(v, p, d);
+		return result;
+	};
+	auto view = g::dfs(rows, 0);
+	for (bool partial : {false, true}) {
+		view.restart(0);
+		if (partial) {
+			auto cursor = view.begin();
+			for (int i = 0; i < 8; ++i) ++cursor;
+		} else
+			view.finish();
+		REQUIRE(access::dense_run(view));
+		REQUIRE(access::touched_size(view) == rows.size() / 1024);
+		REQUIRE(access::touched_capacity(view) <= rows.size() / 1024);
+		view.restart(1000);
+		REQUIRE(collect(view) == collect(g::dfs(rows, 1000)));
+		REQUIRE_FALSE(access::dense_run(view));
+		REQUIRE(access::touched_size(view) == 2);
+		for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE(view.reachable(v) == (v == 1000 || v == 1001));
+		view.restart(0);
+		REQUIRE(collect(view) == collect(g::dfs(rows, 0)));
+	}
+	g::epoch_marker marks(rows.size());
+	auto external = g::dfs(rows, 0, marks);
+	external.finish();
+	REQUIRE(access::touched_capacity(external) == 0);
+}
+
+TEST_CASE("BFS word reset and queue reset agree with fresh searches", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> rows(4096);
+	for (g::vertex_id v = 1; v < 130; ++v) rows[0].push_back(v);
+	rows[1000] = {1001};
+	auto collect = [](auto &&view) {
+		std::vector<std::tuple<g::vertex_id, g::vertex_id, uint32>> result;
+		for (auto [v, p, d] : view) result.emplace_back(v, p, d);
+		return result;
+	};
+	auto view = g::bfs(rows, 0);
+	for (bool partial : {false, true}) {
+		view.restart(0);
+		if (partial) {
+			auto cursor = view.begin();
+			for (int i = 0; i < 70; ++i) ++cursor;
+		} else
+			view.finish();
+		view.restart(1000);
+		REQUIRE(collect(view) == collect(g::bfs(rows, 1000)));
+		for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE(view.reachable(v) == (v == 1000 || v == 1001));
+		view.restart(0);
+		REQUIRE(collect(view) == collect(g::bfs(rows, 0)));
+	}
 }

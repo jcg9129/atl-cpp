@@ -126,7 +126,7 @@ namespace atl::graph {
 	 * Only settled results are visible. Each begin() starts over from the sources,
 	 * invalidating previous cursors and reusing storage. rest() includes the current
 	 * settlement; increment a kept iterator to continue past it after break.
-	 * Reset restores only vertices whose distance was written, once per vertex;
+	 * Reset restores touched vertices for sparse runs, or clears the arrays after a dense run;
 	 * the first begin() pays no reset. Sources and touched ids retain capacity.
 	 * Increment expands the previous vertex's entire row, then settles the next.
 	 * Breaking performs no further scans. Equal-distance order is unspecified.
@@ -168,11 +168,6 @@ namespace atl::graph {
 
 		Graph const *g_;
 		std::vector<Dist> distance_;
-		std::vector<vertex_id> touched_;
-		std::vector<vertex_id> sources_;
-		vertex_id source_ = none;
-		bool has_begun_ = false;
-		friend struct detail::search_view_test_access;
 		std::vector<predecessor> predecessor_;
 		// Indexed queues retain every discovered, unsettled id exactly once.
 		static constexpr bool uses_heap_marks = detail::is_indexed_dijkstra_heap<std::remove_reference_t<Queue>>;
@@ -184,6 +179,13 @@ namespace atl::graph {
 		std::conditional_t<std::is_lvalue_reference_v<Queue>,
 						   std::reference_wrapper<std::remove_reference_t<Queue>>, Queue>
 			heap_;
+
+		std::vector<vertex_id> touched_;
+		bool dense_reset_ = false;
+		std::vector<vertex_id> sources_;
+		vertex_id source_ = none;
+		bool has_begun_ = false;
+		friend struct detail::search_view_test_access;
 
 		constexpr auto &queue() {
 			if constexpr (std::is_lvalue_reference_v<Queue>)
@@ -204,22 +206,43 @@ namespace atl::graph {
 			return graph::vertex_count(g);
 		}
 
+		// Stop logging before the list can become a significant per-vertex array.
+		// A dense clear is then bounded by a constant times the preceding run.
+		constexpr void record_touch(vertex_id v) {
+			if (dense_reset_) return;
+			auto const bound = distance_.size() / 64;
+			if (touched_.size() == bound) {
+				dense_reset_ = true;
+				return;
+			}
+			if (touched_.size() == touched_.capacity())
+				touched_.reserve((std::min)(bound, (std::max)(std::size_t(1), touched_.size() * 2)));
+			touched_.push_back(v);
+		}
+
 		constexpr void seed(vertex_id s) {
 			atl_assert(s < distance_.size());
 			if (distance_[s] == 0) return;
-			touched_.push_back(s);
+			record_touch(s);
 			distance_[s] = 0;
 			predecessor_[s].parent = s;
 			queue().push(0, s);
 		}
 
 		constexpr void reset() {
-			for (auto v : touched_) {
-				distance_[v] = (std::numeric_limits<Dist>::max)();
-				predecessor_[v] = {};
-				if constexpr (!uses_heap_marks) settled_.reset(v);
+			if (dense_reset_) {
+				std::ranges::fill(distance_, (std::numeric_limits<Dist>::max)());
+				for (auto &p : predecessor_) p = {};
+				if constexpr (!uses_heap_marks) settled_.reset();
+			} else {
+				for (auto v : touched_) {
+					distance_[v] = (std::numeric_limits<Dist>::max)();
+					predecessor_[v] = {};
+					if constexpr (!uses_heap_marks) settled_.reset(v);
+				}
 			}
 			touched_.clear();
+			dense_reset_ = false;
 			queue().reset(distance_.size());
 			current_ = {none, none, 0};
 			exhausted_ = false;
@@ -235,11 +258,11 @@ namespace atl::graph {
 
 		// A draining run keeps its frontier local instead of publishing each yield.
 		// Inline the queue operations too; otherwise extraction can remain a call per yield.
-		template<bool Finishes>
+		template<bool Finishes, bool RecordsTouches>
 #if defined(__GNUC__)
 		[[gnu::flatten]]
 #endif
-		ATL_ALWAYS_INLINE constexpr void advance() {
+		ATL_ALWAYS_INLINE constexpr void advance_run() {
 			auto *const distance = distance_.data();
 			auto *const predecessors = predecessor_.data();
 			auto &heap = queue();
@@ -255,7 +278,8 @@ namespace atl::graph {
 						atl_assert(w >= 0);
 						auto const next = Dist(d + Dist(w));
 						if (next < distance[v]) {
-							if (distance[v] == (std::numeric_limits<Dist>::max)()) touched_.push_back(v);
+							if constexpr (RecordsTouches)
+								if (distance[v] == (std::numeric_limits<Dist>::max)()) record_touch(v);
 							distance[v] = next;
 							predecessors[v].parent = u;
 							if constexpr (indexes_edges)
@@ -284,11 +308,36 @@ namespace atl::graph {
 					break;
 				}
 				if constexpr (!Finishes) break;
+				if constexpr (RecordsTouches) {
+					if (dense_reset_) {
+						current_.vertex = u;
+						current_.distance = d;
+						advance_run<Finishes, false>();
+						return;
+					}
+				}
 			} while (u != none);
 			if (u == none) exhausted_ = true;
 			// The parent is read on dereference, so loops that ignore it never load it.
 			current_.vertex = u;
 			current_.distance = d;
+		}
+
+		// Keep sparse logging out of the dense loop's register allocation.
+		template<bool Finishes>
+#if defined(__GNUC__)
+		[[gnu::noinline]]
+#endif
+		constexpr void advance_sparse() {
+			advance_run<Finishes, true>();
+		}
+
+		template<bool Finishes>
+		ATL_ALWAYS_INLINE constexpr void advance() {
+			if (dense_reset_) [[likely]]
+				advance_run<Finishes, false>();
+			else
+				advance_sparse<Finishes>();
 		}
 
 	public:

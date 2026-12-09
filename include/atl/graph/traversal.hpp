@@ -389,8 +389,8 @@ namespace atl::graph {
 	 * Each `begin()` starts over from the sources using retained storage.
 	 * Iterators borrow the view and share its current position; keep the view alive.
 	 * `rest()` includes the current yield; increment a kept iterator to skip it.
-	 * `finish()` consumes what remains. Owned marks are cleared only for vertices
-	 * in the previous queue; the first begin pays no reset. An external
+	 * `finish()` consumes what remains. Owned marks are cleared through the previous
+	 * queue for sparse runs, or by clearing all words for dense runs; the first begin pays no reset. An external
 	 * @ref atl::graph::visit_marker (see `bfs(g, s, marker)`) is used as-is, so its
 	 * already-visited vertices are silently skipped and the marks it gains
 	 * remain for the caller — the substrate for component races.
@@ -404,23 +404,6 @@ namespace atl::graph {
 		 * `void&` is ever formed (the constrained overloads are gone anyway).
 		 */
 		using marker_param = std::conditional_t<owns_marks, detail::nothing, Marker>;
-
-		Graph const *g_;
-		/** @brief The seeds of a multi-source view; empty for a single source. */
-		std::vector<vertex_id> sources_;
-		/** @brief The seed of a single-source view, held inline: no allocation per view. */
-		vertex_id source_ = none;
-		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
-
-		/**
-		 * @brief The seeds: `sources_`, else the inline source (`none` marks an
-		 * empty multi-source view).
-		 */
-		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
-			if (!sources_.empty()) return sources_;
-			if (source_ == none) return {};
-			return {&source_, 1};
-		}
 
 	private:
 		/** @brief Retained traversal state, with capacity reused between runs. */
@@ -461,8 +444,12 @@ namespace atl::graph {
 			}
 
 			constexpr void reset(std::span<vertex_id const> sources) {
-				if constexpr (owns_marks)
-					for (auto v : order_) marks_.get().reset(v);
+				if constexpr (owns_marks) {
+					if (order_.size() > graph::vertex_count(*g_) / 64)
+						marks_.get().reset();
+					else
+						for (auto v : order_) marks_.get().reset(v);
+				}
 				order_.clear();
 				pending_.clear();
 				current_ = scan_ = level_end_ = depth_ = 0;
@@ -537,6 +524,23 @@ namespace atl::graph {
 		};
 
 		std::optional<state> state_;
+		Graph const *g_;
+		/** @brief The seeds of a multi-source view; empty for a single source. */
+		std::vector<vertex_id> sources_;
+		/** @brief The seed of a single-source view, held inline: no allocation per view. */
+		vertex_id source_ = none;
+		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
+
+		/**
+		 * @brief The seeds: `sources_`, else the inline source (`none` marks an
+		 * empty multi-source view).
+		 */
+		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
+			if (!sources_.empty()) return sources_;
+			if (source_ == none) return {};
+			return {&source_, 1};
+		}
+
 		bool has_begun_ = false;
 		friend struct detail::search_view_test_access;
 
@@ -603,7 +607,7 @@ namespace atl::graph {
 		}
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
-		constexpr iterator begin() {
+		ATL_ALWAYS_INLINE constexpr iterator begin() {
 			if (state_ && has_begun_)
 				state_->reset(seeds());
 			else if (!state_)
@@ -717,8 +721,8 @@ namespace atl::graph {
 	 * Iterative — one slim frame per path vertex, no recursion. `operator++`
 	 * is edge-granular like @ref atl::graph::bfs_view; markers, lifetimes and graph
 	 * preconditions work identically. O(reached vertices + scanned edges) time
-	 * with O(1) graph access, O(depth) heap frames plus O(reached vertices)
-	 * touched ids and marker storage. Reset clears only discovered vertices
+	 * with O(1) graph access, O(depth) heap frames plus bounded sparse
+	 * touched ids and marker storage. Reset clears discovered vertices or all bits after a dense run
 	 * when marks are owned; caller marks are never cleared. Multiple sources
 	 * root successive DFS trees in source order. Storage capacity is retained.
 	 * The view refers to the graph: a C++23 range-for over `dfs(temporary_graph, s)`
@@ -730,18 +734,6 @@ namespace atl::graph {
 	class dfs_view : public std::ranges::view_interface<dfs_view<Graph, Marker>> {
 		static constexpr bool owns_marks = std::is_void_v<Marker>;
 		using marker_param = std::conditional_t<owns_marks, detail::nothing, Marker>;
-
-		Graph const *g_;
-		vertex_id source_ = none;
-		std::vector<vertex_id> sources_;
-
-		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
-			if (!sources_.empty()) return sources_;
-			if (source_ == none) return {};
-			return {&source_, 1};
-		}
-
-		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
 
 	private:
 		/** @brief Retained traversal state, with capacity reused between runs. */
@@ -763,10 +755,25 @@ namespace atl::graph {
 
 			Graph const *g_ = nullptr;
 			std::vector<frame> stack_;
-			std::vector<vertex_id> touched_;
-			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 			bool is_done_ = false;
+			std::vector<vertex_id> touched_;
+			bool dense_reset_ = false;
+			std::vector<vertex_id> pending_;
+
+			constexpr void record_touch(vertex_id v) {
+				if constexpr (owns_marks) {
+					if (dense_reset_) return;
+					auto const bound = graph::vertex_count(*g_) / 1024;
+					if (touched_.size() == bound) {
+						dense_reset_ = true;
+						return;
+					}
+					if (touched_.size() == touched_.capacity())
+						touched_.reserve((std::min)(bound, (std::max)(std::size_t(1), touched_.size() * 2)));
+					touched_.push_back(v);
+				}
+			}
 
 			constexpr void start(vertex_id source) {
 				if (!marks_.get().try_visit(source)) {
@@ -774,7 +781,7 @@ namespace atl::graph {
 					return;
 				}
 				is_done_ = false;
-				touched_.push_back(source);
+				record_touch(source);
 				stack_.push_back({source, detail::edge_scan<Graph, true>::initial(*g_, source)});
 			}
 
@@ -802,9 +809,14 @@ namespace atl::graph {
 			}
 
 			constexpr void reset(std::span<vertex_id const> sources) {
-				if constexpr (owns_marks)
-					for (auto v : touched_) marks_.get().reset(v);
+				if constexpr (owns_marks) {
+					if (dense_reset_)
+						marks_.get().reset();
+					else
+						for (auto v : touched_) marks_.get().reset(v);
+				}
 				touched_.clear();
+				dense_reset_ = false;
 				stack_.clear();
 				seed(sources);
 			}
@@ -842,7 +854,7 @@ namespace atl::graph {
 						scan.advance();
 						if (marks_.get().try_visit(v)) {
 							f.at = scan.pos(); // write back before f can dangle
-							touched_.push_back(v);
+							record_touch(v);
 							stack_.push_back({v, detail::edge_scan<Graph, true>::initial(*g_, v)});
 							return *this;
 						}
@@ -858,6 +870,18 @@ namespace atl::graph {
 		};
 
 		std::optional<state> state_;
+		Graph const *g_;
+		vertex_id source_ = none;
+		std::vector<vertex_id> sources_;
+
+		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
+			if (!sources_.empty()) return sources_;
+			if (source_ == none) return {};
+			return {&source_, 1};
+		}
+
+		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
+
 		bool has_begun_ = false;
 		friend struct detail::search_view_test_access;
 
@@ -924,7 +948,7 @@ namespace atl::graph {
 		}
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
-		constexpr iterator begin() {
+		ATL_ALWAYS_INLINE constexpr iterator begin() {
 			if (state_ && has_begun_)
 				state_->reset(seeds());
 			else if (!state_)

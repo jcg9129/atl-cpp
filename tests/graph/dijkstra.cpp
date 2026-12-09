@@ -720,3 +720,36 @@ TEST_CASE("Dijkstra restarts restore copied predecessor edges", "[graph][dijkstr
 	check(g::dijkstra(graph, 0).finish());
 	REQUIRE(atl_test::aborts([&] { search.restart(g::none); }));
 }
+
+TEST_CASE("Dijkstra dense reset clears tentative results and becomes sparse again", "[graph][dijkstra]") {
+	using access = g::detail::search_view_test_access;
+	std::vector<std::vector<g::edge<int>>> rows(4224);
+	for (g::vertex_id v = 1; v < 130; ++v) rows[0].push_back({v, int(v)});
+	rows[1000] = {{1001, 3}, {1001, 2}};
+	auto check = [&](auto search) {
+		for (bool partial : {false, true}) {
+			search.restart(0);
+			if (partial) {
+				auto cursor = search.begin();
+				++cursor;
+			} else
+				search.finish();
+			REQUIRE(access::dense_run(search));
+			REQUIRE(access::touched_size(search) == rows.size() / 64);
+			REQUIRE(access::touched_capacity(search) <= rows.size() / 64);
+			search.restart(1000).finish();
+			auto fresh = g::dijkstra(rows, 1000).finish();
+			for (g::vertex_id v = 0; v < rows.size(); ++v) {
+				REQUIRE(search.distance(v) == fresh.distance(v));
+				REQUIRE(search.parent(v) == fresh.parent(v));
+				REQUIRE(search.reachable(v) == fresh.reachable(v));
+			}
+			REQUIRE_FALSE(access::dense_run(search));
+			REQUIRE(access::touched_size(search) == 2);
+			search.restart(0).finish();
+			for (g::vertex_id v = 0; v < 130; ++v) REQUIRE(search.distance(v) == int(v));
+		}
+	};
+	check(g::dijkstra(rows, 0));
+	check(g::dijkstra(rows, 0, atl::indexed_d_ary_heap<int>{}));
+}
