@@ -1230,3 +1230,39 @@ TEST_CASE("BFS copies views with copy-constructible rows without copy assignment
 	REQUIRE(remaining == std::vector<g::vertex_id>{1, 2, 3});
 	REQUIRE((*view.rest().begin()).vertex == 1);
 }
+
+TEST_CASE("BFS owned queue fills its reservation across levels and duplicate seeds", "[graph]") {
+	constexpr g::vertex_id n = 129;
+	std::vector<g::arc<>> arcs;
+	for (g::vertex_id v = 0; v < n; ++v) {
+		arcs.push_back({v, v});
+		arcs.push_back({v, (v + 1) % n});
+		arcs.push_back({v, (v + 1) % n});
+	}
+	g::csr<g::vertex_id> const graph(n, arcs);
+	auto view = g::bfs(graph, 0);
+	for (int run = 0; run < 3; ++run) {
+		g::vertex_id count = 0;
+		for (auto node : view) {
+			REQUIRE(node.vertex == count);
+			REQUIRE(node.parent == (count ? count - 1 : 0));
+			REQUIRE(node.depth == count);
+			if (++count == 65 && run == 0) break;
+		}
+		REQUIRE(count == (run == 0 ? 65 : n));
+	}
+	std::vector<g::vertex_id> sources;
+	for (g::vertex_id v = 0; v < n; ++v) {
+		sources.push_back(v);
+		sources.push_back(v);
+	}
+	view.restart(sources);
+	g::vertex_id count = 0;
+	for (auto node : view) {
+		REQUIRE(node.vertex == count++);
+		REQUIRE(node.parent == node.vertex);
+		REQUIRE(node.depth == 0);
+	}
+	REQUIRE(count == n);
+	REQUIRE(view.rest().empty());
+}

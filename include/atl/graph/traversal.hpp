@@ -473,13 +473,21 @@ namespace atl::graph {
 				}
 			}
 
-			/** @brief Append a newly marked vertex. */
+			/**
+			 * @brief Append a newly marked vertex. Owned marks admit at most n
+			 * discoveries into the n slots reserved by seed(); only external
+			 * markers need geometric growth. Keeping that potentially throwing
+			 * path out of owned iteration lets its cursor stay in registers.
+			 */
 			ATL_ALWAYS_INLINE constexpr void push_back(vertex_id v) {
-				if (size_ == capacity_) [[unlikely]] {
-					auto const capacity = capacity_ == 0 ? 1 : (capacity_ <= std::size_t(none) / 2 ? capacity_ * 2 : std::size_t(none));
-					data_ = grow_full(data_, size_, capacity);
-					capacity_ = capacity;
+				if constexpr (!owns_marks) {
+					if (size_ == capacity_) [[unlikely]] {
+						auto const capacity = capacity_ == 0 ? 1 : (capacity_ <= std::size_t(none) / 2 ? capacity_ * 2 : std::size_t(none));
+						data_ = grow_full(data_, size_, capacity);
+						capacity_ = capacity;
+					}
 				}
+				atl_assert(size_ < capacity_);
 				data_[size_++] = v;
 			}
 		};
