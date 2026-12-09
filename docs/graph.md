@@ -565,9 +565,11 @@ view compiles to the same loop as `bfs_visit`. Same server type, GCC 15.2.0,
 | path n=1e6 | 4.6 / 3.4 / 3.3 | 5.1 / 3.3 / 3.3 |
 | 2000x2000 grid, generated rows | 54.3 / 50.4 / 23.6 | 53.1 / 53.2 / 17.7 |
 
-Generated rows remain the exception: each row is produced by value and copied
-into the view's retained scan, which `bfs_visit` avoids by scanning its local
-row directly.
+These measurements precede direct construction of generated rows. The view now
+constructs trivially copyable rows with nothrow default construction directly
+in retained storage after the initial source row; other row types keep
+assignment. Its scan indices remain local to the iterator. This removes the repeated row transfer
+in the generated-grid benchmark; updated server timings are still needed.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.

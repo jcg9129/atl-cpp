@@ -10,6 +10,7 @@
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -596,7 +597,6 @@ namespace atl::graph {
 			using cursor::order_;
 			using cursor::scan_;
 			using cursor::shared_;
-			[[no_unique_address]] row_type generated_{}; ///< Stable owner of a generated row.
 			Graph const *g_ = nullptr;
 			std::size_t cursors_ = 0; ///< Valid borrowing iterators in this run.
 
@@ -615,10 +615,38 @@ namespace atl::graph {
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 
+			/** @brief Stable row owner, placed after metadata to isolate indexed generation from cached pointers. */
+			[[no_unique_address]] row_type generated_{};
+
+			/** @brief Convert a deferred generator call directly into its final row storage. */
+			struct row_factory {
+				Graph const &graph; ///< Graph supplying the generated row.
+				vertex_id vertex;	///< Vertex whose adjacency is generated.
+
+				/** @brief Materialize the row with guaranteed copy elision. */
+				constexpr explicit operator row_type() const { return graph::out_edges(graph, vertex); }
+			};
+
 			/** @brief Generate into retained storage and reset its working indices. */
 			ATL_ALWAYS_INLINE constexpr void reset_scan(cursor &work, vertex_id u) {
 				if constexpr (retains_row) {
-					generated_ = graph::out_edges(*g_, u);
+					if constexpr (std::is_trivially_copyable_v<row_type> && std::is_nothrow_default_constructible_v<row_type>) {
+						/** @brief Restore a live empty row if generation throws during reconstruction. */
+						struct rollback {
+							row_type &row;		   ///< Storage whose lifetime is being replaced.
+							bool complete = false; ///< Whether direct row construction succeeded.
+
+							/** @brief Keep retained storage destructible after an exception. */
+							ATL_ALWAYS_INLINE constexpr ~rollback() {
+								if (!complete) std::construct_at(std::addressof(row));
+							}
+						} guard{generated_};
+
+						std::destroy_at(std::addressof(generated_));
+						std::construct_at(std::addressof(generated_), row_factory{*g_, u});
+						guard.complete = true;
+					} else
+						generated_ = graph::out_edges(*g_, u);
 					atl_assert(std::ranges::size(generated_) <= none);
 					work.edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
 				}
@@ -645,10 +673,15 @@ namespace atl::graph {
 					pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
 				if constexpr (owns_marks) order_.reserve(graph::vertex_count(*g_));
 				order_.push_back(sources[first]);
-				if constexpr (retains_row)
-					reset_scan(*this, sources[first]);
-				else
+				if constexpr (retains_row) {
+					// Keep the one-time seed assignment separate: direct reconstruction
+					// here obscures the initial cursor constants in generated code.
+					generated_ = graph::out_edges(*g_, sources[first]);
+					atl_assert(std::ranges::size(generated_) <= none);
+					edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
+				} else
 					edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
+
 			}
 
 			constexpr void reset(std::span<vertex_id const> sources) {
@@ -684,7 +717,7 @@ namespace atl::graph {
 			constexpr state(state const &other)
 				requires(copyable_cursor)
 				: cursor(published(other)),
-				  generated_(other.generated_), g_(other.g_), pending_(other.pending_), marks_(other.marks_) {
+				  g_(other.g_), pending_(other.pending_), marks_(other.marks_), generated_(other.generated_) {
 				active_ = shared_ = false;
 				auto const source = order_;
 				order_ = {};
@@ -696,8 +729,7 @@ namespace atl::graph {
 			constexpr state(state &&other) noexcept(std::is_nothrow_move_constructible_v<cursor>
 													&& std::is_nothrow_move_constructible_v<row_type> && std::is_nothrow_move_constructible_v<detail::marks_of<Marker>>)
 				: cursor(std::move(published(other))),
-				  generated_(std::move(other.generated_)), g_(other.g_),
-				  pending_(std::move(other.pending_)), marks_(std::move(other.marks_)) {
+				  g_(other.g_), pending_(std::move(other.pending_)), marks_(std::move(other.marks_)), generated_(std::move(other.generated_)) {
 				active_ = shared_ = false;
 				other.active_ = other.shared_ = false;
 				other.cursors_ = 0;

@@ -243,6 +243,38 @@ TEST_CASE("bfs retains generated rows across yields and cursor copies", "[graph]
 	REQUIRE(generated == std::array<std::size_t, 6>{1, 1, 1, 1, 1, 1});
 }
 
+TEST_CASE("BFS direct generated-row construction remains valid after generator exceptions", "[graph]") {
+	bool fail = true;
+	auto graph = g::implicit_graph(4, [&](g::vertex_id u) {
+		if (std::exchange(fail, false)) throw 7;
+		atl::static_vector<g::vertex_id, 4> row;
+		if (u + 1 < 4) row.push_back(u + 1);
+		return row;
+	});
+	auto check = [&](auto view, auto reset_marks) {
+		fail = true;
+		REQUIRE_THROWS_AS(view.begin(), int);
+		reset_marks();
+		{
+			auto cursor = view.begin();
+			++cursor;
+			REQUIRE((*cursor).vertex == 1);
+			fail = true;
+			REQUIRE_THROWS_AS(++cursor, int);
+			REQUIRE_FALSE(fail);
+		}
+		// A failed replacement still leaves a live, destructible row; a fresh
+		// run reuses the retained state and generates every row normally.
+		reset_marks();
+		std::vector<g::vertex_id> vertices;
+		for (auto node : view) vertices.push_back(node.vertex);
+		REQUIRE(vertices == std::vector<g::vertex_id>{0, 1, 2, 3});
+	};
+	check(g::bfs(graph, 0), [] {});
+	g::epoch_marker marks(4);
+	check(g::bfs(graph, 0, marks), [&] { marks.next_run(); });
+}
+
 TEST_CASE("bfs view composes with range adaptors", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> adj{{1, 2}, {3}, {3}, {}};
 	auto got = g::bfs(adj, 0) | std::views::transform([](g::visit const &v) { return v.depth; })
