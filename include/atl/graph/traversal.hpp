@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <iterator>
 #include <optional>
@@ -455,14 +456,24 @@ namespace atl::graph {
 				return replacement;
 			}
 
-			/** @brief Grow a full queue away from the discovery loop. */
+			/** @brief Cold growth result; failures are rethrown after cursor write-back. */
+			struct growth_result {
+				vertex_id *data;		  ///< Replacement allocation, or null on failure.
+				std::exception_ptr error; ///< Original allocation exception, if any.
+			};
+
+			/** @brief Catch allocation failure so only the cold caller must flush its cursor. */
 #if defined(__GNUC__)
-			[[gnu::noinline, gnu::cold, gnu::malloc]]
+			[[gnu::noinline, gnu::cold]]
 #elif defined(_MSC_VER)
 			__declspec(noinline)
 #endif
-			static constexpr vertex_id *grow_full(vertex_id *previous, std::size_t size, std::size_t capacity) {
-				return grow(previous, size, capacity);
+			static growth_result try_grow(vertex_id *previous, std::size_t size, std::size_t capacity) noexcept {
+				try {
+					return {grow(previous, size, capacity), {}};
+				} catch (...) {
+					return {nullptr, std::current_exception()};
+				}
 			}
 
 			/** @brief Reserve queue storage without exposing the cursor to the allocator. */
@@ -483,7 +494,7 @@ namespace atl::graph {
 				if constexpr (!owns_marks) {
 					if (size_ == capacity_) [[unlikely]] {
 						auto const capacity = capacity_ == 0 ? 1 : (capacity_ <= std::size_t(none) / 2 ? capacity_ * 2 : std::size_t(none));
-						data_ = grow_full(data_, size_, capacity);
+						data_ = grow(data_, size_, capacity);
 						capacity_ = capacity;
 					}
 				}
@@ -680,19 +691,19 @@ namespace atl::graph {
 			constexpr void share() const {
 				if (primary_) {
 					static_cast<cursor &>(*state_) = std::move(cursor_);
-					state_->active_ = false;
-					state_->shared_ = true;
 					primary_ = false;
 				}
+				state_->active_ = false;
+				state_->shared_ = true;
 			}
 
 			constexpr void release() {
 				if (!state_) return;
 				if (primary_) {
 					static_cast<cursor &>(*state_) = std::move(cursor_);
-					state_->active_ = false;
 					primary_ = false;
 				}
+				state_->active_ = false;
 				if (--state_->cursors_ == 0) state_->shared_ = false;
 				state_ = nullptr;
 			}
@@ -784,13 +795,40 @@ namespace atl::graph {
 			[[nodiscard]] constexpr visit operator*() const { return primary_ ? cursor_.read(current_) : position().read(); }
 
 		private:
-			ATL_ALWAYS_INLINE static constexpr vertex_id advance(cursor &work, state &retained, Graph const &graph, marker_type &marks) {
+			/** @brief Append without keeping the hot cursor live for allocation unwinding. */
+			ATL_ALWAYS_INLINE static constexpr void append(cursor &work, state &retained, bool &primary, vertex_id v) {
+				if constexpr (!owns_marks) {
+					if (work.order_.size_ == work.order_.capacity_) [[unlikely]] {
+						auto const size = work.order_.size_;
+						auto const capacity = size == 0 ? 1 : (size <= std::size_t(none) / 2 ? size * 2 : std::size_t(none));
+						if consteval {
+							work.order_.reserve(capacity);
+						} else {
+							auto result = queue_cursor::try_grow(work.order_.data_, size, capacity);
+							if (result.error) {
+								if (primary) {
+									static_cast<cursor &>(retained) = std::move(work);
+									// Keep active_ set: only copying or destruction releases the private lock.
+									primary = false;
+								}
+								std::rethrow_exception(result.error);
+							}
+							work.order_.data_ = result.data;
+							work.order_.capacity_ = capacity;
+						}
+					}
+				}
+				atl_assert(work.order_.size_ < work.order_.capacity_);
+				work.order_.data_[work.order_.size_++] = v;
+			}
+
+			ATL_ALWAYS_INLINE static constexpr vertex_id advance(cursor &work, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
 				if (work.seeding_) [[unlikely]] {
 					while (!retained.pending_.empty()) [[unlikely]] {
 						vertex_id const s = retained.pending_.back();
 						retained.pending_.pop_back();
 						if (marks.try_visit(s)) {
-							work.order_.push_back(s);
+							append(work, retained, primary, s);
 							return s;
 						}
 					}
@@ -813,7 +851,7 @@ namespace atl::graph {
 					vertex_id const v = graph::target(work.edges_.current());
 					work.edges_.advance();
 					if (marks.try_visit(v)) {
-						work.order_.push_back(v);
+						append(work, retained, primary, v);
 						return v;
 					}
 				}
@@ -823,14 +861,15 @@ namespace atl::graph {
 			[[gnu::noinline, gnu::cold]]
 #endif
 			static constexpr void advance_shared(state &retained) {
-				advance(retained, retained, *retained.g_, retained.marks_.get());
+				bool primary = false;
+				advance(retained, retained, *retained.g_, retained.marks_.get(), primary);
 			}
 
 		public:
 			/** @brief Advance to the next discovery. @pre Not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				if (primary_)
-					current_ = advance(cursor_, *state_, *graph_, *marks_);
+					current_ = advance(cursor_, *state_, *graph_, *marks_, primary_);
 				else
 					advance_shared(*state_);
 				return *this;
