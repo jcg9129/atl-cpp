@@ -56,9 +56,24 @@ The same scannable graph types as [SCC](graph-components.md) are supported.
 
 ## Measured performance
 
-No timings recorded. [benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
-compares the library, a plain Kahn reference and an SCC-based order on a
-million-vertex random DAG. Benchmarks are built separately from tests.
+[benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
+compares iterative Kahn FIFO, Kahn LIFO and DFS reverse postorder over the same
+CSR, alongside the library FIFO and lexicographic overloads and a binary-heap
+lexicographic baseline. Deterministic inputs cover random DAGs at three sizes,
+a wide 16-level DAG, a deep DAG containing a full path, a right/down grid and a
+cyclic graph. Construction and order/cycle validation happen outside timing.
+Each row reports peak additional live allocation bytes through the benchmark
+memory harness, including its returned result.
+
+With `ATL_BENCH_EXTERNAL=ON`, available Boost Graph `topological_sort` and LEMON
+`topologicalSort`/`checkedTopologicalSort` rows use prepared CSR representations
+with the same vertices, arcs and row order. Adapters are separate C++17
+translation units; their names include library versions. Cyclic inputs use
+Boost's DAG exception and LEMON's checked API. External rows return a DAG test
+and, on success, a complete order; atl and the handwritten candidates also
+report a cycle. Boost's exception-runtime allocations can bypass the allocation
+harness, so its cyclic row's peak is a lower bound. Benchmarks are built
+separately from tests; algorithm-family selection requires server measurements.
 
 ## Pitfalls and notes
 
