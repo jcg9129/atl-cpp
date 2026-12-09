@@ -388,12 +388,17 @@ namespace atl::graph {
 	 * dense marker adds O(n / 64 + 1) initialization time and words and O(n)
 	 * reserved queue capacity. No recursion.
 	 * Each `begin()` starts over from the sources using retained storage.
-	 * Iterators borrow the view and share its current position; keep the view alive.
-	 * A private iterator writes its cursor back when destroyed. Before calling
-	 * `begin()`, `rest()`, `finish()`, `restart()`, or copying/moving/assigning the
-	 * view, destroy that iterator or copy it to enable shared iteration (asserted).
-	 * Thus nested resumption of the same view requires an iterator copy first.
-	 * `reachable()` remains valid during iteration.
+	 * Iterators borrow the view and yield values. Copying an iterator shares its
+	 * single-pass position; moving transfers it. An unshared iterator keeps a
+	 * private cursor and publishes it on destruction, including after `break`.
+	 * Before calling `begin()`, `rest()`, `finish()`, `restart()`, or copying,
+	 * moving or assigning the view, destroy that iterator or copy it to enable
+	 * shared iteration (asserted). Thus nested resumption requires an iterator
+	 * copy first. `begin()` and `restart()` invalidate all iterators; destroying
+	 * an invalidated iterator is harmless. Copying the view copies its current
+	 * position; moving or assigning it invalidates affected iterators.
+	 * Keep the view alive until its iterators are destroyed. `reachable()` may be
+	 * called during iteration.
 	 * `rest()` includes the current yield; increment a kept iterator to skip it.
 	 * `finish()` consumes what remains. Owned marks are cleared through the previous
 	 * queue for sparse runs, or by clearing all words for dense runs; the first begin pays no reset. An external
@@ -527,14 +532,28 @@ namespace atl::graph {
 		/** @brief Copying a view also copies its retained generated row. */
 		static constexpr bool copyable_cursor = std::is_copy_constructible_v<scan_type> && std::is_copy_constructible_v<row_type>;
 
+		/** @brief Working descriptor; ownership flags reuse its existing padding. */
 		struct cursor {
 			uint32 scan_ = 0;	   ///< Queue row being expanded.
 			uint32 level_end_ = 0; ///< First row of the next level.
 			uint32 depth_ = 0;	   ///< Depth of the current discovery.
 			bool is_done_ = false; ///< Whether traversal has exhausted the queue.
 			bool seeding_ = true;  ///< Whether remaining sources precede row expansion.
+			bool active_ = false;  ///< Private ownership, in retained state or an iterator.
+			bool shared_ = false;  ///< Retained sharing flag; unused by private descriptors.
 			scan_type edges_;	   ///< Resumable scan of the current row.
 			queue_cursor order_;   ///< Working queue descriptor.
+
+			/** @brief Transfer working fields, leaving ownership flags unchanged. */
+			ATL_ALWAYS_INLINE constexpr void take(cursor &&other) noexcept(std::is_nothrow_move_assignable_v<scan_type>) {
+				scan_ = other.scan_;
+				level_end_ = other.level_end_;
+				depth_ = other.depth_;
+				is_done_ = other.is_done_;
+				seeding_ = other.seeding_;
+				edges_ = std::move(other.edges_);
+				order_ = other.order_;
+			}
 
 			/** @brief Reconstruct the current discovery metadata. */
 			constexpr visit read() const {
@@ -553,18 +572,31 @@ namespace atl::graph {
 			friend class bfs_view;
 			friend struct detail::search_view_test_access;
 			friend class iterator;
+			using cursor::active_;
 			using cursor::depth_;
 			using cursor::edges_;
 			using cursor::is_done_;
 			using cursor::level_end_;
 			using cursor::order_;
 			using cursor::scan_;
+			using cursor::shared_;
 			[[no_unique_address]] row_type generated_{}; ///< Stable owner of a generated row.
 			Graph const *g_ = nullptr;
-			// A private iterator owns the working cursor until it is copied or destroyed.
-			bool active_ = false;
-			bool shared_ = false;
-			std::size_t cursors_ = 0;
+			std::size_t cursors_ = 0; ///< Valid borrowing iterators in this run.
+			std::size_t run_ = 0;	  ///< Generation used to reject stale cursor write-back.
+
+			/** @brief Copy a published cursor; private iteration must have ended. */
+			static constexpr cursor const &published(state const &other) {
+				atl_assert(!other.active_);
+				return static_cast<cursor const &>(other);
+			}
+
+			/** @brief Transfer a published cursor; private iteration must have ended. */
+			static constexpr cursor &published(state &other) {
+				atl_assert(!other.active_);
+				return static_cast<cursor &>(other);
+			}
+
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 
@@ -606,6 +638,9 @@ namespace atl::graph {
 
 			constexpr void reset(std::span<vertex_id const> sources) {
 				atl_assert(!active_);
+				++run_;
+				active_ = shared_ = false;
+				cursors_ = 0;
 				if constexpr (owns_marks) {
 					if (order_.size() > graph::vertex_count(*g_) / 64)
 						marks_.get().reset();
@@ -631,12 +666,12 @@ namespace atl::graph {
 				requires(!owns_marks)
 				: marks_{.owned_marker = {}, .external_marker = nullptr} {}
 
-			/** @brief Copy the current position and retained storage independently. */
+			/** @brief Copy published retained storage independently. */
 			constexpr state(state const &other)
 				requires(copyable_cursor)
-				: cursor(static_cast<cursor const &>(other)),
+				: cursor(published(other)),
 				  generated_(other.generated_), g_(other.g_), pending_(other.pending_), marks_(other.marks_) {
-				atl_assert(!other.active_);
+				active_ = shared_ = false;
 				auto const source = order_;
 				order_ = {};
 				order_.reserve(source.capacity_);
@@ -645,10 +680,13 @@ namespace atl::graph {
 
 			/** @brief Transfer storage; existing iterators into the source are invalidated. */
 			constexpr state(state &&other)
-				: cursor(std::move(static_cast<cursor &>(other))),
+				: cursor(std::move(published(other))),
 				  generated_(std::move(other.generated_)), g_(other.g_),
 				  pending_(std::move(other.pending_)), marks_(std::move(other.marks_)) {
-				atl_assert(!other.active_);
+				active_ = shared_ = false;
+				++other.run_;
+				other.active_ = other.shared_ = false;
+				other.cursors_ = 0;
 				other.order_ = {};
 			}
 
@@ -656,6 +694,7 @@ namespace atl::graph {
 			constexpr state &operator=(state const &other)
 				requires(copyable_cursor)
 			{
+				atl_assert(!active_ && !other.active_);
 				if (this != &other) {
 					state replacement(other);
 					*this = std::move(replacement);
@@ -665,17 +704,22 @@ namespace atl::graph {
 
 			/** @brief Transfer retained storage and invalidate existing cursors. */
 			constexpr state &operator=(state &&other) {
+				atl_assert(!active_ && !other.active_);
 				if (this != &other) {
-					atl_assert(!active_ && !other.active_);
 					auto *previous = order_.data_;
 					if constexpr (retains_row) generated_ = std::move(other.generated_);
 					// A throwing row move leaves the queue owned here.
-					static_cast<cursor &>(*this) = std::move(static_cast<cursor &>(other));
+					static_cast<cursor &>(*this).take(std::move(static_cast<cursor &>(other)));
 					other.order_ = {};
 					delete[] previous;
 					g_ = other.g_;
 					pending_ = std::move(other.pending_);
 					marks_ = std::move(other.marks_);
+					++run_;
+					++other.run_;
+					active_ = other.active_ = false;
+					shared_ = other.shared_ = false;
+					cursors_ = other.cursors_ = 0;
 				}
 				return *this;
 			}
@@ -716,6 +760,8 @@ namespace atl::graph {
 			else
 				state_->marks_.external_marker = marker_;
 			state_->seed(seeds());
+			// Establish the initial generation after seed callbacks so the fresh loop can keep it constant.
+			state_->run_ = 0;
 		}
 
 	public:
@@ -728,40 +774,39 @@ namespace atl::graph {
 			Graph const *graph_ = nullptr;
 			using marker_type = std::conditional_t<owns_marks, dense_marker, Marker>;
 			marker_type *marks_ = nullptr;
-			mutable bool primary_ = false;
+			std::size_t run_ = 0; ///< Generation used to reject stale cursor write-back.
 			static constexpr bool local_cursor = std::is_nothrow_move_assignable_v<cursor> && std::is_nothrow_move_assignable_v<row_type>;
 
-			constexpr cursor const &position() const {
-				return *state_;
-			}
-
 			constexpr void share() const {
-				if (primary_) {
-					static_cast<cursor &>(*state_) = std::move(cursor_);
-					primary_ = false;
+				if (cursor_.active_) {
+					static_cast<cursor &>(*state_).take(std::move(cursor_));
+					cursor_.active_ = false;
 				}
 				state_->active_ = false;
 				state_->shared_ = true;
 			}
 
-			constexpr void release() {
+			/** @brief Save a valid private position; invalidated cursors have no effects. */
+			ATL_ALWAYS_INLINE constexpr void release() {
 				if (!state_) return;
-				if (primary_) {
-					static_cast<cursor &>(*state_) = std::move(cursor_);
-					primary_ = false;
+				if (run_ == state_->run_) {
+					if (cursor_.active_) {
+						static_cast<cursor &>(*state_).take(std::move(cursor_));
+						cursor_.active_ = false;
+					}
+					state_->active_ = false;
+					if (--state_->cursors_ == 0) state_->shared_ = false;
 				}
-				state_->active_ = false;
-				if (--state_->cursors_ == 0) state_->shared_ = false;
 				state_ = nullptr;
 			}
 
 			constexpr iterator(state &current, std::true_type)
-				: state_(&current), graph_(current.g_), marks_(&current.marks_.get()) {
+				: state_(&current), graph_(current.g_), marks_(&current.marks_.get()), run_(current.run_) {
 				atl_assert(!current.active_);
-				if constexpr (local_cursor) {
-					cursor_ = std::move(static_cast<cursor &>(current));
+				if (local_cursor && !std::is_constant_evaluated()) {
+					cursor_.take(std::move(static_cast<cursor &>(current)));
 					if (!cursor_.is_done_) current_ = cursor_.order_[cursor_.order_.size() - 1];
-					primary_ = true;
+					cursor_.active_ = true;
 					current.active_ = true;
 				} else
 					current.shared_ = true;
@@ -778,21 +823,22 @@ namespace atl::graph {
 
 			/** @brief Acquire the current position. @pre No private cursor is live (asserted). */
 			constexpr explicit iterator(state &current)
-				: state_(&current), graph_(current.g_), marks_(&current.marks_.get()) {
+				: state_(&current), graph_(current.g_), marks_(&current.marks_.get()), run_(current.run_) {
 				atl_assert(!current.active_);
 				++current.cursors_;
-				if (local_cursor && !current.shared_) {
-					cursor_ = std::move(static_cast<cursor &>(current));
+				if (local_cursor && !current.shared_ && !std::is_constant_evaluated()) {
+					cursor_.take(std::move(static_cast<cursor &>(current)));
 					if (!cursor_.is_done_) current_ = cursor_.order_[cursor_.order_.size() - 1];
-					primary_ = true;
+					cursor_.active_ = true;
 					current.active_ = true;
 				} else
 					current.shared_ = true;
 			}
 
 			/** @brief Share the source's position, flushing its working cursor first. */
-			constexpr iterator(iterator const &other) : state_(other.state_), graph_(other.graph_), marks_(other.marks_) {
+			constexpr iterator(iterator const &other) : state_(other.state_), graph_(other.graph_), marks_(other.marks_), run_(other.run_) {
 				if (state_) {
+					atl_assert(run_ == state_->run_);
 					other.share();
 					++state_->cursors_;
 				}
@@ -805,7 +851,9 @@ namespace atl::graph {
 					state_ = other.state_;
 					graph_ = other.graph_;
 					marks_ = other.marks_;
+					run_ = other.run_;
 					if (state_) {
+						atl_assert(run_ == state_->run_);
 						other.share();
 						++state_->cursors_;
 					}
@@ -814,32 +862,36 @@ namespace atl::graph {
 			}
 
 			/** @brief Transfer the working cursor without enabling shared iteration. */
-			constexpr iterator(iterator &&other) : current_(other.current_), graph_(other.graph_), marks_(other.marks_) {
-				cursor_ = std::move(other.cursor_);
+			constexpr iterator(iterator &&other) : current_(other.current_), graph_(other.graph_), marks_(other.marks_), run_(other.run_) {
+				cursor_.take(std::move(other.cursor_));
 				current_ = other.current_;
 				state_ = std::exchange(other.state_, nullptr);
-				primary_ = std::exchange(other.primary_, false);
+				cursor_.active_ = std::exchange(other.cursor_.active_, false);
 			}
 
 			/** @brief Release this position and transfer another cursor's working state. */
 			constexpr iterator &operator=(iterator &&other) {
 				if (this != &other) {
 					release();
-					cursor_ = std::move(other.cursor_);
+					cursor_.take(std::move(other.cursor_));
 					current_ = other.current_;
 					state_ = std::exchange(other.state_, nullptr);
 					graph_ = other.graph_;
 					marks_ = other.marks_;
-					primary_ = std::exchange(other.primary_, false);
+					run_ = other.run_;
+					cursor_.active_ = std::exchange(other.cursor_.active_, false);
 				}
 				return *this;
 			}
 
 			/** @brief Save the working position, including on early loop exit. */
-			constexpr ~iterator() { release(); }
+			ATL_ALWAYS_INLINE constexpr ~iterator() { release(); }
 
 			/** @brief Current visit by value. @pre Not at end. */
-			[[nodiscard]] constexpr visit operator*() const { return primary_ ? cursor_.read(current_) : position().read(); }
+			[[nodiscard]] constexpr visit operator*() const {
+				atl_assert(state_ && run_ == state_->run_);
+				return cursor_.active_ ? cursor_.read(current_) : state_->read();
+			}
 
 		private:
 			/** @brief Append without keeping the hot cursor live for allocation unwinding. */
@@ -854,7 +906,7 @@ namespace atl::graph {
 							auto result = queue_cursor::try_grow(work.order_.data_, size, capacity);
 							if (result.error) {
 								if (primary) {
-									static_cast<cursor &>(retained) = std::move(work);
+									static_cast<cursor &>(retained).take(std::move(work));
 									// Keep active_ set: only copying or destruction releases the private lock.
 									primary = false;
 								}
@@ -918,8 +970,9 @@ namespace atl::graph {
 		public:
 			/** @brief Advance to the next discovery. @pre Not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
-				if (primary_)
-					current_ = advance(cursor_, *state_, *graph_, *marks_, primary_);
+				atl_assert(state_ && run_ == state_->run_);
+				if (cursor_.active_)
+					current_ = advance(cursor_, *state_, *graph_, *marks_, cursor_.active_);
 				else
 					advance_shared(*state_);
 				return *this;
@@ -930,11 +983,12 @@ namespace atl::graph {
 
 			/** @brief Whether the traversal is exhausted (always true when unbound). */
 			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const {
-				return !state_ || (primary_ ? cursor_.is_done_ : position().is_done_);
+				atl_assert(!state_ || run_ == state_->run_);
+				return !state_ || (cursor_.active_ ? cursor_.is_done_ : state_->is_done_);
 			}
 		};
 
-		/** @brief Copy a view and its retained traversal independently. */
+		/** @brief Copy a published position. @pre No private iterator is live. */
 		constexpr bfs_view(bfs_view const &)
 			requires(copyable_cursor)
 		= default;
@@ -942,18 +996,46 @@ namespace atl::graph {
 		constexpr bfs_view(bfs_view const &)
 			requires(!copyable_cursor)
 		= delete;
-		/** @brief Move a view and its retained traversal. */
+		/** @brief Transfer storage. @pre No private iterator is live. */
 		constexpr bfs_view(bfs_view &&) = default;
-		/** @brief Copy a view and its retained traversal independently. */
-		constexpr bfs_view &operator=(bfs_view const &)
+
+		/** @brief Copy a published position and invalidate destination iterators.
+		 * @pre Neither view has a live private iterator (asserted). */
+		constexpr bfs_view &operator=(bfs_view const &other)
 			requires(copyable_cursor)
-		= default;
+		{
+			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
+			if (this != &other) {
+				state_ = other.state_;
+				g_ = other.g_;
+				source_ = other.source_;
+				sources_ = other.sources_;
+				marker_ = other.marker_;
+				has_begun_ = other.has_begun_;
+			}
+			return *this;
+		}
+
 		/** @brief Noncopyable generated rows cannot be copied with the view. */
 		constexpr bfs_view &operator=(bfs_view const &)
 			requires(!copyable_cursor)
 		= delete;
-		/** @brief Move a view and its retained traversal. */
-		constexpr bfs_view &operator=(bfs_view &&) = default;
+
+		/** @brief Transfer storage and invalidate affected iterators.
+		 * @pre Neither view has a live private iterator (asserted). */
+		constexpr bfs_view &operator=(bfs_view &&other) {
+			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
+			if (this != &other) {
+				state_ = std::move(other.state_);
+				g_ = other.g_;
+				source_ = other.source_;
+				sources_ = std::move(other.sources_);
+				marker_ = other.marker_;
+				has_begun_ = other.has_begun_;
+			}
+			return *this;
+		}
+
 		/** @brief Release retained storage after all borrowing cursors are destroyed. */
 		ATL_ALWAYS_INLINE constexpr ~bfs_view() = default;
 
@@ -998,7 +1080,7 @@ namespace atl::graph {
 			}
 			if (has_begun_) state_->reset(seeds());
 			has_begun_ = true;
-			return iterator(*state_);
+			return iterator(*state_, std::true_type{});
 		}
 
 		/** @brief Range from the current yield, or the start if never begun.

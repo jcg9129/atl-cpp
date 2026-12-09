@@ -211,13 +211,17 @@ and returns it by move. `reachable(v)` reports discovery from the marker,
 including caller-supplied marks (for custom markers this query requires
 `visited(v) const`). Dijkstra instead reports settlement.
 
-A BFS iterator keeps its working cursor locally until destruction. Destroy a
-kept iterator before calling `rest()`, `finish()`, `begin()`, `restart()`, or
-copying, moving or assigning its view. Alternatively, copy the iterator first:
-copying flushes its cursor and switches the copies to shared iteration, which
-allows nested resumption. These preconditions are asserted; `reachable()` can
-always be queried inside the loop. A range-for `break` or `return` destroys its
-iterator and makes the current yield available to `rest()`.
+BFS and DFS iterators follow the STL single-pass input-iterator convention.
+Copying an iterator shares its position; moving transfers it. An unshared
+iterator keeps its working cursor locally and writes it back on destruction, so
+`break` saves the current yield. Before calling `rest()`, `finish()`,
+`begin()`, `restart()`, or copying, moving or assigning the view, destroy that
+iterator or copy it to enable shared iteration (asserted). Thus nested
+resumption requires an iterator copy first. `begin()` and `restart()`
+invalidate all existing iterators; destroying an invalidated iterator is
+harmless. Copying the view copies its published position. Moving or assigning
+it invalidates affected cursors. The view must outlive its iterators.
+`reachable()` is valid during iteration.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs
@@ -237,9 +241,7 @@ Their iterators have `value_type = visit`, `difference_type = std::ptrdiff_t`,
 `iterator_concept = std::input_iterator_tag`, read-only dereference, prefix
 increment, void postfix increment and sentinel equality. An unbound cursor
 equals the sentinel. Cursors borrow the view and share its position; copying
-a cursor does not create independent traversal state. The view must outlive
-its iterators. A new `begin()`, `restart()`, move or assignment invalidates
-previous cursors.
+a cursor does not create independent traversal state.
 
 ### DFS events and folds
 
