@@ -516,6 +516,29 @@ search confined to a small component costs O(n) there: on the tiny-components
 input (n=1e6, components of 1-4 vertices) one search takes 0.05-0.09 ms with
 Boost Graph and about 0.9 ms with LEMON, against microseconds for atl.
 
+`dfs_visit` is measured against hand-written iterative DFS loops that deliver
+the same events with the same arguments (checked event by event outside
+timing): enter only; enter and exit; enter, seen_edge and exit. Each loop saves
+its row position in a stack frame, as `dfs_by_saved_positions` does. Same
+server type, GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-09, owned bit marker, full
+traversal from vertex 0, minimum of 2 runs of 15 samples, milliseconds, hand
+loop / `dfs_visit`. Frames hold only the vertex and its row position, so peak
+memory equals the hand loops'.
+
+| Input | enter | enter + exit | enter + seen_edge + exit |
+|---|---:|---:|---:|
+| random n=4e6 m=1.6e7 | 917 / 922 | 875 / 891 | 957 / 884 |
+| n=1e5 m=4e5 | 4.3 / 3.8 | 4.3 / 3.7 | 4.3 / 3.8 |
+| n=1e6 m=4e6, `vector<vector>` | 242 / 235 | 219 / 225 | 223 / 217 |
+| 2000x2000 grid, CSR | 58.6 / 45.1 | 58.8 / 44.9 | 60.2 / 48.3 |
+| 2000x2000 grid, generated rows | 125 / 117 | 126 / 117 | 126 / 114 |
+| path n=1e6 | 7.8 / 4.4 | 8.1 / 4.4 | 7.9 / 4.4 |
+
+On stored rows `dfs_visit` keeps the active row's scan in registers and builds a
+child's scan from the position it has just computed, instead of reloading the
+row from the frame after every push and pop; that is where the grid and path
+gains come from.
+
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
