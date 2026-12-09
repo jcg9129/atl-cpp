@@ -31,42 +31,54 @@ namespace atl::graph {
 			auto const n = graph::vertex_count(g);
 			std::vector<uint64> degree(n);
 			for (vertex_id u = 0; u < n; ++u)
-				for (edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+				for (traversal_scan<Graph> scan(g, u); !scan.exhausted(); scan.advance()) {
 					auto const v = graph::target(scan.current());
 					atl_assert(v < n);
 					++degree[v];
 				}
 			topological_order_result result;
-			result.order.reserve(n);
-			std::vector<vertex_id> heap;
+			result.order.resize(n);
+			auto *const order = result.order.data();
+			std::size_t head = 0, tail = 0, ready = 0;
+			// Completed output grows from the front; the heap grows from the back.
+			// Each vertex becomes ready once, so these regions never overlap.
+			auto const heap_begin = result.order.rbegin();
 			// Standard heap algorithms expose the greatest element under their
 			// comparator; reverse the arguments to expose the user's smallest.
 			auto heap_cmp = [&cmp](vertex_id a, vertex_id b) { return std::invoke(cmp, b, a); };
 			auto enqueue = [&](vertex_id v) {
 				if constexpr (UsesHeap) {
-					heap.push_back(v);
-					std::ranges::push_heap(heap, heap_cmp);
+					order[n - 1 - ready++] = v;
+					std::ranges::push_heap(heap_begin, heap_begin + std::ptrdiff_t(ready), heap_cmp);
 				} else
-					result.order.push_back(v);
+					order[tail++] = v;
 			};
-			for (vertex_id v = 0; v < n; ++v)
-				if (degree[v] == 0) enqueue(v);
-			std::size_t head = 0;
-			while (UsesHeap ? !heap.empty() : head < result.order.size()) {
+			if constexpr (UsesHeap) {
+				for (vertex_id v = 0; v < n; ++v)
+					if (degree[v] == 0) order[n - 1 - ready++] = v;
+				std::ranges::make_heap(heap_begin, heap_begin + std::ptrdiff_t(ready), heap_cmp);
+			} else {
+				for (vertex_id v = 0; v < n; ++v)
+					if (degree[v] == 0) enqueue(v);
+			}
+			for (;;) {
 				vertex_id u;
 				if constexpr (UsesHeap) {
-					std::ranges::pop_heap(heap, heap_cmp);
-					u = heap.back();
-					heap.pop_back();
-					result.order.push_back(u);
-				} else
-					u = result.order[head++];
-				for (edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+					if (ready == 0) break;
+					std::ranges::pop_heap(heap_begin, heap_begin + std::ptrdiff_t(ready), heap_cmp);
+					u = order[n - ready];
+					--ready;
+					order[tail++] = u;
+				} else {
+					if (head == tail) break;
+					u = order[head++];
+				}
+				for (traversal_scan<Graph> scan(g, u); !scan.exhausted(); scan.advance()) {
 					auto const v = graph::target(scan.current());
 					if (--degree[v] == 0) enqueue(v);
 				}
 			}
-			if (result.order.size() == n) return result;
+			if (tail == n) return result;
 			result.order.clear();
 			// Every remaining vertex has a remaining predecessor. Choose one per
 			// vertex, then follow this functional graph until a vertex repeats.
@@ -75,14 +87,14 @@ namespace atl::graph {
 			for (vertex_id u = 0; u < n; ++u)
 				if (degree[u] != 0) {
 					start = u;
-					for (edge_scan<Graph, true> scan(g, u); !scan.exhausted(); scan.advance()) {
+					for (traversal_scan<Graph> scan(g, u); !scan.exhausted(); scan.advance()) {
 						auto const v = graph::target(scan.current());
 						if (degree[v] != 0) predecessor[v] = u;
 					}
 				}
-			std::vector<bool> visited(n);
-			while (!visited[start]) {
-				visited[start] = true;
+			// Residual degrees are positive; zero now marks a visited predecessor.
+			while (degree[start] != 0) {
+				degree[start] = 0;
 				start = predecessor[start];
 			}
 			auto v = start;
