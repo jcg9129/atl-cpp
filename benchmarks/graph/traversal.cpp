@@ -11,6 +11,7 @@
  * 61.0/60.3 ms, eager 54.4/50.8 ms, raw arrays 61.0/60.5 ms.
  * Full tables: docs/graph.md.
  */
+#include "external/traversal.hpp"
 #include <atl/ds/static_vector.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/traversal.hpp>
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <ranges>
 #include <stdexcept>
@@ -293,6 +295,72 @@ namespace {
 
 	struct traversal_stop {};
 
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
+	namespace external = traversal_bench::external;
+	using external_contenders = std::vector<std::pair<std::string, std::unique_ptr<external::prepared>>>;
+
+	/** @brief Copy stored rows without changing their adjacency order; construction is untimed. */
+	external_contenders prepare_external(g::csr<g::vertex_id> const &h) {
+		REQUIRE(h.vertex_count() <= std::size_t((std::numeric_limits<int>::max)()));
+		std::vector<external::arc> arcs;
+		arcs.reserve(h.edge_count());
+		for (g::vertex_id u = 0; u < h.vertex_count(); ++u)
+			for (auto v : h.out_edges(u)) arcs.emplace_back(u, v);
+		REQUIRE(arcs.size() <= std::size_t((std::numeric_limits<int>::max)()));
+		external_contenders contenders;
+#ifdef ATL_BENCH_HAS_BGL
+		contenders.emplace_back("bgl [Boost " + external::bgl_version() + "]", external::prepare_bgl(h.vertex_count(), 0, arcs));
+#endif
+#ifdef ATL_BENCH_HAS_LEMON
+		contenders.emplace_back("lemon [LEMON " + external::lemon_version() + "; C++17]", external::prepare_lemon(h.vertex_count(), 0, arcs));
+#endif
+		return contenders;
+	}
+
+	void check_external(external::prepared const &prepared, external::method algorithm, g::vertex_id stop,
+						external::result const &expected, std::vector<external::vertex> const &expected_order) {
+		std::vector<external::vertex> order;
+		auto checked = prepared.run(algorithm, stop, &order);
+		REQUIRE(checked.reached == expected.reached);
+		REQUIRE(checked.id_sum == expected.id_sum);
+		if (algorithm == external::method::bfs) REQUIRE(checked.depth_sum == expected.depth_sum);
+		REQUIRE(checked.target_reached == expected.target_reached);
+		// Both adapters retain the CSR row order, including loops and parallel arcs.
+		REQUIRE(order == expected_order);
+	}
+
+	void external_rows(std::string const &name, g::csr<g::vertex_id> const &h, external_contenders const &contenders,
+					   g::vertex_id stop, std::string const &suffix) {
+		for (auto algorithm : {external::method::bfs, external::method::dfs}) {
+			external::result expected;
+			std::vector<external::vertex> expected_order;
+			auto consume = [&](auto view) {
+				for (auto node : view) {
+					expected.discover(node.vertex, node.depth, stop, &expected_order);
+					if (node.vertex == stop) break;
+				}
+			};
+			if (algorithm == external::method::bfs)
+				consume(g::bfs(h, 0));
+			else
+				consume(g::dfs(h, 0));
+			if (stop != g::none) REQUIRE(expected.target_reached);
+			for (auto const &[library, prepared] : contenders) {
+				std::string api;
+				if (library.starts_with("lemon "))
+					api = stop == g::none ? "run(s) " : algorithm == external::method::bfs ? "step API processNextNode "
+																						   : "step API processNextArc ";
+				else if (stop != g::none)
+					api = "visitor throw ";
+				auto const row = "matrix " + name + " | " + (algorithm == external::method::bfs ? "bfs " : "dfs ") + api + library + suffix;
+				INFO(row);
+				check_external(*prepared, algorithm, stop, expected, expected_order);
+				atl_bench::measure(row, [&] { return prepared->run(algorithm, stop); }, true);
+			}
+		}
+	}
+#endif
+
 	/** @brief Same graph, marker, discovery checksum and fixed target for every contender. */
 	template<g::detail::scannable_graph Graph>
 	void traversal_rows(std::string const &name, Graph const &h) {
@@ -301,6 +369,10 @@ namespace {
 		auto early_target = g::vertex_id(n / 2);
 		if (name == "tiny components")
 			for (auto const node : g::bfs(h, 0)) early_target = node.vertex;
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
+		external_contenders contenders;
+		if constexpr (std::same_as<Graph, g::csr<g::vertex_id>>) contenders = prepare_external(h);
+#endif
 		for (auto const stop : {g::none, early_target}) {
 			auto const suffix = stop == g::none			  ? " | full"
 							  : name == "tiny components" ? " | early target=component end"
@@ -402,6 +474,9 @@ namespace {
 			};
 			marker_rows.template operator()<g::dense_marker>("owned bit");
 			marker_rows.template operator()<visit_marker_by_bytes>("byte");
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
+			if constexpr (std::same_as<Graph, g::csr<g::vertex_id>>) external_rows(name, h, contenders, stop, suffix);
+#endif
 		}
 	}
 
@@ -876,3 +951,33 @@ TEST_CASE("marker width", "[graph]") {
 	marker_rows("n=1e6 m=4e6", random_digraph(1'000'000, 4'000'000));
 	marker_rows("n=4e6 m=1.6e7", random_digraph(4'000'000, 16'000'000));
 }
+
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
+TEST_CASE("external traversal edge cases", "[graph]") {
+	// Unsorted destinations, a loop, parallel arcs, an isolated source, and a separate component.
+	for (auto const &arcs : {std::vector<g::arc<>>{{0, 3}, {0, 1}, {0, 3}, {0, 0}, {1, 2}, {3, 2}, {2, 0}, {4, 5}},
+							 std::vector<g::arc<>>{{1, 2}}}) {
+		g::csr<g::vertex_id> h(7, arcs);
+		auto contenders = prepare_external(h);
+		for (auto algorithm : {external::method::bfs, external::method::dfs})
+			for (auto stop : {g::none, g::vertex_id(0), g::vertex_id(1), g::vertex_id(2), g::vertex_id(3), g::vertex_id(4), g::vertex_id(6)}) {
+				external::result expected;
+				std::vector<external::vertex> order;
+				auto consume = [&](auto view) {
+					for (auto node : view) {
+						expected.discover(node.vertex, node.depth, stop, &order);
+						if (node.vertex == stop) break;
+					}
+				};
+				if (algorithm == external::method::bfs)
+					consume(g::bfs(h, 0));
+				else
+					consume(g::dfs(h, 0));
+				for (auto const &[library, prepared] : contenders) {
+					INFO(library);
+					check_external(*prepared, algorithm, stop, expected, order);
+				}
+			}
+	}
+}
+#endif

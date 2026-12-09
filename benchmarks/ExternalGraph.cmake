@@ -27,6 +27,9 @@ function(atl_graph_external target benchmark)
         return()
     endif()
     foreach(lib LEMON BGL ORTOOLS)
+        if(benchmark STREQUAL "traversal" AND lib STREQUAL "ORTOOLS")
+            continue()
+        endif()
         string(TOLOWER "${lib}" lower)
         if(NOT ATL_BENCH_${lib}_INCLUDE OR
            (NOT lib STREQUAL "BGL" AND NOT ATL_BENCH_${lib}_LIBRARY))
@@ -42,7 +45,7 @@ function(atl_graph_external target benchmark)
         add_library(${adapter} STATIC "${source}")
         target_link_libraries(${adapter} PRIVATE atl_project_options)
         # In particular, do not link atl here: it would force LEMON to C++23.
-        if(lib STREQUAL "LEMON")
+        if(lib STREQUAL "LEMON" OR benchmark STREQUAL "traversal")
             set_target_properties(${adapter} PROPERTIES CXX_STANDARD 17)
             if(benchmark STREQUAL "csr" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
                 # LEMON 1.3.1 SmartDigraph pushes NodeT() before setting its fields;
