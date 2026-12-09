@@ -146,3 +146,29 @@ TEST_CASE("topological_order: forward rows, generated rows and positions recipe"
 	REQUIRE(r.order == std::vector<g::vertex_id>{2, 0, 1});
 	REQUIRE(atl_test::aborts([] { (void)g::topological_order(rows{{1}}); }));
 }
+
+TEST_CASE("topological_order: full ready buffer and heap/output boundary", "[graph]") {
+	constexpr g::vertex_id n = 4096;
+	rows net(n);
+	std::vector<g::vertex_id> ascending(n);
+	std::iota(ascending.begin(), ascending.end(), g::vertex_id{0});
+	REQUIRE(g::topological_order(net).order == ascending);
+	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+	auto descending = ascending;
+	std::ranges::reverse(descending);
+	REQUIRE(g::topological_order(net, std::greater<>{}).order == descending);
+
+	// Removing the only source makes every other vertex ready at once.
+	net[n - 1].assign(descending.begin() + 1, descending.end());
+	REQUIRE(g::topological_order(net).order == descending);
+	auto expected = ascending;
+	expected.pop_back();
+	expected.insert(expected.begin(), n - 1);
+	REQUIRE(g::topological_order(net, std::less<>{}).order == expected);
+	REQUIRE(g::topological_order(net, std::greater<>{}).order == descending);
+
+	// An enqueue after a pop can refill the ready region right up to the output.
+	net.assign(n, {});
+	net[0].push_back(n - 1);
+	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+}
