@@ -479,7 +479,31 @@ census. Before timing, checks compare reached counts, BFS depth sums, DFS id
 sums and target reachability with atl. Both adapters retain atl's outgoing arc
 order, so checks also compare exact full and early visit sequences, including
 small cases with loops, duplicate arcs, disconnected components and isolated
-vertices. External timing tables await dedicated-server measurement.
+vertices.
+
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-09; Boost
+1.83.0, LEMON 1.3.1 (C++17). Directed CSR inputs, source 0, owned bit marker
+for atl; minimum of 3 runs of 25 samples, milliseconds. "early" stops at
+vertex n/2. LEMON early rows use its step API (`processNextNode` /
+`processNextArc`); Boost stops by throwing from its visitor.
+
+| Input | Search | atl view | atl eager loop | `bfs_visit` | Boost Graph | LEMON |
+|---|---|---:|---:|---:|---:|---:|
+| random n=4e6 m=1.6e7 | BFS full / early | 390 / 26.8 | 391 / 26.8 | 344 / 22.2 | 414 / 38.7 | 581 / 58.1 |
+| same | DFS full / early | 947 / 322 | 918 / 322 | | 1266 / 437 | 1270 / 425 |
+| n=1e6 m=4e6 | BFS full / early | 41.9 / 14.9 | 39.7 / 15.0 | 35.2 / 12.8 | 45.4 / 16.8 | 76.4 / 28.5 |
+| same | DFS full / early | 85.8 / 49.8 | 77.7 / 50.8 | | 131 / 92.8 | 157 / 88.8 |
+| n=1e5 m=4e5 | BFS full / early | 2.8 / 1.6 | 2.9 / 1.6 | 2.5 / 1.4 | 2.8 / 1.7 | 3.8 / 2.2 |
+| same | DFS full / early | 4.4 / 2.5 | 4.3 / 2.3 | | 4.6 / 2.6 | 5.8 / 3.0 |
+| 2000x2000 grid, CSR | BFS full / early | 41.2 / 3.4 | 47.0 / 3.4 | 40.6 / 3.0 | 51.8 / 4.6 | 66.2 / 10.5 |
+| same | DFS full / early | 55.9 / 15.1 | 54.9 / 14.6 | | 163 / 67.7 | 95.8 / 44.4 |
+| path n=1e6 | BFS full / early | 4.2 / 2.1 | 3.4 / 1.7 | 3.1 / 1.6 | 3.1 / 1.6 | 7.6 / 4.3 |
+| same | DFS full / early | 7.6 / 3.5 | 7.2 / 3.4 | | 25.6 / 3.7 | 8.5 / 4.4 |
+
+Both libraries allocate and initialize per-vertex maps on every call, so a
+search confined to a small component costs O(n) there: on the tiny-components
+input (n=1e6, components of 1-4 vertices) one search takes 0.05-0.09 ms with
+Boost Graph and about 0.9 ms with LEMON, against microseconds for atl.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
