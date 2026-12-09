@@ -1,8 +1,10 @@
 /** @file
- * @brief Full-traversal throughput: raw-array loops, library lazy BFS/DFS views,
+ * @brief Full and fixed-target early traversal: raw-array loops, library lazy BFS/DFS views,
  * eager BFS/DFS events, BFS by allocated seeds, BFS by record queue, byte versus
  * bit markers, and implicit versus materialized grids. Timed loops consume the
- * traversal; graph construction is excluded. Shapes include random digraphs,
+ * traversal; graph construction is excluded. Same-order eager loops and untimed
+ * allocation probes accompany view rows. Early bfs_visit uses an exception; its
+ * runtime exception storage is outside the allocation census. Shapes include random digraphs,
  * a million-vertex path, a 2000x2000 grid, and a million tiny-component runs.
  * Intel Xeon Platinum 8358, GCC 15.2.0, RelWithDebInfo, -O2 -g -DNDEBUG
  * -std=c++23, also -march=native, 2026-10-15: n=1e6,m=4e6 BFS library view
@@ -13,14 +15,20 @@
 #include <atl/graph/csr.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/types/alias.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <random>
+#include <ranges>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
+#include "../memory.hpp"
 
 /** @brief Traversal contenders with allocated seeds and complete queue records. */
 namespace atl::graph::bench_methods {
@@ -190,9 +198,12 @@ namespace atl::graph::bench_methods {
 namespace {
 	template<typename Run>
 		requires std::is_invocable_r_v<atl::uint64, Run &>
-	void measure(std::string name, atl::uint64 expected, Run run) {
-		REQUIRE(std::invoke(run) == expected);
-		BENCHMARK(std::move(name)) { return std::invoke(run); };
+	void measure(std::string const &name, atl::uint64 expected, Run run) {
+		atl_bench::measure(name, [&] {
+			auto result = std::invoke(run);
+			if (result != expected) throw std::logic_error("traversal checksum: " + name);
+			return result;
+		});
 	}
 }
 
@@ -215,6 +226,236 @@ namespace {
 			return true;
 		}
 	};
+
+	/** @brief Eager discovery-order BFS with an id queue and level boundaries. */
+	template<g::adjacency_graph Graph, g::visit_marker Marker, g::bfs_step_event Step>
+	uint64 bfs_by_id_queue(Graph const &h, g::vertex_id source, Marker &marks, bool should_reserve,
+						   g::vertex_id stop, Step step) {
+		std::vector<g::vertex_id> queue;
+		if (should_reserve) queue.reserve(g::vertex_count(h));
+		if (!marks.try_visit(source)) return 0;
+		queue.push_back(source);
+		uint64 acc = step(source, source, 0);
+		if (source == stop) return acc;
+		std::size_t level_end = 1;
+		uint32 depth = 1;
+		for (std::size_t head = 0; head < queue.size(); ++head) {
+			if (head == level_end) {
+				++depth;
+				level_end = queue.size();
+			}
+			auto const u = queue[head];
+			for (auto const &e : g::out_edges(h, u)) {
+				auto const v = g::target(e);
+				if (!marks.try_visit(v)) continue;
+				queue.push_back(v);
+				acc += step(v, u, depth);
+				if (v == stop) return acc;
+			}
+		}
+		return acc;
+	}
+
+	/** @brief Eager recursive-preorder DFS with saved row positions and no depth records. */
+	template<g::detail::scannable_graph Graph, g::visit_marker Marker>
+	uint64 dfs_by_saved_positions(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop) {
+		using scan_type = g::detail::edge_scan<Graph, true>;
+
+		struct frame {
+			g::vertex_id vertex;
+			typename scan_type::position at;
+		};
+
+		std::vector<frame> stack;
+		if (!marks.try_visit(source)) return 0;
+		uint64 acc = source;
+		stack.push_back({source, scan_type::initial(h, source)});
+		if (source == stop) return acc;
+		while (!stack.empty()) {
+			auto &f = stack.back();
+			auto scan = scan_type(h, f.vertex, f.at);
+			bool has_child = false;
+			while (!scan.exhausted()) {
+				auto const v = g::target(scan.current());
+				scan.advance();
+				if (!marks.try_visit(v)) continue;
+				f.at = scan.pos();
+				stack.push_back({v, scan_type::initial(h, v)});
+				acc += v;
+				if (v == stop) return acc;
+				has_child = true;
+				break;
+			}
+			if (!has_child) stack.pop_back();
+		}
+		return acc;
+	}
+
+	struct traversal_stop {};
+
+	/** @brief Same graph, marker, discovery checksum and fixed target for every contender. */
+	template<g::detail::scannable_graph Graph>
+	void traversal_rows(std::string const &name, Graph const &h) {
+		auto const n = g::vertex_count(h);
+		auto vertex_value = [](g::vertex_id v, g::vertex_id, uint32) -> uint64 { return v; };
+		auto early_target = g::vertex_id(n / 2);
+		if (name == "tiny components")
+			for (auto const node : g::bfs(h, 0)) early_target = node.vertex;
+		for (auto const stop : {g::none, early_target}) {
+			auto const suffix = stop == g::none			  ? " | full"
+							  : name == "tiny components" ? " | early target=component end"
+														  : " | early target=n/2";
+			auto marker_rows = [&]<g::visit_marker Marker>(std::string const &marker_name) {
+				constexpr bool owns_marker = std::same_as<Marker, g::dense_marker>;
+				auto const prefix = "matrix " + name + " | " + marker_name;
+				auto eager_bfs = [&] {
+					Marker marks(n);
+					return bfs_by_id_queue(h, 0, marks, owns_marker, stop, vertex_value);
+				};
+				auto const bfs_expected = eager_bfs();
+				measure(prefix + " | bfs view" + suffix, bfs_expected, [&] {
+					uint64 acc = 0;
+					auto consume = [&](auto view) {
+						for (auto const node : view) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+					};
+					if constexpr (owns_marker)
+						consume(g::bfs(h, 0));
+					else {
+						Marker marks(n);
+						consume(g::bfs(h, 0, marks));
+					}
+					return acc;
+				});
+
+				if constexpr (owns_marker) {
+					auto reusable = g::bfs(h, 0);
+					auto run = [&] {
+						reusable.restart(0);
+						uint64 acc = 0;
+						for (auto node : reusable) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+						return acc;
+					};
+					REQUIRE(run() == bfs_expected);
+					measure(prefix + " | bfs view restart" + suffix, bfs_expected, run);
+				}
+				measure(prefix + " | bfs eager" + suffix, bfs_expected, eager_bfs);
+				measure(prefix + " | bfs_visit" + suffix, bfs_expected, [&] {
+					uint64 acc = 0;
+					auto step = [&](g::vertex_id v, g::vertex_id, uint32) {
+						acc += v;
+						if (v == stop) throw traversal_stop{};
+					};
+					try {
+						if constexpr (owns_marker)
+							g::bfs_visit(h, 0, step);
+						else {
+							Marker marks(n);
+							g::bfs_visit(h, 0, marks, step);
+						}
+					} catch (traversal_stop const &) {
+					}
+					return acc;
+				});
+				auto eager_dfs = [&] {
+					Marker marks(n);
+					return dfs_by_saved_positions(h, 0, marks, stop);
+				};
+				auto const dfs_expected = eager_dfs();
+				measure(prefix + " | dfs view" + suffix, dfs_expected, [&] {
+					uint64 acc = 0;
+					auto consume = [&](auto view) {
+						for (auto const node : view) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+					};
+					if constexpr (owns_marker)
+						consume(g::dfs(h, 0));
+					else {
+						Marker marks(n);
+						consume(g::dfs(h, 0, marks));
+					}
+					return acc;
+				});
+
+				if constexpr (owns_marker) {
+					auto reusable = g::dfs(h, 0);
+					auto run = [&] {
+						reusable.restart(0);
+						uint64 acc = 0;
+						for (auto node : reusable) {
+							acc += node.vertex;
+							if (node.vertex == stop) break;
+						}
+						return acc;
+					};
+					REQUIRE(run() == dfs_expected);
+					measure(prefix + " | dfs view restart" + suffix, dfs_expected, run);
+				}
+				measure(prefix + " | dfs eager" + suffix, dfs_expected, eager_dfs);
+			};
+			marker_rows.template operator()<g::dense_marker>("owned bit");
+			marker_rows.template operator()<visit_marker_by_bytes>("byte");
+		}
+	}
+
+	/** @brief Repeated short searches on the largest input, stopping without an extra increment. */
+	template<g::detail::scannable_graph Graph>
+	void many_search_rows(Graph const &h) {
+		auto race = [&](std::string const &name, auto make, auto make_external) {
+			auto consume = [](auto &view) {
+				uint64 acc = 0;
+				unsigned count = 0;
+				for (auto node : view) {
+					acc += node.vertex;
+					if (++count == 64) break;
+				}
+				return acc;
+			};
+			auto fresh = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					auto view = make(source);
+					acc += consume(view);
+				}
+				return acc;
+			};
+			auto const expected = fresh();
+			measure(name + " | many small searches fresh", expected, fresh);
+			auto view = make(0);
+			auto restart = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					view.restart(source);
+					acc += consume(view);
+				}
+				return acc;
+			};
+			REQUIRE(restart() == expected);
+			measure(name + " | many small searches restart", expected, restart);
+			g::epoch_marker marks(g::vertex_count(h));
+			auto external = make_external(marks);
+			auto epoch_restart = [&] {
+				uint64 acc = 0;
+				for (g::vertex_id source = 0; source < 1000; ++source) {
+					marks.next_run();
+					external.restart(source);
+					acc += consume(external);
+				}
+				return acc;
+			};
+			REQUIRE(epoch_restart() == expected);
+			measure(name + " | many small searches epoch_marker+restart", expected, epoch_restart);
+		};
+		race("bfs", [&](auto source) { return g::bfs(h, source); }, [&](auto &marks) { return g::bfs(h, 0, marks); });
+		race("dfs", [&](auto source) { return g::dfs(h, source); }, [&](auto &marks) { return g::dfs(h, 0, marks); });
+	}
 
 	/** @brief A connected-ish random sparse digraph: a random tree plus random arcs up to @p m. */
 	g::csr<g::vertex_id> random_digraph(std::size_t n, std::size_t m) {
@@ -246,9 +487,22 @@ namespace {
 		return acc;
 	}
 
+	/** @brief Depth-consuming eager counterpart of the retained BFS view rows. */
+	template<g::adjacency_graph Graph>
+	void bfs_depth_row(std::string const &name, Graph const &h) {
+		g::dense_marker reference(g::vertex_count(h));
+		auto value = [](g::vertex_id, g::vertex_id, uint32 d) -> uint64 { return d; };
+		auto const expected = bfs_by_id_queue(h, 0, reference, true, g::none, value);
+		measure(name, expected, [&] {
+			g::dense_marker marks(g::vertex_count(h));
+			return bfs_by_id_queue(h, 0, marks, true, g::none, value);
+		});
+	}
+
 	/** @brief Compare level-boundary and record queues with a raw-array BFS on one graph. */
 	void bfs_visit_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
 		std::size_t const n = h.vertex_count();
+		traversal_rows(name, h);
 		measure(name + " | bfs by raw arrays", bfs_by_raw_arrays(h), [&] { return bfs_by_raw_arrays(h); });
 		measure(name + " | bfs_visit library", bfs_by_raw_arrays(h), [&] {
 			uint64 acc = 0;
@@ -267,6 +521,7 @@ namespace {
 			g::bench_methods::bfs_visit_by_record_queue(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
 			return acc;
 		});
+		bfs_depth_row(name + " | bfs eager, bit marker, depths", h);
 		measure(name + " | bfs view library", bfs_by_raw_arrays(h), [&] {
 			uint64 acc = 0;
 			for (auto const &[v, parent, depth] : g::bfs(h, 0)) acc += depth;
@@ -277,6 +532,7 @@ namespace {
 	/** @brief The marker race: dense_marker (bit flags) vs byte flags under BFS and DFS. */
 	void marker_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
 		std::size_t const n = h.vertex_count();
+		traversal_rows(name, h);
 		measure(name + " | bfs_visit library, bit marker", bfs_by_raw_arrays(h), [&] {
 			uint64 acc = 0;
 			g::dense_marker marks(n);
@@ -289,11 +545,19 @@ namespace {
 			g::bfs_visit(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
 			return acc;
 		});
+		measure(name + " | dfs eager, bit marker", uint64(n) * (n - 1) / 2, [&] {
+			g::dense_marker marks(n);
+			return dfs_by_saved_positions(h, 0, marks, g::none);
+		});
 		measure(name + " | dfs view library, bit marker", uint64(n) * (n - 1) / 2, [&] {
 			uint64 acc = 0;
 			g::dense_marker marks(n);
 			for (auto const &[v, parent, depth] : g::dfs(h, 0, marks)) acc += v;
 			return acc;
+		});
+		measure(name + " | dfs eager, byte marker", uint64(n) * (n - 1) / 2, [&] {
+			visit_marker_by_bytes marks(n);
+			return dfs_by_saved_positions(h, 0, marks, g::none);
 		});
 		measure(name + " | dfs by byte marker", uint64(n) * (n - 1) / 2, [&] {
 			uint64 acc = 0;
@@ -324,6 +588,8 @@ TEST_CASE("graph traversal benchmarks", "[graph]") {
 		for (auto const &a : arcs) heads[cursor[a.from]++] = a.to;
 	}
 
+	traversal_rows("main csr", compressed);
+	traversal_rows("main vector<vector>", adj);
 	uint64 const bfs_expected = bfs_by_raw_arrays(compressed);
 	uint64 const vertex_sum = uint64(n) * (n - 1) / 2;
 	uint64 euler_expected = n;
@@ -351,12 +617,14 @@ TEST_CASE("graph traversal benchmarks", "[graph]") {
 		return acc;
 	});
 
+	bfs_depth_row("bfs eager over csr", compressed);
 	measure("bfs view over csr", bfs_expected, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::bfs(compressed, 0)) acc += depth;
 		return acc;
 	});
 
+	bfs_depth_row("bfs eager for allocated seeds over csr", compressed);
 	measure("bfs by allocated seeds over csr", bfs_expected, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::bench_methods::bfs_by_allocated_seeds(compressed, 0)) acc += depth;
@@ -383,6 +651,7 @@ TEST_CASE("graph traversal benchmarks", "[graph]") {
 		return acc;
 	});
 
+	bfs_depth_row("bfs eager over vector<vector>", adj);
 	measure("bfs view over vector<vector>", bfs_expected, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::bfs(adj, 0)) acc += depth;
@@ -407,6 +676,10 @@ TEST_CASE("graph traversal benchmarks", "[graph]") {
 		return acc;
 	});
 
+	measure("dfs eager over csr, bit marker", vertex_sum, [&] {
+		g::dense_marker marks(n);
+		return dfs_by_saved_positions(compressed, 0, marks, g::none);
+	});
 	measure("dfs view over csr", vertex_sum, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::dfs(compressed, 0)) acc += v;
@@ -442,14 +715,18 @@ TEST_CASE("implicit vs materialized grid", "[graph]") {
 		for (auto const v : moves(u)) arcs.push_back({u, v});
 	g::csr const materialized(std::size_t(W) * H, arcs);
 
+	traversal_rows("implicit grid", grid);
+	traversal_rows("materialized grid", materialized);
 	uint64 const grid_expected = uint64(W) * H * (W + H - 2) / 2;
 
+	bfs_depth_row("bfs eager over implicit grid", grid);
 	measure("bfs over implicit grid (no graph built)", grid_expected, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::bfs(grid, 0)) acc += depth;
 		return acc;
 	});
 
+	bfs_depth_row("bfs eager over materialized csr grid", materialized);
 	measure("bfs over materialized csr grid", grid_expected, [&] {
 		uint64 acc = 0;
 		for (auto const &[v, parent, depth] : g::bfs(materialized, 0)) acc += depth;
@@ -464,7 +741,9 @@ TEST_CASE("bfs_visit queue", "[graph]") {
 		for (uint32 v = 1; v < n; ++v) arcs.push_back({v - 1, v});
 		bfs_visit_rows("path n=1e6", g::csr<g::vertex_id>(n, arcs));
 	}
-	bfs_visit_rows("random n=4e6 m=1.6e7", random_digraph(4'000'000, 16'000'000));
+	auto const largest = random_digraph(4'000'000, 16'000'000);
+	bfs_visit_rows("random n=4e6 m=1.6e7", largest);
+	many_search_rows(largest);
 }
 
 TEST_CASE("bfs over tiny components", "[graph]") {
@@ -480,6 +759,7 @@ TEST_CASE("bfs over tiny components", "[graph]") {
 		start += size;
 	}
 	g::csr<g::vertex_id> const h(n, arcs);
+	traversal_rows("tiny components", h);
 	auto bfs_by_reused_queue = [&] {
 		g::epoch_marker marks(n);
 		std::vector<uint32> queue, depth(n);
@@ -503,6 +783,33 @@ TEST_CASE("bfs over tiny components", "[graph]") {
 		return acc;
 	};
 	uint64 const tiny_expected = bfs_by_reused_queue();
+
+	for (bool const should_stop : {false, true}) {
+		auto run = [&] {
+			g::epoch_marker marks(n);
+			uint64 acc = 0;
+			for (uint32 source = 0; source < n; ++source) {
+				marks.next_run();
+				acc += bfs_by_id_queue(h, source, marks, false, should_stop ? source : g::none,
+									   [](g::vertex_id, g::vertex_id, uint32 d) -> uint64 { return d; });
+			}
+			return acc;
+		};
+		measure(should_stop ? "tiny components | bfs eager epoch | early target=source" : "tiny components | bfs eager epoch | full",
+				should_stop ? 0 : tiny_expected, run);
+		if (should_stop) measure("tiny components | bfs view epoch | early target=source", 0, [&] {
+			g::epoch_marker marks(n);
+			uint64 acc = 0;
+			for (uint32 source = 0; source < n; ++source) {
+				marks.next_run();
+				for (auto const node : g::bfs(h, source, marks)) {
+					acc += node.depth;
+					if (node.vertex == source) break;
+				}
+			}
+			return acc;
+		});
+	}
 
 	measure("tiny components | bfs view library", tiny_expected, [&] {
 		g::epoch_marker marks(n);

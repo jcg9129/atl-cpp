@@ -104,7 +104,9 @@ numeric `key_type`, `void push(key_type, vertex_id)`,
 `std::pair<key_type, vertex_id> pop()`, a const `empty()` convertible to bool,
 and `void reset(std::size_t n)`. Integral keys exclude bool; floating keys
 are supported. Reset empties the queue for ids in [0, n) and restores its
-insertion bound; Dijkstra calls it before inserting any sources. Push may
+insertion bound; Dijkstra calls it before inserting any sources. For an
+unchanged domain, reset must retain capacity and cost O(queued entries + 1),
+with a key-width constant for radix buckets. Push may
 insert a duplicate or decrease the existing vertex's key. Pop returns a
 minimum key and vertex. Pushed keys are at least the last popped key.
 Lazy queues may return a vertex more than once; Dijkstra skips already-settled
@@ -125,8 +127,11 @@ For `dijkstra_view<Graph, Dist, Queue>`, let `Edge = edge_t<Graph>`:
 |---|---|
 | `constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})` | same search as the single-source factory |
 | `constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})` | same multi-source search, requires `vertex_range<Sources const>` |
-| `constexpr iterator begin()` | advance to the next settlement; resume past the last yield |
+| `constexpr iterator begin()` | start over from the sources, retaining storage |
 | `constexpr std::default_sentinel_t end() const` | exhaustion sentinel |
+| `constexpr auto rest()` | subrange from the current settlement and `std::default_sentinel`; starts if never begun |
+| `constexpr dijkstra_view &restart(vertex_id source)` | reset and reseed in retained storage |
+| `constexpr dijkstra_view &restart(Sources const &sources)` | reset and reseed with multiple sources |
 | `constexpr dijkstra_view &finish() &` | settle and expand everything left, return `*this`; repeated calls are harmless |
 | `constexpr dijkstra_view finish() &&` | on a temporary: finish, then return the search by move, so `auto s = dijkstra(g, src).finish();` costs no copy and `auto &s = dijkstra(g, src).finish();` does not compile |
 | `constexpr bool reachable(vertex_id v) const` | whether `v` has settled |
@@ -155,10 +160,25 @@ and settles the next vertex. An immediate `break` scans nothing further.
 Only settled results are visible: even an enqueued vertex reports unreachable
 until yielded. Settled results are exact and survive resumption.
 
-A new `begin()` continues after the last yielded vertex; it invalidates prior
-cursors. This state belongs to the search, whereas BFS stores state in its
-cursor and starts a fresh traversal on `begin()`. The search must outlive its
-iterators. Settlements are yielded by value: bind them with `auto` or
+A new `begin()` starts over from the sources, invalidates prior cursors and
+reuses storage, just as BFS and DFS do. Iterating twice gives the same sequence
+(for equal-distance ties, the queue determines order). Keep an iterator and
+increment it to continue after `break`, or iterate `search.rest()`, a
+`std::ranges::subrange` including the current settlement. `finish()` expands
+the current vertex and runs to exhaustion; before the first begin it runs
+from the sources. `restart(source)` and `restart(sources)` replace the roots.
+For sparse runs, reset restores distance, predecessor and settlement state
+only for vertices whose distance was first written, then clears the queue.
+The touched list receives one entry per vertex, never per relaxation, and its
+capacity is capped at n/64 IDs without an upfront reserve. Once the run exceeds
+that bound, recording stops and the next reset clears the arrays. The dense
+clear is bounded by a constant times the preceding run's discoveries, and the
+next run starts with sparse bookkeeping again. Reset cost remains
+O(previously touched vertices + queued entries + 1), with a key-width
+constant for radix buckets; the first begin pays no reset. Capacity is retained
+so repeating a run allocates no storage after the first run. Custom queues
+must meet the same reset contract for an unchanged vertex domain. The search
+must outlive its iterators. Settlements are yielded by value: bind them with `auto` or
 `auto const &`; `auto &` does not compile. Moving or assigning the search
 invalidates iterators.
 Copying a copyable search snapshots its result state and owned queue; a borrowed
@@ -178,7 +198,8 @@ Stable random-access rows store the parent id and exact row offset together;
 other borrowed rows store an edge pointer. `edge_to` returns only a const
 reference, valid while that graph storage lives unchanged. Owning generated rows, including inline arrays whose
 iterators yield lvalues, and generated prvalue edges instead store copies.
-Those references last while the search lives without moving or assignment.
+Those references last until the next restart (including a new `begin()`),
+move, assignment or destruction of the search.
 Settled copies never change during continuation. `edges_to` owns its sequence
 of references; its underlying edges follow the same lifetime rules.
 
@@ -274,6 +295,11 @@ The reproducible [benchmark](../benchmarks/graph/dijkstra.cpp) excludes graph
 construction and includes per-search result and heap storage. It races lazy
 binary deletion, indexed binary and 4-ary decrease-key, the public integral radix heap, and pool-backed pairing decrease-key.
 The public indexed heaps are passed directly to the library search.
+Adjacent restart rows retain the view and queue across invocations. Rand-4 int
+also compares fresh views with restart for 1000 different sources, stopping
+after 64 settlements. Dijkstra has no caller-marker API; the epoch-marker
+comparison belongs to the BFS/DFS traversal benchmark. Restart rows have no
+published timing table yet.
 The plain `std::priority_queue` reference uses nested pair adjacency and retains
 distances only, so its storage cost differs from the other contenders.
 Pairing is omitted on integral Rand-4, all Rand-Len cases, Wide and PHard

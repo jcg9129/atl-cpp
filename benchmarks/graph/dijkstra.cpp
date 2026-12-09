@@ -352,6 +352,12 @@ namespace dijkstra_bench {
 					search.finish();
 					return search;
 				});
+				auto reusable = dijkstra(graph, source);
+				reusable.finish();
+				measure(prefix + "library finish restart", [&] {
+					reusable.restart(source).finish();
+					return reusable.distance(source);
+				});
 			}
 			measure(prefix + "library loop", [&] {
 				auto search = dijkstra(graph, source);
@@ -359,6 +365,17 @@ namespace dijkstra_bench {
 					if (node.vertex == target_vertex) break;
 				return search;
 			});
+			{
+				auto reusable = dijkstra(graph, source);
+				auto run = [&] {
+					reusable.restart(source);
+					for (auto node : reusable)
+						if (node.vertex == target_vertex) break;
+					return reusable.distance(is_early ? target_vertex : source);
+				};
+				REQUIRE(run() == expected.distance[is_early ? target_vertex : source]);
+				measure(prefix + "library loop restart", run);
+			}
 			contender.template operator()<dijkstra_by_selected<Dist>>("by eager selected heap");
 			contender.template operator()<dijkstra_by_lazy_binary<Dist>>("by lazy binary");
 			auto library_contender = [&]<dijkstra_queue Heap>(std::string const &name) {
@@ -386,6 +403,18 @@ namespace dijkstra_bench {
 					}
 				}
 				measure(prefix + name, run);
+				auto reusable = dijkstra(graph, source, Heap{});
+				auto restart = [&] {
+					reusable.restart(source);
+					if (is_early) {
+						for (auto node : reusable)
+							if (node.vertex == target_vertex) break;
+					} else
+						reusable.finish();
+					return reusable.distance(is_early ? target_vertex : source);
+				};
+				REQUIRE(restart() == expected.distance[is_early ? target_vertex : source]);
+				measure(prefix + name + " restart", restart);
 			};
 			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 4>>("library indexed 4-ary");
 			library_contender.template operator()<atl::indexed_d_ary_heap<Dist, 2>>("library indexed binary");
@@ -393,6 +422,38 @@ namespace dijkstra_bench {
 				library_contender.template operator()<atl::radix_heap<Dist, vertex_id>>("library radix heap");
 			if (includes_pairing) contender.template operator()<dijkstra_by_pairing<Dist>>("by pairing");
 			measure(prefix + "by std priority_queue, nested pairs", [&] { return dijkstra_by_priority_queue(nested, source, target_vertex); });
+		}
+		if (family == "Rand-4/int") {
+			auto consume = [](auto &search) {
+				std::uint64_t checksum = 0;
+				unsigned count = 0;
+				for (auto node : search) {
+					checksum += node.vertex + std::uint64_t(node.distance);
+					if (++count == 64) break;
+				}
+				return checksum;
+			};
+			auto fresh = [&] {
+				std::uint64_t checksum = 0;
+				for (vertex_id root = 0; root < 1000; ++root) {
+					auto search = dijkstra(graph, root);
+					checksum += consume(search);
+				}
+				return checksum;
+			};
+			auto const expected_checksum = fresh();
+			measure(family + "/many small searches fresh", fresh);
+			auto reusable = dijkstra(graph, 0);
+			auto restart = [&] {
+				std::uint64_t checksum = 0;
+				for (vertex_id root = 0; root < 1000; ++root) {
+					reusable.restart(root);
+					checksum += consume(reusable);
+				}
+				return checksum;
+			};
+			REQUIRE(restart() == expected_checksum);
+			measure(family + "/many small searches restart", restart);
 		}
 	}
 }

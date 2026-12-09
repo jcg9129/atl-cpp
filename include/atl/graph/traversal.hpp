@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/flat_hash_set.hpp>
 #include <atl/graph/concepts.hpp>
 #include <atl/types/alias.hpp>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -30,7 +32,7 @@ namespace atl::graph {
 	 * @brief Visited-state customization for traversals: one primitive,
 	 *        `try_visit(v)` — mark v and report whether it was new.
 	 *
-	 * Traversals allocate a @ref atl::graph::dense_marker per run by default; pass your
+	 * Traversals use a @ref atl::graph::dense_marker by default; views retain it. Pass your
 	 * own marker (by reference, outliving the run) to control the cost model:
 	 * an @ref atl::graph::epoch_marker amortizes repeated small traversals over one big
 	 * graph to O(reached vertices + scanned edges) each, a
@@ -71,6 +73,12 @@ namespace atl::graph {
 		[[nodiscard]] constexpr bool visited(vertex_id v) const {
 			atl_assert(v < size_);
 			return ((words_[v >> 6] >> (v & 63)) & 1) != 0;
+		}
+
+		/** @brief Clear one mark. @pre v is valid. @complexity O(1). */
+		constexpr void reset(vertex_id v) {
+			atl_assert(v < size_);
+			words_[v >> 6] &= ~(uint64(1) << (v & 63));
 		}
 
 		/** @brief Clear every bit. @complexity O(n / 64 + 1) */
@@ -141,6 +149,7 @@ namespace atl::graph {
 
 	namespace detail {
 		struct nothing {};
+		struct search_view_test_access;
 
 		template<adjacency_graph Graph>
 		inline constexpr bool has_edges_by_reference =
@@ -291,6 +300,36 @@ namespace atl::graph {
 			[[nodiscard]] constexpr position const &pos() const { return at; }
 		};
 
+		/** @brief Stable contiguous rows can be paused using only a pointer pair. */
+		template<scannable_graph Graph>
+		struct contiguous_scan {
+			using pointer = decltype(std::ranges::data(std::declval<out_edges_t<Graph> const &>()));
+			pointer next{};
+			pointer last{};
+
+			contiguous_scan() = default;
+
+			constexpr contiguous_scan(Graph const &g, vertex_id u) {
+				auto const &row = graph::out_edges(g, u);
+				atl_assert(std::ranges::size(row) <= none);
+				next = std::ranges::data(row);
+				last = next + std::ranges::size(row);
+			}
+
+			[[nodiscard]] constexpr bool exhausted() const { return next == last; }
+
+			[[nodiscard]] constexpr decltype(auto) current() const { return *next; }
+
+			constexpr void advance() { ++next; }
+		};
+
+		template<scannable_graph Graph>
+		using traversal_scan = std::conditional_t<
+			std::ranges::contiguous_range<out_edges_t<Graph> const>
+				&& std::ranges::sized_range<out_edges_t<Graph> const>
+				&& (has_edges_by_reference<Graph> || std::ranges::borrowed_range<out_edges_t<Graph>>),
+			contiguous_scan<Graph>, edge_scan<Graph, true>>;
+
 		/**
 		 * @brief Marker storage for a traversal iterator: an owned dense_marker
 		 *        when the caller passed none (Marker = void), else a pointer to
@@ -308,6 +347,13 @@ namespace atl::graph {
 					return owned_marker;
 				else
 					return *external_marker;
+			}
+
+			[[nodiscard]] constexpr auto &get() const {
+				if constexpr (owns_marker)
+					return owned_marker;
+				else
+					return std::as_const(*external_marker);
 			}
 		};
 	}
@@ -332,15 +378,19 @@ namespace atl::graph {
 	 * keeps that temporary graph alive through the loop. Storing the view beyond
 	 * that full-expression leaves a dangling graph reference. Otherwise the graph
 	 * must outlive use of the view and its iterators; adjacency order and storage
-	 * stay unchanged. Dereferenced visits are invalidated by incrementing or
-	 * destroying the iterator. Targets are in `[0, vertex_count(g))`, vertex
-	 * count is at most `none`, and each row has at most `none` edges.
+	 * stay unchanged. Dereferencing yields a visit by value; `auto` and
+	 * `auto const &` loop variables work, while `auto &` does not. Targets are in
+	 * `[0, vertex_count(g))`, vertex count is at most `none`, and each row has at most `none` edges.
 	 * Graph access is assumed O(1); regenerating rows adds its own cost.
 	 * O(K + reached vertices) storage for copied sources, pending seeds and the
 	 * queue, plus the marker; construction copies K ids in O(K) time. An owned
-	 * dense marker adds O(n / 64 + 1) initialization time and words. No recursion.
-	 * Single-pass input range; each `begin()` runs a traversal against the
-	 * marker: the default is a fresh internal @ref atl::graph::dense_marker; an external
+	 * dense marker adds O(n / 64 + 1) initialization time and words and O(n)
+	 * reserved queue capacity. No recursion.
+	 * Each `begin()` starts over from the sources using retained storage.
+	 * Iterators borrow the view and share its current position; keep the view alive.
+	 * `rest()` includes the current yield; increment a kept iterator to skip it.
+	 * `finish()` consumes what remains. Owned marks are cleared through the previous
+	 * queue for sparse runs, or by clearing all words for dense runs; the first begin pays no reset. An external
 	 * @ref atl::graph::visit_marker (see `bfs(g, s, marker)`) is used as-is, so its
 	 * already-visited vertices are silently skipped and the marks it gains
 	 * remain for the caller — the substrate for component races.
@@ -355,6 +405,125 @@ namespace atl::graph {
 		 */
 		using marker_param = std::conditional_t<owns_marks, detail::nothing, Marker>;
 
+	private:
+		/** @brief Retained traversal state, with capacity reused between runs. */
+		class state {
+			friend class bfs_view;
+			friend struct detail::search_view_test_access;
+			// Counts fit vertex_id: each successful mark appends a distinct vertex.
+			// Dereference need not follow the queue's end pointer.
+			vertex_id current_ = 0;
+			uint32 scan_ = 0;
+			uint32 level_end_ = 0;
+			// Depth zero keeps pending-seed handling out of the edge-scanning phase.
+			uint32 depth_ = 0;
+			bool is_done_ = false;
+			Graph const *g_ = nullptr;
+			detail::traversal_scan<Graph> edges_;
+			/** @brief Discovered ids; metadata comes from the scan and level boundaries. */
+			std::vector<vertex_id> order_;
+			/** @brief Remaining seeds, reversed; yielded before expanding any adjacency. */
+			std::vector<vertex_id> pending_;
+			[[no_unique_address]] detail::marks_of<Marker> marks_;
+
+			constexpr void seed(std::span<vertex_id const> sources) {
+				atl_assert(graph::vertex_count(*g_) <= none);
+				for ([[maybe_unused]] vertex_id const s : sources) atl_assert(s < graph::vertex_count(*g_));
+				std::size_t first = 0;
+				while (first < sources.size() && !marks_.get().try_visit(sources[first])) ++first;
+				if (first == sources.size()) {
+					is_done_ = true;
+					return;
+				}
+				if (first + 1 < sources.size())
+					pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
+				if constexpr (owns_marks) order_.reserve(graph::vertex_count(*g_));
+				order_.push_back(sources[first]);
+				current_ = sources[first];
+				edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
+			}
+
+			constexpr void reset(std::span<vertex_id const> sources) {
+				if constexpr (owns_marks) {
+					if (order_.size() > graph::vertex_count(*g_) / 64)
+						marks_.get().reset();
+					else
+						for (auto v : order_) marks_.get().reset(v);
+				}
+				order_.clear();
+				pending_.clear();
+				current_ = scan_ = level_end_ = depth_ = 0;
+				is_done_ = false;
+				seed(sources);
+			}
+
+		public:
+			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
+			constexpr state(Graph const &g, std::span<vertex_id const> sources)
+				requires(owns_marks)
+				: g_(&g), marks_{.owned_marker = dense_marker(graph::vertex_count(g)), .external_marker = {}} {
+				seed(sources);
+			}
+
+			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
+			constexpr state(Graph const &g, std::span<vertex_id const> sources, bfs_view::marker_param &marker)
+				requires(!owns_marks)
+				: g_(&g), marks_{.owned_marker = {}, .external_marker = &marker} {
+				seed(sources);
+			}
+
+			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
+			[[nodiscard]] constexpr visit operator*() const {
+				auto const v = current_;
+				bool const is_seed = depth_ == 0;
+				return {v, is_seed ? v : order_[scan_], is_seed ? 0 : depth_};
+			}
+
+/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
+#if defined(__GNUC__)
+			[[gnu::flatten]]
+#endif
+			ATL_ALWAYS_INLINE constexpr state &operator++() {
+				if (depth_ == 0) [[unlikely]] {
+					while (!pending_.empty()) [[unlikely]] {
+						vertex_id const s = pending_.back();
+						pending_.pop_back();
+						if (marks_.get().try_visit(s)) {
+							order_.push_back(s);
+							current_ = s;
+							return *this;
+						}
+					}
+					depth_ = 1;
+					level_end_ = uint32(order_.size());
+				}
+				for (;;) {
+					while (edges_.exhausted()) {
+						if (++scan_ == order_.size()) {
+							is_done_ = true;
+							return *this;
+						}
+						if (scan_ == level_end_) {
+							++depth_;
+							level_end_ = uint32(order_.size());
+						}
+						edges_ = detail::traversal_scan<Graph>(*g_, order_[scan_]);
+					}
+					vertex_id const v = graph::target(edges_.current());
+					edges_.advance();
+					if (marks_.get().try_visit(v)) {
+						order_.push_back(v);
+						current_ = v;
+						return *this;
+					}
+				}
+			}
+
+			/** @brief Whether traversal is exhausted; the cursor must be bound. */
+			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const { return is_done_; }
+		};
+
+		std::optional<state> state_;
 		Graph const *g_;
 		/** @brief The seeds of a multi-source view; empty for a single source. */
 		std::vector<vertex_id> sources_;
@@ -372,97 +541,48 @@ namespace atl::graph {
 			return {&source_, 1};
 		}
 
-	public:
-		/** @brief Single-pass traversal cursor; increments may allocate heap storage. */
-		class iterator {
-			Graph const *g_ = nullptr;
-			/** @brief Every vertex discovered so far; `back()` is the current element. */
-			std::vector<visit> order_;
-			/**
-			 * @brief Up to K supplied seeds not yet yielded, reversed; drained before any
-			 *        expansion so all sources share depth 0.
-			 */
-			std::vector<vertex_id> pending_;
-			/** @brief Index into `order_` of the vertex whose adjacency `edges_` is consuming. */
-			std::size_t scan_ = 0;
-			detail::edge_scan<Graph> edges_;
-			[[no_unique_address]] detail::marks_of<Marker> marks_;
-			bool is_done_ = false;
+		bool has_begun_ = false;
+		friend struct detail::search_view_test_access;
 
-			constexpr void seed(std::span<vertex_id const> sources) {
-				atl_assert(graph::vertex_count(*g_) <= none);
-				for ([[maybe_unused]] vertex_id const s : sources) atl_assert(s < graph::vertex_count(*g_));
-				std::size_t first = 0;
-				while (first < sources.size() && !marks_.get().try_visit(sources[first])) ++first;
-				if (first == sources.size()) {
-					is_done_ = true;
-					return;
-				}
-				pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
-				order_.push_back({sources[first], sources[first], 0});
-				edges_ = detail::edge_scan<Graph>(*g_, sources[first]);
-			}
+		constexpr void start() {
+			if constexpr (owns_marks)
+				state_.emplace(*g_, seeds());
+			else
+				state_.emplace(*g_, seeds(), *marker_);
+		}
+
+	public:
+		/** @brief Input cursor borrowing the view; copies share its position. */
+		class iterator {
+			state *state_ = nullptr;
 
 		public:
-			/** @brief Traversal record type. */
-			using value_type = visit;
-			/** @brief Signed iterator distance type. */
-			using difference_type = std::ptrdiff_t;
-			/** @brief Single-pass iterator category. */
-			using iterator_concept = std::input_iterator_tag;
+			using value_type = visit;						  ///< Yielded aggregate type.
+			using difference_type = std::ptrdiff_t;			  ///< Iterator difference type.
+			using iterator_concept = std::input_iterator_tag; ///< Single-pass iteration.
 
-			/** @brief Default construction is available when marker storage is default-initializable; the cursor is unbound. */
+			/** @brief Unbound end cursor. */
 			iterator() = default;
 
-			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
-			constexpr iterator(Graph const &g, std::span<vertex_id const> sources)
-				requires(owns_marks)
-				: g_(&g), marks_{.owned_marker = dense_marker(graph::vertex_count(g)), .external_marker = {}} {
-				seed(sources);
+			/** @brief Bind to the view's retained traversal state. */
+			constexpr explicit iterator(state &current) : state_(&current) {}
+
+			/** @brief Current visit by value. @pre Not at end. */
+			[[nodiscard]] constexpr visit operator*() const { return **state_; }
+
+			/** @brief Advance to the next discovery. @pre Not at end. */
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
+				++*state_;
+				return *this;
 			}
 
-			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
-			constexpr iterator(Graph const &g, std::span<vertex_id const> sources, bfs_view::marker_param &marker)
-				requires(!owns_marks)
-				: g_(&g), marks_{.owned_marker = {}, .external_marker = &marker} {
-				seed(sources);
-			}
-
-			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
-			[[nodiscard]] constexpr visit const &operator*() const { return order_.back(); }
-
-			/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
-			constexpr iterator &operator++() {
-				while (!pending_.empty()) [[unlikely]] {
-					vertex_id const s = pending_.back();
-					pending_.pop_back();
-					if (marks_.get().try_visit(s)) {
-						order_.push_back({s, s, 0});
-						return *this;
-					}
-				}
-				for (;;) {
-					while (edges_.exhausted()) {
-						if (++scan_ == order_.size()) {
-							is_done_ = true;
-							return *this;
-						}
-						edges_ = detail::edge_scan<Graph>(*g_, order_[scan_].vertex);
-					}
-					vertex_id const v = graph::target(edges_.current());
-					edges_.advance();
-					if (marks_.get().try_visit(v)) {
-						order_.push_back({v, order_[scan_].vertex, order_[scan_].depth + 1});
-						return *this;
-					}
-				}
-			}
-
-			/** @brief Advance without retaining a readable cursor copy. */
+			/** @brief Advance; input iterators return nothing from postfix increment. */
 			constexpr void operator++(int) { ++*this; }
 
-			/** @brief Whether traversal is exhausted; the cursor must be bound. */
-			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const { return is_done_; }
+			/** @brief Whether the traversal is exhausted (always true when unbound). */
+			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t end) const {
+				return !state_ || *state_ == end;
+			}
 		};
 
 		/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
@@ -493,12 +613,74 @@ namespace atl::graph {
 			for (auto const &s : sources) sources_.push_back(vertex_id(s));
 		}
 
-		/** @brief Start a traversal; external marks persist between calls. */
-		constexpr iterator begin() const {
-			if constexpr (owns_marks)
-				return {*g_, seeds()};
+		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
+		ATL_ALWAYS_INLINE constexpr iterator begin() {
+			if (state_ && has_begun_)
+				state_->reset(seeds());
+			else if (!state_)
+				start();
+			has_begun_ = true;
+			return iterator(*state_);
+		}
+
+		/** @brief Range from the current yield, or the start if never begun. */
+		[[nodiscard]] constexpr auto rest() {
+			if (!state_) start();
+			has_begun_ = true;
+			return std::ranges::subrange(iterator(*state_), std::default_sentinel);
+		}
+
+		/** @brief Consume the remaining traversal and return this view. */
+		constexpr bfs_view &finish() & {
+			for ([[maybe_unused]] auto node : rest()) {
+			}
+			return *this;
+		}
+
+		/** @brief Finish a temporary and return it by move. */
+		constexpr bfs_view finish() && {
+			finish();
+			return std::move(*this);
+		}
+
+		/** @brief Replace the source, retaining traversal storage and external marks. */
+		constexpr bfs_view &restart(vertex_id source) {
+			atl_assert(source < graph::vertex_count(*g_));
+			sources_.clear();
+			source_ = source;
+			if (state_)
+				state_->reset(seeds());
 			else
-				return {*g_, seeds(), *marker_};
+				start();
+			has_begun_ = false;
+			return *this;
+		}
+
+		/** @brief Replace the sources, retaining storage and external marks. */
+		template<typename Sources>
+			requires vertex_range<Sources const>
+		constexpr bfs_view &restart(Sources const &sources) {
+			sources_.clear();
+			source_ = none;
+			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+			if (state_)
+				state_->reset(seeds());
+			else
+				start();
+			has_begun_ = false;
+			return *this;
+		}
+
+		/** @brief Whether v is marked discovered so far (including caller marks). */
+		[[nodiscard]] constexpr bool reachable(vertex_id v) const
+			requires(owns_marks || requires(Marker const &marker) { marker.visited(v); })
+		{
+			atl_assert(v < graph::vertex_count(*g_));
+			if (state_) return state_->marks_.get().visited(v);
+			if constexpr (owns_marks)
+				return false;
+			else
+				return marker_->visited(v);
 		}
 
 		/** @brief Sentinel reached when no discoveries remain. */
@@ -540,12 +722,16 @@ namespace atl::graph {
 	/**
 	 * @brief Depth-first traversal as a lazy range: yields each reachable
 	 *        vertex exactly once, in recursive preorder (children in
-	 *        adjacency order), as a @ref atl::graph::visit.
+	 *        adjacency order), as a @ref atl::graph::visit value. `auto` and
+	 * `auto const &` loop variables work; `auto &` cannot bind to the value.
 	 *
 	 * Iterative — one slim frame per path vertex, no recursion. `operator++`
 	 * is edge-granular like @ref atl::graph::bfs_view; markers, lifetimes and graph
 	 * preconditions work identically. O(reached vertices + scanned edges) time
-	 * with O(1) graph access, O(depth) heap frames plus marker storage.
+	 * with O(1) graph access, O(depth) heap frames plus bounded sparse
+	 * touched ids and marker storage. Reset clears discovered vertices or all bits after a dense run
+	 * when marks are owned; caller marks are never cleared. Multiple sources
+	 * root successive DFS trees in source order. Storage capacity is retained.
 	 * The view refers to the graph: a C++23 range-for over `dfs(temporary_graph, s)`
 	 * keeps that graph alive through the loop; storing the view beyond that
 	 * full-expression dangles. No call-stack recursion, including on a million-vertex path.
@@ -556,13 +742,12 @@ namespace atl::graph {
 		static constexpr bool owns_marks = std::is_void_v<Marker>;
 		using marker_param = std::conditional_t<owns_marks, detail::nothing, Marker>;
 
-		Graph const *g_;
-		vertex_id source_;
-		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
+	private:
+		/** @brief Retained traversal state, with capacity reused between runs. */
+		class state {
+			friend class dfs_view;
+			friend struct detail::search_view_test_access;
 
-	public:
-		/** @brief Single-pass traversal cursor; increments may allocate heap storage. */
-		class iterator {
 			/**
 			 * @brief Slim resumable frame: the edge range is *reloaded* on
 			 *        resume (O(1): a span rebuild or a reference — out_edges
@@ -572,83 +757,180 @@ namespace atl::graph {
 			 */
 			struct frame {
 				vertex_id v;
-				[[no_unique_address]] detail::scan_position_t<Graph> at;
-				uint32 depth;
+				[[no_unique_address]] detail::scan_position_t<Graph, true> at;
 			};
 
 			Graph const *g_ = nullptr;
 			std::vector<frame> stack_;
-			visit current_{};
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 			bool is_done_ = false;
+			std::vector<vertex_id> touched_;
+			bool dense_reset_ = false;
+			std::vector<vertex_id> pending_;
+
+			constexpr void record_touch(vertex_id v) {
+				if constexpr (owns_marks) {
+					if (dense_reset_) return;
+					auto const bound = graph::vertex_count(*g_) / 1024;
+					if (touched_.size() == bound) {
+						dense_reset_ = true;
+						return;
+					}
+					if (touched_.size() == touched_.capacity())
+						touched_.reserve((std::min)(bound, (std::max)(std::size_t(1), touched_.size() * 2)));
+					touched_.push_back(v);
+				}
+			}
 
 			constexpr void start(vertex_id source) {
 				if (!marks_.get().try_visit(source)) {
 					is_done_ = true;
 					return;
 				}
-				current_ = {source, source, 0};
-				stack_.push_back({source, detail::edge_scan<Graph>::initial(*g_, source), 0});
+				is_done_ = false;
+				record_touch(source);
+				stack_.push_back({source, detail::edge_scan<Graph, true>::initial(*g_, source)});
+			}
+
+			constexpr void next_seed() {
+				is_done_ = false;
+				while (!pending_.empty()) {
+					auto const source = pending_.back();
+					pending_.pop_back();
+					start(source);
+					if (!is_done_) return;
+				}
+				is_done_ = true;
+			}
+
+			constexpr void seed(std::span<vertex_id const> sources) {
+				for ([[maybe_unused]] auto source : sources) atl_assert(source < graph::vertex_count(*g_));
+				pending_.clear();
+				for (std::size_t i = sources.size(); i > 1; --i) pending_.push_back(sources[i - 1]);
+				if (sources.empty()) {
+					is_done_ = true;
+					return;
+				}
+				start(sources.front());
+				if (is_done_) next_seed();
+			}
+
+			constexpr void reset(std::span<vertex_id const> sources) {
+				if constexpr (owns_marks) {
+					if (dense_reset_)
+						marks_.get().reset();
+					else
+						for (auto v : touched_) marks_.get().reset(v);
+				}
+				touched_.clear();
+				dense_reset_ = false;
+				stack_.clear();
+				seed(sources);
 			}
 
 		public:
-			/** @brief Traversal record type. */
-			using value_type = visit;
-			/** @brief Signed iterator distance type. */
-			using difference_type = std::ptrdiff_t;
-			/** @brief Single-pass iterator category. */
-			using iterator_concept = std::input_iterator_tag;
-
-			/** @brief Default construction is available when marker storage is default-initializable; the cursor is unbound. */
-			iterator() = default;
-
 			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
-			constexpr iterator(Graph const &g, vertex_id source)
+			constexpr state(Graph const &g, std::span<vertex_id const> sources)
 				requires(owns_marks)
 				: g_(&g), marks_{.owned_marker = dense_marker(graph::vertex_count(g)), .external_marker = {}} {
 				atl_assert(graph::vertex_count(g) <= none);
-				atl_assert(source < graph::vertex_count(g));
-				start(source);
+				seed(sources);
 			}
 
 			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
-			constexpr iterator(Graph const &g, vertex_id source, dfs_view::marker_param &marker)
+			constexpr state(Graph const &g, std::span<vertex_id const> sources, dfs_view::marker_param &marker)
 				requires(!owns_marks)
 				: g_(&g), marks_{.owned_marker = {}, .external_marker = &marker} {
 				atl_assert(graph::vertex_count(g) <= none);
-				atl_assert(source < graph::vertex_count(g));
-				start(source);
+				seed(sources);
 			}
 
 			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
-			[[nodiscard]] constexpr visit const &operator*() const { return current_; }
+			[[nodiscard]] constexpr visit operator*() const {
+				auto const size = stack_.size();
+				return {stack_.back().v, stack_[size > 1 ? size - 2 : 0].v, uint32(size - 1)};
+			}
 
 			/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
-			constexpr iterator &operator++() {
+			ATL_ALWAYS_INLINE constexpr state &operator++() {
 				while (!stack_.empty()) {
 					frame &f = stack_.back();
-					auto scan = detail::edge_scan<Graph>(*g_, f.v, f.at);
+					auto scan = detail::edge_scan<Graph, true>(*g_, f.v, f.at);
 					while (!scan.exhausted()) {
 						vertex_id const v = graph::target(scan.current());
 						scan.advance();
 						if (marks_.get().try_visit(v)) {
 							f.at = scan.pos(); // write back before f can dangle
-							current_ = {v, f.v, f.depth + 1};
-							stack_.push_back({v, detail::edge_scan<Graph>::initial(*g_, v), current_.depth});
+							record_touch(v);
+							stack_.push_back({v, detail::edge_scan<Graph, true>::initial(*g_, v)});
 							return *this;
 						}
 					}
 					stack_.pop_back();
 				}
-				is_done_ = true;
+				next_seed();
 				return *this;
 			}
 
-			/** @brief Advance without retaining a readable cursor copy. */
-			constexpr void operator++(int) { ++*this; }
-
 			/** @brief Whether traversal is exhausted; the cursor must be bound. */
 			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const { return is_done_; }
+		};
+
+		std::optional<state> state_;
+		Graph const *g_;
+		vertex_id source_ = none;
+		std::vector<vertex_id> sources_;
+
+		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
+			if (!sources_.empty()) return sources_;
+			if (source_ == none) return {};
+			return {&source_, 1};
+		}
+
+		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
+
+		bool has_begun_ = false;
+		friend struct detail::search_view_test_access;
+
+		constexpr void start() {
+			if constexpr (owns_marks)
+				state_.emplace(*g_, seeds());
+			else
+				state_.emplace(*g_, seeds(), *marker_);
+		}
+
+	public:
+		/** @brief Input cursor borrowing the view; copies share its position. */
+		class iterator {
+			state *state_ = nullptr;
+
+		public:
+			using value_type = visit;						  ///< Yielded aggregate type.
+			using difference_type = std::ptrdiff_t;			  ///< Iterator difference type.
+			using iterator_concept = std::input_iterator_tag; ///< Single-pass iteration.
+
+			/** @brief Unbound end cursor. */
+			iterator() = default;
+
+			/** @brief Bind to the view's retained traversal state. */
+			constexpr explicit iterator(state &current) : state_(&current) {}
+
+			/** @brief Current visit by value. @pre Not at end. */
+			[[nodiscard]] constexpr visit operator*() const { return **state_; }
+
+			/** @brief Advance to the next discovery. @pre Not at end. */
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
+				++*state_;
+				return *this;
+			}
+
+			/** @brief Advance; input iterators return nothing from postfix increment. */
+			constexpr void operator++(int) { ++*this; }
+
+			/** @brief Whether the traversal is exhausted (always true when unbound). */
+			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t end) const {
+				return !state_ || *state_ == end;
+			}
 		};
 
 		/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
@@ -661,12 +943,92 @@ namespace atl::graph {
 			requires(!owns_marks)
 			: g_(&g), source_(source), marker_(&marker) { atl_assert(source < graph::vertex_count(g)); }
 
-		/** @brief Start a traversal; external marks persist between calls. */
-		constexpr iterator begin() const {
-			if constexpr (owns_marks)
-				return {*g_, source_};
+		/** @brief Traverse each supplied source in order, skipping discovered roots. */
+		template<typename Sources>
+			requires vertex_range<Sources const>
+		constexpr dfs_view(Graph const &g, Sources const &sources)
+			requires(owns_marks)
+			: g_(&g) {
+			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+		}
+
+		/** @brief Multiple sources with persistent caller-owned marks. */
+		template<typename Sources>
+			requires vertex_range<Sources const>
+		constexpr dfs_view(Graph const &g, Sources const &sources, marker_param &marker)
+			requires(!owns_marks)
+			: g_(&g), marker_(&marker) {
+			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+		}
+
+		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
+		ATL_ALWAYS_INLINE constexpr iterator begin() {
+			if (state_ && has_begun_)
+				state_->reset(seeds());
+			else if (!state_)
+				start();
+			has_begun_ = true;
+			return iterator(*state_);
+		}
+
+		/** @brief Range from the current yield, or the start if never begun. */
+		[[nodiscard]] constexpr auto rest() {
+			if (!state_) start();
+			has_begun_ = true;
+			return std::ranges::subrange(iterator(*state_), std::default_sentinel);
+		}
+
+		/** @brief Consume the remaining traversal and return this view. */
+		constexpr dfs_view &finish() & {
+			for ([[maybe_unused]] auto node : rest()) {
+			}
+			return *this;
+		}
+
+		/** @brief Finish a temporary and return it by move. */
+		constexpr dfs_view finish() && {
+			finish();
+			return std::move(*this);
+		}
+
+		/** @brief Replace the source, retaining traversal storage and external marks. */
+		constexpr dfs_view &restart(vertex_id source) {
+			atl_assert(source < graph::vertex_count(*g_));
+			sources_.clear();
+			source_ = source;
+			if (state_)
+				state_->reset(seeds());
 			else
-				return {*g_, source_, *marker_};
+				start();
+			has_begun_ = false;
+			return *this;
+		}
+
+		/** @brief Replace the sources, retaining storage and external marks. */
+		template<typename Sources>
+			requires vertex_range<Sources const>
+		constexpr dfs_view &restart(Sources const &sources) {
+			sources_.clear();
+			source_ = none;
+			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+			if (state_)
+				state_->reset(seeds());
+			else
+				start();
+			has_begun_ = false;
+			return *this;
+		}
+
+		/** @brief Whether v is marked discovered so far (including caller marks). */
+		[[nodiscard]] constexpr bool reachable(vertex_id v) const
+			requires(owns_marks || requires(Marker const &marker) { marker.visited(v); })
+		{
+			atl_assert(v < graph::vertex_count(*g_));
+			if (state_) return state_->marks_.get().visited(v);
+			if constexpr (owns_marks)
+				return false;
+			else
+				return marker_->visited(v);
 		}
 
 		/** @brief Sentinel reached when no discoveries remain. */
@@ -683,6 +1045,18 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph, visit_marker Marker>
 	[[nodiscard]] constexpr auto dfs(Graph const &g, vertex_id source, Marker &marker) {
 		return dfs_view<Graph, Marker>(g, source, marker);
+	}
+
+	/** @brief Depth-first forest from the supplied sources in order. */
+	template<detail::scannable_graph Graph, typename Sources>
+		requires vertex_range<Sources const>
+	[[nodiscard]] constexpr auto dfs(Graph const &g, Sources const &sources) { return dfs_view<Graph>(g, sources); }
+
+	/** @brief Depth-first forest with caller-owned marks. */
+	template<detail::scannable_graph Graph, typename Sources, visit_marker Marker>
+		requires vertex_range<Sources const>
+	[[nodiscard]] constexpr auto dfs(Graph const &g, Sources const &sources, Marker &marker) {
+		return dfs_view<Graph, Marker>(g, sources, marker);
 	}
 
 	/**

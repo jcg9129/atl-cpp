@@ -124,6 +124,39 @@ namespace graph_checks {
 			&& depth == std::vector<atl::graph::vertex_id>{0, 1, 3, 2};
 	}
 
+	constexpr bool traversal_values_and_levels() {
+		using namespace atl::graph;
+		implicit_graph generated(4, [](vertex_id u) { return std::array{u, u == 3 ? u : u + 1}; });
+		auto breadth = bfs(generated, 0);
+		auto pending = breadth.begin();
+		++pending;
+		auto copied = pending;
+		auto moved = std::move(pending);
+		++copied;
+		if ((*copied).vertex != 2 || (*copied).parent != 1 || (*copied).depth != 2
+			|| (*moved).vertex != 2 || (*moved).parent != 1 || (*moved).depth != 2)
+			return false;
+		std::array<arc<>, 5> const arcs{{{0, 1}, {0, 2}, {1, 3}, {2, 4}, {3, 4}}};
+		csr const rows(5, arcs);
+		std::array<vertex_id, 3> const sources{0, 2, 0};
+		std::array<atl::uint32, 5> depths{};
+		std::array<vertex_id, 5> parents{};
+		for (auto node : bfs(rows, sources)) {
+			depths[node.vertex] = node.depth;
+			parents[node.vertex] = node.parent;
+		}
+		auto depth = dfs(rows, 0);
+		auto cursor = depth.begin();
+		auto const &root = *cursor;
+		++cursor;
+		auto const child = *cursor;
+		return root.vertex == 0 && root.depth == 0 && child.vertex == 1 && child.parent == 0 && child.depth == 1
+			&& depths == std::array<atl::uint32, 5>{0, 1, 0, 2, 1}
+			&& parents == std::array<vertex_id, 5>{0, 0, 2, 1, 2};
+	}
+
+	static_assert(traversal_values_and_levels());
+
 	constexpr bool overloads() {
 		using namespace atl::graph;
 		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {3}, {}, {}};
@@ -899,7 +932,8 @@ namespace dijkstra_constexpr_checks {
 		if ((*cursor).vertex != 1 || search.distance(1) != 2 || search.parent(1) != 0) return false;
 		if (&search.edge_to(1) != &graph.out_edges(0)[1]) return false;
 		if (search.distance(2) != (std::numeric_limits<Dist>::max)()) return false;
-		auto resumed = search.begin();
+		auto resumed = search.rest().begin();
+		++resumed;
 		if ((*resumed).vertex != 2 || (*resumed).distance != 2) return false;
 		search.finish();
 		if (search.path_to(3) != std::vector<vertex_id>{0, 1, 2, 3} || search.parent(4) != none) return false;
@@ -908,7 +942,7 @@ namespace dijkstra_constexpr_checks {
 		if (moved.path_to(3) != std::vector<vertex_id>{0, 1, 2, 3}) return false;
 		Dist total = 0;
 		for (auto const &e : search.edges_to(3)) total = Dist(total + e.weight);
-		return total == 3 && search.edges_to(0).empty() && search.path_to(4).empty() && search.begin() == search.end();
+		return total == 3 && search.edges_to(0).empty() && search.path_to(4).empty() && search.rest().begin() == search.end();
 	}
 
 	constexpr bool copied_paths() {
@@ -967,4 +1001,46 @@ namespace dijkstra_heap_constexpr_checks {
 
 TEST_CASE("Dijkstra supplied heaps constant-evaluate", "[graph][constexpr][dijkstra]") {
 	CHECK(dijkstra_heap_constexpr_checks::queues());
+}
+
+namespace search_iteration_checks {
+	constexpr bool run() {
+		using namespace atl::graph;
+		std::vector<std::vector<vertex_id>> const rows{{1}, {2}, {}, {}};
+		auto check = [&](auto view) {
+			int count = 0;
+			for ([[maybe_unused]] auto node : view) ++count;
+			for ([[maybe_unused]] auto node : view) ++count;
+			if (count != 6) return false;
+			auto cursor = view.begin();
+			++cursor;
+			if ((*view.rest().begin()).vertex != 1) return false;
+			if (&view.finish() != &view || !view.rest().empty()) return false;
+			view.restart(3).finish();
+			if (!view.reachable(3) || view.reachable(0)) return false;
+			view.restart(std::array{vertex_id(0), vertex_id(3)}).finish();
+			return view.reachable(2) && view.reachable(3);
+		};
+		if (!check(bfs(rows, 0)) || !check(dfs(rows, 0))) return false;
+		if (!bfs(rows, 0).finish().reachable(2) || !dfs(rows, 0).finish().reachable(2)) return false;
+		epoch_marker marks(rows.size());
+		auto external = dfs(rows, 0, marks);
+		external.finish();
+		marks.next_run();
+		external.restart(3).finish();
+		if (external.reachable(0) || !external.reachable(3)) return false;
+		std::vector<std::vector<edge<int>>> const weighted{{{1, 2}}, {{2, 3}}, {}, {}};
+		auto search = dijkstra(weighted, 0);
+		if (!check(search)) return false;
+		search.restart(1).finish();
+		if (search.distance(2) != 3 || search.parent(2) != 1 || search.edge_to(2).weight != 3) return false;
+		search.restart(std::array{0, 3}).finish();
+		return search.distance(2) == 5 && search.reachable(3) && dijkstra(weighted, 0).finish().distance(2) == 5;
+	}
+
+	static_assert(run());
+}
+
+TEST_CASE("search iteration members constant-evaluate", "[graph][constexpr]") {
+	REQUIRE(search_iteration_checks::run());
 }

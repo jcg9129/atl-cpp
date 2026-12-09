@@ -145,11 +145,15 @@ namespace atl {
 			heap_.clear();
 		}
 
-		/** @brief Empty the queue and set the id domain to [0, n). @pre n fits id_type (asserted). @complexity O(n + size()). */
+		/** @brief Empty the queue and set the id domain to [0, n). @pre n fits id_type (asserted). @complexity O(size()) for an unchanged domain, otherwise O(n + size()). */
 		constexpr void reset(std::size_t n) {
 			atl_assert(n <= (std::numeric_limits<id_type>::max)());
-			heap_.clear();
-			position_.assign(n, absent);
+			if (n == position_.size())
+				clear();
+			else {
+				heap_.clear();
+				position_.assign(n, absent);
+			}
 		}
 	};
 }
