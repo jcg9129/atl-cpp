@@ -293,7 +293,192 @@ namespace {
 		return acc;
 	}
 
+	/** @brief Hand-written eager DFS for preorder; the checksum stays local and the target stops immediately. */
+	template<g::detail::scannable_graph Graph, g::visit_marker Marker, typename Enter>
+	uint64 dfs_eager_enter(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop, Enter enter) {
+		using scan_type = g::detail::edge_scan<Graph, true>;
+
+		struct frame {
+			g::vertex_id vertex;
+			typename scan_type::position at;
+		};
+
+		std::vector<frame> stack;
+		if (!marks.try_visit(source)) return 0;
+		uint64 acc = enter(source, source);
+		if (source == stop) return acc;
+		stack.push_back({source, scan_type::initial(h, source)});
+		while (!stack.empty()) {
+			auto &f = stack.back();
+			auto scan = scan_type(h, f.vertex, f.at);
+			bool has_child = false;
+			while (!scan.exhausted()) {
+				auto const v = g::target(scan.current());
+				scan.advance();
+				if (!marks.try_visit(v)) continue;
+				f.at = scan.pos();
+				acc += enter(v, f.vertex);
+				if (v == stop) return acc;
+				stack.push_back({v, scan_type::initial(h, v)});
+				has_child = true;
+				break;
+			}
+			if (!has_child) {
+				stack.pop_back();
+			}
+		}
+		return acc;
+	}
+
+	/** @brief Hand-written eager DFS for discovery and completion; the checksum stays local and the target stops immediately. */
+	template<g::detail::scannable_graph Graph, g::visit_marker Marker, typename Enter, typename Exit>
+	uint64 dfs_eager_enter_exit(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop, Enter enter, Exit exit) {
+		using scan_type = g::detail::edge_scan<Graph, true>;
+
+		struct frame {
+			g::vertex_id vertex;
+			typename scan_type::position at;
+		};
+
+		std::vector<frame> stack;
+		if (!marks.try_visit(source)) return 0;
+		uint64 acc = enter(source, source);
+		if (source == stop) return acc;
+		stack.push_back({source, scan_type::initial(h, source)});
+		while (!stack.empty()) {
+			auto &f = stack.back();
+			auto scan = scan_type(h, f.vertex, f.at);
+			bool has_child = false;
+			while (!scan.exhausted()) {
+				auto const v = g::target(scan.current());
+				scan.advance();
+				if (!marks.try_visit(v)) continue;
+				f.at = scan.pos();
+				acc += enter(v, f.vertex);
+				if (v == stop) return acc;
+				stack.push_back({v, scan_type::initial(h, v)});
+				has_child = true;
+				break;
+			}
+			if (!has_child) {
+				acc += exit(f.vertex, stack.size() >= 2 ? stack[stack.size() - 2].vertex : source);
+				stack.pop_back();
+			}
+		}
+		return acc;
+	}
+
+	/** @brief Hand-written eager DFS for all three events; the checksum stays local and the target stops immediately. */
+	template<g::detail::scannable_graph Graph, g::visit_marker Marker, typename Enter, typename SeenEdge, typename Exit>
+	uint64 dfs_eager_all(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop, Enter enter, SeenEdge seen_edge, Exit exit) {
+		using scan_type = g::detail::edge_scan<Graph, true>;
+
+		struct frame {
+			g::vertex_id vertex;
+			typename scan_type::position at;
+		};
+
+		std::vector<frame> stack;
+		if (!marks.try_visit(source)) return 0;
+		uint64 acc = enter(source, source, g::none, 0);
+		if (source == stop) return acc;
+		stack.push_back({source, scan_type::initial(h, source)});
+		while (!stack.empty()) {
+			auto &f = stack.back();
+			auto scan = scan_type(h, f.vertex, f.at);
+			bool has_child = false;
+			while (!scan.exhausted()) {
+				auto const v = g::target(scan.current());
+				auto const k = scan.index();
+				scan.advance();
+				if (!marks.try_visit(v)) {
+					acc += seen_edge(f.vertex, k, v);
+					continue;
+				}
+				f.at = scan.pos();
+				acc += enter(v, f.vertex, k, uint32(stack.size()));
+				if (v == stop) return acc;
+				stack.push_back({v, scan_type::initial(h, v)});
+				has_child = true;
+				break;
+			}
+			if (!has_child) {
+				acc += exit(f.vertex, stack.size() >= 2 ? stack[stack.size() - 2].vertex : source);
+				stack.pop_back();
+			}
+		}
+		return acc;
+	}
+
 	struct traversal_stop {};
+
+	/** @brief Dispatch only the requested event set; eager loops return at the same enter that throws in dfs_visit. */
+	template<int Events, bool Library, g::detail::scannable_graph Graph, typename Enter, typename SeenEdge, typename Exit,
+			 g::visit_marker Marker>
+	uint64 dfs_event_run(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop,
+						 Enter enter, SeenEdge seen_edge, Exit exit) {
+		if constexpr (Library) {
+			uint64 acc = 0;
+			auto discover = [&](g::vertex_id v, g::vertex_id p, uint32 k, uint32 d) {
+				acc += enter(v, p, k, d);
+				if (v == stop) throw traversal_stop{};
+			};
+			auto seen = [&](g::vertex_id u, uint32 k, g::vertex_id v) { acc += seen_edge(u, k, v); };
+			auto finish = [&](g::vertex_id v, g::vertex_id parent) { acc += exit(v, parent); };
+			try {
+				if constexpr (Events == 0) g::dfs_visit(h, source, marks, discover, g::skip, g::skip);
+				if constexpr (Events == 1) g::dfs_visit(h, source, marks, discover, g::skip, finish);
+				if constexpr (Events == 2) g::dfs_visit(h, source, marks, discover, seen, finish);
+			} catch (traversal_stop const &) {
+			}
+			return acc;
+		} else {
+			auto discover = [&](g::vertex_id v, g::vertex_id parent) { return enter(v, parent, g::none, 0); };
+			if constexpr (Events == 0) return dfs_eager_enter(h, source, marks, stop, discover);
+			if constexpr (Events == 1) return dfs_eager_enter_exit(h, source, marks, stop, discover, exit);
+			if constexpr (Events == 2) return dfs_eager_all(h, source, marks, stop, enter, seen_edge, exit);
+		}
+	}
+
+	struct dfs_event_record {
+		uint32 kind, v, parent, edge, depth;
+		bool operator==(dfs_event_record const &) const = default;
+	};
+
+	/** @brief Exact, untimed sequence comparison; no hashing or event sampling. */
+	template<int Events, g::visit_marker Marker, g::detail::scannable_graph Graph>
+	void check_dfs_events(Graph const &h, g::vertex_id source, g::vertex_id stop) {
+		std::vector<dfs_event_record> expected;
+		auto record = [&](dfs_event_record e) { expected.push_back(e); };
+		auto run = [&]<bool Library>(auto emit) {
+			Marker marks(g::vertex_count(h));
+			dfs_event_run<Events, Library>(h, source, marks, stop, [&](g::vertex_id v, g::vertex_id p, uint32 k, uint32 d) { emit(dfs_event_record{0, v, p, Events == 2 ? k : 0, Events == 2 ? d : 0}); return uint64{0}; }, [&](g::vertex_id u, uint32 k, g::vertex_id v) { emit(dfs_event_record{1, u, v, k, 0}); return uint64{0}; }, [&](g::vertex_id v, g::vertex_id p) { emit(dfs_event_record{2, v, p, 0, 0}); return uint64{0}; });
+		};
+		run.template operator()<false>(record);
+		std::size_t index = 0;
+		bool equal = true;
+		run.template operator()<true>([&](dfs_event_record e) {
+			if (index >= expected.size() || expected[index] != e) equal = false;
+			++index;
+		});
+		REQUIRE(equal);
+		REQUIRE(index == expected.size());
+	}
+
+	/** @brief Matching checksum consumers for each event set and marker. */
+	template<int Events, g::visit_marker Marker, g::detail::scannable_graph Graph>
+	void dfs_event_rows(std::string const &prefix, std::string const &suffix, Graph const &h, g::vertex_id stop) {
+		check_dfs_events<Events, Marker>(h, 0, stop);
+		auto run = [&]<bool Library> {
+			Marker marks(g::vertex_count(h));
+			return dfs_event_run<Events, Library>(h, 0, marks, stop, [](g::vertex_id v, g::vertex_id, uint32, uint32) -> uint64 { return v; }, [](g::vertex_id, uint32 k, g::vertex_id v) -> uint64 { return k ^ v; }, [](g::vertex_id, g::vertex_id parent) -> uint64 { return parent; });
+		};
+		auto const expected = run.template operator()<false>();
+		auto const events = Events == 0 ? "enter" : Events == 1 ? "enter+exit"
+																: "enter+seen_edge+exit";
+		measure(prefix + " | dfs eager " + events + suffix, expected, [&] { return run.template operator()<false>(); });
+		measure(prefix + " | dfs_visit " + events + suffix, expected, [&] { return run.template operator()<true>(); });
+	}
 
 #if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
 	namespace external = traversal_bench::external;
@@ -471,6 +656,9 @@ namespace {
 					measure(prefix + " | dfs view restart" + suffix, dfs_expected, run);
 				}
 				measure(prefix + " | dfs eager" + suffix, dfs_expected, eager_dfs);
+				dfs_event_rows<0, Marker>(prefix, suffix, h, stop);
+				dfs_event_rows<1, Marker>(prefix, suffix, h, stop);
+				dfs_event_rows<2, Marker>(prefix, suffix, h, stop);
 			};
 			marker_rows.template operator()<g::dense_marker>("owned bit");
 			marker_rows.template operator()<visit_marker_by_bytes>("byte");
@@ -641,6 +829,27 @@ namespace {
 			return acc;
 		});
 	}
+}
+
+TEST_CASE("eager DFS event sequences on edge cases", "[graph]") {
+	// Loops, duplicate arcs, an isolated vertex, and disconnected parts, with unsorted rows.
+	std::vector<g::arc<>> const arcs{{0, 3}, {0, 1}, {0, 3}, {0, 0}, {1, 2}, {3, 2}, {2, 0}, {4, 5}};
+	g::csr<g::vertex_id> const compressed(7, arcs);
+	std::vector<std::vector<g::vertex_id>> adj(7);
+	for (auto a : arcs) adj[a.from].push_back(a.to);
+	auto check = [&](auto const &h) {
+		for (g::vertex_id source = 0; source < 7; ++source)
+			for (auto stop : {g::none, source, g::vertex_id(1), g::vertex_id(2), g::vertex_id(6)}) {
+				check_dfs_events<0, g::dense_marker>(h, source, stop);
+				check_dfs_events<1, g::dense_marker>(h, source, stop);
+				check_dfs_events<2, g::dense_marker>(h, source, stop);
+				check_dfs_events<0, visit_marker_by_bytes>(h, source, stop);
+				check_dfs_events<1, visit_marker_by_bytes>(h, source, stop);
+				check_dfs_events<2, visit_marker_by_bytes>(h, source, stop);
+			}
+	};
+	check(compressed);
+	check(adj);
 }
 
 TEST_CASE("graph traversal benchmarks", "[graph]") {
