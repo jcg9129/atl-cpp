@@ -557,22 +557,29 @@ namespace atl::graph {
 			state *state_ = nullptr;
 
 		public:
-			using value_type = visit;
-			using difference_type = std::ptrdiff_t;
-			using iterator_concept = std::input_iterator_tag;
+			using value_type = visit;						  ///< Yielded aggregate type.
+			using difference_type = std::ptrdiff_t;			  ///< Iterator difference type.
+			using iterator_concept = std::input_iterator_tag; ///< Single-pass iteration.
+
+			/** @brief Unbound end cursor. */
 			iterator() = default;
 
+			/** @brief Bind to the view's retained traversal state. */
 			constexpr explicit iterator(state &current) : state_(&current) {}
 
+			/** @brief Current visit by value. @pre Not at end. */
 			[[nodiscard]] constexpr visit operator*() const { return **state_; }
 
+			/** @brief Advance to the next discovery. @pre Not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				++*state_;
 				return *this;
 			}
 
+			/** @brief Advance; input iterators return nothing from postfix increment. */
 			constexpr void operator++(int) { ++*this; }
 
+			/** @brief Whether the traversal is exhausted (always true when unbound). */
 			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t end) const {
 				return !state_ || *state_ == end;
 			}
@@ -898,22 +905,29 @@ namespace atl::graph {
 			state *state_ = nullptr;
 
 		public:
-			using value_type = visit;
-			using difference_type = std::ptrdiff_t;
-			using iterator_concept = std::input_iterator_tag;
+			using value_type = visit;						  ///< Yielded aggregate type.
+			using difference_type = std::ptrdiff_t;			  ///< Iterator difference type.
+			using iterator_concept = std::input_iterator_tag; ///< Single-pass iteration.
+
+			/** @brief Unbound end cursor. */
 			iterator() = default;
 
+			/** @brief Bind to the view's retained traversal state. */
 			constexpr explicit iterator(state &current) : state_(&current) {}
 
+			/** @brief Current visit by value. @pre Not at end. */
 			[[nodiscard]] constexpr visit operator*() const { return **state_; }
 
+			/** @brief Advance to the next discovery. @pre Not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				++*state_;
 				return *this;
 			}
 
+			/** @brief Advance; input iterators return nothing from postfix increment. */
 			constexpr void operator++(int) { ++*this; }
 
+			/** @brief Whether the traversal is exhausted (always true when unbound). */
 			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t end) const {
 				return !state_ || *state_ == end;
 			}
