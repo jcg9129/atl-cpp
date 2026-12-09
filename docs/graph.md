@@ -549,6 +549,26 @@ child's scan from the position it has just computed, instead of reloading the
 row from the frame after every push and pop; that is where the grid and path
 gains come from.
 
+The BFS view's iterator keeps its scan cursor and queue end in locals and
+writes them back only when it is destroyed or copied, so a range-for over the
+view compiles to the same loop as `bfs_visit`. Same server type, GCC 15.2.0,
+`-O2 -DNDEBUG`, 2026-12-09, full traversal from vertex 0, minimum of 2 runs of
+15 samples, milliseconds; view before / after / `bfs_visit`:
+
+| Input | owned bit marker | caller byte marker |
+|---|---:|---:|
+| random n=4e6 m=1.6e7 | 526 / 458 / 450 | 416 / 348 / 315 |
+| n=4e6 m=1.6e7 | 442 / 455 / 445 | 395 / 333 / 313 |
+| n=1e5 m=4e5 | 3.1 / 2.9 / 2.8 | 3.1 / 2.8 / 2.8 |
+| n=1e6 m=4e6, `vector<vector>` | 120 / 117 / 113 | 85.9 / 77.8 / 75.9 |
+| 2000x2000 grid, CSR | 48.2 / 47.2 / 45.3 | 48.2 / 46.5 / 43.0 |
+| path n=1e6 | 4.6 / 3.4 / 3.3 | 5.1 / 3.3 / 3.3 |
+| 2000x2000 grid, generated rows | 54.3 / 50.4 / 23.6 | 53.1 / 53.2 / 17.7 |
+
+Generated rows remain the exception: each row is produced by value and copied
+into the view's retained scan, which `bfs_visit` avoids by scanning its local
+row directly.
+
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
