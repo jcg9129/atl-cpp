@@ -413,9 +413,9 @@ namespace atl::graph {
 			// Counts fit vertex_id: each successful mark appends a distinct vertex.
 			// Dereference need not follow the queue's end pointer.
 			vertex_id current_ = 0;
-			uint32 scan_ = 0;
+			// A sentinel scan position separates pending seeds from row expansion.
+			uint32 scan_ = none;
 			uint32 level_end_ = 0;
-			// Depth zero keeps pending-seed handling out of the edge-scanning phase.
 			uint32 depth_ = 0;
 			bool is_done_ = false;
 			Graph const *g_ = nullptr;
@@ -425,6 +425,21 @@ namespace atl::graph {
 			/** @brief Remaining seeds, reversed; yielded before expanding any adjacency. */
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
+
+			/** @brief Keep allocation and relocation outside the resumable hot step. */
+#if defined(__GNUC__)
+			[[gnu::noinline]]
+#endif
+			static constexpr void grow_order(std::vector<vertex_id> &order, vertex_id v) {
+				order.push_back(v);
+			}
+
+			ATL_ALWAYS_INLINE constexpr void append(vertex_id v) {
+				if (order_.size() == order_.capacity()) [[unlikely]]
+					grow_order(order_, v);
+				else
+					order_.push_back(v);
+			}
 
 			constexpr void seed(std::span<vertex_id const> sources) {
 				atl_assert(graph::vertex_count(*g_) <= none);
@@ -452,9 +467,30 @@ namespace atl::graph {
 				}
 				order_.clear();
 				pending_.clear();
-				current_ = scan_ = level_end_ = depth_ = 0;
+				current_ = level_end_ = depth_ = 0;
+				scan_ = none;
 				is_done_ = false;
 				seed(sources);
+			}
+
+			/** @brief Yield a pending seed, or enter the row-scanning phase. */
+#if defined(__GNUC__)
+			[[gnu::noinline]]
+#endif
+			constexpr bool next_seed() {
+				while (!pending_.empty()) [[unlikely]] {
+					vertex_id const s = pending_.back();
+					pending_.pop_back();
+					if (marks_.get().try_visit(s)) {
+						append(s);
+						current_ = s;
+						return true;
+					}
+				}
+				scan_ = 0;
+				depth_ = 1;
+				level_end_ = uint32(order_.size());
+				return false;
 			}
 
 		public:
@@ -475,7 +511,7 @@ namespace atl::graph {
 			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
 			[[nodiscard]] constexpr visit operator*() const {
 				auto const v = current_;
-				bool const is_seed = depth_ == 0;
+				bool const is_seed = scan_ == none;
 				return {v, is_seed ? v : order_[scan_], is_seed ? 0 : depth_};
 			}
 
@@ -484,19 +520,7 @@ namespace atl::graph {
 			[[gnu::flatten]]
 #endif
 			ATL_ALWAYS_INLINE constexpr state &operator++() {
-				if (depth_ == 0) [[unlikely]] {
-					while (!pending_.empty()) [[unlikely]] {
-						vertex_id const s = pending_.back();
-						pending_.pop_back();
-						if (marks_.get().try_visit(s)) {
-							order_.push_back(s);
-							current_ = s;
-							return *this;
-						}
-					}
-					depth_ = 1;
-					level_end_ = uint32(order_.size());
-				}
+				if (scan_ == none && next_seed()) return *this;
 				for (;;) {
 					while (edges_.exhausted()) {
 						if (++scan_ == order_.size()) {
@@ -512,7 +536,7 @@ namespace atl::graph {
 					vertex_id const v = graph::target(edges_.current());
 					edges_.advance();
 					if (marks_.get().try_visit(v)) {
-						order_.push_back(v);
+						append(v);
 						current_ = v;
 						return *this;
 					}
@@ -549,6 +573,18 @@ namespace atl::graph {
 				state_.emplace(*g_, seeds());
 			else
 				state_.emplace(*g_, seeds(), *marker_);
+		}
+
+		/** @brief Prepare retained state outside the per-vertex loop. */
+#if defined(__GNUC__)
+		[[gnu::noinline]]
+#endif
+		constexpr void prepare_begin() {
+			if (state_ && has_begun_)
+				state_->reset(seeds());
+			else if (!state_)
+				start();
+			has_begun_ = true;
 		}
 
 	public:
@@ -615,11 +651,7 @@ namespace atl::graph {
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
 		ATL_ALWAYS_INLINE constexpr iterator begin() {
-			if (state_ && has_begun_)
-				state_->reset(seeds());
-			else if (!state_)
-				start();
-			has_begun_ = true;
+			prepare_begin();
 			return iterator(*state_);
 		}
 
