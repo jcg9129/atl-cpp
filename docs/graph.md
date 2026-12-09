@@ -455,6 +455,32 @@ complete traversal loops, lazy yields, eager event delivery, allocated seed
 lists, full visit-record queues and byte/bit markers. Setup builds graphs
 outside timing.
 
+Optional Boost Graph and LEMON rows accompany each explicit CSR input in the
+traversal matrix, using directed arcs, source zero, full traversal and the same
+early target as atl. The implicit grid has no external row. Adapters use a
+C++17 boundary without atl or vendor headers; version suffixes identify the
+libraries. Existing external graph CMake options control these rows.
+
+Boost uses `compressed_sparse_row_graph`, `breadth_first_search` and
+`depth_first_visit` with vector-backed color maps. Discovery visitors consume
+vertex ids and throw to stop at the target. LEMON uses `StaticDigraph` with
+`Bfs::run(s)` and `Dfs::run(s)` for full traversal; a distance-map wrapper
+consumes vertex ids when the algorithm records a discovery. Rows labelled `step API`
+initialize a fresh search, add the source and call `processNextNode()` or
+`processNextArc()` until the target is discovered. LEMON BFS steps expand an
+entire row, so the last step can discover additional vertices after the target;
+the checksum consumes only the prefix through the target.
+
+Graph construction is excluded; per-call color maps, queues, stacks and other
+search maps are included. Each row uses the shared allocation probe, with
+optional isolated RSS checks for external rows. Boost's exception-runtime
+storage bypasses `operator new` and is absent from the early-row allocation
+census. Before timing, checks compare reached counts, BFS depth sums, DFS id
+sums and target reachability with atl. Both adapters retain atl's outgoing arc
+order, so checks also compare exact full and early visit sequences, including
+small cases with loops, duplicate arcs, disconnected components and isolated
+vertices. External timing tables await dedicated-server measurement.
+
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
