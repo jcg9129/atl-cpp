@@ -997,7 +997,8 @@ namespace {
 		{
 			auto stale = view.begin();
 			++stale;
-			++stale; // The private path allocation has grown twice.
+			++stale;			 // The private path allocation has grown twice.
+			auto shared = stale; // Restart requires publishing the private cursor first.
 			{
 				auto fresh = view.begin(); // Invalidates stale, including its old buffer pointer.
 				++fresh;
@@ -1028,41 +1029,70 @@ namespace {
 
 	static_assert(dfs_cursor_roundtrip());
 
-	constexpr bool dfs_active_snapshots() {
+	constexpr bool dfs_shared_view_copies() {
 		std::vector<std::vector<g::vertex_id>> const rows{{1, 4}, {2}, {3}, {}, {5}, {}};
 		auto view = g::dfs(rows, 0);
 		auto cursor = view.begin();
 		++cursor;
 		++cursor;
+		auto shared = cursor;
 		auto copied = view;
 		if ((*copied.rest().begin()).vertex != 2 || (*cursor).vertex != 2) return false;
 		copied.finish();
 		if (!copied.reachable(5) || view.reachable(5)) return false;
 		auto moved = std::move(view);
-		cursor = {}; // Moving the view invalidates the old private iterator.
+		cursor = {}; // Moving the view invalidates the old shared iterator.
 		if ((*moved.rest().begin()).vertex != 2) return false;
 		auto target = g::dfs(rows, 4);
 		auto old = target.begin();
+		auto old_copy = old;
 		target = moved;
-		old = {}; // Assignment invalidates the destination's private iterator.
+		old = {}; // Assignment invalidates the destination's shared iterator.
 		if ((*target.rest().begin()).vertex != 2) return false;
 		auto live = moved.rest().begin();
 		++live;
+		auto live_copy = live;
 		target = std::move(moved);
 		live = {};
 		return (*target.rest().begin()).vertex == 3;
 	}
 
-	static_assert(dfs_active_snapshots());
+	static_assert(dfs_shared_view_copies());
 
 }
 
 TEST_CASE("DFS private cursors publish, share, move and invalidate safely", "[graph][constexpr]") {
 	REQUIRE(dfs_cursor_roundtrip());
-	REQUIRE(dfs_active_snapshots());
+	REQUIRE(dfs_shared_view_copies());
+}
+
+TEST_CASE("DFS asserts private view operations and allows marker queries", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
-	REQUIRE(atl_test::aborts([&] { auto view = g::dfs(rows, 0); auto cursor = view.begin(); (void)view.rest(); }));
-	REQUIRE(atl_test::aborts([&] { auto view = g::dfs(rows, 0); auto cursor = view.begin(); view.finish(); }));
+	auto check = [&](auto action) {
+		REQUIRE(atl_test::aborts([&] {
+			auto view = g::dfs(rows, 0);
+			auto cursor = view.begin();
+			++cursor;
+			REQUIRE(view.reachable(1));
+			action(view);
+		}));
+	};
+	check([](auto &view) { (void)view.rest(); });
+	check([](auto &view) { view.finish(); });
+	check([](auto &view) { std::move(view).finish(); });
+	check([](auto &view) { (void)view.begin(); });
+	check([](auto &view) { view.restart(1); });
+	check([](auto &view) { view.restart(std::array<g::vertex_id, 2>{1, 2}); });
+	check([](auto &view) { auto copy = view; });
+	check([](auto &view) { auto moved = std::move(view); });
+	check([&](auto &view) { auto target = g::dfs(rows, 0); target = view; });
+	check([&](auto &view) { auto target = g::dfs(rows, 0); target = std::move(view); });
+	check([&](auto &view) { auto source = g::dfs(rows, 0); view = source; });
+	check([&](auto &view) { auto source = g::dfs(rows, 0); view = std::move(source); });
+	check([&](auto &view) { auto source = g::dfs(rows, 0); source.finish(); view = source; });
+	check([&](auto &view) { auto source = g::dfs(rows, 0); source.finish(); view = std::move(source); });
+	check([](auto &view) { auto &alias = view; view = alias; });
+	check([](auto &view) { auto &alias = view; view = std::move(alias); });
 }
 
 TEST_CASE("DFS generated rows stay stable through yields and shared cursor copies", "[graph]") {

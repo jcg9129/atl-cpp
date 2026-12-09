@@ -214,12 +214,12 @@ including caller-supplied marks (for custom markers this query requires
 DFS iterators follow the STL single-pass input-iterator convention. Copying an
 iterator shares its position; moving transfers it. An unshared iterator keeps
 its working cursor locally and writes it back on destruction, so `break` saves
-the current yield. `begin()` and `restart()` invalidate all existing DFS
-iterators; destroying an invalidated iterator is harmless. `rest()` and
-`finish()` require no private iterator to be live (asserted): destroy a kept
-iterator or copy it to enable shared iteration before resuming through the
-view. Copying the view snapshots its current traversal position, including
-a private cursor. Moving or assigning the view invalidates affected cursors.
+the current yield. Before calling `rest()`, `finish()`, `begin()`, `restart()`,
+or copying, moving or assigning the view, destroy that iterator or copy it to
+enable shared iteration (asserted). Thus nested resumption requires an iterator
+copy first. `begin()` and `restart()` invalidate all existing DFS iterators;
+destroying an invalidated iterator is harmless. Copying the view copies its
+published position. Moving or assigning it invalidates affected cursors.
 The view must outlive its iterators. `reachable()` is valid during iteration.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all
