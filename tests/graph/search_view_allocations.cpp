@@ -32,6 +32,7 @@ TEST_CASE("search views allocate no storage when repeating a warmed run", "[grap
 			view.restart(sources).finish();
 			auto cursor = view.begin();
 			++cursor;
+			[[maybe_unused]] auto shared = cursor;
 			view.finish();
 		};
 		REQUIRE(atl_bench::memory::probe(restart).allocations == 0);

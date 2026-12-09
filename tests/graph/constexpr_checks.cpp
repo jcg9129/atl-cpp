@@ -1014,6 +1014,7 @@ namespace search_iteration_checks {
 			if (count != 6) return false;
 			auto cursor = view.begin();
 			++cursor;
+			[[maybe_unused]] auto shared = cursor;
 			if ((*view.rest().begin()).vertex != 1) return false;
 			if (&view.finish() != &view || !view.rest().empty()) return false;
 			view.restart(3).finish();

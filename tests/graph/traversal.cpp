@@ -6,6 +6,7 @@
 #include <concepts>
 #include <limits>
 #include <map>
+#include <new>
 #include <queue>
 #include <random>
 #include <ranges>
@@ -987,4 +988,196 @@ TEST_CASE("BFS word reset and queue reset agree with fresh searches", "[graph]")
 		view.restart(0);
 		REQUIRE(collect(view) == collect(g::bfs(rows, 0)));
 	}
+}
+
+namespace {
+	constexpr bool dfs_cursor_roundtrip() {
+		std::vector<std::vector<g::vertex_id>> const rows{{1, 4}, {2}, {3}, {}, {5}, {}};
+		auto view = g::dfs(rows, 0);
+		{
+			auto stale = view.begin();
+			++stale;
+			++stale; // The private path allocation has grown twice.
+			{
+				auto fresh = view.begin(); // Invalidates stale, including its old buffer pointer.
+				++fresh;
+				stale = {}; // Destroying an invalidated iterator cannot release fresh's private cursor.
+				if ((*fresh).vertex != 1) return false;
+			}
+		}
+		if ((*view.rest().begin()).vertex != 1) return false;
+		{
+			auto cursor = view.begin();
+			++cursor;
+			auto moved = std::move(cursor);
+			if (cursor != view.end() || (*moved).vertex != 1) return false;
+			auto copy = moved;
+			++copy;
+			if ((*moved).vertex != 2 || (*copy).parent != 1 || (*copy).depth != 2) return false;
+			view.restart(4); // Invalidates shared copies as well.
+			copy = {};
+			moved = {};
+		}
+		if ((*view.rest().begin()).vertex != 4) return false;
+		view.finish();
+		auto copied_view = view;
+		if (!copied_view.rest().empty() || !copied_view.reachable(5)) return false;
+		copied_view.restart(0).finish();
+		return copied_view.reachable(3) && !view.reachable(3);
+	}
+
+	static_assert(dfs_cursor_roundtrip());
+
+	constexpr bool dfs_active_snapshots() {
+		std::vector<std::vector<g::vertex_id>> const rows{{1, 4}, {2}, {3}, {}, {5}, {}};
+		auto view = g::dfs(rows, 0);
+		auto cursor = view.begin();
+		++cursor;
+		++cursor;
+		auto copied = view;
+		if ((*copied.rest().begin()).vertex != 2 || (*cursor).vertex != 2) return false;
+		copied.finish();
+		if (!copied.reachable(5) || view.reachable(5)) return false;
+		auto moved = std::move(view);
+		cursor = {}; // Moving the view invalidates the old private iterator.
+		if ((*moved.rest().begin()).vertex != 2) return false;
+		auto target = g::dfs(rows, 4);
+		auto old = target.begin();
+		target = moved;
+		old = {}; // Assignment invalidates the destination's private iterator.
+		if ((*target.rest().begin()).vertex != 2) return false;
+		auto live = moved.rest().begin();
+		++live;
+		target = std::move(moved);
+		live = {};
+		return (*target.rest().begin()).vertex == 3;
+	}
+
+	static_assert(dfs_active_snapshots());
+
+}
+
+TEST_CASE("DFS private cursors publish, share, move and invalidate safely", "[graph][constexpr]") {
+	REQUIRE(dfs_cursor_roundtrip());
+	REQUIRE(dfs_active_snapshots());
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
+	REQUIRE(atl_test::aborts([&] { auto view = g::dfs(rows, 0); auto cursor = view.begin(); (void)view.rest(); }));
+	REQUIRE(atl_test::aborts([&] { auto view = g::dfs(rows, 0); auto cursor = view.begin(); view.finish(); }));
+}
+
+TEST_CASE("DFS generated rows stay stable through yields and shared cursor copies", "[graph]") {
+	struct move_only_row {
+		std::array<g::vertex_id, 3> edges{};
+		move_only_row() = default;
+
+		explicit move_only_row(g::vertex_id v) : edges{v, (v + 1) % 6, (v + 2) % 6} {}
+
+		move_only_row(move_only_row const &) = delete;
+		move_only_row &operator=(move_only_row const &) = delete;
+		move_only_row(move_only_row &&) = default;
+		move_only_row &operator=(move_only_row &&) = default;
+
+		auto begin() const { return edges.begin(); }
+
+		auto end() const { return edges.end(); }
+
+		auto size() const { return edges.size(); }
+	};
+
+	auto generated = g::implicit_graph(6, [](g::vertex_id v) { return move_only_row(v); });
+	auto view = g::dfs(generated, 0);
+	{
+		auto cursor = view.begin();
+		++cursor;
+		auto copy = cursor;
+		++copy;
+		REQUIRE((*cursor).vertex == 2);
+		REQUIRE((*cursor).parent == 1);
+		REQUIRE((*cursor).depth == 2);
+		auto snapshot = view; // Rebuild a deterministic generated row, preserving copyability.
+		REQUIRE((*snapshot.rest().begin()).vertex == 2);
+		snapshot.finish();
+		REQUIRE(snapshot.reachable(5));
+		REQUIRE_FALSE(view.reachable(5));
+	}
+	std::vector<g::vertex_id> rest;
+	for (auto node : view.rest()) rest.push_back(node.vertex);
+	REQUIRE(rest == std::vector<g::vertex_id>{2, 3, 4, 5});
+}
+
+namespace {
+	bool dfs_fail_array = false;
+
+	struct dfs_allocation_failure {};
+}
+
+// DFS frames use array new; Catch2 and the graph's vectors use scalar new.
+void *operator new[](std::size_t size) {
+	if (dfs_fail_array) {
+		dfs_fail_array = false;
+		throw dfs_allocation_failure{};
+	}
+	return ::operator new(size);
+}
+
+void operator delete[](void *data) noexcept { ::operator delete(data); }
+
+void operator delete[](void *data, std::size_t) noexcept { ::operator delete(data); }
+
+TEST_CASE("DFS frame growth failure preserves ownership and the current yield", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> rows(70);
+	for (g::vertex_id v = 0; v + 1 < rows.size(); ++v) rows[v] = {v, v + 1, v + 1};
+	for (bool shared : {false, true}) {
+		g::epoch_marker marks(rows.size());
+		auto view = g::dfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			for (int i = 0; i < 15; ++i) ++cursor;
+			auto run = [&](auto &it) {
+				dfs_fail_array = true;
+				REQUIRE_THROWS_AS(++it, dfs_allocation_failure);
+				REQUIRE_FALSE(dfs_fail_array);
+				REQUIRE((*it).vertex == 15);
+				REQUIRE(view.reachable(16)); // Marking precedes allocation, as for the original vector path.
+				auto copy = it;
+				REQUIRE((*view.rest().begin()).vertex == 15);
+				++copy;
+				REQUIRE(copy == view.end());
+			};
+			if (shared) {
+				auto copy = cursor;
+				run(copy);
+			} else
+				run(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		marks.next_run();
+		std::size_t count = 0;
+		for (auto node : view) {
+			REQUIRE(node.vertex == count);
+			REQUIRE(node.parent == (count ? count - 1 : 0));
+			REQUIRE(node.depth == count);
+			++count;
+		}
+		REQUIRE(count == rows.size());
+	}
+	// The failing cursor can also unwind immediately, publishing the parent scan.
+	auto owned = g::dfs(rows, 0);
+	REQUIRE_THROWS_AS(([&] { auto cursor = owned.begin(); dfs_fail_array = true; ++cursor; }()), dfs_allocation_failure);
+	REQUIRE((*owned.rest().begin()).vertex == 0);
+	owned.restart(0).finish();
+	REQUIRE(owned.reachable(69));
+}
+
+TEST_CASE("DFS throwing generated row can unwind and restart", "[graph]") {
+	bool fail = false;
+	auto graph = g::implicit_graph(5, [&](g::vertex_id v) {
+		if (fail && v == 2) throw v;
+		return std::array{v, v == 4 ? v : v + 1};
+	});
+	auto view = g::dfs(graph, 0);
+	REQUIRE_THROWS_AS(([&] { auto cursor = view.begin(); ++cursor; fail = true; ++cursor; }()), g::vertex_id);
+	fail = false;
+	view.restart(0).finish();
+	for (g::vertex_id v = 0; v < 5; ++v) REQUIRE(view.reachable(v));
 }

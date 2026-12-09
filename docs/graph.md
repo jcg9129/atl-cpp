@@ -211,6 +211,17 @@ and returns it by move. `reachable(v)` reports discovery from the marker,
 including caller-supplied marks (for custom markers this query requires
 `visited(v) const`). Dijkstra instead reports settlement.
 
+DFS iterators follow the STL single-pass input-iterator convention. Copying an
+iterator shares its position; moving transfers it. An unshared iterator keeps
+its working cursor locally and writes it back on destruction, so `break` saves
+the current yield. `begin()` and `restart()` invalidate all existing DFS
+iterators; destroying an invalidated iterator is harmless. `rest()` and
+`finish()` require no private iterator to be live (asserted): destroy a kept
+iterator or copy it to enable shared iteration before resuming through the
+view. Copying the view snapshots its current traversal position, including
+a private cursor. Moving or assigning the view invalidates affected cursors.
+The view must outlive its iterators. `reachable()` is valid during iteration.
+
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs
 one touched id per discovery while the run is sparse, capping capacity at
