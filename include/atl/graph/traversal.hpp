@@ -426,6 +426,21 @@ namespace atl::graph {
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 
+			/** @brief Keep allocation and relocation outside the resumable hot step. */
+#if defined(__GNUC__)
+			[[gnu::noinline]]
+#endif
+			static constexpr void grow_order(std::vector<vertex_id> &order, vertex_id v) {
+				order.push_back(v);
+			}
+
+			ATL_ALWAYS_INLINE constexpr void append(vertex_id v) {
+				if (order_.size() == order_.capacity()) [[unlikely]]
+					grow_order(order_, v);
+				else
+					order_.push_back(v);
+			}
+
 			constexpr void seed(std::span<vertex_id const> sources) {
 				atl_assert(graph::vertex_count(*g_) <= none);
 				for ([[maybe_unused]] vertex_id const s : sources) atl_assert(s < graph::vertex_count(*g_));
@@ -489,7 +504,7 @@ namespace atl::graph {
 						vertex_id const s = pending_.back();
 						pending_.pop_back();
 						if (marks_.get().try_visit(s)) {
-							order_.push_back(s);
+							append(s);
 							current_ = s;
 							return *this;
 						}
@@ -512,7 +527,7 @@ namespace atl::graph {
 					vertex_id const v = graph::target(edges_.current());
 					edges_.advance();
 					if (marks_.get().try_visit(v)) {
-						order_.push_back(v);
+						append(v);
 						current_ = v;
 						return *this;
 					}
