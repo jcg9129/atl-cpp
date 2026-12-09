@@ -276,6 +276,72 @@ TEST_CASE("BFS direct generated-row construction remains valid after generator e
 	check(g::bfs(graph, 0, marks), [&] { marks.next_run(); });
 }
 
+namespace {
+	constexpr bool byte_bfs_seed_metadata() {
+		struct marker {
+			std::array<unsigned char, 4> seen{};
+
+			constexpr bool try_visit(g::vertex_id v) { return std::exchange(seen[v], static_cast<unsigned char>(1)) == 0; }
+		};
+
+		std::array<std::array<g::vertex_id, 1>, 4> const rows{{{1}, {2}, {3}, {3}}};
+		auto is = [](g::visit node, g::vertex_id v, g::vertex_id parent, uint32 depth) {
+			return node.vertex == v && node.parent == parent && node.depth == depth;
+		};
+		marker marks;
+		auto view = g::bfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			if (!is(*cursor, 0, 0, 0)) return false;
+			auto shared = cursor;
+			if (!is(*shared, 0, 0, 0)) return false;
+			++shared;
+			if (!is(*cursor, 1, 0, 1)) return false;
+		}
+		{
+			auto cursor = view.rest().begin();
+			if (!is(*cursor, 1, 0, 1)) return false;
+			++cursor;
+			if (!is(*cursor, 2, 1, 2)) return false;
+		}
+		marker skipped;
+		skipped.seen[0] = skipped.seen[1] = 1;
+		auto suffix = g::bfs(rows, std::array{0, 1, 2}, skipped);
+		{
+			auto cursor = suffix.begin();
+			if (!is(*cursor, 2, 2, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 3, 2, 1)) return false;
+		}
+		marker multiple;
+		auto seeds = g::bfs(rows, std::array{0, 2}, multiple);
+		{
+			auto cursor = seeds.begin();
+			if (!is(*cursor, 0, 0, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 2, 2, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 1, 0, 1)) return false;
+			++cursor;
+			if (!is(*cursor, 3, 2, 1)) return false;
+		}
+		marker isolated;
+		auto single = g::bfs(rows, 3, isolated);
+		{
+			auto cursor = single.begin();
+			if (!is(*cursor, 3, 3, 0)) return false;
+			if (++cursor != std::default_sentinel) return false;
+		}
+		return single.begin() == std::default_sentinel;
+	}
+
+	static_assert(byte_bfs_seed_metadata());
+}
+
+TEST_CASE("BFS caller byte markers retain seed metadata without a pending phase", "[graph]") {
+	REQUIRE(byte_bfs_seed_metadata());
+}
+
 TEST_CASE("bfs view composes with range adaptors", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> adj{{1, 2}, {3}, {3}, {}};
 	auto got = g::bfs(adj, 0) | std::views::transform([](g::visit const &v) { return v.depth; })
