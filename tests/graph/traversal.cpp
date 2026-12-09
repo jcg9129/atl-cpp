@@ -1067,6 +1067,40 @@ TEST_CASE("BFS copies share across assignment, moves and owner destruction", "[g
 	REQUIRE((*view.rest().begin()).vertex == 2);
 }
 
+TEST_CASE("BFS assignment from an unstarted view safely invalidates shared iterators", "[graph][constexpr]") {
+	auto check = []() constexpr {
+		std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
+		for (bool move : {false, true}) {
+			for (bool begin_again : {false, true}) {
+				auto view = g::bfs(rows, 0);
+				// Repeat replacement so the generation must survive every re-emplacement.
+				for (int repetition = 0; repetition < 3; ++repetition) {
+					auto stale = view.begin();
+					auto shared = stale;
+					auto unstarted = g::bfs(rows, 0);
+					if (move)
+						view = std::move(unstarted);
+					else
+						view = unstarted;
+					if (begin_again) {
+						auto fresh = view.begin();
+						++fresh;
+						stale = {};
+						shared = {};
+						if (!std::is_constant_evaluated()
+							&& !atl_test::aborts([&] { (void)view.rest(); })) return false;
+						if ((*fresh).vertex != 1) return false;
+					}
+				}
+				if (begin_again && (*view.rest().begin()).vertex != 1) return false;
+			}
+		}
+		return true;
+	};
+	STATIC_REQUIRE(check());
+	REQUIRE(check());
+}
+
 TEST_CASE("BFS pending seeds survive partial loops and shared nested finish", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> const rows{{1}, {3}, {4}, {}, {}};
 	std::array<g::vertex_id, 5> const sources{0, 0, 2, 2, 3};

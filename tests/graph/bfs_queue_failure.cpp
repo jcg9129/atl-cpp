@@ -106,3 +106,46 @@ TEST_CASE("BFS queue failure while appending pending sources retains the seed ph
 	}
 	view.finish();
 }
+
+TEST_CASE("BFS initial queue failure rolls back retained state and preserves external marks", "[graph]") {
+	namespace g = atl::graph;
+	std::array<std::array<g::vertex_id, 1>, 3> const rows{{{1}, {2}, {2}}};
+	for (bool use_rest : {false, true}) {
+		for (bool clear_marks : {false, true}) {
+			g::epoch_marker marks(rows.size());
+			auto view = g::bfs(rows, 0, marks);
+			fail_array = true;
+			REQUIRE_THROWS_AS(view.begin(), allocation_failure);
+			REQUIRE_FALSE(fail_array);
+			REQUIRE(marks.visited(0));
+			REQUIRE(view.reachable(0));
+			REQUIRE_FALSE(marks.visited(1));
+			if (clear_marks) marks.next_run();
+			std::vector<g::vertex_id> visited;
+			auto consume = [&](auto &&range) {
+				for (auto node : range) visited.push_back(node.vertex);
+			};
+			if (use_rest)
+				consume(view.rest());
+			else
+				consume(view);
+			if (clear_marks)
+				REQUIRE(visited == std::vector<g::vertex_id>{0, 1, 2});
+			else
+				REQUIRE(visited.empty());
+		}
+	}
+}
+
+TEST_CASE("BFS initial owned queue failure discards marks and permits retry", "[graph]") {
+	namespace g = atl::graph;
+	std::array<std::array<g::vertex_id, 1>, 3> const rows{{{1}, {2}, {2}}};
+	auto view = g::bfs(rows, 0);
+	fail_array = true;
+	REQUIRE_THROWS_AS(view.begin(), allocation_failure);
+	REQUIRE_FALSE(fail_array);
+	REQUIRE_FALSE(view.reachable(0));
+	std::vector<g::vertex_id> visited;
+	for (auto node : view) visited.push_back(node.vertex);
+	REQUIRE(visited == std::vector<g::vertex_id>{0, 1, 2});
+}
