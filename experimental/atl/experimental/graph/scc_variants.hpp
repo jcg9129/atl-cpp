@@ -27,31 +27,46 @@ namespace atl::experimental {
 	 * @pre Same input preconditions as atl::graph::scc.
 	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
 	 *
-	 * DFS event delivery costs 259 vs library 163 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
 	 * @param g Input graph; valid targets, unchanged adjacency.
 	 * @return A dense vertex partition.
 	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
 	 */
 	template<graph::detail::scannable_graph Graph>
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] graph::vertex_partition scc_by_tarjan_events(Graph const &g) {
 		std::vector<uint32> component(graph::vertex_count(g), graph::none);
 		std::size_t count = 0;
 		std::size_t const n = component.size();
 		atl_assert(n < graph::none);
-		std::vector<uint32> low(n), disc(n);
+		std::vector<uint32> low(n), disc(n, graph::none);
+
+		/** @brief Discovery indices also serve as the DFS visited marker. */
+		struct discovery_marker {
+			/** @brief Borrow the discovery array; none denotes an undiscovered vertex. */
+			std::vector<uint32> &indices;
+
+			/** @brief Claim an undiscovered vertex before its enter event. */
+			bool try_visit(graph::vertex_id v) {
+				if (indices[v] != graph::none) return false;
+				indices[v] = 0; // enter() immediately installs the discovery index.
+				return true;
+			}
+		} marks{disc};
+
 		std::vector<graph::vertex_id> open;
 		open.reserve(n);
 		uint32 timer = 0;
 		graph::dfs_visit(
-			g,
+			g, marks,
 			[&](graph::vertex_id v, graph::vertex_id, uint32, uint32) {
 				disc[v] = low[v] = timer++;
 				open.push_back(v);
 			},
 			[&](graph::vertex_id u, uint32, graph::vertex_id v) {
 				// on Tarjan's stack iff visited and not yet assigned a component
-				if (component[v] == graph::none) low[u] = (std::min)(low[u], disc[v]);
+				if (component[v] == graph::none && disc[v] < low[u]) low[u] = disc[v];
 			},
 			[&](graph::vertex_id v, graph::vertex_id parent) {
 				if (low[v] == disc[v]) {
@@ -63,7 +78,7 @@ namespace atl::experimental {
 						component[w] = id;
 					} while (w != v);
 				}
-				if (parent != v) low[parent] = (std::min)(low[parent], low[v]);
+				if (parent != v && low[v] < low[parent]) low[parent] = low[v];
 			});
 		for (auto &c : component) c = uint32(count) - 1 - c;
 		return graph::vertex_partition{std::move(component), count};
@@ -82,8 +97,6 @@ namespace atl::experimental {
 	 * @pre net.vertex_count() < graph::none
 	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
 	 *
-	 * Separate discovery and low-link arrays cost 231 vs library 163 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
 	 * @param net Input graph; valid targets, unchanged adjacency.
 	 * @return A dense vertex partition.
 	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
@@ -94,6 +107,9 @@ namespace atl::experimental {
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wfree-nonheap-object"
+#endif
+#if defined(__GNUC__)
+	[[gnu::flatten]]
 #endif
 	[[nodiscard]] inline graph::vertex_partition scc_by_tarjan(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
@@ -110,34 +126,41 @@ namespace atl::experimental {
 			frames.push_back({s, 0});
 			disc[s] = low[s] = timer++;
 			open.push_back(s);
-			while (!frames.empty()) {
-				detail::scc_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
-				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (disc[w] == graph::none) {
-						disc[w] = low[w] = timer++;
-						open.push_back(w);
-						frames.push_back({w, 0});
-						has_descended = true;
-						break;
+			uint32 idx = 0;
+			auto es = net.out_edges(s);
+			auto *active_low = &low[s];
+			for (;;) {
+				if (idx == uint32(es.size())) {
+					uint32 const v = frames.back().v;
+					frames.pop_back();
+					if (low[v] == disc[v]) {
+						auto const id = uint32(count++);
+						uint32 w = 0;
+						do {
+							w = open.back();
+							open.pop_back();
+							component[w] = id;
+						} while (w != v);
 					}
-					if (component[w] == graph::none) low[f.v] = (std::min)(low[f.v], disc[w]);
+					if (frames.empty()) break;
+					active_low = &low[frames.back().v];
+					if (low[v] < *active_low) *active_low = low[v];
+					idx = frames.back().idx;
+					es = net.out_edges(frames.back().v);
+					continue;
 				}
-				if (has_descended) continue;
-				uint32 const v = frames.back().v;
-				frames.pop_back();
-				if (low[v] == disc[v]) {
-					auto const id = uint32(count++);
-					uint32 w = 0;
-					do {
-						w = open.back();
-						open.pop_back();
-						component[w] = id;
-					} while (w != v);
+				uint32 const w = es[idx++];
+				if (disc[w] == graph::none) {
+					frames.back().idx = idx;
+					disc[w] = low[w] = timer++;
+					open.push_back(w);
+					frames.push_back({w, 0});
+					active_low = &low[w];
+					idx = 0;
+					es = net.out_edges(w);
+					continue;
 				}
-				if (!frames.empty()) low[frames.back().v] = (std::min)(low[frames.back().v], low[v]);
+				if (component[w] == graph::none && disc[w] < *active_low) *active_low = disc[w];
 			}
 		}
 		for (auto &c : component) c = uint32(count) - 1 - c;
@@ -155,12 +178,13 @@ namespace atl::experimental {
 	 * @pre net.vertex_count() < graph::none
 	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
 	 *
-	 * Path boundaries cost 181 vs library 163 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
 	 * @param net Input graph; valid targets, unchanged adjacency.
 	 * @return A dense vertex partition.
 	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
 	 */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::vertex_partition scc_by_gabow(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
 		std::size_t count = 0;
@@ -176,36 +200,40 @@ namespace atl::experimental {
 			open.push_back(s);
 			bounds.push_back(s);
 			frames.push_back({s, 0});
-			while (!frames.empty()) {
-				detail::scc_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
-				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (disc[w] == graph::none) {
-						disc[w] = timer++;
-						open.push_back(w);
-						bounds.push_back(w);
-						frames.push_back({w, 0});
-						has_descended = true;
-						break;
+			uint32 idx = 0;
+			auto es = net.out_edges(s);
+			for (;;) {
+				if (idx == uint32(es.size())) {
+					uint32 const v = frames.back().v;
+					frames.pop_back();
+					if (bounds.back() == v) {
+						bounds.pop_back();
+						auto const id = uint32(count++);
+						uint32 w = 0;
+						do {
+							w = open.back();
+							open.pop_back();
+							component[w] = id;
+						} while (w != v);
 					}
-					if (component[w] == graph::none)
-						while (disc[bounds.back()] > disc[w]) bounds.pop_back();
+					if (frames.empty()) break;
+					idx = frames.back().idx;
+					es = net.out_edges(frames.back().v);
+					continue;
 				}
-				if (has_descended) continue;
-				uint32 const v = frames.back().v;
-				frames.pop_back();
-				if (bounds.back() == v) {
-					bounds.pop_back();
-					auto const id = uint32(count++);
-					uint32 w = 0;
-					do {
-						w = open.back();
-						open.pop_back();
-						component[w] = id;
-					} while (w != v);
+				uint32 const w = es[idx++];
+				if (disc[w] == graph::none) {
+					frames.back().idx = idx;
+					disc[w] = timer++;
+					open.push_back(w);
+					bounds.push_back(w);
+					frames.push_back({w, 0});
+					idx = 0;
+					es = net.out_edges(w);
+					continue;
 				}
+				if (component[w] == graph::none)
+					while (disc[bounds.back()] > disc[w]) bounds.pop_back();
 			}
 		}
 		for (auto &c : component) c = uint32(count) - 1 - c;
@@ -220,12 +248,13 @@ namespace atl::experimental {
 	 * @pre net.vertex_count() < graph::none, net.edge_count() < 2^32
 	 * @complexity O(n + m) time, O(n + m) heap storage; no depth-proportional recursion.
 	 *
-	 * The transpose and second traversal cost 457 vs library 163 ms on random m=4e6; this is the designated readable oracle.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
 	 * @param net Input graph; valid targets, unchanged adjacency.
 	 * @return A dense vertex partition.
 	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
 	 */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::vertex_partition scc_by_kosaraju(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
 		std::size_t count = 0;
@@ -241,22 +270,26 @@ namespace atl::experimental {
 				if (seen[s]) continue;
 				seen[s] = 1;
 				frames.push_back({s, 0});
-				while (!frames.empty()) {
-					detail::scc_frame &f = frames.back();
-					auto const es = net.out_edges(f.v);
-					bool has_descended = false;
-					while (f.idx < es.size()) {
-						uint32 const w = es[f.idx++];
-						if (!seen[w]) {
-							seen[w] = 1;
-							frames.push_back({w, 0});
-							has_descended = true;
-							break;
-						}
-					}
-					if (!has_descended) {
-						finish.push_back(frames.back().v);
+				uint32 idx = 0;
+				auto es = net.out_edges(s);
+				for (;;) {
+					if (idx == uint32(es.size())) {
+						uint32 const v = frames.back().v;
 						frames.pop_back();
+						finish.push_back(v);
+						if (frames.empty()) break;
+						idx = frames.back().idx;
+						es = net.out_edges(frames.back().v);
+						continue;
+					}
+					uint32 const w = es[idx++];
+					if (!seen[w]) {
+						frames.back().idx = idx;
+						seen[w] = 1;
+						frames.push_back({w, 0});
+						idx = 0;
+						es = net.out_edges(w);
+						continue;
 					}
 				}
 			}
