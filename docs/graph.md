@@ -500,6 +500,17 @@ vertex n/2. LEMON early rows use its step API (`processNextNode` /
 | path n=1e6 | BFS full / early | 4.2 / 2.1 | 3.4 / 1.7 | 3.1 / 1.6 | 3.1 / 1.6 | 7.6 / 4.3 |
 | same | DFS full / early | 7.6 / 3.5 | 7.2 / 3.4 | | 25.6 / 3.7 | 8.5 / 4.4 |
 
+Peak memory of one full search beyond the stored graph, MB (same server type
+and date, same benchmark code; atl view with the owned bit marker):
+
+| Input | BFS: atl / Boost Graph / LEMON | DFS: atl / Boost Graph / LEMON |
+|---|---:|---:|
+| random n=4e6 m=1.6e7 | 16.5 / 23.3 / 49.3 | 50.9 / 217 / 65.3 |
+| n=1e6 m=4e6 | 4.1 / 5.8 / 12.3 | 12.7 / 54.3 / 16.3 |
+| n=1e5 m=4e5 | 0.41 / 0.59 / 1.34 | 0.80 / 3.5 / 1.7 |
+| 2000x2000 grid, CSR | 16.5 / 16.0 / 49.3 | 50.9 / 217 / 65.3 |
+| path n=1e6 | 4.1 / 4.0 / 12.3 | 12.7 / 54.3 / 16.3 |
+
 Both libraries allocate and initialize per-vertex maps on every call, so a
 search confined to a small component costs O(n) there: on the tiny-components
 input (n=1e6, components of 1-4 vertices) one search takes 0.05-0.09 ms with
