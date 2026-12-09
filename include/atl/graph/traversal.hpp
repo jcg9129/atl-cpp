@@ -1199,45 +1199,85 @@ namespace atl::graph {
 		template<scannable_graph Graph>
 		struct dfs_frame {
 			vertex_id v;
-			[[no_unique_address]] scan_position_t<Graph> at;
-			uint32 depth;
+			[[no_unique_address]] scan_position_t<Graph, true> at;
 		};
 
 		/**
-		 * @brief The single iterative DFS engine behind dfs_visit: slim
-		 *        resumable frames, edge ranges reloaded on resume (see
+		 * @brief The single iterative DFS engine behind dfs_visit: compact
+		 *        resumable positions; depth is the active stack length (see
 		 *        edge_scan). Every edge fires exactly one event: enter for
 		 *        tree edges, seen_edge otherwise.
 		 * @pre @p s is already marked in @p marks.
 		 */
 		template<scannable_graph Graph, visit_marker Marker, dfs_enter_event Enter, dfs_seen_edge_event SeenEdge,
 				 dfs_exit_event Exit>
+#if defined(__GNUC__)
+		// Keep frame pushes and row construction in the traversal loop.
+		[[gnu::flatten]]
+#endif
 		constexpr void dfs_run(Graph const &g, vertex_id s, Marker &marks, std::vector<dfs_frame<Graph>> &stack, Enter &enter,
 							   SeenEdge &seen_edge, Exit &exit) {
+			using scan_type = edge_scan<Graph, true>;
 			enter(vertex_id{s}, vertex_id{s}, uint32{none}, uint32{0});
-			stack.push_back({s, edge_scan<Graph>::initial(g, s), 0});
-			while (!stack.empty()) {
-				dfs_frame<Graph> &f = stack.back();
-				auto scan = edge_scan<Graph>(g, f.v, f.at);
-				vertex_id discovered = none;
-				while (!scan.exhausted()) {
+			auto const root_at = scan_type::initial(g, s);
+			stack.push_back({s, root_at});
+			if constexpr (!has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>) {
+				// Rebuild generated rows directly; assigning a scan would copy their inline storage.
+				for (;;) {
+					dfs_frame<Graph> &f = stack.back();
+					auto scan = scan_type(g, f.v, f.at);
+					bool has_child = false;
+					while (!scan.exhausted()) {
+						vertex_id const v = graph::target(scan.current());
+						uint32 const k = scan.index();
+						scan.advance();
+						if (!marks.try_visit(v)) {
+							seen_edge(vertex_id{f.v}, uint32{k}, vertex_id{v});
+							continue;
+						}
+						f.at = scan.pos(); // write back before f can dangle
+						enter(vertex_id{v}, vertex_id{f.v}, uint32{k}, uint32(stack.size()));
+						stack.push_back({v, scan_type::initial(g, v)});
+						has_child = true;
+						break;
+					}
+					if (!has_child) {
+						vertex_id const v = f.v;
+						stack.pop_back();
+						if (stack.empty()) {
+							exit(vertex_id{v}, vertex_id{s});
+							return;
+						}
+						exit(vertex_id{v}, vertex_id{stack.back().v});
+					}
+				}
+			} else {
+				auto scan = scan_type(g, s, root_at);
+				for (;;) {
+					if (scan.exhausted()) {
+						vertex_id const v = stack.back().v;
+						stack.pop_back();
+						if (stack.empty()) {
+							exit(vertex_id{v}, vertex_id{s});
+							return;
+						}
+						exit(vertex_id{v}, vertex_id{stack.back().v});
+						scan = scan_type(g, stack.back().v, stack.back().at);
+						continue;
+					}
 					vertex_id const v = graph::target(scan.current());
 					uint32 const k = scan.index();
 					scan.advance();
 					if (!marks.try_visit(v)) {
-						seen_edge(vertex_id{f.v}, uint32{k}, vertex_id{v});
+						seen_edge(vertex_id{stack.back().v}, uint32{k}, vertex_id{v});
 						continue;
 					}
-					f.at = scan.pos(); // write back before f can dangle
-					enter(vertex_id{v}, vertex_id{f.v}, uint32{k}, uint32{f.depth + 1});
-					stack.push_back({v, edge_scan<Graph>::initial(g, v), f.depth + 1});
-					discovered = v;
-					break;
-				}
-				if (discovered == none) {
-					dfs_frame<Graph> const &top = stack.back();
-					exit(vertex_id{top.v}, vertex_id{stack.size() >= 2 ? stack[stack.size() - 2].v : top.v});
-					stack.pop_back();
+					auto &f = stack.back();
+					f.at = scan.pos();
+					enter(vertex_id{v}, vertex_id{f.v}, uint32{k}, uint32(stack.size()));
+					auto const child_at = scan_type::initial(g, v);
+					stack.push_back({v, child_at});
+					scan = scan_type(g, v, child_at);
 				}
 			}
 		}
