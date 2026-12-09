@@ -27,6 +27,9 @@ namespace atl::graph {
 	 * proportional to path depth. Allocation failures propagate.
 	 */
 	template<detail::scannable_graph Graph>
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] constexpr vertex_partition scc(Graph const &g) {
 		atl_assert(graph::vertex_count(g) < none);
 		std::vector<uint32> component(graph::vertex_count(g), none);
@@ -46,50 +49,89 @@ namespace atl::graph {
 		std::vector<frame> frames;
 		std::vector<vertex_id> open;
 		uint32 timer = 0, next_component = n;
+		constexpr bool rebuilds_rows = !detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>;
 		for (vertex_id s = 0; s < n; ++s) {
 			if (component[s] != none) continue;
 			component[s] = timer++;
-			frames.push_back({s, scan::initial(g, s), 1});
-			while (!frames.empty()) {
-				frame &f = frames.back();
-				auto es = scan(g, f.v, f.at);
+			auto const root_at = scan::initial(g, s);
+			frames.push_back({s, root_at, 1});
+			auto es = [&] {
+				if constexpr (rebuilds_rows)
+					return detail::nothing{};
+				else
+					return scan(g, s, root_at);
+			}();
+			auto *active_component = &component[s];
+			for (;;) {
 				bool has_descended = false;
-				while (!es.exhausted()) {
-					vertex_id const w = graph::target(es.current());
-					atl_assert(w < n);
-					es.advance();
-					if (component[w] == none) {
-						f.at = es.pos(); // Stack growth can invalidate f; save the resume position first.
-						component[w] = timer++;
-						frames.push_back({w, scan::initial(g, w), 1});
-						has_descended = true;
-						break;
+				if constexpr (rebuilds_rows) {
+					// Generated rows own inline storage: rebuild without assigning their scans.
+					frame &f = frames.back();
+					auto row = scan(g, f.v, f.at);
+					while (!row.exhausted()) {
+						vertex_id const w = graph::target(row.current());
+						atl_assert(w < n);
+						row.advance();
+						if (component[w] == none) {
+							f.at = row.pos(); // Save before stack growth can invalidate f.
+							component[w] = timer++;
+							frames.push_back({w, scan::initial(g, w), 1});
+							has_descended = true;
+							break;
+						}
+						if (component[w] < component[f.v]) {
+							component[f.v] = component[w];
+							f.is_root_candidate = 0;
+						}
 					}
-					if (component[w] < component[f.v]) {
-						component[f.v] = component[w];
-						f.is_root_candidate = 0;
+				} else {
+					while (!es.exhausted()) {
+						vertex_id const w = graph::target(es.current());
+						atl_assert(w < n);
+						es.advance();
+						if (component[w] == none) {
+							frames.back().at = es.pos();
+							component[w] = timer++;
+							auto const child_at = scan::initial(g, w);
+							frames.push_back({w, child_at, 1});
+							active_component = &component[w];
+							es = scan(g, w, child_at);
+							has_descended = true;
+							break;
+						}
+						if (component[w] < *active_component) {
+							*active_component = component[w];
+							frames.back().is_root_candidate = 0;
+						}
 					}
 				}
 				if (has_descended) continue;
-				frame const done = frames.back();
+				vertex_id const v = frames.back().v;
+				uint32 const is_root_candidate = frames.back().is_root_candidate;
 				frames.pop_back();
-				if (done.is_root_candidate) {
+				if (is_root_candidate) {
 					// close the component: everything on `open` with an
 					// index at or above the root's belongs to it
 					--next_component;
 					--timer;
-					while (!open.empty() && component[open.back()] >= component[done.v]) {
+					while (!open.empty() && component[open.back()] >= component[v]) {
 						component[open.back()] = next_component;
 						open.pop_back();
 						--timer;
 					}
-					component[done.v] = next_component;
+					component[v] = next_component;
 				} else {
-					open.push_back(done.v);
-					if (!frames.empty() && component[done.v] < component[frames.back().v]) {
-						component[frames.back().v] = component[done.v];
+					open.push_back(vertex_id{v});
+					if (!frames.empty() && component[v] < component[frames.back().v]) {
+						component[frames.back().v] = component[v];
 						frames.back().is_root_candidate = 0;
 					}
+				}
+				if (frames.empty()) break;
+				if constexpr (!rebuilds_rows) {
+					vertex_id const parent = frames.back().v;
+					active_component = &component[parent];
+					es = scan(g, parent, frames.back().at);
 				}
 			}
 		}

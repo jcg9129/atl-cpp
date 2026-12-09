@@ -1,10 +1,13 @@
 #include <atl/experimental/graph/scc_variants.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/scc.hpp>
+#include <array>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <forward_list>
 #include <limits>
 #include <random>
+#include <span>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -132,4 +135,52 @@ TEST_CASE("scc: every experimental variant against the closure oracle", "[graph]
 TEST_CASE("scc: an out-of-range edge target is asserted", "[graph]") {
 	std::vector<std::vector<int>> const bad{{1}, {7}};
 	REQUIRE(atl_test::aborts([&] { (void)g::scc(bad); }));
+}
+
+namespace {
+	/** @brief Exercise owned generated rows and borrowed spans in constant evaluation. */
+	constexpr bool generated_components() {
+		std::array<std::array<g::vertex_id, 3>, 6> const rows{{{1, 2, 3}, {2, 0, 1}, {0, 2, 3}, {4, 3, 5}, {3, 4, 5}, {5, 5, 5}}};
+		g::implicit_graph const owned(rows.size(), [&](g::vertex_id v) { return rows[v]; });
+		g::implicit_graph const borrowed(rows.size(), [&](g::vertex_id v) { return std::span<g::vertex_id const>(rows[v]); });
+		auto const a = g::scc(owned), b = g::scc(borrowed);
+		return a.count() == 3 && a.component == b.component
+			&& a.same(0, 1) && a.same(0, 2) && a.same(3, 4)
+			&& a.component[2] < a.component[3] && a.component[4] < a.component[5];
+	}
+
+	static_assert(generated_components());
+}
+
+TEST_CASE("scc: retained forward rows and generated inline rows", "[graph]") {
+	REQUIRE(generated_components());
+	std::vector<std::forward_list<g::vertex_id>> const rows{{1, 2, 3}, {2, 0, 1}, {0, 2, 3}, {4, 3, 5}, {3, 4, 5}, {5, 5, 5}};
+	auto const p = g::scc(rows);
+	REQUIRE(p.count() == 3);
+	REQUIRE(p.same(0, 1));
+	REQUIRE(p.same(0, 2));
+	REQUIRE(p.same(3, 4));
+	REQUIRE(p.component[2] < p.component[3]);
+	REQUIRE(p.component[4] < p.component[5]);
+}
+
+TEST_CASE("scc: every contender handles deep paths and cycles without recursion", "[graph]") {
+	constexpr g::vertex_id n = 100'000;
+	for (bool const cycle : {false, true}) {
+		std::vector<g::arc<>> arcs;
+		arcs.reserve(n);
+		for (g::vertex_id v = 0; v + 1 < n; ++v) arcs.push_back({v, v + 1});
+		if (cycle) arcs.push_back({n - 1, 0});
+		g::csr const net(n, arcs);
+		auto check = [&](g::vertex_partition const &p) {
+			REQUIRE(p.count() == (cycle ? 1 : n));
+			for (g::vertex_id v = 0; v < n; ++v)
+				if (p.component[v] != (cycle ? 0 : v)) FAIL("incorrect deep component at " << v);
+		};
+		check(g::scc(net));
+		check(atl::experimental::scc_by_tarjan_events(net));
+		check(atl::experimental::scc_by_tarjan(net));
+		check(atl::experimental::scc_by_gabow(net));
+		check(atl::experimental::scc_by_kosaraju(net));
+	}
 }
