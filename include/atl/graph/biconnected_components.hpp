@@ -122,7 +122,9 @@ namespace atl::graph {
 	 * Each undirected edge contributes one arc in each direction,
 	 * including every parallel copy (documented only). Repeated row access
 	 * preserves order and reference-returning rows remain valid during the call.
-	 * @return An owning atl::graph::block_decomposition. Block ids are dense
+	 * @param out Result overwritten in place, retaining vector capacities. Contents
+	 * are unspecified if allocation or graph access throws.
+	 * @post The result is an owning atl::graph::block_decomposition. Block ids are dense
 	 * in `[0, count())`, with no ordering guarantee. Self-loops belong to no
 	 * block; isolated and loop-only vertices have no group. Parallel copies
 	 * share a block. Parent arcs are scanned normally: they cannot merge a
@@ -135,10 +137,12 @@ namespace atl::graph {
 #if defined(__GNUC__)
 	[[gnu::flatten]]
 #endif
-	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {
+	constexpr void biconnected_components(Graph const &g, block_decomposition &out) {
 		atl_assert(graph::vertex_count(g) < none);
 		auto const n = uint32(graph::vertex_count(g));
-		block_decomposition r{std::vector<uint32>(n, none), {}};
+		auto &r = out;
+		r.block.assign(n, none);
+		r.top_vertices.clear();
 		// Unseen = none, live discovery ranks count down, finished ids count up.
 		// Reclaiming each closed subtree's rank suffix keeps these disjoint:
 		// live vertices + finished blocks <= n < none. No decoding pass or
@@ -259,6 +263,17 @@ namespace atl::graph {
 				if constexpr (!rebuilds_rows) es = scan(g, v, frames.back().at);
 			}
 		}
-		return r;
+	}
+
+	/** @brief Owning convenience wrapper for @ref biconnected_components(Graph const &, block_decomposition &).
+	 * @param g Graph satisfying the reuse overload's preconditions.
+	 * @return The same decomposition as the reuse overload.
+	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 */
+	template<detail::scannable_graph Graph>
+	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {
+		block_decomposition out;
+		biconnected_components(g, out);
+		return out;
 	}
 }

@@ -132,6 +132,9 @@ namespace atl::graph {
 	struct vertex_partition {
 		std::vector<uint32> component; ///< component id per vertex, in `[0, count())`
 
+		/** @brief Empty partition with zero vertices and zero components. */
+		constexpr vertex_partition() = default;
+
 		/**
 		 * @brief Wraps @p component_ids, whose ids lie in `[0, component_count)`; unused ids are allowed.
 		 * @pre Vertex and component counts fit `uint32`; `component_count + 1` fits `size_t`.
@@ -169,6 +172,6 @@ namespace atl::graph {
 
 	private:
 		// Storing the count avoids a scan of component on every query.
-		std::size_t count_;
+		std::size_t count_ = 0;
 	};
 }

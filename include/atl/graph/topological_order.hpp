@@ -74,12 +74,12 @@ namespace atl::graph {
 
 		/** @brief Kahn traversal with a degree buffer selected from the arc count. */
 		template<bool UsesHeap, scannable_graph Graph, vertex_compare Compare, typename Degree>
-		constexpr topological_order_result topological_order_run(Graph const &g, Compare cmp, std::vector<Degree> degree) {
+		constexpr void topological_order_run(Graph const &g, Compare cmp, std::vector<Degree> &degree, topological_order_result &result) {
 			atl_assert(graph::vertex_count(g) < none);
 			auto const n = graph::vertex_count(g);
 			topological_order_count_degrees(g, degree);
-			topological_order_result result;
-			result.order.resize(n);
+			// assign, not resize: GCC 15 -O3 reports a false -Warray-bounds on resize here.
+			result.order.assign(n, 0);
 			auto *const order = result.order.data();
 			std::size_t head = 0, tail = 0, ready = 0;
 			// Completed output grows from the front; the heap grows from the back.
@@ -121,11 +121,15 @@ namespace atl::graph {
 					if (--degree[v] == 0) enqueue(v);
 				}
 			}
-			if (tail == n) return result;
-			result.order.clear();
+			if (tail == n) {
+				result.cycle.clear();
+				return;
+			}
 			// Every remaining vertex has a remaining predecessor. Choose one per
 			// vertex, then follow this functional graph until a vertex repeats.
-			std::vector<vertex_id> predecessor(n, none);
+			// Kahn no longer needs the order buffer; reuse it for predecessors.
+			auto &predecessor = result.order;
+			std::ranges::fill(predecessor, none);
 			vertex_id start = none;
 			for (vertex_id u = 0; u < n; ++u)
 				if (degree[u] != 0) {
@@ -140,22 +144,40 @@ namespace atl::graph {
 				degree[start] = 0;
 				start = predecessor[start];
 			}
+			// The narrow degree buffer aliases cycle; all degree reads are done.
+			result.cycle.clear();
 			auto v = start;
 			do {
 				result.cycle.push_back(v);
 				v = predecessor[v];
 			} while (v != start);
 			std::ranges::reverse(result.cycle);
-			return result;
+			result.order.clear();
+		}
+
+		/** @brief Free the unused vector's scratch capacity in an owning result.
+		 * The reuse overloads keep it on purpose; a returned result should not.
+		 */
+		constexpr void topological_order_release_scratch(topological_order_result &out) noexcept {
+			if (out.cycle.empty())
+				std::vector<vertex_id>().swap(out.cycle);
+			else
+				std::vector<vertex_id>().swap(out.order);
 		}
 
 		/** @brief Dispatch once, keeping the counter width out of the hot loops. */
 		template<bool UsesHeap, scannable_graph Graph, vertex_compare Compare>
-		constexpr topological_order_result topological_order_dispatch(Graph const &g, Compare cmp) {
+		constexpr void topological_order_dispatch(Graph const &g, Compare cmp, topological_order_result &out) {
 			atl_assert(graph::vertex_count(g) < none);
-			if (topological_order_small_degrees(g))
-				return topological_order_run<UsesHeap>(g, std::move(cmp), std::vector<uint32>(graph::vertex_count(g)));
-			return topological_order_run<UsesHeap>(g, std::move(cmp), std::vector<uint64>(graph::vertex_count(g)));
+			out.cycle.clear();
+			if (topological_order_small_degrees(g)) {
+				// The cycle is unused during Kahn: retain its storage for narrow degrees.
+				out.cycle.assign(graph::vertex_count(g), 0);
+				topological_order_run<UsesHeap>(g, std::move(cmp), out.cycle, out);
+			} else {
+				std::vector<uint64> degree(graph::vertex_count(g));
+				topological_order_run<UsesHeap>(g, std::move(cmp), degree, out);
+			}
 		}
 	}
 
@@ -164,24 +186,54 @@ namespace atl::graph {
 	 * @pre As for scc: `vertex_count(g) < none`, valid targets (asserted),
 	 * index-resumed rows have at most `none` arcs (asserted); stable adjacency
 	 * order and reference-row lifetimes throughout the call (documented only).
-	 * @return A complete order or one directed cycle among unremoved vertices.
+	 * @param g Directed graph satisfying the stated preconditions.
+	 * @param out Overwritten order or cycle, retaining vector capacities.
+	 * Contents are unspecified if allocation, graph access or comparison throws.
+	 * @post A complete order or one directed cycle among unremoved vertices.
 	 * @complexity O(n + m) time, O(n) auxiliary storage; graph access costs additional.
 	 */
 	template<detail::scannable_graph Graph>
-	[[nodiscard]] constexpr topological_order_result topological_order(Graph const &g) {
-		return detail::topological_order_dispatch<false>(g, std::less<>{});
+	constexpr void topological_order(Graph const &g, topological_order_result &out) {
+		detail::topological_order_dispatch<false>(g, std::less<>{}, out);
 	}
 
 	/**
 	 * @brief Lexicographically smallest topological order under cmp, using a binary heap.
-	 * Defaults to ascending vertex ids with `std::less<>`.
 	 * @param g Directed graph satisfying the same preconditions as the FIFO overload.
 	 * @param cmp Strict weak order on vertex ids; equivalent ids have unspecified tie order.
-	 * @return A complete order or one directed cycle, as in the FIFO overload.
+	 * @param out Overwritten result, retaining capacities, as in the FIFO function.
+	 * @post A complete order or one directed cycle, as in the FIFO function.
 	 * @complexity O((n + m) log(n + 1)) time, O(n) auxiliary storage; comparison and graph access costs additional.
+	 */
+	template<detail::scannable_graph Graph, vertex_compare Compare>
+	constexpr void lexicographic_topological_order(Graph const &g, Compare cmp, topological_order_result &out) {
+		detail::topological_order_dispatch<true>(g, std::move(cmp), out);
+	}
+
+	/** @brief Owning FIFO topological order or cycle; see the reuse overload.
+	 * @param g Directed graph satisfying the reuse overload's preconditions.
+	 * @return A complete DAG order or one directed cycle.
+	 * @complexity O(n + m) time and O(n) storage.
+	 */
+	template<detail::scannable_graph Graph>
+	[[nodiscard]] constexpr topological_order_result topological_order(Graph const &g) {
+		topological_order_result out;
+		topological_order(g, out);
+		detail::topological_order_release_scratch(out);
+		return out;
+	}
+
+	/** @brief Owning lexicographically smallest order, defaulting to ascending ids.
+	 * @param g Directed graph satisfying the reuse overload's preconditions.
+	 * @param cmp Strict weak order on vertex ids; equivalent keys have unspecified tie order.
+	 * @return A complete DAG order or one directed cycle.
+	 * @complexity O((n + m) log(n + 1)) time and O(n) storage.
 	 */
 	template<detail::scannable_graph Graph, vertex_compare Compare = std::less<>>
 	[[nodiscard]] constexpr topological_order_result lexicographic_topological_order(Graph const &g, Compare cmp = {}) {
-		return detail::topological_order_dispatch<true>(g, std::move(cmp));
+		topological_order_result out;
+		lexicographic_topological_order(g, std::move(cmp), out);
+		detail::topological_order_release_scratch(out);
+		return out;
 	}
 }

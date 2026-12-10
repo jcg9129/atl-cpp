@@ -445,3 +445,21 @@ These are algorithm references; implementations are independent.
 - [Graph vocabulary, CSR and traversal](graph.md).
 - [Disjoint sets](dsu.md) for incremental connectivity.
 - [Time divide and conquer](time-divide-and-conquer.md) for offline connectivity.
+
+## Reusing result storage
+
+Each connectivity algorithm also accepts a caller-owned output as its final
+argument and returns `void`: `scc(g, partition)`,
+`two_edge_connected_components(g, partition)` and
+`biconnected_components(g, blocks)`. A default `vertex_partition` has zero
+vertices and zero components. Calls overwrite prior contents and retain vector
+capacities, including when reusing a result across different graph sizes.
+The owning forms are wrappers over these overloads. DFS frame stacks remain
+local scratch; there are no hidden caches. If graph access or allocation throws,
+output contents are unspecified; run the algorithm again before querying them.
+
+```cpp
+vertex_partition partition;
+scc(first_graph, partition);
+scc(next_graph, partition); // reuses component capacity
+```

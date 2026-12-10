@@ -29,6 +29,7 @@
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
 #include <atl/graph/ternarization.hpp>
+#include <atl/graph/topological_order.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/graph/two_edge_connected_components.hpp>
 #include <atl/graph/virtual_tree.hpp>
@@ -284,6 +285,19 @@ namespace graph_components_accepted {
 	template<atl::graph::detail::scannable_graph Graph>
 	void triangle(Graph const &rows) {
 		REQUIRE(atl::graph::scc(rows).count() == 1);
+		atl::graph::vertex_partition partition;
+		atl::graph::scc(rows, partition);
+		REQUIRE(partition.count() == 1);
+		atl::graph::two_edge_connected_components(rows, partition);
+		REQUIRE(partition.count() == 1);
+		atl::graph::block_decomposition blocks;
+		atl::graph::biconnected_components(rows, blocks);
+		REQUIRE(blocks.count() == 1);
+		atl::graph::topological_order_result order;
+		atl::graph::topological_order(rows, order);
+		REQUIRE(!order);
+		atl::graph::lexicographic_topological_order(rows, std::less<>{}, order);
+		REQUIRE(!order);
 		REQUIRE(atl::graph::two_edge_connected_components(rows).count() == 1);
 		REQUIRE(atl::graph::biconnected_components(rows).count() == 1);
 		REQUIRE(atl::experimental::scc_by_tarjan_events(rows).count() == 1);

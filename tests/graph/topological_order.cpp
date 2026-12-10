@@ -205,11 +205,15 @@ TEST_CASE("topological_order: degree width boundary and wide residual kernel", "
 	REQUIRE(!g::detail::topological_order_small_degrees(huge));
 	for (rows const &net : {rows{{1, 1}, {2}, {}}, rows{{1, 1}, {2}, {1, 3}, {}}}) {
 		auto const narrow = g::topological_order(net);
-		auto const wide = g::detail::topological_order_run<false>(net, std::less<>{}, std::vector<atl::uint64>(net.size()));
+		g::topological_order_result wide;
+		std::vector<atl::uint64> degree(net.size());
+		g::detail::topological_order_run<false>(net, std::less<>{}, degree, wide);
 		REQUIRE(wide.order == narrow.order);
 		REQUIRE(wide.cycle == narrow.cycle);
 		check(net, wide, bool(narrow));
-		auto const wide_heap = g::detail::topological_order_run<true>(net, std::greater<>{}, std::vector<atl::uint64>(net.size()));
+		g::topological_order_result wide_heap;
+		std::ranges::fill(degree, 0);
+		g::detail::topological_order_run<true>(net, std::greater<>{}, degree, wide_heap);
 		REQUIRE(wide_heap.order == g::lexicographic_topological_order(net, std::greater<>{}).order);
 		check(net, wide_heap, bool(narrow));
 	}

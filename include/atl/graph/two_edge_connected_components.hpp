@@ -20,7 +20,9 @@ namespace atl::graph {
 	 * Each undirected edge contributes one arc in each direction,
 	 * including every parallel copy (documented only). Repeated row access
 	 * preserves order and reference-returning rows remain valid during the call.
-	 * @return An owning partition with dense ids in `[0, count())`. Root each
+	 * @param out Result overwritten in place, retaining vector capacities. Contents
+	 * are unspecified if allocation or graph access throws.
+	 * @post The result is an owning partition with dense ids in `[0, count())`. Root each
 	 * bridge tree at the class containing its connected component's lowest
 	 * vertex: parent ids are smaller than child ids. No order is promised
 	 * across connected components. Isolated vertices form singleton classes;
@@ -34,9 +36,10 @@ namespace atl::graph {
 #if defined(__GNUC__)
 	[[gnu::flatten]]
 #endif
-	[[nodiscard]] constexpr vertex_partition two_edge_connected_components(Graph const &g) {
+	constexpr void two_edge_connected_components(Graph const &g, vertex_partition &out) {
 		atl_assert(graph::vertex_count(g) < none);
-		std::vector<uint32> component(graph::vertex_count(g), none);
+		auto &component = out.component;
+		component.assign(graph::vertex_count(g), none);
 		// component[] doubles as the discovery index during the run: indices
 		// grow upward from 0 for in-progress vertices, final ids are assigned
 		// from n downward — the ranges cannot meet, so a plain `<` comparison
@@ -159,6 +162,18 @@ namespace atl::graph {
 			}
 		}
 		for (auto &c : component) c -= next_component;
-		return vertex_partition{std::move(component), std::size_t(n - next_component)};
+		out = vertex_partition{std::move(component), std::size_t(n - next_component)};
+	}
+
+	/** @brief Owning convenience wrapper for @ref two_edge_connected_components(Graph const &, vertex_partition &).
+	 * @param g Graph satisfying the reuse overload's preconditions.
+	 * @return The same decomposition as the reuse overload.
+	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 */
+	template<detail::scannable_graph Graph>
+	[[nodiscard]] constexpr vertex_partition two_edge_connected_components(Graph const &g) {
+		vertex_partition out;
+		two_edge_connected_components(g, out);
+		return out;
 	}
 }

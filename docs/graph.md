@@ -354,7 +354,9 @@ vertices and the edges required by the interleaving.
 
 `vertex_partition` owns public `std::vector<uint32> component`, with component
 ids in `[0, count())`. The returning algorithm defines whether ids carry an
-order beyond density. Hand-built partitions may leave component ids unused.
+order beyond density. Hand-built partitions may leave component ids unused. The default constructor
+creates an empty partition with zero components. Connectivity algorithms accept
+a caller-owned output as the last argument, retaining its vector capacities.
 
 | Signature | Result | Complexity |
 |---|---|---|

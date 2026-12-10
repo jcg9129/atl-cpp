@@ -26,8 +26,12 @@ template<typename Compare>
 concept vertex_compare = std::strict_weak_order<Compare &, vertex_id, vertex_id>;
 template<detail::scannable_graph Graph>
 constexpr topological_order_result topological_order(Graph const &g);
+template<detail::scannable_graph Graph>
+constexpr void topological_order(Graph const &g, topological_order_result &out);
 template<detail::scannable_graph Graph, vertex_compare Compare = std::less<>>
 constexpr topological_order_result lexicographic_topological_order(Graph const &g, Compare cmp = {});
+template<detail::scannable_graph Graph, vertex_compare Compare>
+constexpr void lexicographic_topological_order(Graph const &g, Compare cmp, topological_order_result &out);
 ```
 
 `order` contains every vertex exactly once for a DAG. Otherwise it is empty and
@@ -41,6 +45,15 @@ the smallest available vertex under `cmp`: `std::less<>` gives the
 lexicographically smallest order, `std::greater<>` the largest, and a key lambda
 supplies a custom priority. Omitting `cmp` selects `std::less<>`. Equivalent keys have unspecified tie order; add the
 vertex id to the key when a deterministic tie break matters.
+
+The output overloads return `void` and reuse both vectors' capacities. Calls
+clear stale orders and cycles, so one result can alternate between DAGs and
+cyclic graphs of different sizes. Narrow in-degrees use the cycle buffer during
+Kahn; cycle recovery reuses the order buffer for predecessors. Wide in-degrees
+use local 64-bit scratch. Owning calls wrap the same engines and free the unused
+buffer before returning. If graph access,
+comparison or allocation throws, output contents are unspecified until the next
+successful call.
 
 ## Complexity and preconditions
 
