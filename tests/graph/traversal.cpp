@@ -6,6 +6,7 @@
 #include <concepts>
 #include <limits>
 #include <map>
+#include <memory>
 #include <queue>
 #include <random>
 #include <ranges>
@@ -987,4 +988,491 @@ TEST_CASE("BFS word reset and queue reset agree with fresh searches", "[graph]")
 		view.restart(0);
 		REQUIRE(collect(view) == collect(g::bfs(rows, 0)));
 	}
+}
+
+TEST_CASE("BFS private cursor writes back on break, return and exceptions", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1, 2}, {3}, {4}, {}, {}};
+	auto collect = [](auto &&range) {
+		std::vector<std::array<g::vertex_id, 3>> values;
+		for (auto node : range) values.push_back({node.vertex, node.parent, node.depth});
+		return values;
+	};
+	auto view = g::bfs(rows, 0);
+	auto const expected = collect(view);
+	for (auto node : view) {
+		REQUIRE(view.reachable(node.vertex));
+		if (node.vertex == 2) break;
+	}
+	REQUIRE(collect(view.rest()) == std::vector(expected.begin() + 2, expected.end()));
+	for (auto node : view)
+		if (node.vertex == 1) break;
+	REQUIRE(collect(view) == expected);
+	auto stop = [&] {
+		for (auto node : view)
+			if (node.vertex == 2) return;
+	};
+	stop();
+	REQUIRE(collect(view.rest()) == std::vector(expected.begin() + 2, expected.end()));
+	try {
+		for (auto node : view)
+			if (node.vertex == 1) throw 7;
+	} catch (int) {
+	}
+	REQUIRE(collect(view.rest()) == std::vector(expected.begin() + 1, expected.end()));
+	for (auto node : view)
+		if (node.vertex == 1) break;
+	view.finish();
+	REQUIRE(view.reachable(4));
+	REQUIRE(view.rest().empty());
+	auto copy = view;
+	REQUIRE(collect(copy) == expected);
+	auto moved = std::move(copy);
+	REQUIRE(collect(moved) == expected);
+}
+
+TEST_CASE("BFS copies share across assignment, moves and owner destruction", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1, 2}, {3}, {}, {}};
+	auto view = g::bfs(rows, 0);
+	using iterator = decltype(view.begin());
+	static_assert(std::copyable<iterator>);
+	iterator survivor;
+	{
+		auto owner = view.begin();
+		++owner;
+		survivor = owner;
+		++survivor;
+		REQUIRE((*owner).vertex == 2);
+		auto const copied = owner;
+		++owner;
+		REQUIRE((*copied).vertex == 3);
+		auto &alias = survivor;
+		survivor = alias;
+		REQUIRE((*survivor).vertex == 3);
+	}
+	REQUIRE((*survivor).vertex == 3);
+	++survivor;
+	REQUIRE(survivor == view.end());
+	{
+		auto owner = view.begin();
+		++owner;
+		auto moved = std::move(owner);
+		REQUIRE(owner == view.end());
+		REQUIRE((*moved).vertex == 1);
+		survivor = std::move(moved);
+		REQUIRE(moved == view.end());
+		++survivor;
+		REQUIRE((*survivor).vertex == 2);
+	}
+	survivor = iterator{};
+	REQUIRE((*view.rest().begin()).vertex == 2);
+}
+
+TEST_CASE("BFS assignment from an unstarted view safely invalidates shared iterators", "[graph][constexpr]") {
+	auto check = []() constexpr {
+		std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
+		for (bool move : {false, true}) {
+			for (bool begin_again : {false, true}) {
+				auto view = g::bfs(rows, 0);
+				// Repeat replacement so the generation must survive every re-emplacement.
+				for (int repetition = 0; repetition < 3; ++repetition) {
+					auto stale = view.begin();
+					auto shared = stale;
+					auto unstarted = g::bfs(rows, 0);
+					if (move)
+						view = std::move(unstarted);
+					else
+						view = unstarted;
+					if (begin_again) {
+						auto fresh = view.begin();
+						++fresh;
+						stale = {};
+						shared = {};
+						if (!std::is_constant_evaluated()
+							&& !atl_test::aborts([&] { (void)view.rest(); })) return false;
+						if ((*fresh).vertex != 1) return false;
+					}
+				}
+				if (begin_again && (*view.rest().begin()).vertex != 1) return false;
+			}
+		}
+		return true;
+	};
+	STATIC_REQUIRE(check());
+	REQUIRE(check());
+}
+
+TEST_CASE("BFS pending seeds survive partial loops and shared nested finish", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {3}, {4}, {}, {}};
+	std::array<g::vertex_id, 5> const sources{0, 0, 2, 2, 3};
+	g::epoch_marker marks(rows.size());
+	auto view = g::bfs(rows, sources, marks);
+	for (auto node : view) {
+		REQUIRE(node.vertex == 0);
+		break;
+	}
+	REQUIRE_FALSE(marks.visited(2));
+	std::vector<g::vertex_id> remaining;
+	for (auto node : view.rest()) remaining.push_back(node.vertex);
+	REQUIRE(remaining == std::vector<g::vertex_id>{0, 2, 3, 1, 4});
+	marks.next_run();
+	view.restart(sources);
+	auto owner = view.begin();
+	auto shared = owner;
+	++shared;
+	REQUIRE((*owner).vertex == 2);
+	REQUIRE((*view.rest().begin()).vertex == 2);
+	view.finish();
+	REQUIRE(owner == view.end());
+	REQUIRE(shared == view.end());
+	for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE(marks.visited(v));
+}
+
+namespace {
+	constexpr bool bfs_cursor_roundtrip() {
+		std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {3}, {4}, {5}, {}};
+		auto view = g::bfs(rows, 0);
+		{
+			auto stale = view.begin();
+			++stale;
+			++stale;			 // Advance the private cursor before publishing it.
+			auto shared = stale; // Restart requires publishing the private cursor first.
+			{
+				auto fresh = view.begin(); // Invalidates stale, including its old buffer pointer.
+				++fresh;
+				stale = {}; // Destroying an invalidated iterator cannot release fresh's private cursor.
+				if ((*fresh).vertex != 1) return false;
+			}
+		}
+		if ((*view.rest().begin()).vertex != 1) return false;
+		{
+			auto cursor = view.begin();
+			++cursor;
+			auto moved = std::move(cursor);
+			if (cursor != view.end() || (*moved).vertex != 1) return false;
+			auto copy = moved;
+			++copy;
+			if ((*moved).vertex != 2 || (*copy).parent != 1 || (*copy).depth != 2) return false;
+			view.restart(4); // Invalidates shared copies as well.
+			copy = {};
+			moved = {};
+		}
+		if ((*view.rest().begin()).vertex != 4) return false;
+		view.finish();
+		auto copied_view = view;
+		if (!copied_view.rest().empty() || !copied_view.reachable(5)) return false;
+		copied_view.restart(0).finish();
+		return copied_view.reachable(3) && !view.reachable(3);
+	}
+
+	static_assert(bfs_cursor_roundtrip());
+
+	constexpr bool bfs_shared_view_copies() {
+		std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {3}, {4}, {5}, {}};
+		auto view = g::bfs(rows, 0);
+		auto cursor = view.begin();
+		++cursor;
+		++cursor;
+		auto shared = cursor;
+		auto copied = view;
+		if ((*copied.rest().begin()).vertex != 2 || (*cursor).vertex != 2) return false;
+		copied.finish();
+		if (!copied.reachable(5) || view.reachable(5)) return false;
+		auto moved = std::move(view);
+		cursor = {}; // Moving the view invalidates the old shared iterator.
+		if ((*moved.rest().begin()).vertex != 2) return false;
+		auto target = g::bfs(rows, 4);
+		auto old = target.begin();
+		auto old_copy = old;
+		target = moved;
+		old = {}; // Assignment invalidates the destination's shared iterator.
+		if ((*target.rest().begin()).vertex != 2) return false;
+		auto live = moved.rest().begin();
+		++live;
+		auto live_copy = live;
+		target = std::move(moved);
+		live = {};
+		return (*target.rest().begin()).vertex == 3;
+	}
+
+	static_assert(bfs_shared_view_copies());
+
+}
+
+TEST_CASE("BFS private cursors publish, share, move and invalidate safely", "[graph][constexpr]") {
+	REQUIRE(bfs_cursor_roundtrip());
+	REQUIRE(bfs_shared_view_copies());
+}
+
+TEST_CASE("BFS asserts private view operations and allows marker queries", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
+	auto check = [&](auto action) {
+		REQUIRE(atl_test::aborts([&] {
+			auto view = g::bfs(rows, 0);
+			auto cursor = view.begin();
+			++cursor;
+			REQUIRE(view.reachable(1));
+			action(view);
+		}));
+	};
+	check([](auto &view) { (void)view.rest(); });
+	check([](auto &view) { view.finish(); });
+	check([](auto &view) { std::move(view).finish(); });
+	check([](auto &view) { (void)view.begin(); });
+	check([](auto &view) { view.restart(1); });
+	check([](auto &view) { view.restart(std::array<g::vertex_id, 2>{1, 2}); });
+	check([](auto &view) { auto copy = view; });
+	check([](auto &view) { auto moved = std::move(view); });
+	check([&](auto &view) { auto target = g::bfs(rows, 0); target = view; });
+	check([&](auto &view) { auto target = g::bfs(rows, 0); target = std::move(view); });
+	check([&](auto &view) { auto source = g::bfs(rows, 0); view = source; });
+	check([&](auto &view) { auto source = g::bfs(rows, 0); view = std::move(source); });
+	check([&](auto &view) { auto source = g::bfs(rows, 0); source.finish(); view = source; });
+	check([&](auto &view) { auto source = g::bfs(rows, 0); source.finish(); view = std::move(source); });
+	check([](auto &view) { auto &alias = view; view = alias; });
+	check([](auto &view) { auto &alias = view; view = std::move(alias); });
+}
+
+TEST_CASE("BFS rejects use of iterators invalidated by begin or restart", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}};
+	for (bool restart : {false, true}) {
+		auto check = [&](auto action) {
+			REQUIRE(atl_test::aborts([&] {
+				auto view = g::bfs(rows, 0);
+				auto stale = view.begin();
+				auto shared = stale;
+				if (restart)
+					view.restart(1);
+				else
+					(void)view.begin();
+				action(stale);
+			}));
+		};
+		check([](auto &cursor) { (void)*cursor; });
+		check([](auto &cursor) { ++cursor; });
+		check([](auto &cursor) { (void)(cursor == std::default_sentinel); });
+		check([](auto &cursor) { auto copy = cursor; });
+	}
+}
+
+TEST_CASE("BFS transfers move-only generated rows without regeneration", "[graph]") {
+	struct row {
+		std::unique_ptr<g::vertex_id[]> values;
+		std::size_t length = 0;
+		row() = default;
+
+		explicit row(g::vertex_id v) : length(v < 3 ? 1 : 0) {
+			if (length) {
+				values = std::make_unique<g::vertex_id[]>(1);
+				values[0] = v + 1;
+			}
+		}
+
+		g::vertex_id const *begin() const { return values.get(); }
+
+		g::vertex_id const *end() const { return length ? values.get() + length : values.get(); }
+
+		std::size_t size() const { return length; }
+	};
+
+	std::array<unsigned, 4> generated{};
+	auto graph = g::implicit_graph(4, [&](g::vertex_id v) { ++generated[v]; return row(v); });
+	auto view = g::bfs(graph, 0);
+	static_assert(std::ranges::input_range<decltype(view)>);
+	static_assert(!std::copy_constructible<decltype(view)>);
+	{
+		auto owner = view.begin();
+		++owner;
+		auto copy = owner;
+		++copy;
+		REQUIRE((*owner).vertex == 2);
+	}
+	std::vector<g::vertex_id> remaining;
+	for (auto node : view.rest()) remaining.push_back(node.vertex);
+	REQUIRE(remaining == std::vector<g::vertex_id>{2, 3});
+	REQUIRE(generated == std::array<unsigned, 4>{1, 1, 1, 1});
+}
+
+TEST_CASE("BFS keeps potentially throwing row transfers out of cursor destruction", "[graph]") {
+	struct row {
+		std::vector<g::vertex_id> values;
+		row() = default;
+
+		explicit row(g::vertex_id v) {
+			if (v < 3) values.push_back(v + 1);
+		}
+
+		row(row &&) = default;
+
+		row &operator=(row &&other) noexcept(false) {
+			values = std::move(other.values);
+			return *this;
+		}
+
+		auto begin() const { return values.begin(); }
+
+		auto end() const { return values.end(); }
+
+		std::size_t size() const { return values.size(); }
+	};
+
+	auto graph = g::implicit_graph(4, [](g::vertex_id v) { return row(v); });
+	auto view = g::bfs(graph, 0);
+	{
+		auto cursor = view.begin();
+		++cursor;
+		REQUIRE((*cursor).vertex == 1);
+	}
+	std::vector<g::vertex_id> remaining;
+	for (auto node : view.rest()) remaining.push_back(node.vertex);
+	REQUIRE(remaining == std::vector<g::vertex_id>{1, 2, 3});
+}
+
+TEST_CASE("BFS copies views with copy-constructible rows without copy assignment", "[graph]") {
+	struct row {
+		std::vector<g::vertex_id> values;
+		row() = default;
+
+		explicit row(g::vertex_id v) {
+			if (v < 3) values.push_back(v + 1);
+		}
+
+		row(row const &) = default;
+		row(row &&) = default;
+		row &operator=(row const &) = delete;
+		row &operator=(row &&) = default;
+
+		auto begin() const { return values.begin(); }
+
+		auto end() const { return values.end(); }
+
+		std::size_t size() const { return values.size(); }
+	};
+
+	auto graph = g::implicit_graph(4, [](g::vertex_id v) { return row(v); });
+	auto view = g::bfs(graph, 0);
+	static_assert(std::copyable<decltype(view)>);
+	for (auto node : view)
+		if (node.vertex == 1) break;
+	auto copy = view;
+	view = copy;
+	std::vector<g::vertex_id> remaining;
+	for (auto node : copy.rest()) remaining.push_back(node.vertex);
+	REQUIRE(remaining == std::vector<g::vertex_id>{1, 2, 3});
+	REQUIRE((*view.rest().begin()).vertex == 1);
+}
+
+TEST_CASE("BFS owned queue fills its reservation across levels and duplicate seeds", "[graph]") {
+	constexpr g::vertex_id n = 129;
+	std::vector<g::arc<>> arcs;
+	for (g::vertex_id v = 0; v < n; ++v) {
+		arcs.push_back({v, v});
+		arcs.push_back({v, (v + 1) % n});
+		arcs.push_back({v, (v + 1) % n});
+	}
+	g::csr<g::vertex_id> const graph(n, arcs);
+	auto view = g::bfs(graph, 0);
+	for (int run = 0; run < 3; ++run) {
+		g::vertex_id count = 0;
+		for (auto node : view) {
+			REQUIRE(node.vertex == count);
+			REQUIRE(node.parent == (count ? count - 1 : 0));
+			REQUIRE(node.depth == count);
+			if (++count == 65 && run == 0) break;
+		}
+		REQUIRE(count == (run == 0 ? 65 : n));
+	}
+	std::vector<g::vertex_id> sources;
+	for (g::vertex_id v = 0; v < n; ++v) {
+		sources.push_back(v);
+		sources.push_back(v);
+	}
+	view.restart(sources);
+	g::vertex_id count = 0;
+	for (auto node : view) {
+		REQUIRE(node.vertex == count++);
+		REQUIRE(node.parent == node.vertex);
+		REQUIRE(node.depth == 0);
+	}
+	REQUIRE(count == n);
+	REQUIRE(view.rest().empty());
+}
+
+TEST_CASE("BFS generated scans survive view copies and moves mid-row", "[graph]") {
+	std::array<unsigned, 9> generated{};
+	auto graph = g::implicit_graph(9, [&](g::vertex_id u) {
+		++generated[u];
+		atl::static_vector<g::vertex_id, 4> row;
+		row.push_back(u);
+		if (u + 1 < 9) row.push_back(u + 1);
+		if (u + 3 < 9) row.push_back(u + 3);
+		row.push_back(u);
+		return row;
+	});
+	auto view = g::bfs(graph, 0);
+	{
+		auto cursor = view.begin();
+		++cursor;
+		REQUIRE((*cursor).vertex == 1);
+	}
+	auto const before_copy = generated;
+	auto copy = view;
+	auto moved = std::move(copy);
+	auto assigned = g::bfs(graph, 8);
+	assigned = moved;
+	auto move_assigned = g::bfs(graph, 8);
+	move_assigned = std::move(assigned);
+	REQUIRE(generated == before_copy);
+
+	auto suffix = [](auto &remaining) {
+		std::vector<std::array<g::vertex_id, 3>> nodes;
+		for (auto node : remaining.rest()) nodes.push_back({node.vertex, node.parent, node.depth});
+		return nodes;
+	};
+	auto const expected = suffix(view);
+	REQUIRE(suffix(moved) == expected);
+	REQUIRE(suffix(move_assigned) == expected);
+	REQUIRE(expected.front() == std::array<g::vertex_id, 3>{1, 0, 1});
+	REQUIRE(expected[1] == std::array<g::vertex_id, 3>{3, 0, 1});
+	REQUIRE(generated[0] == 1); // The partially scanned row was copied, never regenerated.
+
+	// Completed and unseeded scans also have valid copy/move representations.
+	auto completed = view;
+	auto completed_move = std::move(completed);
+	REQUIRE(completed_move.rest().empty());
+	std::array<g::vertex_id, 0> sources{};
+	auto empty = g::bfs(graph, sources);
+	empty.finish();
+	auto empty_copy = empty;
+	auto empty_move = std::move(empty_copy);
+	REQUIRE(empty_move.rest().empty());
+}
+
+namespace {
+	constexpr bool generated_bfs_view_transfer() {
+		auto graph = g::implicit_graph(5, [](g::vertex_id v) {
+			atl::static_vector<g::vertex_id, 4> row;
+			row.push_back(v);
+			if (v + 1 < 5) row.push_back(v + 1);
+			if (v + 2 < 5) row.push_back(v + 2);
+			return row;
+		});
+		auto view = g::bfs(graph, 0);
+		{
+			auto cursor = view.begin();
+			++cursor;
+		}
+		auto copy = view;
+		auto moved = std::move(copy);
+		auto assigned = g::bfs(graph, 4);
+		assigned = moved;
+		view = std::move(assigned);
+		g::vertex_id expected = 1;
+		for (auto node : view.rest()) {
+			if (node.vertex != expected++) return false;
+			if (node.depth != (node.vertex + 1) / 2) return false;
+		}
+		return expected == 5;
+	}
+
+	static_assert(generated_bfs_view_transfer());
 }

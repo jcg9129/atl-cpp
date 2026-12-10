@@ -30,8 +30,10 @@ TEST_CASE("search views allocate no storage when repeating a warmed run", "[grap
 		auto restart = [&] {
 			view.restart(0).finish();
 			view.restart(sources).finish();
-			auto cursor = view.begin();
-			++cursor;
+			{
+				auto cursor = view.begin();
+				++cursor;
+			}
 			view.finish();
 		};
 		REQUIRE(atl_bench::memory::probe(restart).allocations == 0);
@@ -57,4 +59,19 @@ TEST_CASE("epoch traversal restarts reuse frontier storage", "[graph][allocation
 	};
 	check([&](auto roots, auto &marks) { return g::bfs(rows, roots, marks); });
 	check([&](auto roots, auto &marks) { return g::dfs(rows, roots, marks); });
+}
+
+TEST_CASE("BFS external queue grows only with the reached component", "[graph][allocations]") {
+	std::vector<std::vector<g::vertex_id>> rows(100000);
+	rows[0] = {1};
+	g::epoch_marker marks(rows.size());
+	auto view = g::bfs(rows, 0, marks);
+	auto run = [&] { return consume(view); };
+	auto const memory = atl_bench::memory::probe(run);
+	REQUIRE(memory.allocations == 2);
+	REQUIRE(memory.peak_bytes < 1024);
+	REQUIRE(view.reachable(1));
+	REQUIRE_FALSE(view.reachable(2));
+	marks.next_run();
+	REQUIRE(atl_bench::memory::probe(run).allocations == 0);
 }

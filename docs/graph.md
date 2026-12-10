@@ -211,6 +211,18 @@ and returns it by move. `reachable(v)` reports discovery from the marker,
 including caller-supplied marks (for custom markers this query requires
 `visited(v) const`). Dijkstra instead reports settlement.
 
+BFS and DFS iterators follow the STL single-pass input-iterator convention.
+Copying an iterator shares its position; moving transfers it. An unshared
+iterator keeps its working cursor locally and writes it back on destruction, so
+`break` saves the current yield. Before calling `rest()`, `finish()`,
+`begin()`, `restart()`, or copying, moving or assigning the view, destroy that
+iterator or copy it to enable shared iteration (asserted). Thus nested
+resumption requires an iterator copy first. `begin()` and `restart()`
+invalidate all existing iterators; destroying an invalidated iterator is
+harmless. Copying the view copies its published position. Moving or assigning
+it invalidates affected cursors. The view must outlive its iterators.
+`reachable()` is valid during iteration.
+
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs
 one touched id per discovery while the run is sparse, capping capacity at
@@ -229,9 +241,7 @@ Their iterators have `value_type = visit`, `difference_type = std::ptrdiff_t`,
 `iterator_concept = std::input_iterator_tag`, read-only dereference, prefix
 increment, void postfix increment and sentinel equality. An unbound cursor
 equals the sentinel. Cursors borrow the view and share its position; copying
-a cursor does not create independent traversal state. The view must outlive
-its iterators. A new `begin()`, `restart()`, move or assignment invalidates
-previous cursors.
+a cursor does not create independent traversal state.
 
 ### DFS events and folds
 
@@ -538,6 +548,26 @@ On stored rows `dfs_visit` keeps the active row's scan in registers and builds a
 child's scan from the position it has just computed, instead of reloading the
 row from the frame after every push and pop; that is where the grid and path
 gains come from.
+
+The BFS view's iterator keeps its scan cursor and queue end in locals and
+writes them back only when it is destroyed or copied, so a range-for over the
+view compiles to the same loop as `bfs_visit`. Same server type, GCC 15.2.0,
+`-O2 -DNDEBUG`, 2026-12-09, full traversal from vertex 0, minimum of 2 runs of
+15 samples, milliseconds; view before / after / `bfs_visit`:
+
+| Input | owned bit marker | caller byte marker |
+|---|---:|---:|
+| random n=4e6 m=1.6e7 | 526 / 458 / 450 | 416 / 348 / 315 |
+| n=4e6 m=1.6e7 | 442 / 455 / 445 | 395 / 333 / 313 |
+| n=1e5 m=4e5 | 3.1 / 2.9 / 2.8 | 3.1 / 2.8 / 2.8 |
+| n=1e6 m=4e6, `vector<vector>` | 120 / 117 / 113 | 85.9 / 77.8 / 75.9 |
+| 2000x2000 grid, CSR | 48.2 / 47.2 / 45.3 | 48.2 / 46.5 / 43.0 |
+| path n=1e6 | 4.6 / 3.4 / 3.3 | 5.1 / 3.3 / 3.3 |
+| 2000x2000 grid, generated rows | 54.3 / 50.4 / 23.6 | 53.1 / 53.2 / 17.7 |
+
+Generated rows remain the exception: each row is produced by value and copied
+into the view's retained scan, which `bfs_visit` avoids by scanning its local
+row directly.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.

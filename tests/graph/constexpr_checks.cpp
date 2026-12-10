@@ -1012,8 +1012,10 @@ namespace search_iteration_checks {
 			for ([[maybe_unused]] auto node : view) ++count;
 			for ([[maybe_unused]] auto node : view) ++count;
 			if (count != 6) return false;
-			auto cursor = view.begin();
-			++cursor;
+			{
+				auto cursor = view.begin();
+				++cursor;
+			}
 			if ((*view.rest().begin()).vertex != 1) return false;
 			if (&view.finish() != &view || !view.rest().empty()) return false;
 			view.restart(3).finish();
@@ -1043,4 +1045,56 @@ namespace search_iteration_checks {
 
 TEST_CASE("search iteration members constant-evaluate", "[graph][constexpr]") {
 	REQUIRE(search_iteration_checks::run());
+}
+
+namespace bfs_cursor_checks {
+	constexpr bool roundtrip() {
+		using namespace atl::graph;
+		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {3}, {3}, {}, {5}, {}};
+		auto collect = [](auto &&range) {
+			std::vector<std::array<vertex_id, 3>> result;
+			for (auto node : range) result.push_back({node.vertex, node.parent, node.depth});
+			return result;
+		};
+		auto view = bfs(rows, 0);
+		auto const expected = collect(view);
+		for (auto node : view)
+			if (node.vertex == 2) break;
+		if (collect(view.rest()) != std::vector(expected.begin() + 2, expected.end())) return false;
+		for (auto node : view)
+			if (node.vertex == 1) break;
+		if (collect(view) != expected) return false;
+		{
+			auto owner = view.begin();
+			++owner;
+			auto const copied = owner;
+			++owner;
+			if ((*copied).vertex != 2) return false;
+			view.finish();
+			if (owner != view.end() || copied != view.end()) return false;
+		}
+		{
+			auto owner = view.begin();
+			++owner;
+			auto moved = std::move(owner);
+			if (owner != view.end() || (*moved).vertex != 1) return false;
+		}
+		if ((*view.rest().begin()).vertex != 1) return false;
+		view.finish();
+		if (!view.reachable(3) || view.reachable(4)) return false;
+		epoch_marker marks(rows.size());
+		marks.try_visit(5);
+		auto multi = bfs(rows, std::array<vertex_id, 5>{0, 0, 4, 2, 4}, marks);
+		for ([[maybe_unused]] auto node : multi) break;
+		if (marks.visited(4)) return false;
+		auto const remaining = collect(multi.rest());
+		return remaining == std::vector<std::array<vertex_id, 3>>{{0, 0, 0}, {4, 4, 0}, {2, 2, 0}, {1, 0, 1}, {3, 2, 1}}
+			&& marks.visited(5);
+	}
+
+	static_assert(roundtrip());
+}
+
+TEST_CASE("BFS cursor destruction, sharing and pending seeds constant-evaluate", "[graph][constexpr]") {
+	CHECK(bfs_cursor_checks::roundtrip());
 }
