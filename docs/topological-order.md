@@ -56,9 +56,46 @@ The same scannable graph types as [SCC](graph-components.md) are supported.
 
 ## Measured performance
 
-No timings recorded. [benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
-compares the library, a plain Kahn reference and an SCC-based order on a
-million-vertex random DAG. Benchmarks are built separately from tests.
+[benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
+compares iterative Kahn FIFO, Kahn LIFO and DFS reverse postorder over the same
+CSR, alongside the library FIFO and lexicographic overloads and a binary-heap
+lexicographic baseline. Deterministic inputs cover random DAGs at three sizes,
+a wide 16-level DAG, a deep DAG containing a full path, a right/down grid and a
+cyclic graph. Construction and order/cycle validation happen outside timing.
+Each row reports peak additional live allocation bytes through the benchmark
+memory harness, including its returned result.
+
+With `ATL_BENCH_EXTERNAL=ON`, available Boost Graph `topological_sort` and LEMON
+`topologicalSort`/`checkedTopologicalSort` rows use prepared CSR representations
+with the same vertices, arcs and row order. Adapters are separate C++17
+translation units; their names include library versions. Cyclic inputs use
+Boost's DAG exception and LEMON's checked API. External rows return a DAG test
+and, on success, a complete order; atl and the handwritten candidates also
+report a cycle. Boost's exception-runtime allocations can bypass the allocation
+harness, so its cyclic row's peak is a lower bound. Benchmarks are built
+separately from tests.
+
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+1.83.0, LEMON 1.3.1 (C++17). Minimum of 3 runs of 15 samples, milliseconds /
+peak MB. "before" is the previous library on the same server in the same run.
+The n=1e6 random, wide and deep rows varied up to 1.9x between runs on this
+server and are left out.
+
+| Input | library | library before | hand Kahn | DFS postorder | Boost Graph | LEMON |
+|---|---:|---:|---:|---:|---:|---:|
+| random n=1e5 m=4e5 | 3.2 / 0.8 | 4.3 / 1.2 | 3.1 | 3.5 | 4.7 / 0.8 | 5.9 / 0.8 |
+| random n=4e6 m=1.6e7 | 330 / 32 | 415 / 48 | 307 | 397 | 877 / 32 | 949 / 33 |
+| 2000x2000 grid, right/down | 46.8 / 32 | 55.0 / 48 | 47.9 | 51.7 | 58.3 / 32 | 33.0 / 33 |
+| cyclic n=1e6 m=4e6 | 18.2 / 12 | 23.5 / 16 | 16.4 | 116 | 251 / 58 | 198 / 8 |
+
+In-degree counters are 32-bit whenever the arc count fits, which is what cut a
+third of the memory and most of the time. Kahn's FIFO beats DFS reverse
+postorder on these rows, most of all on cyclic input, where Kahn stops as soon
+as the ready queue empties while DFS must reach a back arc. LEMON wins on the
+grid: its DFS walks the row-major ids backwards, while FIFO visits the grid by
+anti-diagonals, whose consecutive vertices are 1999 ids apart in CSR rows and
+counters. The lexicographic overload is faster still there (19.6 ms), since it
+visits ids in increasing order.
 
 ## Pitfalls and notes
 
@@ -75,9 +112,12 @@ lexicographically smallest order `2 3 1`, while the positions recipe gives
 ## How it works
 
 Kahn's invariant is that the ready vertices have zero remaining indegree. Each
-arc is counted once and removed once. The FIFO overload reuses its output vector
-as the queue; the priority overload reverses the heap comparator to expose the
-user's smallest ready vertex. If removal stops early, each remaining vertex has
+arc is counted once and removed once. In-degree counters use 32 bits when the
+total arc count fits, with a 64-bit fallback for larger graphs (including
+parallel arcs). CSR supplies this count directly; other adapters count their
+rows before selecting the counter width. The FIFO overload reuses its output
+vector as the queue. The priority overload reverses the heap comparator to
+expose the user's smallest ready vertex. If removal stops early, each remaining vertex has
 a remaining predecessor. A linear scan chooses one predecessor per remaining
 vertex, then a walk reaches a repeated vertex. Reversing that cycle's predecessor
 sequence produces forward directed arcs.
