@@ -463,3 +463,33 @@ vertex_partition partition;
 scc(first_graph, partition);
 scc(next_graph, partition); // reuses component capacity
 ```
+
+## Direct bridge list: `bridges`
+
+```cpp
+#include <atl/graph/two_edge_connected_components.hpp>
+
+template<detail::scannable_graph Graph>
+constexpr std::vector<arc<>> bridges(Graph const &g);
+template<detail::scannable_graph Graph>
+constexpr void bridges(Graph const &g, std::vector<arc<>> &out);
+```
+
+The bridge example above demonstrates the reuse form while preserving its
+partition-count output.
+
+The graph concepts, symmetric-adjacency preconditions and supported multigraphs
+are the same as for `two_edge_connected_components`. Each bridge appears once
+as the existing unweighted `arc<>` type: `from` is its DFS parent and `to` its
+DFS child. Roots are visited in ascending vertex order, rows in adjacency order,
+and bridges are emitted when their child finishes. The resulting order is
+deterministic for stable adjacency. Parallel copies and self-loops are never
+bridges. Isolated vertices add nothing; an empty graph returns an empty list.
+
+The shared 2ECC DFS emits a bridge directly when its child's subtree has no
+back edge to the parent or an earlier ancestor, after skipping one reverse
+tree arc. It does not construct a partition first. Time is
+O(n + m), with O(n) auxiliary storage and explicit heap frames. The output
+version returns `void`, clears stale bridges and retains the vector's capacity;
+its DFS scratch is local and may still allocate. Allocation and graph-access
+failures propagate and leave output contents unspecified.

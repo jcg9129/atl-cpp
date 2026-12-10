@@ -810,3 +810,14 @@ namespace {
 	static_assert(accepts_topological_compare<std::less<>>);
 	static_assert(!accepts_topological_compare<int>);
 }
+
+namespace {
+	template<typename Graph>
+	concept accepts_bridge_list = requires(Graph const &rows, std::vector<atl::graph::arc<>> &out) {
+		atl::graph::bridges(rows);
+		atl::graph::bridges(rows, out);
+	};
+	static_assert(accepts_bridge_list<std::vector<std::vector<int>>>);
+	static_assert(!accepts_bridge_list<int>);
+	static_assert(!accepts_bridge_list<std::vector<std::vector<bool>>>);
+}

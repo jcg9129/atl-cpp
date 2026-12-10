@@ -350,6 +350,12 @@ marker can explore a tiny reachable region of an implicit domain with up to
 stop when the smaller component exhausts, scanning only that side's reachable
 vertices and the edges required by the interleaving.
 
+`bridges(g)` in `two_edge_connected_components.hpp` returns each bridge once as
+`arc<>` in DFS parent-to-child orientation and child-completion order. It shares
+the 2ECC search directly. `bridges(g, out)` reuses the output vector capacity.
+Both take O(n + m) time and O(n) auxiliary storage; see
+[connectivity](graph-components.md) for preconditions and order details.
+
 ## Vertex groups and partitions
 
 `vertex_partition` owns public `std::vector<uint32> component`, with component

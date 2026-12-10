@@ -138,3 +138,17 @@ TEST_CASE("connectivity reuse retains result allocations on warmed graphs", "[gr
 		check_order(net, [](auto const &graph, auto &out) { g::lexicographic_topological_order(graph, std::less<>{}, out); });
 	}
 }
+
+TEST_CASE("bridge reuse allocates scratch but retains bridge result storage", "[graph][allocations]") {
+	std::vector<std::vector<g::vertex_id>> const star{{1, 2, 3}, {0}, {0}, {0}};
+	std::vector<g::arc<>> out;
+	g::bridges(star, out);
+	auto const *storage = out.data();
+	auto reuse = [&] { g::bridges(star, out); };
+	auto owning = [&] { return g::bridges(star); };
+	auto const reused = atl_bench::memory::probe(reuse);
+	auto const fresh = atl_bench::memory::probe(owning);
+	// Three bridges grow the owning result at sizes 1, 2 and 3; DFS scratch is identical.
+	REQUIRE(fresh.allocations == reused.allocations + 3);
+	REQUIRE(out.data() == storage);
+}

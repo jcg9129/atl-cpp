@@ -10,6 +10,7 @@
 #include <limits>
 #include <list>
 #include <random>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -29,6 +30,31 @@ endpoints stay connected. O(m^2 alpha), the tiny-n oracle. */
 			bridge[i] = !d.same(arcs[i].from, arcs[i].to);
 		}
 		return bridge;
+	}
+
+	using endpoints = std::pair<g::vertex_id, g::vertex_id>;
+
+	std::vector<endpoints> bridge_set(std::vector<g::arc<>> const &bridges) {
+		std::vector<endpoints> result;
+		for (auto const &e : bridges) result.emplace_back((std::min)(e.from, e.to), (std::max)(e.from, e.to));
+		std::ranges::sort(result);
+		return result;
+	}
+
+	void check_direct_bridges(std::size_t n, std::vector<g::arc<>> const &arcs) {
+		auto const mask = brute_bridges(n, arcs);
+		std::vector<g::arc<>> expected;
+		for (std::size_t i = 0; i < arcs.size(); ++i)
+			if (mask[i]) expected.push_back(arcs[i]);
+		auto const net = g::undirected_csr(n, arcs);
+		auto const actual = g::bridges(net);
+		REQUIRE(bridge_set(actual) == bridge_set(expected));
+		std::vector<std::list<g::vertex_id>> forward(n);
+		for (auto const &e : arcs) {
+			forward[e.from].push_back(e.to);
+			forward[e.to].push_back(e.from);
+		}
+		REQUIRE(bridge_set(g::bridges(forward)) == bridge_set(expected));
 	}
 
 	/** @brief True iff `p` is exactly connectivity over the non-bridge edges, the
@@ -58,6 +84,7 @@ TEST_CASE("two_edge_connected_components: components match the delete-an-edge or
 
 	auto const r = g::two_edge_connected_components(net);
 	auto const bridge = brute_bridges(n, arcs);
+	check_direct_bridges(n, arcs);
 
 	REQUIRE(r.component.size() == n);
 	for (g::vertex_id v = 0; v < n; ++v) REQUIRE(r.component[v] < r.count());
@@ -125,6 +152,7 @@ TEST_CASE("two_edge_connected_components: variants match the oracle on canonical
 		{5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}}},
 	};
 	for (auto const &[n, arcs] : shapes) {
+		check_direct_bridges(n, arcs);
 		auto const net = g::undirected_csr(n, arcs);
 		REQUIRE(matches_bridge_oracle(n, arcs, g::two_edge_connected_components(net)));
 		REQUIRE(matches_bridge_oracle(n, arcs, ex::two_edge_connected_components_by_low_link(net)));
@@ -166,10 +194,12 @@ TEST_CASE("two_edge_connected_components: canonical shapes", "[graph]") {
 		line[v + 1].push_back(v);
 	}
 	REQUIRE(g::two_edge_connected_components(line).count() == deep);
+	REQUIRE(g::bridges(line).size() == deep - 1);
 
 	line[deep - 1].push_back(0);
 	line[0].push_back(g::vertex_id(deep - 1));
 	REQUIRE(g::two_edge_connected_components(line).count() == 1);
+	REQUIRE(g::bridges(line).empty());
 }
 
 TEST_CASE("two_edge_connected_components: an out-of-range edge target is asserted", "[graph]") {
@@ -184,6 +214,11 @@ namespace {
 		auto const neighbors = [&](g::vertex_id v) { return rows[v]; };
 		g::implicit_graph const generated(rows.size(), neighbors);
 		auto const p = g::two_edge_connected_components(generated);
+		auto const direct = g::bridges(generated);
+		std::vector<g::arc<>> reused;
+		g::bridges(generated, reused);
+		if (direct.size() != 1 || reused.size() != 1 || direct[0].from != 3 || direct[0].to != 4
+			|| reused[0].from != 3 || reused[0].to != 4) return false;
 		return p.count() == 4 && p.same(0, 3) && p.same(4, 5)
 			&& !p.same(3, 4) && !p.same(5, 6) && !p.same(6, 7)
 			&& p.component[3] < p.component[4];
@@ -232,5 +267,35 @@ TEST_CASE("two_edge_connected_components: all variants handle a deep path and cy
 		REQUIRE(ex::two_edge_connected_components_by_low_link(net).count() == expected);
 		REQUIRE(ex::two_edge_connected_components_by_gabow(net).count() == expected);
 		REQUIRE(ex::two_edge_connected_components_by_chain_decomposition(net).count() == expected);
+	}
+}
+
+TEST_CASE("bridges: random multigraphs match edge-removal definition", "[graph][bridges]") {
+	std::mt19937 rng(917);
+	check_direct_bridges(0, {});
+	for (int trial = 0; trial < 500; ++trial) {
+		auto const n = std::size_t(1 + rng() % 12);
+		std::vector<g::arc<>> arcs;
+		auto const m = rng() % 40;
+		for (unsigned i = 0; i < m; ++i) arcs.push_back({g::vertex_id(rng() % n), g::vertex_id(rng() % n)});
+		check_direct_bridges(n, arcs);
+	}
+}
+
+TEST_CASE("bridges: deterministic DFS orientation, completion order and capacity reuse", "[graph][bridges]") {
+	std::vector<g::arc<>> const arcs{{0, 2}, {0, 1}, {2, 3}, {4, 5}};
+	auto const net = g::undirected_csr(6, arcs);
+	auto const actual = g::bridges(net);
+	std::vector<endpoints> oriented;
+	for (auto const &e : actual) oriented.emplace_back(e.from, e.to);
+	REQUIRE(oriented == std::vector<endpoints>{{2, 3}, {0, 2}, {0, 1}, {4, 5}});
+	std::vector<g::arc<>> out;
+	g::bridges(net, out);
+	auto const *storage = out.data();
+	for (auto const &graph : {g::undirected_csr(2, std::vector<g::arc<>>{{0, 1}}),
+							  g::undirected_csr(0, std::vector<g::arc<>>{}), net}) {
+		g::bridges(graph, out);
+		REQUIRE(out.data() == storage);
+		REQUIRE(bridge_set(out) == bridge_set(g::bridges(graph)));
 	}
 }

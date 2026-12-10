@@ -285,6 +285,10 @@ namespace graph_components_accepted {
 	template<atl::graph::detail::scannable_graph Graph>
 	void triangle(Graph const &rows) {
 		REQUIRE(atl::graph::scc(rows).count() == 1);
+		REQUIRE(atl::graph::bridges(rows).empty());
+		std::vector<atl::graph::arc<>> bridge_list;
+		atl::graph::bridges(rows, bridge_list);
+		REQUIRE(bridge_list.empty());
 		atl::graph::vertex_partition partition;
 		atl::graph::scc(rows, partition);
 		REQUIRE(partition.count() == 1);
