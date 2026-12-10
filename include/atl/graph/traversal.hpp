@@ -579,9 +579,10 @@ namespace atl::graph {
 
 			/** @brief Reconstruct metadata using an iterator's cached discovery. */
 			constexpr visit read(vertex_id current) const {
-				// External single-source runs enter expansion immediately, but their
-				// initial queue entry still yields the source at depth zero.
-				bool const is_seed = seeding_ || (!owns_marks && scan_ == 0 && order_.size() == 1);
+				// External generated-row runs enter expansion immediately, but their
+				// initial queue entry still yields the source at depth zero. Stored rows
+				// retain the seed phase so their metadata needs only that flag.
+				bool const is_seed = seeding_ || (!owns_marks && retains_row && scan_ == 0 && order_.size() == 1);
 				return {current, is_seed ? current : order_[scan_], is_seed ? 0 : depth_};
 			}
 		};
@@ -668,7 +669,7 @@ namespace atl::graph {
 				std::size_t first = 0;
 				while (first < sources.size() && !marks_.get().try_visit(sources[first])) ++first;
 				if (first == sources.size()) {
-					if constexpr (!owns_marks) this->seeding_ = false;
+					if constexpr (!owns_marks && retains_row) this->seeding_ = false;
 					is_done_ = true;
 					return;
 				}
@@ -684,7 +685,7 @@ namespace atl::graph {
 					edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
 				} else
 					edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
-				if constexpr (!owns_marks) {
+				if constexpr (!owns_marks && retains_row) {
 					// Publish the phase after callbacks, including on the already-marked path.
 					this->seeding_ = first + 1 < sources.size();
 					is_done_ = false;

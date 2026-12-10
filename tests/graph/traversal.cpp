@@ -338,7 +338,7 @@ namespace {
 	static_assert(byte_bfs_seed_metadata());
 }
 
-TEST_CASE("BFS caller byte markers retain seed metadata without a pending phase", "[graph]") {
+TEST_CASE("BFS caller byte markers retain seed metadata across cursor modes", "[graph]") {
 	REQUIRE(byte_bfs_seed_metadata());
 }
 
