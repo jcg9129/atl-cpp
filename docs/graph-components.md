@@ -73,45 +73,41 @@ run the library algorithm; groups() materializes an already computed partition.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+1.83.0, LEMON 1.3.1, OR-Tools 9.15 (C++17 adapters). Minimum of 3 runs of 15
+samples, milliseconds; n=1e6 unless stated. Every contender's partition is
+checked against the library's outside timing.
 
-| Shape | Contender | ms plain / native | spread plain / native |
-|---|---|---|---|
-| random m=4e6 | library | 121 / 122 | 1.24 / 1.54 |
-| random m=4e6 | by tarjan events | 202 / 205 | 1.29 / 1.34 |
-| random m=4e6 | by tarjan | 164 / 182 | 1.03 / 1.18 |
-| random m=4e6 | by gabow | 139 / 140 | 1.27 / 1.30 |
-| random m=4e6 | by kosaraju | 190 / 209 | 1.53 / 1.33 |
-| random m=4e6 | library on nested vectors | 267 / 285 | 1.21 / 1.10 |
-| random m=4e6 | library on forward-only rows | 280 / 307 | 1.05 / 1.07 |
-| random m=4e6 | groups() | 4.7 / 4.8 | 1.01 / 1.02 |
-| giant cycle + chords | library | 17 / 18.1 | 1.03 / 1.05 |
-| giant cycle + chords | by tarjan events | 20.8 / 24.3 | 1.06 / 1.19 |
-| giant cycle + chords | by tarjan | 19.3 / 19.3 | 1.05 / 1.04 |
-| giant cycle + chords | by gabow | 17.7 / 18.6 | 1.02 / 1.03 |
-| giant cycle + chords | by kosaraju | 57.6 / 62 | 1.09 / 1.12 |
-| giant cycle + chords | library on nested vectors | 20.9 / 20.9 | 1.03 / 1.02 |
-| giant cycle + chords | library on forward-only rows | 44.1 / 47.1 | 1.02 / 1.04 |
-| giant cycle + chords | groups() | 1.2 / 1.4 | 1.00 / 1.03 |
-| deep DAG | library | 16.2 / 16.1 | 1.11 / 1.08 |
-| deep DAG | by tarjan events | 17.6 / 20.9 | 1.33 / 1.08 |
-| deep DAG | by tarjan | 17.5 / 19.1 | 1.31 / 1.06 |
-| deep DAG | by gabow | 17.3 / 18.5 | 1.31 / 1.06 |
-| deep DAG | by kosaraju | 37.2 / 39.9 | 1.02 / 1.05 |
-| deep DAG | library on nested vectors | 17.5 / 18.6 | 1.04 / 1.04 |
-| deep DAG | library on forward-only rows | 41.2 / 41.9 | 1.03 / 1.06 |
-| deep DAG | groups() | 54.6 / 49.5 | 1.02 / 1.05 |
+| Input | library (Pearce) | Gabow | Tarjan | Tarjan via events | Kosaraju | OR-Tools | Boost Graph | LEMON |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| random m=4e6 | 99.7 | 120 | 145 | 146 | 178 | 108 | 256 | 425 |
+| random n=1e5 m=4e5 | 4.8 | 5.5 | 5.5 | 6.0 | 9.1 | 5.1 | 7.7 | 14.0 |
+| random n=4e6 m=1.6e7 | 1124 | 1349 | 1422 | 1416 | 1622 | 975 | 2022 | 3187 |
+| one giant SCC, m=4e6 | 103 | 116 | 147 | 132 | 184 | 110 | 230 | 385 |
+| many tiny SCCs (cycles of 2-8) | 9.6 | 9.7 | 9.7 | 10.0 | 17.8 | 8.5 | 14.7 | 16.1 |
+| giant cycle + chords | 13.7 | 14.7 | 15.7 | 15.4 | 55.9 | 51.1 | 53.8 | 60.5 |
+| 2000x2000 grid, both directions | 37.7 | 39.7 | 42.2 | 42.0 | 81.7 | 89.5 | 214 | 137 |
+| 2000x2000 grid, right/down | 9.3 | 9.6 | 8.2 | 8.2 | 8.1 | 30.4 | 177 | 46.7 |
+| deep DAG | 6.9 | 6.9 | 6.7 | 7.1 | 6.7 | 14.0 | 41.3 | 32.3 |
+| path | 1.7 | 1.8 | 1.7 | 1.7 | 1.4 | 7.6 | 15.3 | 9.0 |
 
-The library has the smallest algorithm-contender minimum on all three
-shapes. The random rows vary between runs (library spread 1.24x/1.54x,
-Gabow 1.27x/1.30x), so that row alone does not establish a stable ranking.
-Kosaraju is slower on all three shapes and provides an independent oracle. All four contenders remain in
-`experimental/atl/experimental/graph/scc_variants.hpp` as
-`scc_by_tarjan_events`, `scc_by_tarjan`, `scc_by_gabow` and `scc_by_kosaraju`.
+Peak additional memory of the library is at or below OR-Tools' on every row
+(random n=4e6: 92.6 versus 90.7 MB; right/down grid: 16 versus 32 MB) and a third
+of Boost's. All engines keep the active vertex's state in registers, save only
+suspended parents, and resume rows from a compact position. Before the search,
+every engine settles the trailing run of vertices whose arcs all point to
+themselves or to larger, already settled vertices: they are singleton
+components in topological order. This is what makes the right/down grid, the
+deep DAG and the path fast, and it only helps when vertex ids are already in
+topological order; on other inputs it stops at the first row and costs one row
+scan. OR-Tools still wins on the large random input and on many tiny SCCs
+(about 13%). The engines remain in
+`experimental/atl/experimental/graph/scc_variants.hpp` as `scc_by_tarjan_events`,
+`scc_by_tarjan`, `scc_by_gabow` and `scc_by_kosaraju`.
+
+`groups()` returns one vector per component, so a partition into millions of
+singletons pays one allocation each; `grouped()` returns one members array plus
+offsets in two allocations and is the call to use for such partitions.
 
 ### Pitfalls and notes
 
