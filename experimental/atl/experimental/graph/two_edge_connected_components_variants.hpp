@@ -20,29 +20,33 @@
  */
 namespace atl::experimental {
 	namespace detail {
+		/** @brief Suspended row and its one parent arc still to skip (none after skipping). */
 		struct two_edge_skip_frame {
-			uint32 v, idx, parent;
-			uint32 has_skipped_parent;
+			uint32 v, idx;
+			/** @brief Parent arc awaiting its single skip, or graph::none. */
+			uint32 pending_parent;
 		};
 
+		/** @brief Suspended DFS row for the chain decomposition tree pass. */
 		struct two_edge_bare_frame {
 			uint32 v, idx;
 		};
 	}
 
-	/**
-	 * @brief Textbook iterative low-link: discovery + low arrays and one open
-	 *        stack; a vertex with `low == disc` closes a component (the tree
-	 *        edge above it is a bridge, or it roots a DFS tree).
-	 * @pre net is a symmetric digraph, net.vertex_count() < graph::none
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * Separate low-links cost 93.4 vs library 57.4 ms on a random tree.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return A dense vertex partition.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Textbook iterative low-link: discovery + low arrays and one open
+ *        stack; a vertex with `low == disc` closes a component (the tree
+ *        edge above it is a bridge, or it roots a DFS tree).
+ * @pre net is a symmetric digraph, net.vertex_count() < graph::none
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return A dense vertex partition.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::vertex_partition two_edge_connected_components_by_low_link(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
 		std::size_t count = 0;
@@ -57,30 +61,33 @@ namespace atl::experimental {
 			if (disc[s] != graph::none) continue;
 			disc[s] = low[s] = timer++;
 			open.push_back(s);
-			frames.push_back({s, 0, graph::none, 0});
-			while (!frames.empty()) {
-				detail::two_edge_skip_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
+			uint32 v = s, pending_parent = graph::none, idx = 0;
+			uint32 active_low = low[s];
+			auto es = net.out_edges(s);
+			for (;;) {
 				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
+				while (idx != uint32(es.size())) {
+					uint32 const w = es[idx++];
+					if (w == pending_parent) {
+						pending_parent = graph::none;
 						continue;
 					}
 					if (disc[w] == graph::none) {
-						disc[w] = low[w] = timer++;
+						low[v] = active_low;
+						frames.push_back({v, idx, pending_parent});
+						disc[w] = active_low = timer++;
 						open.push_back(w);
-						frames.push_back({w, 0, f.v, 0});
+						pending_parent = v;
+						v = w;
+						idx = 0;
+						es = net.out_edges(w);
 						has_descended = true;
 						break;
 					}
-					low[f.v] = (std::min)(low[f.v], disc[w]);
+					active_low = (std::min)(active_low, disc[w]);
 				}
 				if (has_descended) continue;
-				uint32 const v = frames.back().v;
-				frames.pop_back();
-				if (low[v] == disc[v]) {
+				if (active_low == disc[v]) {
 					auto const id = uint32(count++);
 					uint32 w = 0;
 					do {
@@ -89,29 +96,36 @@ namespace atl::experimental {
 						component[w] = id;
 					} while (w != v);
 				}
-				if (!frames.empty()) low[frames.back().v] = (std::min)(low[frames.back().v], low[v]);
+				if (frames.empty()) break;
+				v = frames.back().v;
+				idx = frames.back().idx;
+				pending_parent = frames.back().pending_parent;
+				frames.pop_back();
+				active_low = (std::min)(low[v], active_low);
+				es = net.out_edges(v);
 			}
 		}
 		return graph::vertex_partition{std::move(component), count};
 	}
 
-	/**
-	 * @brief Gabow's path-based variant: no low array; a second stack of
-	 *        path-segment boundaries, contracted whenever a back edge closes
-	 *        a cycle.
-	 *
-	 * Each undirected edge is contracted at its deeper endpoint (the
-	 * shallower endpoint's later sighting is a no-op), so cycles are never
-	 * missed.
-	 * @pre net is a symmetric digraph, net.vertex_count() < graph::none
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * Path boundaries take 252 vs library 263 ms on random m=4e6, but 68.4 vs 57.4 ms on a random tree.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return A dense vertex partition.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Gabow's path-based variant: no low array; a second stack of
+ *        path-segment boundaries, contracted whenever a back edge closes
+ *        a cycle.
+ *
+ * Each undirected edge is contracted at its deeper endpoint (the
+ * shallower endpoint's later sighting is a no-op), so cycles are never
+ * missed.
+ * @pre net is a symmetric digraph, net.vertex_count() < graph::none
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return A dense vertex partition.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::vertex_partition two_edge_connected_components_by_gabow(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
 		std::size_t count = 0;
@@ -126,30 +140,31 @@ namespace atl::experimental {
 			disc[s] = timer++;
 			open.push_back(s);
 			bounds.push_back(s);
-			frames.push_back({s, 0, graph::none, 0});
-			while (!frames.empty()) {
-				detail::two_edge_skip_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
+			uint32 v = s, pending_parent = graph::none, idx = 0;
+			auto es = net.out_edges(s);
+			for (;;) {
 				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
+				while (idx != uint32(es.size())) {
+					uint32 const w = es[idx++];
+					if (w == pending_parent) {
+						pending_parent = graph::none;
 						continue;
 					}
 					if (disc[w] == graph::none) {
+						frames.push_back({v, idx, pending_parent});
 						disc[w] = timer++;
 						open.push_back(w);
 						bounds.push_back(w);
-						frames.push_back({w, 0, f.v, 0});
+						pending_parent = v;
+						v = w;
+						idx = 0;
+						es = net.out_edges(w);
 						has_descended = true;
 						break;
 					}
 					while (disc[bounds.back()] > disc[w]) bounds.pop_back();
 				}
 				if (has_descended) continue;
-				uint32 const v = frames.back().v;
-				frames.pop_back();
 				if (bounds.back() == v) {
 					bounds.pop_back();
 					auto const id = uint32(count++);
@@ -160,30 +175,37 @@ namespace atl::experimental {
 						component[w] = id;
 					} while (w != v);
 				}
+				if (frames.empty()) break;
+				v = frames.back().v;
+				idx = frames.back().idx;
+				pending_parent = frames.back().pending_parent;
+				frames.pop_back();
+				es = net.out_edges(v);
 			}
 		}
 		return graph::vertex_partition{std::move(component), count};
 	}
 
-	/**
-	 * @brief Schmidt's chain decomposition — a two-pass algorithm:
-	 *        build the DFS tree and preorder, then every back edge opens a
-	 *        chain walked upward via parent pointers until it meets an
-	 *        earlier chain.
-	 *
-	 * Tree edges covered by no chain are exactly the bridges; components are
-	 * then labeled down the tree (each component's tree edges form a
-	 * connected subtree, so a vertex joins its parent unless the edge above
-	 * it is a bridge).
-	 * @pre net is a symmetric digraph, net.vertex_count() < graph::none
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * Two passes and parent walks cost 476 vs library 263 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return A dense vertex partition.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Schmidt's chain decomposition — a two-pass algorithm:
+ *        build the DFS tree and preorder, then every back edge opens a
+ *        chain walked upward via parent pointers until it meets an
+ *        earlier chain.
+ *
+ * Tree edges covered by no chain are exactly the bridges; components are
+ * then labeled down the tree (each component's tree edges form a
+ * connected subtree, so a vertex joins its parent unless the edge above
+ * it is a bridge).
+ * @pre net is a symmetric digraph, net.vertex_count() < graph::none
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return A dense vertex partition.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::vertex_partition two_edge_connected_components_by_chain_decomposition(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
 		std::size_t count = 0;
@@ -199,22 +221,26 @@ namespace atl::experimental {
 				if (disc[s] != graph::none) continue;
 				disc[s] = timer++;
 				order.push_back(s);
-				frames.push_back({s, 0});
-				while (!frames.empty()) {
-					detail::two_edge_bare_frame &f = frames.back();
-					auto const es = net.out_edges(f.v);
-					bool has_descended = false;
-					while (f.idx < es.size()) {
-						uint32 const w = es[f.idx++];
-						if (disc[w] != graph::none) continue;
-						disc[w] = timer++;
-						parent[w] = f.v;
-						order.push_back(w);
-						frames.push_back({w, 0});
-						has_descended = true;
-						break;
+				uint32 v = s, idx = 0;
+				auto es = net.out_edges(s);
+				for (;;) {
+					if (idx == uint32(es.size())) {
+						if (frames.empty()) break;
+						v = frames.back().v;
+						idx = frames.back().idx;
+						frames.pop_back();
+						es = net.out_edges(v);
+						continue;
 					}
-					if (!has_descended) frames.pop_back();
+					uint32 const w = es[idx++];
+					if (disc[w] != graph::none) continue;
+					frames.push_back({v, idx});
+					disc[w] = timer++;
+					parent[w] = v;
+					order.push_back(w);
+					v = w;
+					idx = 0;
+					es = net.out_edges(w);
 				}
 			}
 		}

@@ -1,11 +1,14 @@
 #include <atl/ds/dsu.hpp>
+#include <atl/ds/static_vector.hpp>
 #include <atl/experimental/graph/two_edge_connected_components_variants.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/two_edge_connected_components.hpp>
 #include <algorithm>
+#include <array>
 #include <catch2/catch.hpp>
 #include <cstddef>
 #include <limits>
+#include <list>
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -172,4 +175,62 @@ TEST_CASE("two_edge_connected_components: canonical shapes", "[graph]") {
 TEST_CASE("two_edge_connected_components: an out-of-range edge target is asserted", "[graph]") {
 	std::vector<std::vector<int>> const bad{{1}, {7}};
 	REQUIRE(atl_test::aborts([&] { (void)g::two_edge_connected_components(bad); }));
+}
+
+namespace {
+	/** @brief Generated multigraph rows exercise rebuilding and skipped-parent restoration. */
+	constexpr bool generated_bridge_classes() {
+		std::array<atl::static_vector<g::vertex_id, 6>, 8> const rows{{{1, 1}, {0, 0, 2, 3}, {1, 3}, {2, 1, 4}, {3, 5, 5}, {4, 4}, {6, 6}, {}}};
+		auto const neighbors = [&](g::vertex_id v) { return rows[v]; };
+		g::implicit_graph const generated(rows.size(), neighbors);
+		auto const p = g::two_edge_connected_components(generated);
+		return p.count() == 4 && p.same(0, 3) && p.same(4, 5)
+			&& !p.same(3, 4) && !p.same(5, 6) && !p.same(6, 7)
+			&& p.component[3] < p.component[4];
+	}
+
+	static_assert(generated_bridge_classes());
+}
+
+TEST_CASE("two_edge_connected_components: row representations preserve multigraph bridges", "[graph]") {
+	REQUIRE(generated_bridge_classes());
+	std::vector<g::arc<>> arcs{{0, 1}, {1, 0}, {1, 2}, {2, 3}, {3, 1}, {3, 4}, {4, 5}, {5, 4}, {6, 6}};
+	std::mt19937 rng(42);
+	for (int repetition = 0; repetition < 24; ++repetition) {
+		std::shuffle(arcs.begin(), arcs.end(), rng);
+		std::vector<std::vector<g::vertex_id>> lists(8);
+		std::vector<std::list<g::vertex_id>> forward(8);
+		for (auto const &e : arcs) {
+			lists[e.from].push_back(e.to);
+			lists[e.to].push_back(e.from);
+			forward[e.from].push_back(e.to);
+			forward[e.to].push_back(e.from);
+		}
+		auto const neighbors = [&](g::vertex_id v) { return lists[v]; };
+		g::implicit_graph const generated(lists.size(), neighbors);
+		auto const net = g::undirected_csr(lists.size(), arcs);
+		REQUIRE(matches_bridge_oracle(8, arcs, g::two_edge_connected_components(lists)));
+		REQUIRE(matches_bridge_oracle(8, arcs, g::two_edge_connected_components(forward)));
+		REQUIRE(matches_bridge_oracle(8, arcs, g::two_edge_connected_components(generated)));
+		REQUIRE(matches_bridge_oracle(8, arcs, g::two_edge_connected_components(net)));
+		REQUIRE(matches_bridge_oracle(8, arcs, ex::two_edge_connected_components_by_low_link(net)));
+		REQUIRE(matches_bridge_oracle(8, arcs, ex::two_edge_connected_components_by_gabow(net)));
+		REQUIRE(matches_bridge_oracle(8, arcs, ex::two_edge_connected_components_by_chain_decomposition(net)));
+	}
+}
+
+TEST_CASE("two_edge_connected_components: all variants handle a deep path and cycle", "[graph]") {
+	constexpr std::size_t n = 1'000'000;
+	std::vector<g::arc<>> edges;
+	edges.reserve(n);
+	for (g::vertex_id v = 1; v < n; ++v) edges.push_back({v - 1, v});
+	for (auto const cycle : {false, true}) {
+		if (cycle) edges.push_back({g::vertex_id(n - 1), 0});
+		auto const net = g::undirected_csr(n, edges);
+		auto const expected = cycle ? std::size_t{1} : n;
+		REQUIRE(g::two_edge_connected_components(net).count() == expected);
+		REQUIRE(ex::two_edge_connected_components_by_low_link(net).count() == expected);
+		REQUIRE(ex::two_edge_connected_components_by_gabow(net).count() == expected);
+		REQUIRE(ex::two_edge_connected_components_by_chain_decomposition(net).count() == expected);
+	}
 }
