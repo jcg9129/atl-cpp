@@ -75,6 +75,28 @@ report a cycle. Boost's exception-runtime allocations can bypass the allocation
 harness, so its cyclic row's peak is a lower bound. Benchmarks are built
 separately from tests.
 
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+1.83.0, LEMON 1.3.1 (C++17). Minimum of 3 runs of 15 samples, milliseconds /
+peak MB. "before" is the previous library on the same server in the same run.
+The n=1e6 random, wide and deep rows varied up to 1.9x between runs on this
+server and are left out.
+
+| Input | library | library before | hand Kahn | DFS postorder | Boost Graph | LEMON |
+|---|---:|---:|---:|---:|---:|---:|
+| random n=1e5 m=4e5 | 3.2 / 0.8 | 4.3 / 1.2 | 3.1 | 3.5 | 4.7 / 0.8 | 5.9 / 0.8 |
+| random n=4e6 m=1.6e7 | 330 / 32 | 415 / 48 | 307 | 397 | 877 / 32 | 949 / 33 |
+| 2000x2000 grid, right/down | 46.8 / 32 | 55.0 / 48 | 47.9 | 51.7 | 58.3 / 32 | 33.0 / 33 |
+| cyclic n=1e6 m=4e6 | 18.2 / 12 | 23.5 / 16 | 16.4 | 116 | 251 / 58 | 198 / 8 |
+
+In-degree counters are 32-bit whenever the arc count fits, which is what cut a
+third of the memory and most of the time. Kahn's FIFO beats DFS reverse
+postorder on these rows, most of all on cyclic input, where Kahn stops as soon
+as the ready queue empties while DFS must reach a back arc. LEMON wins on the
+grid: its DFS walks the row-major ids backwards, while FIFO visits the grid by
+anti-diagonals, whose consecutive vertices are 1999 ids apart in CSR rows and
+counters. The lexicographic overload is faster still there (19.6 ms), since it
+visits ids in increasing order.
+
 ## Pitfalls and notes
 
 “Smallest positions for small labels” means lexicographically minimizing the
