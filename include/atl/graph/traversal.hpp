@@ -10,6 +10,7 @@
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -1254,6 +1255,18 @@ namespace atl::graph {
 	 * The view refers to the graph: a C++23 range-for over `dfs(temporary_graph, s)`
 	 * keeps that graph alive through the loop; storing the view beyond that
 	 * full-expression dangles. No call-stack recursion, including on a million-vertex path.
+	 *
+	 * Iterators borrow the view and yield values. Copying an iterator shares its
+	 * single-pass position; moving transfers it. An unshared iterator keeps a
+	 * private cursor and publishes it on destruction, including after `break`.
+	 * Before calling `begin()`, `rest()`, `finish()`, `restart()`, or copying,
+	 * moving or assigning the view, destroy that iterator or copy it to enable
+	 * shared iteration (asserted). Thus nested resumption requires an iterator
+	 * copy first. `begin()` and `restart()` invalidate all iterators; destroying
+	 * an invalidated iterator is harmless. Copying the view copies its current
+	 * position; moving or assigning it invalidates affected iterators.
+	 * Keep the view alive until its iterators are destroyed. `reachable()` may be
+	 * called during iteration.
 	 */
 	template<detail::scannable_graph Graph, typename Marker = void>
 		requires(std::is_void_v<Marker> || visit_marker<Marker>)
@@ -1261,32 +1274,146 @@ namespace atl::graph {
 		static constexpr bool owns_marks = std::is_void_v<Marker>;
 		using marker_param = std::conditional_t<owns_marks, detail::nothing, Marker>;
 
+	public:
+		/** @brief Single-pass cursor borrowing the view. */
+		class iterator;
+
 	private:
-		/** @brief Retained traversal state, with capacity reused between runs. */
-		class state {
+		using saved_scan = detail::edge_scan<Graph, true>;
+		static constexpr bool retains_row = !detail::has_edges_by_reference<Graph>
+										 && !std::ranges::borrowed_range<out_edges_t<Graph>>;
+		using row_type = std::conditional_t<retains_row, out_edges_t<Graph>, detail::nothing>;
+
+		/** @brief Compact continuation for a vertex on the current path. */
+		struct frame {
+			vertex_id v;											///< Path vertex.
+			[[no_unique_address]] typename saved_scan::position at; ///< Next edge on resumption.
+		};
+
+		/** @brief Indices kept apart from a generated row's inline storage. */
+		struct generated_scan {
+			uint32 at = 0;	 ///< Next edge index.
+			uint32 last = 0; ///< Row size.
+
+			/** @brief Whether all edges have been examined. */
+			constexpr bool exhausted() const { return at == last; }
+
+			/** @brief Advance one edge. */
+			constexpr void advance() { ++at; }
+
+			/** @brief Saved position for the path frame. */
+			constexpr uint32 pos() const { return at; }
+		};
+
+		/** @brief Stable row scan without redundant row storage or size fields. */
+		struct retained_scan {
+			static constexpr bool iterator_mode = saved_scan::is_iterator_mode;
+			using row_iterator = std::ranges::iterator_t<out_edges_t<Graph> const>;
+			[[no_unique_address]] std::conditional_t<iterator_mode, detail::nothing, row_iterator> first{};							   ///< Stable index-mode row origin.
+			[[no_unique_address]] std::conditional_t<iterator_mode, std::ranges::sentinel_t<out_edges_t<Graph> const>, uint32> last{}; ///< Row sentinel or size.
+			typename saved_scan::position at{};																						   ///< Next edge position.
+
+			/** @brief Empty scan before the first source. */
+			retained_scan() = default;
+
+			/** @brief Rebuild stable row bounds at an already computed continuation. */
+			constexpr retained_scan(Graph const &graph, vertex_id v, typename saved_scan::position resume) : at(resume) {
+				auto const &row = graph::out_edges(graph, v);
+				if constexpr (iterator_mode)
+					last = std::ranges::end(row);
+				else {
+					atl_assert(std::ranges::size(row) <= none);
+					first = std::ranges::begin(row);
+					last = static_cast<uint32>(std::ranges::size(row));
+				}
+			}
+
+			/** @brief Whether the row has ended. */
+			constexpr bool exhausted() const {
+				if constexpr (iterator_mode)
+					return at.it == last;
+				else
+					return at == last;
+			}
+
+			/** @brief Read the current edge. */
+			constexpr decltype(auto) current() const {
+				if constexpr (iterator_mode)
+					return *at.it;
+				else
+					return first[at];
+			}
+
+			/** @brief Consume one edge. */
+			constexpr void advance() {
+				if constexpr (iterator_mode) {
+					++at.it;
+					++at.edge_index;
+				} else
+					++at;
+			}
+
+			/** @brief Compact continuation saved in a path frame. */
+			constexpr typename saved_scan::position const &pos() const { return at; }
+		};
+
+		using scan_type = std::conditional_t<retains_row, generated_scan, retained_scan>;
+
+		class state;
+
+		/** @brief Register-friendly descriptor; retained state owns its allocation. */
+		class cursor {
 			friend class dfs_view;
+			friend class state;
+			friend class iterator;
+			frame *end_ = nullptr;	 ///< One past the current path (depth plus one).
+			frame *limit_ = nullptr; ///< Fast-path end; allocation origin while sparse discoveries need recording.
+
+			// Each yield enters a vertex whose frame already records the scan's initial position.
+			// Keeping scans out of this descriptor removes their exception write-back dependency.
+
+		public:
+			/** @brief Current path length, including before its first allocation. */
+			constexpr std::size_t size(frame const *data) const { return data ? static_cast<std::size_t>(end_ - data) : 0; }
+
+			/** @brief Restore both bounds after a cold allocation or source transition. */
+			constexpr void bounds(frame *data, std::size_t length, std::size_t capacity) {
+				end_ = data ? data + length : data;
+				limit_ = data ? data + capacity : data;
+			}
+
+			/** @brief Reconstruct the discovery from the path. */
+			constexpr visit read(frame const *data) const {
+				return {end_[-1].v, end_[size(data) > 1 ? -2 : -1].v, static_cast<uint32>(size(data) - 1)};
+			}
+		};
+
+		/** @brief Retained allocations, marker, sources, and shared cursor. */
+		class state : public cursor {
+			friend class dfs_view;
+			friend class iterator;
 			friend struct detail::search_view_test_access;
+			Graph const *g_ = nullptr;							   ///< Borrowed graph.
+			scan_type scan_;									   ///< Scan used only by shared cursors or initial acquisition.
+			bool needs_scan_ = false;							   ///< Private cursor destruction resumes from the current frame.
+			[[no_unique_address]] row_type generated_{};		   ///< Stable owner of a generated row.
+			std::unique_ptr<frame[]> storage_;					   ///< Owner of the geometric path allocation.
+			std::size_t allocated_ = 0;							   ///< Capacity, also while the descriptor is private.
+			[[no_unique_address]] detail::marks_of<Marker> marks_; ///< Owned or persistent marks.
+			std::vector<vertex_id> touched_;					   ///< Bounded sparse-reset log.
+			bool dense_reset_ = false;							   ///< Next reset clears all marker words.
+			std::vector<vertex_id> pending_;					   ///< Remaining sources, in reverse order.
+			bool active_ = false;								   ///< A private iterator owns the working descriptor.
+			bool shared_ = false;								   ///< Live copies use retained state.
+			std::size_t cursors_ = 0;							   ///< Valid borrowing iterators in this run.
 
-			/**
-			 * @brief Slim resumable frame: the edge range is *reloaded* on
-			 *        resume (O(1): a span rebuild or a reference — out_edges
-			 *        must be deterministic across calls, the library-wide
-			 *        contract); the saved position is an index or a stable
-			 *        iterator (see scan_position).
-			 */
-			struct frame {
-				vertex_id v;
-				[[no_unique_address]] detail::scan_position_t<Graph, true> at;
-			};
+			/** @brief Copy a published cursor; private iteration must have ended. */
+			static constexpr cursor published(state const &other) {
+				atl_assert(!other.active_);
+				return static_cast<cursor const &>(other);
+			}
 
-			Graph const *g_ = nullptr;
-			std::vector<frame> stack_;
-			[[no_unique_address]] detail::marks_of<Marker> marks_;
-			bool is_done_ = false;
-			std::vector<vertex_id> touched_;
-			bool dense_reset_ = false;
-			std::vector<vertex_id> pending_;
-
+			/** @brief Record sparse discoveries without exceeding the reset bound. */
 			constexpr void record_touch(vertex_id v) {
 				if constexpr (owns_marks) {
 					if (dense_reset_) return;
@@ -1295,46 +1422,116 @@ namespace atl::graph {
 						dense_reset_ = true;
 						return;
 					}
-					if (touched_.size() == touched_.capacity())
-						touched_.reserve((std::min)(bound, (std::max)(std::size_t(1), touched_.size() * 2)));
-					touched_.push_back(v);
+					try {
+						if (touched_.size() == touched_.capacity())
+							touched_.reserve((std::min)(bound, (std::max)(std::size_t(1), touched_.size() * 2)));
+						touched_.push_back(v);
+					} catch (...) {
+						dense_reset_ = true;
+						throw;
+					}
 				}
 			}
 
-			constexpr void start(vertex_id source) {
-				if (!marks_.get().try_visit(source)) {
-					is_done_ = true;
+			/** @brief Replace the active row using an already computed saved position. */
+			ATL_ALWAYS_INLINE constexpr void reset_scan(scan_type &scan, Graph const &graph, vertex_id v, typename saved_scan::position at) {
+				try {
+					if constexpr (retains_row) {
+						generated_ = graph::out_edges(graph, v);
+						atl_assert(std::ranges::size(generated_) <= none);
+						scan = {at, static_cast<uint32>(std::ranges::size(generated_))};
+					} else {
+						scan = scan_type(graph, v, at);
+					}
+				} catch (...) {
+					needs_scan_ = true;
+					throw;
+				}
+			}
+
+			/** @brief Read an edge without placing generated storage in the working cursor. */
+			ATL_ALWAYS_INLINE constexpr decltype(auto) current_edge(scan_type const &scan) const {
+				if constexpr (retains_row)
+					return std::ranges::begin(std::as_const(generated_))[scan.at];
+				else
+					return scan.current();
+			}
+
+			/** @brief Grow geometrically, preserving the same depth-sized storage as a vector. */
+			constexpr void reserve(frame const *data, std::size_t size, std::size_t capacity) {
+				auto replacement = std::unique_ptr<frame[]>(new frame[capacity]);
+				std::copy_n(data, size, replacement.get());
+				storage_ = std::move(replacement);
+				allocated_ = capacity;
+			}
+
+			/** @brief Allocate a full path buffer and record a sparse discovery. */
+			constexpr void prepare(frame const *data, std::size_t size, std::size_t capacity, vertex_id v, bool track) {
+				if (size == capacity) {
+					auto const next = capacity == 0 ? 1 : (capacity <= std::size_t(none) / 2 ? capacity * 2 : std::size_t(none));
+					reserve(data, size, next);
+				}
+				if (track) record_touch(v);
+			}
+
+			/** @brief Result of cold preparation; an error never escapes its noexcept boundary. */
+			struct prepared {
+				frame *data;			  ///< Current path allocation, also on failure.
+				std::size_t capacity;	  ///< Fast-path capacity limit after preparation.
+				std::exception_ptr error; ///< Allocation or marker-bookkeeping failure.
+			};
+
+			/** @brief Keep allocation unwinding away from the live working cursor. */
+#if defined(__GNUC__)
+			[[gnu::noinline, gnu::cold]]
+#endif
+			static prepared try_prepare(state &retained, frame const *data, vertex_id v, std::size_t size) noexcept {
+				try {
+					retained.prepare(data, size, retained.allocated_, v, owns_marks && !retained.dense_reset_);
+					return {retained.storage_.get(), owns_marks && !retained.dense_reset_ ? 0 : retained.allocated_, {}};
+				} catch (...) {
+					return {retained.storage_.get(), owns_marks && !retained.dense_reset_ ? 0 : retained.allocated_, std::current_exception()};
+				}
+			}
+
+			/** @brief Start the next unmarked source tree. */
+			constexpr void next_seed(cursor &work, scan_type &scan) {
+				while (!pending_.empty()) {
+					auto const v = pending_.back();
+					pending_.pop_back();
+					if (!marks_.get().try_visit(v)) continue;
+					auto const length = work.size(storage_.get());
+					prepare(storage_.get(), length, allocated_, v, owns_marks && !dense_reset_);
+					work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
+					auto const at = saved_scan::initial(*g_, v);
+					*work.end_++ = {v, at};
+					reset_scan(scan, *g_, v, at);
 					return;
 				}
-				is_done_ = false;
-				record_touch(source);
-				stack_.push_back({source, detail::edge_scan<Graph, true>::initial(*g_, source)});
 			}
 
-			constexpr void next_seed() {
-				is_done_ = false;
-				while (!pending_.empty()) {
-					auto const source = pending_.back();
-					pending_.pop_back();
-					start(source);
-					if (!is_done_) return;
-				}
-				is_done_ = true;
-			}
-
+			/** @brief Initialize sources in reverse pending order. */
 			constexpr void seed(std::span<vertex_id const> sources) {
+				atl_assert(graph::vertex_count(*g_) <= none);
 				for ([[maybe_unused]] auto source : sources) atl_assert(source < graph::vertex_count(*g_));
 				pending_.clear();
 				for (std::size_t i = sources.size(); i > 1; --i) pending_.push_back(sources[i - 1]);
-				if (sources.empty()) {
-					is_done_ = true;
-					return;
-				}
-				start(sources.front());
-				if (is_done_) next_seed();
+				if (!sources.empty() && marks_.get().try_visit(sources.front())) {
+					auto const v = sources.front();
+					prepare(storage_.get(), 0, allocated_, v, owns_marks && !dense_reset_);
+					this->bounds(storage_.get(), 0, owns_marks && !dense_reset_ ? 0 : allocated_);
+					auto const at = saved_scan::initial(*g_, v);
+					*this->end_++ = {v, at};
+					reset_scan(scan_, *g_, v, at);
+				} else
+					next_seed(*this, scan_);
 			}
 
+			/** @brief Invalidate all cursors and clear the previous run's owned marks. */
 			constexpr void reset(std::span<vertex_id const> sources) {
+				atl_assert(!active_);
+				active_ = shared_ = false;
+				cursors_ = 0;
 				if constexpr (owns_marks) {
 					if (dense_reset_)
 						marks_.get().reset();
@@ -1343,74 +1540,95 @@ namespace atl::graph {
 				}
 				touched_.clear();
 				dense_reset_ = false;
-				stack_.clear();
+				this->bounds(storage_.get(), 0, allocated_);
 				seed(sources);
+				needs_scan_ = false;
 			}
 
 		public:
-			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
+			/** @brief Initialize owned marks and the first source. */
 			constexpr state(Graph const &g, std::span<vertex_id const> sources)
 				requires(owns_marks)
-				: g_(&g), marks_{.owned_marker = dense_marker(graph::vertex_count(g)), .external_marker = {}} {
-				atl_assert(graph::vertex_count(g) <= none);
-				seed(sources);
-			}
+				: g_(&g), marks_{.owned_marker = dense_marker(graph::vertex_count(g)), .external_marker = {}} { seed(sources); }
 
-			/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
-			constexpr state(Graph const &g, std::span<vertex_id const> sources, dfs_view::marker_param &marker)
+			/** @brief Initialize persistent caller marks and the first source. */
+			constexpr state(Graph const &g, std::span<vertex_id const> sources, marker_param &marker)
 				requires(!owns_marks)
-				: g_(&g), marks_{.owned_marker = {}, .external_marker = &marker} {
-				atl_assert(graph::vertex_count(g) <= none);
-				seed(sources);
+				: g_(&g), marks_{.owned_marker = {}, .external_marker = &marker} { seed(sources); }
+
+			/** @brief Copy published retained storage independently. */
+			constexpr state(state const &other)
+				: cursor(published(other)), g_(other.g_), marks_(other.marks_),
+				  touched_(other.touched_), dense_reset_(other.dense_reset_), pending_(other.pending_) {
+				auto const length = other.size(other.storage_.get());
+				if (other.allocated_) reserve(other.storage_.get(), length, other.allocated_);
+				this->bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
+				if (this->size(storage_.get())) reset_scan(scan_, *g_, this->end_[-1].v, other.needs_scan_ ? this->end_[-1].at : other.scan_.pos());
 			}
 
-			/** @brief Current discovery. @pre The cursor is bound and not at its sentinel. */
-			[[nodiscard]] constexpr visit operator*() const {
-				auto const size = stack_.size();
-				return {stack_.back().v, stack_[size > 1 ? size - 2 : 0].v, uint32(size - 1)};
+			/** @brief Transfer storage and invalidate source cursors. */
+			constexpr state(state &&other)
+				: cursor(published(other)), g_(other.g_), generated_(std::move(other.generated_)),
+				  storage_(std::move(other.storage_)), allocated_(other.allocated_), marks_(std::move(other.marks_)),
+				  touched_(std::move(other.touched_)), dense_reset_(other.dense_reset_), pending_(std::move(other.pending_)) {
+				needs_scan_ = true;
+				other.active_ = other.shared_ = false;
+				other.cursors_ = 0;
+				other.end_ = other.limit_ = nullptr;
+				other.allocated_ = 0;
 			}
 
-			/** @brief Scan to the next discovery. @pre The cursor is bound and not at its sentinel. */
-			ATL_ALWAYS_INLINE constexpr state &operator++() {
-				while (!stack_.empty()) {
-					frame &f = stack_.back();
-					auto scan = detail::edge_scan<Graph, true>(*g_, f.v, f.at);
-					while (!scan.exhausted()) {
-						vertex_id const v = graph::target(scan.current());
-						scan.advance();
-						if (marks_.get().try_visit(v)) {
-							f.at = scan.pos(); // write back before f can dangle
-							record_touch(v);
-							stack_.push_back({v, detail::edge_scan<Graph, true>::initial(*g_, v)});
-							return *this;
-						}
-					}
-					stack_.pop_back();
+			/** @brief Replace storage by an independent copy. */
+			constexpr state &operator=(state const &other) {
+				atl_assert(!active_ && !other.active_);
+				if (this != &other) {
+					state replacement(other);
+					*this = std::move(replacement);
 				}
-				next_seed();
 				return *this;
 			}
 
-			/** @brief Whether traversal is exhausted; the cursor must be bound. */
-			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const { return is_done_; }
+			/** @brief Transfer storage and invalidate borrowing cursors. */
+			constexpr state &operator=(state &&other) {
+				atl_assert(!active_ && !other.active_);
+				if (this != &other) {
+					generated_ = std::move(other.generated_);
+					static_cast<cursor &>(*this) = published(other);
+					g_ = other.g_;
+					storage_ = std::move(other.storage_);
+					allocated_ = other.allocated_;
+					marks_ = std::move(other.marks_);
+					touched_ = std::move(other.touched_);
+					dense_reset_ = other.dense_reset_;
+					pending_ = std::move(other.pending_);
+					needs_scan_ = true;
+					active_ = other.active_ = false;
+					shared_ = other.shared_ = false;
+					cursors_ = other.cursors_ = 0;
+					other.end_ = other.limit_ = nullptr;
+					other.allocated_ = 0;
+				}
+				return *this;
+			}
 		};
 
 		std::optional<state> state_;
+		std::size_t run_ = 0; ///< Monotonic iterator generation, surviving retained-state replacement.
 		Graph const *g_;
 		vertex_id source_ = none;
 		std::vector<vertex_id> sources_;
+		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
+		bool has_begun_ = false; ///< Whether the next begin resets the run.
+		friend struct detail::search_view_test_access;
 
+		/** @brief Inline single source or retained multi-source list. */
 		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
 			if (!sources_.empty()) return sources_;
 			if (source_ == none) return {};
 			return {&source_, 1};
 		}
 
-		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
-
-		bool has_begun_ = false;
-		friend struct detail::search_view_test_access;
-
+		/** @brief Lazily allocate the marker and initial path. */
 		constexpr void start() {
 			if constexpr (owns_marks)
 				state_.emplace(*g_, seeds());
@@ -1418,39 +1636,321 @@ namespace atl::graph {
 				state_.emplace(*g_, seeds(), *marker_);
 		}
 
+		/** @brief Invalidate source iterators before transferring its optional storage. */
+		static constexpr std::optional<state> &&move_state(dfs_view &other) noexcept {
+			atl_assert(!other.state_ || !other.state_->active_);
+			++other.run_;
+			return std::move(other.state_);
+		}
+
 	public:
-		/** @brief Input cursor borrowing the view; copies share its position. */
+		/** @brief Input cursor; copying promotes private iteration to shared single-pass state. */
 		class iterator {
-			state *state_ = nullptr;
+			friend class dfs_view;
+			mutable cursor cursor_;		   ///< Private working path descriptor.
+			mutable scan_type scan_;	   ///< Private scan; no write-back is needed at a discovery.
+			visit current_{none, none, 0}; ///< Cached discovery by value; none denotes exhaustion.
+			dfs_view *view_ = nullptr;	   ///< Owner of stable invalidation metadata.
+			Graph const *graph_ = nullptr; ///< Graph used by the private loop.
+			using marker_type = std::conditional_t<owns_marks, dense_marker, Marker>;
+			marker_type *marks_ = nullptr; ///< Marker used by the private loop.
+			std::size_t run_ = 0;		   ///< Generation used to reject stale cursor write-back.
+			mutable bool primary_ = false; ///< Whether this iterator owns the private descriptor.
+			static constexpr bool local_cursor = std::is_nothrow_copy_assignable_v<scan_type>;
+
+			/** @brief Publish a private position before sharing it. */
+			constexpr void share() const {
+				if (primary_) {
+					static_cast<cursor &>(*view_->state_) = cursor_;
+					view_->state_->scan_ = scan_;
+					view_->state_->needs_scan_ = false;
+					primary_ = false;
+				}
+				view_->state_->active_ = false;
+				view_->state_->shared_ = true;
+			}
+
+			/** @brief Save a valid private position; invalidated cursors have no effects. */
+			constexpr void release() {
+				if (!view_) return;
+				if (run_ == view_->run_) {
+					if (primary_) {
+						static_cast<cursor &>(*view_->state_) = cursor_;
+						view_->state_->needs_scan_ = true;
+					}
+					view_->state_->active_ = false;
+					if (--view_->state_->cursors_ == 0) view_->state_->shared_ = false;
+				}
+				view_ = nullptr;
+			}
+
+			/** @brief Acquire a fresh private cursor where copying its scan cannot throw. */
+			constexpr explicit iterator(dfs_view &owner)
+				: view_(&owner), graph_(owner.state_->g_), marks_(&owner.state_->marks_.get()), run_(owner.run_) {
+				auto &retained = *view_->state_;
+				atl_assert(!retained.active_);
+				if (retained.needs_scan_ && retained.size(retained.storage_.get())) {
+					auto const &top = retained.end_[-1];
+					retained.reset_scan(retained.scan_, *graph_, top.v, top.at);
+					retained.needs_scan_ = false;
+				}
+				if constexpr (local_cursor) {
+					if (!retained.shared_ && !std::is_constant_evaluated()) {
+						cursor_ = static_cast<cursor const &>(retained);
+						scan_ = retained.scan_;
+						if (cursor_.end_ != retained.storage_.get()) current_ = cursor_.read(retained.storage_.get());
+						primary_ = retained.active_ = true;
+					}
+				}
+				if (!primary_) retained.shared_ = true;
+				++retained.cursors_;
+			}
+
+			/** @brief Acquire a fresh run without a shared-mode test. */
+			constexpr iterator(dfs_view &owner, std::true_type)
+				: view_(&owner), graph_(owner.state_->g_), marks_(&owner.state_->marks_.get()), run_(owner.run_) {
+				auto &retained = *view_->state_;
+				atl_assert(!retained.active_);
+				bool use_local = false; // a plain `if` on local_cursor trips MSVC C4127
+				if constexpr (local_cursor) use_local = !std::is_constant_evaluated();
+				if (use_local) {
+					cursor_ = static_cast<cursor const &>(retained);
+					scan_ = retained.scan_;
+					if (cursor_.end_ != retained.storage_.get()) current_ = cursor_.read(retained.storage_.get());
+					primary_ = retained.active_ = true;
+				} else
+					retained.shared_ = true;
+				++retained.cursors_;
+			}
+
+			/** @brief Cold seed transition returning a value, without exposing the private cursor's address. */
+			struct seeded {
+				cursor work;			  ///< Position after the source transition.
+				scan_type scan;			  ///< Initial scan of the new source.
+				std::exception_ptr error; ///< Failure while starting a tree.
+			};
+
+			/** @brief Start another source without exposing the private cursor's address. */
+#if defined(__GNUC__)
+			[[gnu::noinline, gnu::cold]]
+#endif
+			static seeded try_seed(cursor work, state &retained) noexcept {
+				try {
+					retained.next_seed(work, retained.scan_);
+					return {std::move(work), retained.scan_, {}};
+				} catch (...) {
+					work.bounds(retained.storage_.get(), 0, retained.allocated_);
+					return {std::move(work), retained.scan_, std::current_exception()};
+				}
+			}
+
+			/** @brief Prepare capacity and sparse reset bookkeeping, flushing only on failure. */
+			ATL_ALWAYS_INLINE static constexpr void prepare(cursor &work, state &retained, bool &primary, vertex_id v) {
+				if (work.end_ >= work.limit_) [[unlikely]] {
+					if consteval {
+						auto const length = work.size(retained.storage_.get());
+						retained.prepare(retained.storage_.get(), length, retained.allocated_, v, owns_marks && !retained.dense_reset_);
+						work.bounds(retained.storage_.get(), length, owns_marks && !retained.dense_reset_ ? 0 : retained.allocated_);
+					} else {
+						auto const length = work.size(retained.storage_.get());
+						auto result = state::try_prepare(retained, retained.storage_.get(), v, length);
+						work.bounds(result.data, length, result.capacity);
+						if (result.error) {
+							if (primary) {
+								static_cast<cursor &>(retained) = work;
+								retained.needs_scan_ = true;
+								primary = false;
+								retained.shared_ = true;
+							}
+							std::rethrow_exception(result.error);
+						}
+					}
+				}
+			}
+
+			/** @brief Resume the retained row, constructing a child's scan from its new position. */
+			ATL_ALWAYS_INLINE static constexpr visit advance(cursor &work, scan_type &scan, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
+				for (;;) {
+					if (scan.exhausted()) {
+						if (--work.end_ == retained.storage_.get()) {
+							if (retained.pending_.empty()) {
+								return {none, none, 0};
+							}
+							if consteval {
+								retained.next_seed(work, scan);
+							} else {
+								if constexpr (!local_cursor)
+									retained.next_seed(work, retained.scan_);
+								else {
+									auto result = try_seed(work, retained);
+									work = std::move(result.work);
+									scan = std::move(result.scan);
+									if (result.error) {
+										if (primary) {
+											static_cast<cursor &>(retained) = work;
+											primary = false;
+											retained.shared_ = true;
+										}
+										std::rethrow_exception(result.error);
+									}
+								}
+							}
+							return work.end_ == retained.storage_.get() ? visit{none, none, 0} : work.read(retained.storage_.get());
+						}
+						auto const &parent = work.end_[-1];
+						retained.reset_scan(scan, graph, parent.v, parent.at);
+						continue;
+					}
+					auto const v = graph::target(retained.current_edge(scan));
+					// Valid targets exclude none, which encodes a private cursor's end.
+					atl_assert(v != none);
+					if (v == none) std::unreachable();
+					scan.advance();
+					if (!marks.try_visit(v)) continue;
+					auto &parent = work.end_[-1];
+					parent.at = scan.pos();
+					auto const p = parent.v;
+					prepare(work, retained, primary, v);
+					auto const at = saved_scan::initial(graph, v);
+					auto const depth = static_cast<uint32>(work.size(retained.storage_.get()));
+					*work.end_++ = {v, at};
+					retained.reset_scan(scan, graph, v, at);
+					return {v, p, depth};
+				}
+			}
+
+			/** @brief Keep copied iterators off the private cursor's hot path. */
+#if defined(__GNUC__)
+			[[gnu::noinline, gnu::cold]]
+#endif
+			static constexpr void advance_shared(state &retained) {
+				bool primary = false;
+				if (retained.needs_scan_ && retained.size(retained.storage_.get())) {
+					auto const &top = retained.end_[-1];
+					retained.reset_scan(retained.scan_, *retained.g_, top.v, top.at);
+					retained.needs_scan_ = false;
+				}
+				advance(retained, retained.scan_, retained, *retained.g_, retained.marks_.get(), primary);
+			}
 
 		public:
-			using value_type = visit;						  ///< Yielded aggregate type.
-			using difference_type = std::ptrdiff_t;			  ///< Iterator difference type.
+			using value_type = visit;						  ///< Yielded aggregate.
+			using difference_type = std::ptrdiff_t;			  ///< Iterator difference.
 			using iterator_concept = std::input_iterator_tag; ///< Single-pass iteration.
 
 			/** @brief Unbound end cursor. */
 			iterator() = default;
 
-			/** @brief Bind to the view's retained traversal state. */
-			constexpr explicit iterator(state &current) : state_(&current) {}
+			/** @brief Share the source's current position. */
+			constexpr iterator(iterator const &other)
+				: view_(other.view_), graph_(other.graph_), marks_(other.marks_), run_(other.run_) {
+				if (view_) {
+					atl_assert(run_ == view_->run_);
+					other.share();
+					++view_->state_->cursors_;
+				}
+			}
 
-			/** @brief Current visit by value. @pre Not at end. */
-			[[nodiscard]] constexpr visit operator*() const { return **state_; }
-
-			/** @brief Advance to the next discovery. @pre Not at end. */
-			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
-				++*state_;
+			/** @brief Release this position and share another. */
+			constexpr iterator &operator=(iterator const &other) {
+				if (this != &other) {
+					release();
+					iterator replacement(other);
+					*this = std::move(replacement);
+				}
 				return *this;
 			}
 
-			/** @brief Advance; input iterators return nothing from postfix increment. */
+			/** @brief Transfer a private cursor without promoting it to shared state. */
+			constexpr iterator(iterator &&other)
+				: cursor_(std::move(other.cursor_)), scan_(std::move(other.scan_)), current_(other.current_), view_(std::exchange(other.view_, nullptr)),
+				  graph_(other.graph_), marks_(other.marks_), run_(other.run_), primary_(std::exchange(other.primary_, false)) {
+			}
+
+			/** @brief Release this position and transfer another. */
+			constexpr iterator &operator=(iterator &&other) {
+				if (this != &other) {
+					release();
+					cursor_ = std::move(other.cursor_);
+					scan_ = std::move(other.scan_);
+					current_ = other.current_;
+					view_ = std::exchange(other.view_, nullptr);
+					graph_ = other.graph_;
+					marks_ = other.marks_;
+					run_ = other.run_;
+					primary_ = std::exchange(other.primary_, false);
+				}
+				return *this;
+			}
+
+			/** @brief Publish the private cursor, including on early loop exit. */
+			constexpr ~iterator() { release(); }
+
+			/** @brief Current discovery by value. @pre Valid and not at end. */
+			[[nodiscard]] constexpr visit operator*() const {
+				atl_assert(view_ && run_ == view_->run_);
+				return primary_ ? current_ : view_->state_->read(view_->state_->storage_.get());
+			}
+
+			/** @brief Find the next discovery. @pre Valid and not at end. */
+			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
+				atl_assert(view_ && run_ == view_->run_);
+				if (primary_)
+					current_ = advance(cursor_, scan_, *view_->state_, *graph_, *marks_, primary_);
+				else
+					advance_shared(*view_->state_);
+				return *this;
+			}
+
+			/** @brief Advance without retaining a postfix value. */
 			constexpr void operator++(int) { ++*this; }
 
-			/** @brief Whether the traversal is exhausted (always true when unbound). */
-			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t end) const {
-				return !state_ || *state_ == end;
+			/** @brief Whether this valid cursor is exhausted, or unbound. */
+			[[nodiscard]] constexpr bool operator==(std::default_sentinel_t) const {
+				atl_assert(!view_ || run_ == view_->run_);
+				return !view_ || (primary_ ? current_.vertex == none : view_->state_->end_ == view_->state_->storage_.get());
 			}
 		};
+
+		/** @brief Copy a published position. @pre No private iterator is live. */
+		constexpr dfs_view(dfs_view const &) = default;
+
+		/** @brief Transfer storage. @pre No private iterator is live. */
+		constexpr dfs_view(dfs_view &&other)
+			: state_(move_state(other)), g_(other.g_), source_(other.source_), sources_(std::move(other.sources_)),
+			  marker_(other.marker_), has_begun_(other.has_begun_) {}
+
+		/** @brief Copy a published position and invalidate destination iterators.
+		 * @pre Neither view has a live private iterator (asserted). */
+		constexpr dfs_view &operator=(dfs_view const &other) {
+			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
+			if (this != &other) {
+				++run_;
+				state_ = other.state_;
+				g_ = other.g_;
+				source_ = other.source_;
+				sources_ = other.sources_;
+				marker_ = other.marker_;
+				has_begun_ = other.has_begun_;
+			}
+			return *this;
+		}
+
+		/** @brief Transfer storage and invalidate affected iterators.
+		 * @pre Neither view has a live private iterator (asserted). */
+		constexpr dfs_view &operator=(dfs_view &&other) {
+			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
+			if (this != &other) {
+				++run_;
+				state_ = move_state(other);
+				g_ = other.g_;
+				source_ = other.source_;
+				sources_ = std::move(other.sources_);
+				marker_ = other.marker_;
+				has_begun_ = other.has_begun_;
+			}
+			return *this;
+		}
 
 		/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
 		constexpr dfs_view(Graph const &g, vertex_id source)
@@ -1481,23 +1981,37 @@ namespace atl::graph {
 		}
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
+#if defined(__GNUC__)
+		[[gnu::flatten]]
+#endif
 		ATL_ALWAYS_INLINE constexpr iterator begin() {
-			if (state_ && has_begun_)
-				state_->reset(seeds());
-			else if (!state_)
+			atl_assert(!state_ || !state_->active_);
+			if (!state_) {
 				start();
+				has_begun_ = true;
+				return iterator(*this, std::true_type{});
+			}
+			++run_;
+			if (has_begun_)
+				state_->reset(seeds());
+			else {
+				state_->active_ = state_->shared_ = false;
+				state_->cursors_ = 0;
+			}
 			has_begun_ = true;
-			return iterator(*state_);
+			return iterator(*this);
 		}
 
-		/** @brief Range from the current yield, or the start if never begun. */
+		/** @brief Range from the current yield, or the start if never begun.
+		 * @pre No private iterator is live (asserted). */
 		[[nodiscard]] constexpr auto rest() {
 			if (!state_) start();
 			has_begun_ = true;
-			return std::ranges::subrange(iterator(*state_), std::default_sentinel);
+			return std::ranges::subrange(iterator(*this), std::default_sentinel);
 		}
 
-		/** @brief Consume the remaining traversal and return this view. */
+		/** @brief Consume the remaining traversal and return this view.
+		 * @pre No private iterator is live (asserted). */
 		constexpr dfs_view &finish() & {
 			for ([[maybe_unused]] auto node : rest()) {
 			}
@@ -1512,12 +2026,14 @@ namespace atl::graph {
 
 		/** @brief Replace the source, retaining traversal storage and external marks. */
 		constexpr dfs_view &restart(vertex_id source) {
+			atl_assert(!state_ || !state_->active_);
 			atl_assert(source < graph::vertex_count(*g_));
 			sources_.clear();
 			source_ = source;
-			if (state_)
+			if (state_) {
+				++run_;
 				state_->reset(seeds());
-			else
+			} else
 				start();
 			has_begun_ = false;
 			return *this;
@@ -1527,12 +2043,14 @@ namespace atl::graph {
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dfs_view &restart(Sources const &sources) {
+			atl_assert(!state_ || !state_->active_);
 			sources_.clear();
 			source_ = none;
 			for (auto const &source : sources) sources_.push_back(vertex_id(source));
-			if (state_)
+			if (state_) {
+				++run_;
 				state_->reset(seeds());
-			else
+			} else
 				start();
 			has_begun_ = false;
 			return *this;

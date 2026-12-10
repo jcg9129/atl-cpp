@@ -293,6 +293,101 @@ namespace {
 		return acc;
 	}
 
+	/** @brief Independent preorder DFS retaining the active row scan between discoveries. */
+	template<g::detail::scannable_graph Graph, g::visit_marker Marker, typename Step>
+	uint64 dfs_by_retained_scan(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop, Step step) {
+		using scan_type = g::detail::edge_scan<Graph, true>;
+
+		struct frame {
+			g::vertex_id vertex;
+			typename scan_type::position at;
+		};
+
+		std::vector<frame> stack;
+		if (!marks.try_visit(source)) return 0;
+		auto const root_at = scan_type::initial(h, source);
+		stack.push_back({source, root_at});
+		uint64 acc = step(source, source, 0);
+		if (source == stop) return acc;
+		if constexpr (!g::detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<g::out_edges_t<Graph>>) {
+			// Generated rows own inline storage: rebuild directly in a nested loop.
+			while (!stack.empty()) {
+				auto &f = stack.back();
+				auto scan = scan_type(h, f.vertex, f.at);
+				bool has_child = false;
+				while (!scan.exhausted()) {
+					auto const v = g::target(scan.current());
+					scan.advance();
+					if (!marks.try_visit(v)) continue;
+					f.at = scan.pos();
+					auto const parent = f.vertex;
+					auto const depth = static_cast<uint32>(stack.size());
+					stack.push_back({v, scan_type::initial(h, v)});
+					acc += step(v, parent, depth);
+					if (v == stop) return acc;
+					has_child = true;
+					break;
+				}
+				if (!has_child) stack.pop_back();
+			}
+		} else {
+			auto scan = scan_type(h, source, root_at);
+			for (;;) {
+				if (scan.exhausted()) {
+					stack.pop_back();
+					if (stack.empty()) break;
+					scan = scan_type(h, stack.back().vertex, stack.back().at);
+					continue;
+				}
+				auto const v = g::target(scan.current());
+				scan.advance();
+				if (!marks.try_visit(v)) continue;
+				auto &f = stack.back();
+				f.at = scan.pos();
+				auto const parent = f.vertex;
+				auto const depth = static_cast<uint32>(stack.size());
+				auto const child_at = scan_type::initial(h, v);
+				stack.push_back({v, child_at});
+				scan = scan_type(h, v, child_at);
+				acc += step(v, parent, depth);
+				if (v == stop) return acc;
+			}
+		}
+		return acc;
+	}
+
+	/** @brief Compare every preorder value outside timing, including the stopping discovery. */
+	template<g::visit_marker Marker, g::detail::scannable_graph Graph>
+	void check_dfs_retained(Graph const &h, g::vertex_id source, g::vertex_id stop) {
+		std::vector<g::visit> expected;
+		Marker marks(g::vertex_count(h));
+		dfs_by_retained_scan(h, source, marks, stop, [&](g::vertex_id v, g::vertex_id p, uint32 d) {
+			expected.push_back({v, p, d});
+			return uint64(v);
+		});
+		Marker view_marks(g::vertex_count(h));
+		std::size_t index = 0;
+		bool equal = true;
+		auto view = [&] {
+			if constexpr (std::same_as<Marker, g::dense_marker>)
+				return g::dfs(h, source);
+			else
+				return g::dfs(h, source, view_marks);
+		}();
+		for (auto node : view) {
+			if (index >= expected.size())
+				equal = false;
+			else {
+				auto const want = expected[index];
+				if (node.vertex != want.vertex || node.parent != want.parent || node.depth != want.depth) equal = false;
+			}
+			++index;
+			if (node.vertex == stop) break;
+		}
+		REQUIRE(equal);
+		REQUIRE(index == expected.size());
+	}
+
 	/** @brief Hand-written eager DFS for preorder; the checksum stays local and the target stops immediately. */
 	template<g::detail::scannable_graph Graph, g::visit_marker Marker, typename Enter>
 	uint64 dfs_eager_enter(Graph const &h, g::vertex_id source, Marker &marks, g::vertex_id stop, Enter enter) {
@@ -656,6 +751,11 @@ namespace {
 					measure(prefix + " | dfs view restart" + suffix, dfs_expected, run);
 				}
 				measure(prefix + " | dfs eager" + suffix, dfs_expected, eager_dfs);
+				check_dfs_retained<Marker>(h, 0, stop);
+				measure(prefix + " | dfs eager retained" + suffix, dfs_expected, [&] {
+					Marker marks(n);
+					return dfs_by_retained_scan(h, 0, marks, stop, vertex_value);
+				});
 				dfs_event_rows<0, Marker>(prefix, suffix, h, stop);
 				dfs_event_rows<1, Marker>(prefix, suffix, h, stop);
 				dfs_event_rows<2, Marker>(prefix, suffix, h, stop);
@@ -850,6 +950,25 @@ TEST_CASE("eager DFS event sequences on edge cases", "[graph]") {
 	};
 	check(compressed);
 	check(adj);
+}
+
+TEST_CASE("retained DFS preorder sequences on edge cases", "[graph]") {
+	// Loops, duplicate arcs, an isolated vertex, and disconnected parts, with unsorted rows.
+	std::vector<g::arc<>> const arcs{{0, 3}, {0, 1}, {0, 3}, {0, 0}, {1, 2}, {3, 2}, {2, 0}, {4, 5}};
+	g::csr<g::vertex_id> const compressed(7, arcs);
+	std::vector<std::vector<g::vertex_id>> adj(7);
+	for (auto a : arcs) adj[a.from].push_back(a.to);
+	auto check = [&](auto const &h) {
+		for (g::vertex_id source = 0; source < 7; ++source)
+			for (auto stop : {g::none, source, g::vertex_id(1), g::vertex_id(2), g::vertex_id(6)}) {
+				check_dfs_retained<g::dense_marker>(h, source, stop);
+				check_dfs_retained<visit_marker_by_bytes>(h, source, stop);
+			}
+	};
+	check(compressed);
+	check(adj);
+	auto generated = g::implicit_graph(adj.size(), [&](g::vertex_id v) { return adj[v]; });
+	check(generated);
 }
 
 TEST_CASE("graph traversal benchmarks", "[graph]") {
