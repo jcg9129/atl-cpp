@@ -117,7 +117,6 @@ TEST_CASE("scc contenders", "[scc]") {
 		measure("library on nested vectors", [&] { return g::scc(lists); });
 		measure("library on forward-only rows", [&] { return g::scc(rows); });
 		measure("groups()", [&] { return lib.groups(); });
-		measure("grouped()", [&] { return lib.grouped(); });
 		external_rows(name, net, lib);
 	};
 

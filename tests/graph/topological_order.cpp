@@ -92,7 +92,7 @@ TEST_CASE("topological_order: random graphs and DAGs against enumeration and sca
 		} while (std::ranges::next_permutation(permutation).found);
 		check(net, g::topological_order(net), is_dag);
 		auto test_cmp = [&](auto cmp) {
-			auto const result = g::topological_order(net, cmp);
+			auto const result = g::lexicographic_topological_order(net, cmp);
 			check(net, result, is_dag);
 			if (is_dag) REQUIRE(result.order == reference(net, cmp));
 		};
@@ -100,7 +100,7 @@ TEST_CASE("topological_order: random graphs and DAGs against enumeration and sca
 		test_cmp(std::greater<>{});
 		test_cmp([](auto a, auto b) { return std::pair(a % 3, a) < std::pair(b % 3, b); });
 		auto tied = [](auto a, auto b) { return a % 3 < b % 3; };
-		auto const tied_result = g::topological_order(net, tied);
+		auto const tied_result = g::lexicographic_topological_order(net, tied);
 		check(net, tied_result, is_dag);
 		if (is_dag) {
 			// Recompute the ready set at each step: ties may change which
@@ -123,7 +123,7 @@ TEST_CASE("topological_order: boundary shapes and million-vertex path", "[graph]
 	check({}, g::topological_order(rows{}), true);
 	g::csr<g::vertex_id> const empty_csr(0, std::vector<g::arc<>>{});
 	REQUIRE(bool(g::topological_order(empty_csr)));
-	REQUIRE(g::topological_order(empty_csr, std::less<>{}).order.empty());
+	REQUIRE(g::lexicographic_topological_order(empty_csr, std::less<>{}).order.empty());
 	check({{}}, g::topological_order(rows{{}}), true);
 	check({{0}}, g::topological_order(rows{{0}}), false);
 	check({{1, 1}, {}}, g::topological_order(rows{{1, 1}, {}}), true);
@@ -145,10 +145,10 @@ TEST_CASE("topological_order: boundary shapes and million-vertex path", "[graph]
 
 TEST_CASE("topological_order: forward rows, generated rows and positions recipe", "[graph]") {
 	std::vector<std::list<int>> const lists{{}, {}, {0}};
-	REQUIRE(g::topological_order(lists, std::less<>{}).order == std::vector<g::vertex_id>{1, 2, 0});
+	REQUIRE(g::lexicographic_topological_order(lists, std::less<>{}).order == std::vector<g::vertex_id>{1, 2, 0});
 	g::implicit_graph generated(3, [](g::vertex_id u) { return u == 2 ? std::vector<int>{0} : std::vector<int>{}; });
-	REQUIRE(g::topological_order(generated, std::less<>{}).order == std::vector<g::vertex_id>{1, 2, 0});
-	auto r = g::topological_order(g::reversed_csr(generated), std::greater<>{});
+	REQUIRE(g::lexicographic_topological_order(generated, std::less<>{}).order == std::vector<g::vertex_id>{1, 2, 0});
+	auto r = g::lexicographic_topological_order(g::reversed_csr(generated), std::greater<>{});
 	std::ranges::reverse(r.order);
 	REQUIRE(r.order == std::vector<g::vertex_id>{2, 0, 1});
 	REQUIRE(atl_test::aborts([] { (void)g::topological_order(rows{{1}}); }));
@@ -161,10 +161,11 @@ TEST_CASE("topological_order: full ready buffer and heap/output boundary", "[gra
 	std::iota(ascending.begin(), ascending.end(), g::vertex_id{0});
 	REQUIRE(g::topological_order(net).order == ascending);
 	REQUIRE(g::topological_order(g::csr<g::vertex_id>(n, std::vector<g::arc<>>{})).order == ascending);
-	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+	REQUIRE(g::lexicographic_topological_order(net, std::less<>{}).order == ascending);
+	REQUIRE(g::lexicographic_topological_order(net).order == ascending);
 	auto descending = ascending;
 	std::ranges::reverse(descending);
-	REQUIRE(g::topological_order(net, std::greater<>{}).order == descending);
+	REQUIRE(g::lexicographic_topological_order(net, std::greater<>{}).order == descending);
 
 	// Removing the only source makes every other vertex ready at once.
 	net[n - 1].assign(descending.begin() + 1, descending.end());
@@ -172,13 +173,13 @@ TEST_CASE("topological_order: full ready buffer and heap/output boundary", "[gra
 	auto expected = ascending;
 	expected.pop_back();
 	expected.insert(expected.begin(), n - 1);
-	REQUIRE(g::topological_order(net, std::less<>{}).order == expected);
-	REQUIRE(g::topological_order(net, std::greater<>{}).order == descending);
+	REQUIRE(g::lexicographic_topological_order(net, std::less<>{}).order == expected);
+	REQUIRE(g::lexicographic_topological_order(net, std::greater<>{}).order == descending);
 
 	// An enqueue after a pop can refill the ready region right up to the output.
 	net.assign(n, {});
 	net[0].push_back(n - 1);
-	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+	REQUIRE(g::lexicographic_topological_order(net, std::less<>{}).order == ascending);
 }
 
 TEST_CASE("topological_order: degree width boundary and wide residual kernel", "[graph]") {
@@ -204,12 +205,16 @@ TEST_CASE("topological_order: degree width boundary and wide residual kernel", "
 	REQUIRE(!g::detail::topological_order_small_degrees(huge));
 	for (rows const &net : {rows{{1, 1}, {2}, {}}, rows{{1, 1}, {2}, {1, 3}, {}}}) {
 		auto const narrow = g::topological_order(net);
-		auto const wide = g::detail::topological_order_run<false>(net, std::less<>{}, std::vector<atl::uint64>(net.size()));
+		g::topological_order_result wide;
+		std::vector<atl::uint64> degree(net.size());
+		g::detail::topological_order_run<false>(net, std::less<>{}, degree, wide);
 		REQUIRE(wide.order == narrow.order);
 		REQUIRE(wide.cycle == narrow.cycle);
 		check(net, wide, bool(narrow));
-		auto const wide_heap = g::detail::topological_order_run<true>(net, std::greater<>{}, std::vector<atl::uint64>(net.size()));
-		REQUIRE(wide_heap.order == g::topological_order(net, std::greater<>{}).order);
+		g::topological_order_result wide_heap;
+		std::ranges::fill(degree, 0);
+		g::detail::topological_order_run<true>(net, std::greater<>{}, degree, wide_heap);
+		REQUIRE(wide_heap.order == g::lexicographic_topological_order(net, std::greater<>{}).order);
 		check(net, wide_heap, bool(narrow));
 	}
 }
@@ -241,7 +246,7 @@ TEST_CASE("topological_order: row-major grid keeps exact FIFO order", "[graph]")
 	REQUIRE(g::topological_order(generated).order == expected);
 	std::vector<g::vertex_id> ascending(side * side);
 	std::iota(ascending.begin(), ascending.end(), g::vertex_id{0});
-	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+	REQUIRE(g::lexicographic_topological_order(net, std::less<>{}).order == ascending);
 }
 
 TEST_CASE("topological_order: unrelated edge_count members are not graph requirements", "[graph]") {

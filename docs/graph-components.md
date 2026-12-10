@@ -38,7 +38,7 @@ constexpr vertex_partition scc(Graph const &g);
 
 Returns an owning `vertex_partition` from `<atl/graph/partition.hpp>`:
 `component[v]` is dense in `[0, count())`, `same(u, v)` compares classes,
-and `groups()` / `grouped()` materialize vertices in ascending order within
+and `groups()` materialize vertices in ascending order within
 each component. See [partitions](graph.md#vertex-groups-and-partitions).
 Component ids form a topological order of the condensation:
 `component[u] <= component[v]` on every edge. Ascending ids support DAG
@@ -105,15 +105,14 @@ scan. OR-Tools still wins on the large random input and on many tiny SCCs
 `experimental/atl/experimental/graph/scc_variants.hpp` as `scc_by_tarjan_events`,
 `scc_by_tarjan`, `scc_by_gabow` and `scc_by_kosaraju`.
 
-`groups()` returns one vector per component, so a partition into millions of
-singletons pays one allocation each; `grouped()` returns one members array plus
-offsets in two allocations and is the call to use for such partitions.
+`groups()` returns a `vertex_groups` range of read-only spans over one members
+array plus offsets, using at most two allocations even for millions of singletons.
 
 ### Pitfalls and notes
 
 Self-loops and parallel arcs are supported. Do not infer reachability merely
 from ordered ids: the ordering is a necessary condition along edges.
-`groups()` and `grouped()` own independent storage. SCC uses an index scan
+`groups()` owns independent storage. SCC uses an index scan
 position on random-access rows; forward-only rows retain iterators.
 The row adapter allocates separate adjacency storage, so the timing comparison
 also includes memory-layout effects and does not isolate scan-position cost.
@@ -292,8 +291,7 @@ struct block_decomposition {
     constexpr std::size_t count() const;
     constexpr uint32 edge_block(vertex_id u, vertex_id v) const;
     constexpr std::vector<uint8> cut_vertex_mask() const;
-    constexpr vertex_groups grouped() const;
-    constexpr std::vector<std::vector<vertex_id>> groups() const;
+    constexpr vertex_groups groups() const;
 };
 ```
 
@@ -311,8 +309,7 @@ Block ids are dense with no ordering guarantee.
 | `count()` | Number of blocks | O(1) / O(1) |
 | `edge_block(u, v)` | Block id of an existing non-self-loop edge, either orientation | O(1) / O(1) |
 | `cut_vertex_mask()` | One 0/1 articulation flag per vertex | O(n + count()) / O(n) |
-| `groups()` | Nested vertex lists: top first, then non-root members in ascending vertex order | O(n + count()) / O(n + count()) |
-| `grouped()` | The same lists in owning flat `vertex_groups` storage | O(n + count()) / O(n + count()) |
+| `groups()` | Flat vertex lists: top first, then non-root members in ascending vertex order | O(n + count()) / O(n + count()) |
 
 The aggregate's public arrays must preserve a valid DFS block encoding:
 vertex count is below `none`, block ids are valid or `none`, tops are valid
@@ -331,12 +328,11 @@ Allocation failures propagate. `edge_block` asserts in-range distinct
 endpoints; existence of the edge is documented only, and cannot be inferred
 from its structural assertions.
 
-For `grouped()`, the total membership count must fit `uint32` (asserted),
+For `groups()`, the total membership count must fit `uint32` (asserted),
 and `count() + 1` must fit `size_t` (asserted). Total membership is the number
 of non-root vertices plus the block count, at most twice the number of
 non-root vertices. In particular a long path needs two entries per block,
-so n alone does not bound the flat offsets. Nested `groups()` does not use
-a single 32-bit cumulative offset.
+so n alone does not bound the flat offsets.
 
 ### Measured performance
 
@@ -449,3 +445,51 @@ These are algorithm references; implementations are independent.
 - [Graph vocabulary, CSR and traversal](graph.md).
 - [Disjoint sets](dsu.md) for incremental connectivity.
 - [Time divide and conquer](time-divide-and-conquer.md) for offline connectivity.
+
+## Reusing result storage
+
+Each connectivity algorithm also accepts a caller-owned output as its final
+argument and returns `void`: `scc(g, partition)`,
+`two_edge_connected_components(g, partition)` and
+`biconnected_components(g, blocks)`. A default `vertex_partition` has zero
+vertices and zero components. Calls overwrite prior contents and retain vector
+capacities, including when reusing a result across different graph sizes.
+The owning forms are wrappers over these overloads. DFS frame stacks remain
+local scratch; there are no hidden caches. If graph access or allocation throws,
+output contents are unspecified; run the algorithm again before querying them.
+
+```cpp
+vertex_partition partition;
+scc(first_graph, partition);
+scc(next_graph, partition); // reuses component capacity
+```
+
+## Direct bridge list: `bridges`
+
+```cpp
+#include <atl/graph/two_edge_connected_components.hpp>
+
+template<detail::scannable_graph Graph>
+constexpr std::vector<arc<>> bridges(Graph const &g);
+template<detail::scannable_graph Graph>
+constexpr void bridges(Graph const &g, std::vector<arc<>> &out);
+```
+
+The bridge example above demonstrates the reuse form while preserving its
+partition-count output.
+
+The graph concepts, symmetric-adjacency preconditions and supported multigraphs
+are the same as for `two_edge_connected_components`. Each bridge appears once
+as the existing unweighted `arc<>` type: `from` is its DFS parent and `to` its
+DFS child. Roots are visited in ascending vertex order, rows in adjacency order,
+and bridges are emitted when their child finishes. The resulting order is
+deterministic for stable adjacency. Parallel copies and self-loops are never
+bridges. Isolated vertices add nothing; an empty graph returns an empty list.
+
+The shared 2ECC DFS emits a bridge directly when its child's subtree has no
+back edge to the parent or an earlier ancestor, after skipping one reverse
+tree arc. It does not construct a partition first. Time is
+O(n + m), with O(n) auxiliary storage and explicit heap frames. The output
+version returns `void`, clears stale bridges and retains the vector's capacity;
+its DFS scratch is local and may still allocate. Allocation and graph-access
+failures propagate and leave output contents unspecified.

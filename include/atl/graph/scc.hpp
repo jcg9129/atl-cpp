@@ -46,7 +46,9 @@ namespace atl::graph {
 	 * (asserted). Index-resumed rows have at most `none` arcs (asserted).
 	 * Repeated row access preserves order and reference-returning
 	 * rows remain valid throughout the call (documented only).
-	 * @return An owning partition with dense ids in `[0, count())`. For every
+	 * @param out Result overwritten in place, retaining vector capacities. Contents
+	 * are unspecified if allocation or graph access throws.
+	 * @post The result is an owning partition with dense ids in `[0, count())`. For every
 	 * edge `u -> v`, `component[u] <= component[v]`. No order is promised
 	 * between unrelated components. The empty graph has zero components.
 	 * @complexity O(n + m) time and O(n) auxiliary storage, assuming O(1)
@@ -57,16 +59,20 @@ namespace atl::graph {
 #if defined(__GNUC__)
 	[[gnu::flatten]]
 #endif
-	[[nodiscard]] constexpr vertex_partition scc(Graph const &g) {
+	constexpr void scc(Graph const &g, vertex_partition &out) {
 		atl_assert(graph::vertex_count(g) < none);
-		std::vector<uint32> component(graph::vertex_count(g), none);
+		auto &component = out.component;
+		component.assign(graph::vertex_count(g), none);
 		// component[] doubles as Pearce's rindex during the run: discovery
 		// indices grow upward from 0 for in-progress vertices, final ids
 		// are assigned from n downward — the ranges cannot meet, so a
 		// plain `<` comparison ignores finished vertices for free.
 		auto const n = uint32(component.size());
 		auto const remaining = detail::scc_singleton_suffix(g, component);
-		if (remaining == 0) return vertex_partition{std::move(component), std::size_t(n)};
+		if (remaining == 0) {
+			out = vertex_partition{std::move(component), std::size_t(n)};
+			return;
+		}
 		using scan = detail::edge_scan<Graph, true>;
 
 		struct frame {
@@ -137,6 +143,18 @@ namespace atl::graph {
 			}
 		}
 		for (auto &c : component) c -= next_component;
-		return vertex_partition{std::move(component), std::size_t(n - next_component)};
+		out = vertex_partition{std::move(component), std::size_t(n - next_component)};
+	}
+
+	/** @brief Owning convenience wrapper for @ref scc(Graph const &, vertex_partition &).
+	 * @param g Graph satisfying the reuse overload's preconditions.
+	 * @return The same decomposition as the reuse overload.
+	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 */
+	template<detail::scannable_graph Graph>
+	[[nodiscard]] constexpr vertex_partition scc(Graph const &g) {
+		vertex_partition out;
+		scc(g, out);
+		return out;
 	}
 }

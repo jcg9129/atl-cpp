@@ -350,34 +350,44 @@ marker can explore a tiny reachable region of an implicit domain with up to
 stop when the smaller component exhausts, scanning only that side's reachable
 vertices and the edges required by the interleaving.
 
+`bridges(g)` in `two_edge_connected_components.hpp` returns each bridge once as
+`arc<>` in DFS parent-to-child orientation and child-completion order. It shares
+the 2ECC search directly. `bridges(g, out)` reuses the output vector capacity.
+Both take O(n + m) time and O(n) auxiliary storage; see
+[connectivity](graph-components.md) for preconditions and order details.
+
 ## Vertex groups and partitions
 
 `vertex_partition` owns public `std::vector<uint32> component`, with component
 ids in `[0, count())`. The returning algorithm defines whether ids carry an
-order beyond density. Hand-built partitions may leave component ids unused.
+order beyond density. Hand-built partitions may leave component ids unused. The default constructor
+creates an empty partition with zero components. Connectivity algorithms accept
+a caller-owned output as the last argument, retaining its vector capacities.
 
 | Signature | Result | Complexity |
 |---|---|---|
 | `constexpr vertex_partition(std::vector<uint32> component_ids, std::size_t component_count)` | owns ids and stores the count | O(1), O(n) with assertions |
 | `constexpr std::size_t count() const noexcept` | component count | O(1) |
 | `constexpr bool same(vertex_id u, vertex_id v) const` | equal component ids | O(1) |
-| `constexpr std::vector<std::vector<vertex_id>> groups() const` | nested groups in ascending component order | O(n + count()) time/storage |
-| `constexpr vertex_groups grouped() const` | flat groups in ascending component order | O(n + count()) time/storage |
+| `constexpr vertex_groups groups() const` | flat groups in ascending component order | O(n + count()) time/storage |
 
-Both forms list vertices ascending within each group. `vertex_groups` owns
+Groups list vertices ascending within each group. `vertex_groups` owns
 public `std::vector<uint32> offsets{0}` and `std::vector<vertex_id> members`;
 `constexpr std::size_t count() const noexcept` gives the number of slices and
 `constexpr std::span<vertex_id const> operator[](std::size_t g) const` reads a
 slice in O(1). Flat groups use at most two allocations, independent of group
-count. Nested groups may allocate once per nonempty group.
+count. It is a constexpr random-access sized range of read-only spans, with
+`begin()`, `end()`, `size()`, `empty()` and indexing.
 
 Asserted for partitions: vertex/component counts fit `uint32`, `count() + 1`
 fits `size_t`, and each id is below `count()`. `same` asserts valid vertices;
 flat indexing asserts a valid group. Public array mutations must preserve the
 invariants: nonempty nondecreasing offsets starting at zero and ending at
 `members.size()`, and valid component ids. Spans are invalidated when their
-members storage is destroyed or reallocated. Results of `groups()` and
-`grouped()` own independent storage.
+members storage is destroyed or reallocated. Results of `groups()` own independent storage.
+
+Historical benchmark tables below retain the former names: `groups()` meant
+nested vectors and `grouped()` meant the flat storage now returned by `groups()`.
 
 ## Measured performance
 

@@ -26,8 +26,12 @@ template<typename Compare>
 concept vertex_compare = std::strict_weak_order<Compare &, vertex_id, vertex_id>;
 template<detail::scannable_graph Graph>
 constexpr topological_order_result topological_order(Graph const &g);
+template<detail::scannable_graph Graph>
+constexpr void topological_order(Graph const &g, topological_order_result &out);
+template<detail::scannable_graph Graph, vertex_compare Compare = std::less<>>
+constexpr topological_order_result lexicographic_topological_order(Graph const &g, Compare cmp = {});
 template<detail::scannable_graph Graph, vertex_compare Compare>
-constexpr topological_order_result topological_order(Graph const &g, Compare cmp);
+constexpr void lexicographic_topological_order(Graph const &g, Compare cmp, topological_order_result &out);
 ```
 
 `order` contains every vertex exactly once for a DAG. Otherwise it is empty and
@@ -35,16 +39,26 @@ constexpr topological_order_result topological_order(Graph const &g, Compare cmp
 and a closing arc back to c0. A self-loop returns `{v}`. The explicit boolean
 conversion reports whether the graph is a DAG; the empty graph is a DAG.
 
-The plain overload uses a FIFO ready queue. The comparator overload always takes
+`topological_order(g)` uses a FIFO ready queue.
+`lexicographic_topological_order(g, cmp)` uses a binary heap and always takes
 the smallest available vertex under `cmp`: `std::less<>` gives the
 lexicographically smallest order, `std::greater<>` the largest, and a key lambda
-supplies a custom priority. Equivalent keys have unspecified tie order; add the
+supplies a custom priority. Omitting `cmp` selects `std::less<>`. Equivalent keys have unspecified tie order; add the
 vertex id to the key when a deterministic tie break matters.
+
+The output overloads return `void` and reuse both vectors' capacities. Calls
+clear stale orders and cycles, so one result can alternate between DAGs and
+cyclic graphs of different sizes. Narrow in-degrees use the cycle buffer during
+Kahn; cycle recovery reuses the order buffer for predecessors. Wide in-degrees
+use local 64-bit scratch. Owning calls wrap the same engines and free the unused
+buffer before returning. If graph access,
+comparison or allocation throws, output contents are unspecified until the next
+successful call.
 
 ## Complexity and preconditions
 
-The FIFO overload takes O(n + m) time and O(n) auxiliary storage, without a binary
-heap. The comparator overload uses a binary heap, O((n + m) log(n + 1)) time and
+`topological_order` takes O(n + m) time and O(n) auxiliary storage, without a binary
+heap. `lexicographic_topological_order` uses a binary heap, O((n + m) log(n + 1)) time and
 O(n) storage. Cycle recovery adds O(n + m) time. Both avoid recursion. Comparison,
 graph access and generated-row costs are additional; allocations may throw.
 
@@ -58,7 +72,7 @@ The same scannable graph types as [SCC](graph-components.md) are supported.
 
 [benchmarks/graph/topological_order.cpp](../benchmarks/graph/topological_order.cpp)
 compares iterative Kahn FIFO, Kahn LIFO and DFS reverse postorder over the same
-CSR, alongside the library FIFO and lexicographic overloads and a binary-heap
+CSR, alongside the library FIFO and lexicographic functions and a binary-heap
 lexicographic baseline. Deterministic inputs cover random DAGs at three sizes,
 a wide 16-level DAG, a deep DAG containing a full path, a right/down grid and a
 cyclic graph. Construction and order/cycle validation happen outside timing.
@@ -101,13 +115,13 @@ visits ids in increasing order.
 
 “Smallest positions for small labels” means lexicographically minimizing the
 position vector `(position[0], position[1], …)`, rather than the sequence of labels.
-Run `topological_order(reversed_csr(g), std::greater<>{})` and reverse its `order`
+Run `lexicographic_topological_order(reversed_csr(g), std::greater<>{})` and reverse its `order`
 after checking success. This removes the largest available sink and places it at
 the end, preserving earlier positions for smaller labels.
 
 The example uses 1-based output labels: arc 3→1 with vertex 2 free gives
 lexicographically smallest order `2 3 1`, while the positions recipe gives
-`3 1 2`. Self-loops and parallel arcs work in both overloads. Weights are ignored.
+`3 1 2`. Self-loops and parallel arcs work in both functions. Weights are ignored.
 
 ## How it works
 

@@ -1,6 +1,6 @@
 /** @file
- * @brief Partition materialization throughput: library groups() allocates nested
- * vectors; library grouped() uses flat offsets and members. Each loop builds and
+ * @brief Partition materialization throughput: library groups() uses flat
+ * offsets and members. Each loop builds and
  * scans all groups at n=1e6: singletons, groups of 2-4, one group, sqrt(n) groups.
  * Intel Xeon Platinum 8280, GCC 15.2.0, RelWithDebInfo, -O2 -g -DNDEBUG
  * -std=c++23, also -march=native, 2026-10-23: singletons 198/196 ms nested,
@@ -36,21 +36,9 @@ TEST_CASE("partition groups", "[graph]") {
 	std::mt19937 rng(1);
 
 	auto race = [&](std::string const &name, g::vertex_partition const &p) {
-		auto const nested = p.groups();
-		auto const flat = p.grouped();
-		if (flat.count() != nested.size()) FAIL("grouped() disagrees with groups()");
-		for (std::size_t c = 0; c < nested.size(); ++c)
-			if (!std::ranges::equal(flat[c], nested[c])) FAIL("grouped() disagrees with groups()");
-		measure(name + " | groups() (nested)", [&] {
+		measure(name + " | groups() (flat)", [&] {
 			uint64 acc = 0;
 			auto const out = p.groups();
-			for (std::size_t c = 0; c < out.size(); ++c)
-				for (auto const v : out[c]) acc += v ^ c;
-			return acc;
-		});
-		measure(name + " | grouped() (flat)", [&] {
-			uint64 acc = 0;
-			auto const out = p.grouped();
 			for (std::size_t c = 0; c < out.count(); ++c)
 				for (auto const v : out[c]) acc += v ^ c;
 			return acc;

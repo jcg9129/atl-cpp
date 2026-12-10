@@ -79,15 +79,16 @@ namespace atl::graph {
 		}
 
 		/**
-		 * @brief The vertex lists of @ref atl::graph::block_decomposition::groups as one flat array (no per-block allocation): the
-		 *        flat form. The order matches groups().
+		 * @brief The vertices of every block in flat storage: its top first, then
+		 * tree-edge members ascending. Cut vertices occur in every block they touch.
+		 * No group is returned for isolated vertices; no per-block allocation.
 		 * @pre `count() + 1` fits `size_t`, and total membership fits `uint32`
 		 * (both asserted); total membership can be
 		 * as large as twice the number of non-root vertices.
 		 * @return Independent flat storage.
 		 * @complexity O(n + count()) time and storage.
 		 */
-		[[nodiscard]] constexpr vertex_groups grouped() const {
+		[[nodiscard]] constexpr vertex_groups groups() const {
 			std::size_t const blocks = top_vertices.size();
 			atl_assert(blocks < (std::numeric_limits<std::size_t>::max)());
 			vertex_groups out{std::vector<uint32>(blocks + 1, 0), {}};
@@ -100,31 +101,12 @@ namespace atl::graph {
 				out.offsets[b + 1] = uint32(total);
 			}
 			out.members.resize(out.offsets[blocks]);
-			std::vector<uint32> cursor(out.offsets.begin(), out.offsets.end() - 1);
-			for (std::size_t b = 0; b < blocks; ++b) out.members[cursor[b]++] = top_vertices[b];
-			for (vertex_id v = 0; v < block.size(); ++v)
-				if (block[v] != none) out.members[cursor[block[v]]++] = v;
-			return out;
-		}
-
-		/**
-		 * @brief The vertices of every block: its top first, then the vertices whose
-		 * tree edge lies in the block, ascending. Cut vertices appear in each
-		 * block they touch.
-		 * @return Independent nested storage, with no group for isolated vertices.
-		 * @complexity O(n + count()) time and storage.
-		 */
-		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> groups() const {
-			std::vector<std::vector<vertex_id>> out(top_vertices.size());
-			std::vector<uint32> sizes(top_vertices.size(), 1);
-			for (auto const b : block)
-				if (b != none) ++sizes[b];
-			for (std::size_t b = 0; b < top_vertices.size(); ++b) {
-				out[b].reserve(sizes[b]);
-				out[b].push_back(top_vertices[b]);
-			}
-			for (vertex_id v = 0; v < block.size(); ++v)
-				if (block[v] != none) out[block[v]].push_back(v);
+			// Fill backwards using the ends as cursors, preserving ascending members.
+			for (std::size_t v = block.size(); v-- > 0;)
+				if (block[v] != none) out.members[--out.offsets[block[v] + 1]] = vertex_id(v);
+			for (std::size_t b = 0; b < blocks; ++b) out.members[--out.offsets[b + 1]] = top_vertices[b];
+			for (std::size_t b = 0; b < blocks; ++b) out.offsets[b] = out.offsets[b + 1];
+			out.offsets[blocks] = uint32(total);
 			return out;
 		}
 	};
@@ -140,7 +122,9 @@ namespace atl::graph {
 	 * Each undirected edge contributes one arc in each direction,
 	 * including every parallel copy (documented only). Repeated row access
 	 * preserves order and reference-returning rows remain valid during the call.
-	 * @return An owning atl::graph::block_decomposition. Block ids are dense
+	 * @param out Result overwritten in place, retaining vector capacities. Contents
+	 * are unspecified if allocation or graph access throws.
+	 * @post The result is an owning atl::graph::block_decomposition. Block ids are dense
 	 * in `[0, count())`, with no ordering guarantee. Self-loops belong to no
 	 * block; isolated and loop-only vertices have no group. Parallel copies
 	 * share a block. Parent arcs are scanned normally: they cannot merge a
@@ -153,10 +137,12 @@ namespace atl::graph {
 #if defined(__GNUC__)
 	[[gnu::flatten]]
 #endif
-	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {
+	constexpr void biconnected_components(Graph const &g, block_decomposition &out) {
 		atl_assert(graph::vertex_count(g) < none);
 		auto const n = uint32(graph::vertex_count(g));
-		block_decomposition r{std::vector<uint32>(n, none), {}};
+		auto &r = out;
+		r.block.assign(n, none);
+		r.top_vertices.clear();
 		// Unseen = none, live discovery ranks count down, finished ids count up.
 		// Reclaiming each closed subtree's rank suffix keeps these disjoint:
 		// live vertices + finished blocks <= n < none. No decoding pass or
@@ -277,6 +263,17 @@ namespace atl::graph {
 				if constexpr (!rebuilds_rows) es = scan(g, v, frames.back().at);
 			}
 		}
-		return r;
+	}
+
+	/** @brief Owning convenience wrapper for @ref biconnected_components(Graph const &, block_decomposition &).
+	 * @param g Graph satisfying the reuse overload's preconditions.
+	 * @return The same decomposition as the reuse overload.
+	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 */
+	template<detail::scannable_graph Graph>
+	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {
+		block_decomposition out;
+		biconnected_components(g, out);
+		return out;
 	}
 }

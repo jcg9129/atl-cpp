@@ -4,7 +4,9 @@
 #include <atl/utils/assert.hpp>
 #include <atl/utils/counting_sort.hpp>
 #include <algorithm>
+#include <compare>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <utility>
@@ -26,6 +28,91 @@ namespace atl::graph {
 		/** @brief Number of groups. */
 		[[nodiscard]] constexpr std::size_t count() const noexcept { return offsets.size() - 1; }
 
+		/** @brief Number of groups, as for a sized range. */
+		[[nodiscard]] constexpr std::size_t size() const noexcept { return count(); }
+
+		/** @brief Whether there are no groups. */
+		[[nodiscard]] constexpr bool empty() const noexcept { return size() == 0; }
+
+		/** @brief Random-access iterator yielding read-only group spans by value.
+		 * @pre Arithmetic and comparisons use positions in the same owner.
+		 * Iterators are invalidated by mutation or destruction of the owner.
+		 */
+		struct iterator {
+			using value_type = std::span<vertex_id const>;			  ///< A borrowed group slice.
+			using difference_type = std::ptrdiff_t;					  ///< Signed group distance.
+			using iterator_concept = std::random_access_iterator_tag; ///< C++20 iterator category.
+			using iterator_category = std::input_iterator_tag;		  ///< Dereference returns a value.
+
+			vertex_groups const *owner = nullptr; ///< Owning range, which must outlive the iterator.
+			difference_type position = 0;		  ///< Position in the owner's group table.
+
+			/** @brief Read the current group. */
+			[[nodiscard]] constexpr value_type operator*() const { return (*owner)[std::size_t(position)]; }
+
+			/** @brief Read a group at relative position @p n. */
+			[[nodiscard]] constexpr value_type operator[](difference_type n) const { return *(*this + n); }
+
+			/** @brief Advance one group. */
+			constexpr iterator &operator++() {
+				++position;
+				return *this;
+			}
+
+			/** @brief Advance one group, returning the old position. */
+			constexpr iterator operator++(int) {
+				auto old = *this;
+				++*this;
+				return old;
+			}
+
+			/** @brief Retreat one group. */
+			constexpr iterator &operator--() {
+				--position;
+				return *this;
+			}
+
+			/** @brief Retreat one group, returning the old position. */
+			constexpr iterator operator--(int) {
+				auto old = *this;
+				--*this;
+				return old;
+			}
+
+			/** @brief Advance by @p n groups. */
+			constexpr iterator &operator+=(difference_type n) {
+				position += n;
+				return *this;
+			}
+
+			/** @brief Retreat by @p n groups. */
+			constexpr iterator &operator-=(difference_type n) {
+				position -= n;
+				return *this;
+			}
+
+			/** @brief Offset an iterator. */
+			friend constexpr iterator operator+(iterator it, difference_type n) { return it += n; }
+
+			/** @brief Offset an iterator. */
+			friend constexpr iterator operator+(difference_type n, iterator it) { return it += n; }
+
+			/** @brief Offset an iterator backwards. */
+			friend constexpr iterator operator-(iterator it, difference_type n) { return it -= n; }
+
+			/** @brief Signed distance in groups. */
+			friend constexpr difference_type operator-(iterator a, iterator b) { return a.position - b.position; }
+
+			/** @brief Compare positions within the same owner. */
+			friend constexpr auto operator<=>(iterator const &, iterator const &) = default;
+		};
+
+		/** @brief Iterator to the first group. */
+		[[nodiscard]] constexpr iterator begin() const noexcept { return {this, 0}; }
+
+		/** @brief Iterator past the last group. */
+		[[nodiscard]] constexpr iterator end() const noexcept { return {this, std::ptrdiff_t(size())}; }
+
 		/** @brief The vertices of group @p g. @pre `g < count()` */
 		[[nodiscard]] constexpr std::span<vertex_id const> operator[](std::size_t g) const {
 			atl_assert(g < count());
@@ -44,6 +131,9 @@ namespace atl::graph {
 	 */
 	struct vertex_partition {
 		std::vector<uint32> component; ///< component id per vertex, in `[0, count())`
+
+		/** @brief Empty partition with zero vertices and zero components. */
+		constexpr vertex_partition() = default;
 
 		/**
 		 * @brief Wraps @p component_ids, whose ids lie in `[0, component_count)`; unused ids are allowed.
@@ -70,40 +160,18 @@ namespace atl::graph {
 
 		/**
 		 * @brief The vertices of every component, bucketed by id and ascending within a
-		 *        component, as one flat array: the cheap form (no per-component
+		 *        component, as one flat array of read-only spans (no per-component
 		 *        allocation). @complexity O(n + count())
 		 */
-		[[nodiscard]] constexpr vertex_groups grouped() const {
+		[[nodiscard]] constexpr vertex_groups groups() const {
 			vertex_groups out{std::vector<uint32>(count() + 1), std::vector<vertex_id>(component.size())};
 			atl::detail::bucket_by_key(
 				count(), [&](std::size_t v) { return std::size_t(component[v]); }, out.offsets, out.members);
 			return out;
 		}
 
-		/**
-		 * @brief The vertices of every component, bucketed by id, as nested vectors: the
-		 *        convenient form (prints as-is, indexes like any `vector<vector>`);
-		 *        prefer @ref atl::graph::vertex_partition::grouped when there are many components.
-		 * @complexity O(n + count()) time and storage; vertices ascend within each group.
-		 * @note Each nonempty nested vector owns an allocation; grouped() uses at most two allocations.
-		 */
-		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> groups() const {
-			std::vector<std::vector<vertex_id>> out;
-			out.reserve(count());
-			std::vector<uint32> sizes(count(), 0);
-			for (auto const c : component) ++sizes[c];
-			for (std::size_t c = 0; c < count(); ++c) out.emplace_back(sizes[c]);
-			// Fill backwards to keep ascending members without a capacity check
-			// on every insertion. Owning nested vectors still allocate per group.
-			for (std::size_t v = component.size(); v-- > 0;) {
-				auto const c = component[v];
-				out[c][--sizes[c]] = vertex_id(v);
-			}
-			return out;
-		}
-
 	private:
 		// Storing the count avoids a scan of component on every query.
-		std::size_t count_;
+		std::size_t count_ = 0;
 	};
 }

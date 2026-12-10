@@ -10,6 +10,7 @@
 #include <atl/graph/csr.hpp>
 #include <atl/graph/two_edge_connected_components.hpp>
 #include <atl/types/alias.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <cstddef>
 #include <random>
@@ -109,6 +110,17 @@ TEST_CASE("two_edge_connected_components contenders", "[two_edge_connected_compo
 		measure("by low link", [&] { return ex::two_edge_connected_components_by_low_link(net).count(); });
 		measure("by gabow", [&] { return ex::two_edge_connected_components_by_gabow(net).count(); });
 		measure("by chain decomposition", [&] { return ex::two_edge_connected_components_by_chain_decomposition(net).count(); });
+
+		// Compare the complete bridge set, including multiplicities, outside timing.
+		auto const reference = ex::two_edge_connected_components_by_low_link(net);
+		std::vector<std::pair<g::vertex_id, g::vertex_id>> expected_bridges, library_bridges;
+		for (auto const &e : arcs)
+			if (!reference.same(e.from, e.to)) expected_bridges.emplace_back((std::min)(e.from, e.to), (std::max)(e.from, e.to));
+		for (auto const &e : g::bridges(net)) library_bridges.emplace_back((std::min)(e.from, e.to), (std::max)(e.from, e.to));
+		std::ranges::sort(expected_bridges);
+		std::ranges::sort(library_bridges);
+		REQUIRE(library_bridges == expected_bridges);
+		measure("bridges library", [&] { return g::bridges(net).size(); });
 
 #if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
 		std::vector<external_edge> edges;

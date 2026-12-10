@@ -26,7 +26,7 @@ namespace atl::graph {
 			atl_assert(partition.component.size() == graph::vertex_count(g));
 			atl_assert(partition.count() <= none && partition.count() < (std::numeric_limits<std::size_t>::max)());
 			for ([[maybe_unused]] auto c : partition.component) atl_assert(c < partition.count());
-			auto const groups = partition.grouped();
+			auto const groups = partition.groups();
 			std::vector<uint32> offsets(partition.count() + 1);
 			std::vector<vertex_id> edges;
 			std::vector<vertex_id> seen;

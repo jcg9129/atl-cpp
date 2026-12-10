@@ -27,6 +27,7 @@
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
 #include <atl/graph/ternarization.hpp>
+#include <atl/graph/topological_order.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/graph/two_edge_connected_components.hpp>
 #include <atl/graph/virtual_tree.hpp>
@@ -794,4 +795,29 @@ namespace functional_graph_boundary {
 
 TEST_CASE("functional graph constraints reject invalid ranges and monoids", "[graph][constraints][functional_graph]") {
 	STATIC_REQUIRE(functional_graph_boundary::rejects_successors<std::vector<double>>);
+}
+
+namespace {
+	template<typename Compare>
+	concept accepts_old_topological_compare = requires(std::vector<std::vector<int>> const &rows, Compare cmp) {
+		atl::graph::topological_order(rows, cmp);
+	};
+	template<typename Compare>
+	concept accepts_topological_compare = requires(std::vector<std::vector<int>> const &rows, Compare cmp) {
+		atl::graph::lexicographic_topological_order(rows, cmp);
+	};
+	static_assert(!accepts_old_topological_compare<std::less<>>);
+	static_assert(accepts_topological_compare<std::less<>>);
+	static_assert(!accepts_topological_compare<int>);
+}
+
+namespace {
+	template<typename Graph>
+	concept accepts_bridge_list = requires(Graph const &rows, std::vector<atl::graph::arc<>> &out) {
+		atl::graph::bridges(rows);
+		atl::graph::bridges(rows, out);
+	};
+	static_assert(accepts_bridge_list<std::vector<std::vector<int>>>);
+	static_assert(!accepts_bridge_list<int>);
+	static_assert(!accepts_bridge_list<std::vector<std::vector<bool>>>);
 }

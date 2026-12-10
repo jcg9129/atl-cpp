@@ -214,9 +214,9 @@ namespace topo_bench {
 		contender("dfs reverse postorder", [&] { return dfs(net); });
 		contender("library fifo", [&] { return g::topological_order(net); });
 		contender("kahn lexicographic heap", [&] { return kahn<ready::heap>(net); });
-		contender("library lexicographic heap", [&] { return g::topological_order(net, std::less<>{}); });
+		contender("library lexicographic heap", [&] { return g::lexicographic_topological_order(net, std::less<>{}); });
 		// Exact equality additionally checks the lexicographic contract.
-		if (is_dag) REQUIRE(g::topological_order(net, std::less<>{}).order == kahn<ready::heap>(net).order);
+		if (is_dag) REQUIRE(g::lexicographic_topological_order(net, std::less<>{}).order == kahn<ready::heap>(net).order);
 #if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
 		namespace ext = topological_bench::external;
 		std::vector<ext::arc> arcs;
