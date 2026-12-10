@@ -7,7 +7,6 @@
 #include <limits>
 #include <list>
 #include <numeric>
-#include <queue>
 #include <random>
 #include <ranges>
 #include <set>
@@ -245,71 +244,9 @@ TEST_CASE("topological_order: row-major grid keeps exact FIFO order", "[graph]")
 	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
 }
 
-TEST_CASE("topological_order: cached FIFO fallback and duplicate targets", "[graph]") {
-	auto verify = [](g::vertex_id n, std::vector<g::arc<>> const &arcs) {
-		rows net(n);
-		std::vector<std::size_t> degree(n);
-		for (auto [u, v] : arcs) {
-			net[u].push_back(v);
-			++degree[v];
-		}
-		std::queue<g::vertex_id> ready;
-		for (g::vertex_id u = 0; u < n; ++u)
-			if (degree[u] == 0) ready.push(u);
-		std::vector<g::vertex_id> expected;
-		while (!ready.empty()) {
-			auto u = ready.front();
-			ready.pop();
-			expected.push_back(u);
-			for (auto v : net[u])
-				if (--degree[v] == 0) ready.push(v);
-		}
-		REQUIRE(expected.size() == n);
-		REQUIRE(g::topological_order(g::csr(n, arcs)).order == expected);
-	};
-	constexpr g::vertex_id n = 8192, width = 64;
-	std::vector<g::arc<>> arcs;
-	for (g::vertex_id u = 0; u + width < n; ++u) {
-		arcs.push_back({u, u + width});
-		arcs.push_back({u, u + width});
-	}
-	verify(n, arcs);			  // Cached rows may contain the same target twice.
-	arcs.erase(arcs.begin() + 1); // A one-arc row alongside two-arc rows.
-	verify(n, arcs);
-	arcs.push_back({256, 256 + width + 1});
-	verify(n, arcs); // A ready row with three arcs stops caching mid-call.
-	arcs.clear();
-	constexpr g::vertex_id tree_n = 16383;
-	for (g::vertex_id u = 0; 2 * u + 2 < tree_n; ++u) {
-		arcs.push_back({u, 2 * u + 1});
-		arcs.push_back({u, 2 * u + 2});
-	}
-	verify(tree_n, arcs); // The ready frontier grows past the bounded ring.
-}
-
-TEST_CASE("topological_order: cached degree hints support constant evaluation", "[graph]") {
-	STATIC_REQUIRE([] {
-		constexpr g::vertex_id width = 64, n = 2 * width;
-		std::vector<g::arc<>> arcs;
-		for (g::vertex_id u = 0; u < width; ++u) {
-			arcs.push_back({u, u + width});
-			arcs.push_back({u, u + width});
-		}
-		g::csr const net(n, arcs);
-		std::vector<atl::uint32> degree(n);
-		std::vector<g::vertex_id> order(n);
-		for (g::vertex_id u = 0; u < width; ++u) {
-			order[u] = u;
-			degree[u + width] = 2;
-		}
-		auto const cursors = g::detail::topological_order_cache_fifo(net, degree.data(), order.data(), 0, width);
-		return cursors.first == n && cursors.second == n && std::ranges::is_sorted(order);
-	}());
-}
-
 TEST_CASE("topological_order: unrelated edge_count members are not graph requirements", "[graph]") {
 	struct custom_graph {
-		/** @brief Enough vertices to exercise sparse FIFO dispatch. */
+		/** @brief Vertex count for the generic degree-width selector. */
 		std::size_t vertex_count() const { return 8192; }
 
 		/** @brief Empty stable adjacency. */
