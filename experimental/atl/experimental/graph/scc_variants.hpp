@@ -2,6 +2,7 @@
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/partition.hpp>
+#include <atl/graph/scc.hpp>
 #include <atl/graph/traversal.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -37,10 +38,13 @@ namespace atl::experimental {
 #endif
 	[[nodiscard]] graph::vertex_partition scc_by_tarjan_events(Graph const &g) {
 		std::vector<uint32> component(graph::vertex_count(g), graph::none);
-		std::size_t count = 0;
 		std::size_t const n = component.size();
 		atl_assert(n < graph::none);
+		auto const remaining = graph::detail::scc_singleton_suffix(g, component);
+		if (remaining == 0) return graph::vertex_partition{std::move(component), n};
+		uint32 next_component = remaining;
 		std::vector<uint32> low(n), disc(n, graph::none);
+		std::fill(disc.begin() + std::ptrdiff_t(remaining), disc.end(), uint32(0));
 
 		/** @brief Discovery indices also serve as the DFS visited marker. */
 		struct discovery_marker {
@@ -56,7 +60,7 @@ namespace atl::experimental {
 		} marks{disc};
 
 		std::vector<graph::vertex_id> open;
-		open.reserve(n);
+		open.reserve(remaining);
 		uint32 timer = 0;
 		graph::dfs_visit(
 			g, marks,
@@ -70,7 +74,7 @@ namespace atl::experimental {
 			},
 			[&](graph::vertex_id v, graph::vertex_id parent) {
 				if (low[v] == disc[v]) {
-					auto const id = uint32(count++); // reverse topological; flipped below
+					auto const id = --next_component;
 					graph::vertex_id w = 0;
 					do {
 						w = open.back();
@@ -80,8 +84,8 @@ namespace atl::experimental {
 				}
 				if (parent != v && low[v] < low[parent]) low[parent] = low[v];
 			});
-		for (auto &c : component) c = uint32(count) - 1 - c;
-		return graph::vertex_partition{std::move(component), count};
+		for (auto &c : component) c -= next_component;
+		return graph::vertex_partition{std::move(component), n - next_component};
 	}
 
 	namespace detail {
@@ -113,28 +117,30 @@ namespace atl::experimental {
 #endif
 	[[nodiscard]] inline graph::vertex_partition scc_by_tarjan(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
-		std::size_t count = 0;
 		std::size_t const n = component.size();
 		atl_assert(n < graph::none);
+		auto const remaining = graph::detail::scc_singleton_suffix(net, component);
+		if (remaining == 0) return graph::vertex_partition{std::move(component), n};
+		uint32 next_component = remaining;
 		std::vector<uint32> disc(n, graph::none), low(n);
+		std::fill(disc.begin() + std::ptrdiff_t(remaining), disc.end(), uint32(0));
 		std::vector<uint32> open;
-		open.reserve(n);
+		open.reserve(remaining);
 		std::vector<detail::scc_frame> frames;
 		uint32 timer = 0;
-		for (uint32 s = 0; s < n; ++s) {
+		for (uint32 s = 0; s < remaining; ++s) {
 			if (disc[s] != graph::none) continue;
-			frames.push_back({s, 0});
+			uint32 v = s;
 			disc[s] = low[s] = timer++;
 			open.push_back(s);
 			uint32 idx = 0;
 			auto es = net.out_edges(s);
-			auto *active_low = &low[s];
+			uint32 active_low = low[s];
 			for (;;) {
 				if (idx == uint32(es.size())) {
-					uint32 const v = frames.back().v;
-					frames.pop_back();
-					if (low[v] == disc[v]) {
-						auto const id = uint32(count++);
+					low[v] = active_low;
+					if (active_low == disc[v]) {
+						auto const id = --next_component;
 						uint32 w = 0;
 						do {
 							w = open.back();
@@ -143,28 +149,31 @@ namespace atl::experimental {
 						} while (w != v);
 					}
 					if (frames.empty()) break;
-					active_low = &low[frames.back().v];
-					if (low[v] < *active_low) *active_low = low[v];
-					idx = frames.back().idx;
-					es = net.out_edges(frames.back().v);
+					auto const parent = frames.back();
+					frames.pop_back();
+					v = parent.v;
+					if (low[v] < active_low) active_low = low[v];
+					idx = parent.idx;
+					es = net.out_edges(v);
 					continue;
 				}
 				uint32 const w = es[idx++];
 				if (disc[w] == graph::none) {
-					frames.back().idx = idx;
+					low[v] = active_low;
+					frames.push_back({v, idx});
 					disc[w] = low[w] = timer++;
 					open.push_back(w);
-					frames.push_back({w, 0});
-					active_low = &low[w];
+					v = w;
+					active_low = low[w];
 					idx = 0;
 					es = net.out_edges(w);
 					continue;
 				}
-				if (component[w] == graph::none && disc[w] < *active_low) *active_low = disc[w];
+				if (component[w] == graph::none && disc[w] < active_low) active_low = disc[w];
 			}
 		}
-		for (auto &c : component) c = uint32(count) - 1 - c;
-		return graph::vertex_partition{std::move(component), count};
+		for (auto &c : component) c -= next_component;
+		return graph::vertex_partition{std::move(component), n - next_component};
 	}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
@@ -187,28 +196,29 @@ namespace atl::experimental {
 #endif
 	[[nodiscard]] inline graph::vertex_partition scc_by_gabow(graph::csr<graph::vertex_id> const &net) {
 		std::vector<uint32> component(net.vertex_count(), graph::none);
-		std::size_t count = 0;
 		std::size_t const n = component.size();
 		atl_assert(n < graph::none);
+		auto const remaining = graph::detail::scc_singleton_suffix(net, component);
+		if (remaining == 0) return graph::vertex_partition{std::move(component), n};
+		uint32 next_component = remaining;
 		std::vector<uint32> disc(n, graph::none);
+		std::fill(disc.begin() + std::ptrdiff_t(remaining), disc.end(), uint32(0));
 		std::vector<uint32> open, bounds;
 		std::vector<detail::scc_frame> frames;
 		uint32 timer = 0;
-		for (uint32 s = 0; s < n; ++s) {
+		for (uint32 s = 0; s < remaining; ++s) {
 			if (disc[s] != graph::none) continue;
 			disc[s] = timer++;
 			open.push_back(s);
 			bounds.push_back(s);
-			frames.push_back({s, 0});
+			uint32 v = s;
 			uint32 idx = 0;
 			auto es = net.out_edges(s);
 			for (;;) {
 				if (idx == uint32(es.size())) {
-					uint32 const v = frames.back().v;
-					frames.pop_back();
 					if (bounds.back() == v) {
 						bounds.pop_back();
-						auto const id = uint32(count++);
+						auto const id = --next_component;
 						uint32 w = 0;
 						do {
 							w = open.back();
@@ -217,17 +227,20 @@ namespace atl::experimental {
 						} while (w != v);
 					}
 					if (frames.empty()) break;
-					idx = frames.back().idx;
-					es = net.out_edges(frames.back().v);
+					auto const parent = frames.back();
+					frames.pop_back();
+					v = parent.v;
+					idx = parent.idx;
+					es = net.out_edges(v);
 					continue;
 				}
 				uint32 const w = es[idx++];
 				if (disc[w] == graph::none) {
-					frames.back().idx = idx;
+					frames.push_back({v, idx});
 					disc[w] = timer++;
 					open.push_back(w);
 					bounds.push_back(w);
-					frames.push_back({w, 0});
+					v = w;
 					idx = 0;
 					es = net.out_edges(w);
 					continue;
@@ -236,8 +249,8 @@ namespace atl::experimental {
 					while (disc[bounds.back()] > disc[w]) bounds.pop_back();
 			}
 		}
-		for (auto &c : component) c = uint32(count) - 1 - c;
-		return graph::vertex_partition{std::move(component), count};
+		for (auto &c : component) c -= next_component;
+		return graph::vertex_partition{std::move(component), n - next_component};
 	}
 
 	/**
@@ -261,12 +274,15 @@ namespace atl::experimental {
 		std::size_t const n = component.size();
 		atl_assert(n < graph::none);
 		atl_assert(net.edge_count() < (uint64(1) << 32)); // transpose offsets are uint32
+		auto const remaining = graph::detail::scc_singleton_suffix(net, component);
+		if (remaining == 0) return graph::vertex_partition{std::move(component), n};
 		std::vector<uint32> finish;
 		finish.reserve(n);
 		{
 			std::vector<uint8> seen(n, 0);
+			std::fill(seen.begin() + std::ptrdiff_t(remaining), seen.end(), uint8(1));
 			std::vector<detail::scc_frame> frames;
-			for (uint32 s = 0; s < n; ++s) {
+			for (uint32 s = 0; s < remaining; ++s) {
 				if (seen[s]) continue;
 				seen[s] = 1;
 				frames.push_back({s, 0});
@@ -319,7 +335,8 @@ namespace atl::experimental {
 					}
 			}
 		}
-		return graph::vertex_partition{std::move(component), count};
+		for (std::size_t v = remaining; v < n; ++v) component[v] -= remaining - uint32(count);
+		return graph::vertex_partition{std::move(component), count + n - remaining};
 	}
 
 }

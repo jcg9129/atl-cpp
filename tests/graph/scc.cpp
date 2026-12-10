@@ -1,6 +1,7 @@
 #include <atl/experimental/graph/scc_variants.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/scc.hpp>
+#include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
 #include <cstddef>
@@ -181,6 +182,57 @@ TEST_CASE("scc: every contender handles deep paths and cycles without recursion"
 		check(atl::experimental::scc_by_tarjan_events(net));
 		check(atl::experimental::scc_by_tarjan(net));
 		check(atl::experimental::scc_by_gabow(net));
+		check(atl::experimental::scc_by_kosaraju(net));
+	}
+}
+
+TEST_CASE("scc: exhaustive four-vertex digraphs", "[graph]") {
+	// Includes self-loops, every placement of cross/back edges, and both
+	// vertex label orientations. Reachability is independent of DFS state.
+	for (atl::uint32 mask = 0; mask < (atl::uint32(1) << 16); ++mask) {
+		std::vector<g::arc<>> arcs;
+		for (g::vertex_id u = 0; u < 4; ++u)
+			for (g::vertex_id v = 0; v < 4; ++v)
+				if (mask & (atl::uint32(1) << (4 * u + v))) arcs.push_back({u, v});
+		g::csr const net(4, arcs);
+		auto const reach = closure(4, arcs);
+		auto check = [&](g::vertex_partition const &p) {
+			for (g::vertex_id u = 0; u < 4; ++u) {
+				if (p.component[u] >= p.count()) FAIL("invalid component for mask " << mask);
+				for (g::vertex_id v = 0; v < 4; ++v)
+					if (p.same(u, v) != (reach[u][v] && reach[v][u])) FAIL("incorrect partition for mask " << mask);
+			}
+			for (auto const &a : arcs)
+				if (p.component[a.from] > p.component[a.to]) FAIL("incorrect component order for mask " << mask);
+		};
+		check(g::scc(net));
+		check(atl::experimental::scc_by_tarjan(net));
+		check(atl::experimental::scc_by_gabow(net));
+		check(atl::experimental::scc_by_tarjan_events(net));
+	}
+	SUCCEED("all 65,536 directed graphs agree with mutual reachability");
+}
+
+TEST_CASE("scc: reverse-labelled path and a deep path ending in a cycle", "[graph]") {
+	constexpr g::vertex_id n = 100'000;
+	for (bool const tail_cycle : {false, true}) {
+		std::vector<g::arc<>> arcs;
+		arcs.reserve(n);
+		for (g::vertex_id v = 1; v < n; ++v)
+			arcs.push_back(tail_cycle ? g::arc<>{v - 1, v} : g::arc<>{v, v - 1});
+		if (tail_cycle) arcs.push_back({n - 1, n - 2});
+		g::csr const net(n, arcs);
+		auto check = [&](g::vertex_partition const &p) {
+			REQUIRE(p.count() == n - (tail_cycle ? 1 : 0));
+			for (g::vertex_id v = 0; v < n; ++v) {
+				auto const expected = tail_cycle ? (std::min)(v, n - 2) : n - 1 - v;
+				if (p.component[v] != expected) FAIL("incorrect path component at " << v);
+			}
+		};
+		check(g::scc(net));
+		check(atl::experimental::scc_by_tarjan(net));
+		check(atl::experimental::scc_by_gabow(net));
+		check(atl::experimental::scc_by_tarjan_events(net));
 		check(atl::experimental::scc_by_kosaraju(net));
 	}
 }

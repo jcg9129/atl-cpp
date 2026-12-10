@@ -85,13 +85,20 @@ namespace atl::graph {
 		 *        convenient form (prints as-is, indexes like any `vector<vector>`);
 		 *        prefer @ref atl::graph::vertex_partition::grouped when there are many components.
 		 * @complexity O(n + count()) time and storage; vertices ascend within each group.
+		 * @note Each nonempty nested vector owns an allocation; grouped() uses at most two allocations.
 		 */
 		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> groups() const {
-			std::vector<std::vector<vertex_id>> out(count());
+			std::vector<std::vector<vertex_id>> out;
+			out.reserve(count());
 			std::vector<uint32> sizes(count(), 0);
 			for (auto const c : component) ++sizes[c];
-			for (std::size_t c = 0; c < count(); ++c) out[c].reserve(sizes[c]);
-			for (vertex_id v = 0; v < component.size(); ++v) out[component[v]].push_back(v);
+			for (std::size_t c = 0; c < count(); ++c) out.emplace_back(sizes[c]);
+			// Fill backwards to keep ascending members without a capacity check
+			// on every insertion. Owning nested vectors still allocate per group.
+			for (std::size_t v = component.size(); v-- > 0;) {
+				auto const c = component[v];
+				out[c][--sizes[c]] = vertex_id(v);
+			}
 			return out;
 		}
 
