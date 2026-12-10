@@ -344,9 +344,26 @@ The library Gabow search uses bare discovery-index boundaries and reads the
 parent from the adjacent frame. Contenders store paired vertex/index
 boundaries plus frame parents, separate low-links, or single-array state
 with larger frames. Chain decomposition computes only cuts; groups() is timed
-on the library result independently. Unless a row states n=4e6, n=1e6.
+on the library result independently. Unless a row states another size, n=1e6.
 
 [benchmarks/graph/biconnected_components.cpp](../benchmarks/graph/biconnected_components.cpp).
+
+The biconnected-components comparison also includes random graphs with
+n=100,000 and 4,000,000 (m=4n), a million-vertex cactus, a random tree with
+1,000 extra chords, a 2000 by 2000 grid and a million-vertex path. Existing
+row names remain available. Each row reports the harness's peak live heap
+allocation, including the returned result; graph construction is outside the
+search measurement. Optional Boost Graph and LEMON rows use separate C++17
+adapter translation units with separate block and articulation-only rows.
+Boost runs its algorithms over a compact undirected CSR incidence adapter;
+LEMON uses SmartGraph. Each row invokes its named API once.
+Boost's adapter collapses parallel copies before searching and maps the native
+edge labels back to the original edges for validation; self-loops are excluded
+from external searches, matching atl's block contract. Every block contender
+is checked outside timing for the same partition of non-loop edges up to a
+bijection of labels and the same articulation mask. The chain contender is
+checked for articulation points only. The owner selects the library algorithm
+from dedicated-server results; these additional comparisons do not change it.
 
 Benchmarks are built in CI and
 measured separately.
