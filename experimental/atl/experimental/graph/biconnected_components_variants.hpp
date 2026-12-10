@@ -19,7 +19,7 @@
 namespace atl::experimental {
 	namespace detail {
 		struct bcc_lowlink_frame {
-			uint32 v, idx, parent;
+			uint32 v, idx;
 			uint8 has_skipped_parent;
 		};
 
@@ -33,7 +33,7 @@ namespace atl::experimental {
 		 * blocks can tie).
 		 */
 		struct bcc_state_frame {
-			uint32 v, idx, parent, low, mark;
+			uint32 v, idx, low, mark;
 			uint8 has_skipped_parent;
 		};
 
@@ -42,32 +42,33 @@ namespace atl::experimental {
 		};
 	}
 
-	/**
-	 * @brief Pearce-inspired single-array variant: one per-vertex integer
-	 *        holds the discovery index while the vertex is on the DFS path,
-	 *        its final low-link once it moves to the open stack, then the
-	 *        block id (encoded downward from `none - 1` so live values, final
-	 *        ids and `none` can never collide). The evolving low lives in the
-	 *        frame — it is path-local anyway.
-	 *
-	 * The array must keep the *discovery index* while a vertex is on the
-	 * path: a back edge into ancestor `w` must contribute `disc(w)` — `w`'s
-	 * evolving low counts paths through `w` itself, which are no escape when
-	 * `w` is the close point under test (the classic disc-not-low rule of
-	 * articulation searches). A finished open vertex may contribute its final
-	 * low: every such value is the disc of a target genuinely reachable
-	 * without touching any close point above. Block membership pops by the
-	 * frame's saved open-stack mark, not by value — low-links of pending
-	 * sibling blocks can tie with the closing block's threshold.
-	 * @pre net is a symmetric digraph, net.vertex_count() < 2^31
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * Larger frames cost 369 vs library 260 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return Dense block ids with the library encoding.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Pearce-inspired single-array variant: one per-vertex integer
+ *        holds the discovery index while the vertex is on the DFS path,
+ *        its final low-link once it moves to the open stack, then the
+ *        block id (encoded downward from `none - 1` so live values, final
+ *        ids and `none` can never collide). The evolving low lives in the
+ *        frame — it is path-local anyway.
+ *
+ * The array must keep the *discovery index* while a vertex is on the
+ * path: a back edge into ancestor `w` must contribute `disc(w)` — `w`'s
+ * evolving low counts paths through `w` itself, which are no escape when
+ * `w` is the close point under test (the classic disc-not-low rule of
+ * articulation searches). A finished open vertex may contribute its final
+ * low: every such value is the disc of a target genuinely reachable
+ * without touching any close point above. Block membership pops by the
+ * frame's saved open-stack mark, not by value — low-links of pending
+ * sibling blocks can tie with the closing block's threshold.
+ * @pre net is a symmetric digraph, net.vertex_count() < 2^31
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return Dense block ids with the library encoding.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::block_decomposition biconnected_components_by_single_array(graph::csr<graph::vertex_id> const &net) {
 		atl_assert(net.vertex_count() < (uint64(1) << 31)); // block ids count down from none - 1
 		auto const n = uint32(net.vertex_count());
@@ -79,46 +80,67 @@ namespace atl::experimental {
 		for (uint32 s = 0; s < n; ++s) {
 			if (state[s] != graph::none) continue;
 			state[s] = timer++;
-			frames.push_back({s, 0, graph::none, state[s], uint32(open.size()), 0});
-			while (!frames.empty()) {
-				detail::bcc_state_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
+			frames.push_back({s, 0, state[s], uint32(open.size()), 0});
+			uint32 v = s, parent = graph::none, idx = 0, low = state[s];
+			uint8 has_skipped_parent = 0;
+			auto es = net.out_edges(s);
+			uint32 row_end = uint32(es.size());
+			for (;;) {
 				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
+				while (idx < row_end) {
+					uint32 const w = es[idx++];
+					if (w == parent && !has_skipped_parent) {
+						has_skipped_parent = 1;
 						continue;
 					}
 					if (state[w] == graph::none) {
-						state[w] = timer++;
-						frames.push_back({w, 0, f.v, state[w], uint32(open.size()), 0});
+						auto &f = frames.back();
+						f.idx = idx;
+						f.low = low;
+						f.has_skipped_parent = has_skipped_parent;
+						uint32 const child_low = timer++;
+						state[w] = child_low;
+						frames.push_back({w, 0, child_low, uint32(open.size()), 0});
+						parent = v;
+						v = w;
+						low = child_low;
+						idx = 0;
+						has_skipped_parent = 0;
+						es = net.out_edges(w);
+						row_end = uint32(es.size());
 						has_descended = true;
 						break;
 					}
-					f.low = (std::min)(f.low, state[w]);
+					low = (std::min)(low, state[w]);
 				}
 				if (has_descended) continue;
-				detail::bcc_state_frame const done = frames.back();
+				uint32 const mark = frames.back().mark;
 				frames.pop_back();
 				if (frames.empty()) {
-					state[done.v] = graph::none; // DFS root: no tree edge above
-					continue;
+					state[v] = graph::none; // DFS root: no tree edge above
+					break;
 				}
-				detail::bcc_state_frame &pf = frames.back();
-				if (done.low >= state[pf.v]) {
+				auto &pf = frames.back();
+				if (low >= state[pf.v]) {
 					auto const id = uint32(r.top_vertices.size());
 					r.top_vertices.push_back(pf.v);
-					while (open.size() > done.mark) {
+					while (open.size() > mark) {
 						state[open.back()] = (graph::none - 1) - id;
 						open.pop_back();
 					}
-					state[done.v] = (graph::none - 1) - id;
+					state[v] = (graph::none - 1) - id;
 				} else {
-					open.push_back(done.v);
-					state[done.v] = done.low;
-					pf.low = (std::min)(pf.low, done.low);
+					open.push_back(v);
+					state[v] = low;
+					pf.low = (std::min)(pf.low, low);
 				}
+				v = pf.v;
+				parent = frames.size() > 1 ? frames[frames.size() - 2].v : graph::none;
+				idx = pf.idx;
+				low = pf.low;
+				has_skipped_parent = pf.has_skipped_parent;
+				es = net.out_edges(v);
+				row_end = uint32(es.size());
 			}
 		}
 		for (auto &c : state)
@@ -126,21 +148,22 @@ namespace atl::experimental {
 		return r;
 	}
 
-	/**
-	 * @brief Textbook iterative Hopcroft–Tarjan low-link search with a vertex
-	 *        stack: a block closes at the tree edge `parent -> v` whenever
-	 *        `low[v] >= disc[parent]`, popping exactly the block's still-open
-	 *        subtree vertices. One more n-word array than the library
-	 *        path-based search, which is where it loses the benchmark.
-	 * @pre net is a symmetric digraph, net.vertex_count() < graph::none
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * A separate low-link array costs 308 vs library 260 ms on random m=4e6.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return Dense block ids with the library encoding.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Textbook iterative Hopcroft–Tarjan low-link search with a vertex
+ *        stack: a block closes at the tree edge `parent -> v` whenever
+ *        `low[v] >= disc[parent]`, popping exactly the block's still-open
+ *        subtree vertices. Uses one more n-word array than the library
+ *        path-based search.
+ * @pre net is a symmetric digraph, net.vertex_count() < graph::none
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return Dense block ids with the library encoding.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline graph::block_decomposition biconnected_components_by_low_link(graph::csr<graph::vertex_id> const &net) {
 		atl_assert(net.vertex_count() < graph::none);
 		auto const n = uint32(net.vertex_count());
@@ -151,36 +174,47 @@ namespace atl::experimental {
 		uint32 timer = 0;
 		for (uint32 s = 0; s < n; ++s) {
 			if (disc[s] != graph::none) continue;
-			disc[s] = low[s] = timer++;
-			frames.push_back({s, 0, graph::none, 0});
-			while (!frames.empty()) {
-				detail::bcc_lowlink_frame &f = frames.back();
-				auto const es = net.out_edges(f.v);
+			disc[s] = timer++;
+			frames.push_back({s, 0, 0});
+			uint32 v = s, parent = graph::none, idx = 0, active_low = disc[s];
+			uint8 has_skipped_parent = 0;
+			auto es = net.out_edges(s);
+			for (;;) {
 				bool has_descended = false;
-				while (f.idx < es.size()) {
-					uint32 const w = es[f.idx++];
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
+				while (idx < es.size()) {
+					uint32 const w = es[idx++];
+					if (w == parent && !has_skipped_parent) {
+						has_skipped_parent = 1;
 						continue;
 					}
 					if (disc[w] == graph::none) {
-						disc[w] = low[w] = timer++;
+						auto &f = frames.back();
+						f.idx = idx;
+						f.has_skipped_parent = has_skipped_parent;
+						low[v] = active_low;
+						disc[w] = timer;
+						active_low = timer++;
 						open.push_back(w);
-						frames.push_back({w, 0, f.v, 0});
+						frames.push_back({w, 0, 0});
+						parent = v;
+						v = w;
+						idx = 0;
+						has_skipped_parent = 0;
+						es = net.out_edges(w);
 						has_descended = true;
 						break;
 					}
-					low[f.v] = (std::min)(low[f.v], disc[w]);
+					active_low = (std::min)(active_low, disc[w]);
 				}
 				if (has_descended) continue;
-				uint32 const v = frames.back().v;
+				low[v] = active_low;
 				frames.pop_back();
-				if (frames.empty()) continue; // DFS root: no tree edge above
-				uint32 const parent = frames.back().v;
-				low[parent] = (std::min)(low[parent], low[v]);
-				if (low[v] >= disc[parent]) {
+				if (frames.empty()) break; // DFS root: no tree edge above
+				uint32 const up = frames.back().v;
+				low[up] = (std::min)(low[up], active_low);
+				if (active_low >= disc[up]) {
 					auto const id = uint32(r.top_vertices.size());
-					r.top_vertices.push_back(parent);
+					r.top_vertices.push_back(up);
 					uint32 w = 0;
 					do {
 						w = open.back();
@@ -188,26 +222,33 @@ namespace atl::experimental {
 						r.block[w] = id;
 					} while (w != v);
 				}
+				v = up;
+				parent = frames.size() > 1 ? frames[frames.size() - 2].v : graph::none;
+				idx = frames.back().idx;
+				has_skipped_parent = frames.back().has_skipped_parent;
+				active_low = low[v];
+				es = net.out_edges(v);
 			}
 		}
 		return r;
 	}
 
-	/**
-	 * @brief Articulation points via Schmidt's chain decomposition — the
-	 *        readable reference (it emits no certificate): a vertex is an articulation point iff it
-	 *        starts a cycle chain other than its component's first chain, or
-	 *        it is incident to a bridge and has another (non-self-loop) edge.
-	 *        Blocks are not produced; this is the readable cut-vertex oracle.
-	 * @pre net is a symmetric digraph, net.vertex_count() < graph::none
-	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
-	 *
-	 * Two passes and parent walks take 505 vs library 260 ms on random m=4e6, although only cuts are computed.
-	 * Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15.
-	 * @param net Input graph; valid targets, unchanged adjacency.
-	 * @return A 0/1 articulation mask.
-	 * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
-	 */
+/**
+ * @brief Articulation points via Schmidt's chain decomposition — the
+ *        readable reference (it emits no certificate): a vertex is an articulation point iff it
+ *        starts a cycle chain other than its component's first chain, or
+ *        it is incident to a bridge and has another (non-self-loop) edge.
+ *        Blocks are not produced; this is the readable cut-vertex oracle.
+ * @pre net is a symmetric digraph, net.vertex_count() < graph::none
+ * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
+ *
+ * @param net Input graph; valid targets, unchanged adjacency.
+ * @return A 0/1 articulation mask.
+ * @note Not constexpr (runtime comparison; constant evaluation is not enabled).
+ */
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] inline std::vector<uint8> cut_vertex_mask_by_chain_decomposition(graph::csr<graph::vertex_id> const &net) {
 		atl_assert(net.vertex_count() < graph::none);
 		auto const n = uint32(net.vertex_count());
@@ -222,21 +263,30 @@ namespace atl::experimental {
 				disc[s] = timer++;
 				order.push_back(s);
 				frames.push_back({s, 0});
-				while (!frames.empty()) {
-					detail::bcc_chain_frame &f = frames.back();
-					auto const es = net.out_edges(f.v);
-					bool has_descended = false;
-					while (f.idx < es.size()) {
-						uint32 const w = es[f.idx++];
+				uint32 v = s, idx = 0;
+				auto es = net.out_edges(s);
+				uint32 row_end = uint32(es.size());
+				for (;;) {
+					if (idx < row_end) {
+						uint32 const w = es[idx++];
 						if (disc[w] != graph::none) continue;
+						frames.back().idx = idx;
 						disc[w] = timer++;
-						parent[w] = f.v;
+						parent[w] = v;
 						order.push_back(w);
 						frames.push_back({w, 0});
-						has_descended = true;
-						break;
+						v = w;
+						idx = 0;
+						es = net.out_edges(w);
+						row_end = uint32(es.size());
+						continue;
 					}
-					if (!has_descended) frames.pop_back();
+					frames.pop_back();
+					if (frames.empty()) break;
+					v = frames.back().v;
+					idx = frames.back().idx;
+					es = net.out_edges(v);
+					row_end = uint32(es.size());
 				}
 			}
 		}
@@ -277,10 +327,7 @@ namespace atl::experimental {
 
 	/**
 	 * @brief Gabow search storing both child vertex and parent discovery index
-	 * in each boundary, and the DFS parent in every frame.
-	 * The extra state costs 254 vs library 213 ms on a 4e6-vertex path with
-	 * chords (Xeon Platinum 8280, GCC 15.2.0, -O2, 2026-10-15);
-	 * random trees take 80.8 vs 83.8 ms. See docs/graph-components.md.
+	 * in each boundary; the DFS parent is derived from the frame stack.
 	 * @tparam Graph Scannable adjacency graph.
 	 * @param g Symmetric adjacency, unchanged during the call.
 	 * @pre Same input preconditions as atl::graph::biconnected_components.
@@ -288,6 +335,9 @@ namespace atl::experimental {
 	 * @complexity O(n + m) time, O(n) heap storage; no depth-proportional recursion.
 	 */
 	template<graph::detail::scannable_graph Graph>
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] constexpr graph::block_decomposition biconnected_components_by_paired_boundaries(Graph const &g) {
 		atl_assert(graph::vertex_count(g) < graph::none);
 		auto const n = uint32(graph::vertex_count(g));
@@ -301,10 +351,10 @@ namespace atl::experimental {
 		};
 
 		std::vector<boundary> bounds;
-		using scan = graph::detail::edge_scan<Graph>;
+		using scan = graph::detail::edge_scan<Graph, true>;
 
 		struct frame {
-			graph::vertex_id v, parent;
+			graph::vertex_id v;
 			[[no_unique_address]] typename scan::position at;
 			uint8 has_skipped_parent;
 		};
@@ -314,42 +364,83 @@ namespace atl::experimental {
 		for (graph::vertex_id s = 0; s < n; ++s) {
 			if (disc[s] != graph::none) continue;
 			disc[s] = timer++;
-			frames.push_back({s, graph::none, scan::initial(g, s), 0});
-			while (!frames.empty()) {
-				frame &f = frames.back();
-				auto es = scan(g, f.v, f.at);
+			auto const root_at = scan::initial(g, s);
+			frames.push_back({s, root_at, 0});
+			graph::vertex_id v = s, parent = graph::none;
+			uint8 has_skipped_parent = 0;
+			constexpr bool rebuilds_rows = !graph::detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<graph::out_edges_t<Graph>>;
+			auto es = [&] {
+				if constexpr (rebuilds_rows)
+					return graph::detail::nothing{};
+				else
+					return scan(g, s, root_at);
+			}();
+			for (;;) {
+				// Generated rows own their storage. Stored rows keep a local scan,
+				// and only save the compact resume position when descending.
 				bool has_descended = false;
-				while (!es.exhausted()) {
-					graph::vertex_id const w = graph::target(es.current());
-					atl_assert(w < n);
-					es.advance();
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
-						continue;
+				if constexpr (rebuilds_rows) {
+					auto row = scan(g, v, frames.back().at);
+					while (!row.exhausted()) {
+						graph::vertex_id const w = graph::target(row.current());
+						atl_assert(w < n);
+						row.advance();
+						if (w == parent && !has_skipped_parent) {
+							has_skipped_parent = 1;
+							continue;
+						}
+						if (disc[w] == graph::none) {
+							frames.back().at = row.pos();
+							frames.back().has_skipped_parent = has_skipped_parent;
+							disc[w] = timer++;
+							open.push_back(w);
+							bounds.push_back({w, disc[v]});
+							auto const child_at = scan::initial(g, w);
+							frames.push_back({w, child_at, 0});
+							parent = v;
+							v = w;
+							has_skipped_parent = 0;
+							has_descended = true;
+							break;
+						}
+						while (!bounds.empty() && bounds.back().parent_discovery > disc[w]) bounds.pop_back();
 					}
-					if (disc[w] == graph::none) {
-						f.at = es.pos(); // Stack growth can invalidate f; save the resume position first.
-						disc[w] = timer++;
-						open.push_back(w);
-						bounds.push_back({w, disc[f.v]});
-						frames.push_back({w, f.v, scan::initial(g, w), 0});
-						has_descended = true;
-						break;
+				} else {
+					while (!es.exhausted()) {
+						graph::vertex_id const w = graph::target(es.current());
+						atl_assert(w < n);
+						es.advance();
+						if (w == parent && !has_skipped_parent) {
+							has_skipped_parent = 1;
+							continue;
+						}
+						if (disc[w] == graph::none) {
+							frames.back().at = es.pos();
+							frames.back().has_skipped_parent = has_skipped_parent;
+							disc[w] = timer++;
+							open.push_back(w);
+							bounds.push_back({w, disc[v]});
+							auto const child_at = scan::initial(g, w);
+							frames.push_back({w, child_at, 0});
+							parent = v;
+							v = w;
+							has_skipped_parent = 0;
+							es = scan(g, w, child_at);
+							has_descended = true;
+							break;
+						}
+						while (!bounds.empty() && bounds.back().parent_discovery > disc[w]) bounds.pop_back();
 					}
-					while (!bounds.empty() && bounds.back().parent_discovery > disc[w]) bounds.pop_back();
 				}
 				if (has_descended) continue;
-				graph::vertex_id const v = frames.back().v;
 				frames.pop_back();
-				if (frames.empty()) continue; // v roots a DFS tree: no tree edge above
+				if (frames.empty()) break; // DFS root: no tree edge above
+				graph::vertex_id const up = frames.back().v;
 				if (!bounds.empty() && bounds.back().v == v) {
-					// v's boundary survived: nothing in its subtree reaches
-					// above its parent, the block through `parent -> v`
-					// closes; its still-open vertices are exactly the top
-					// run of `open` down through v
+					// The surviving boundary closes the block through up -> v.
 					bounds.pop_back();
 					auto const id = uint32(r.top_vertices.size());
-					r.top_vertices.push_back(frames.back().v);
+					r.top_vertices.push_back(up);
 					graph::vertex_id w = 0;
 					do {
 						w = open.back();
@@ -357,6 +448,10 @@ namespace atl::experimental {
 						r.block[w] = id;
 					} while (w != v);
 				}
+				v = up;
+				parent = frames.size() > 1 ? frames[frames.size() - 2].v : graph::none;
+				has_skipped_parent = frames.back().has_skipped_parent;
+				if constexpr (!rebuilds_rows) es = scan(g, v, frames.back().at);
 			}
 		}
 		return r;
