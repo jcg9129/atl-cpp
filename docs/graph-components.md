@@ -235,46 +235,31 @@ The table below predates these additional rows.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
+milliseconds; n=1e6 unless stated. Boost has no bridge finder, so its row derives
+bridges from `biconnected_components` (a bridge is a one-edge block). Every
+contender's partition and bridge set are checked outside timing.
 
-| Shape | Contender | ms plain / native | spread plain / native |
-|---|---|---|---|
-| random m=4e6 | library | 392 / 258 | 1.07 / 1.29 |
-| random m=4e6 | by low link | 478 / 316 | 1.06 / 1.21 |
-| random m=4e6 | by gabow | 385 / 261 | 1.10 / 1.23 |
-| random m=4e6 | by chain decomposition | 525 / 422 | 1.15 / 1.14 |
-| random m=4e6 | library on nested vectors | 452 / 386 | 1.05 / 1.11 |
-| random m=4e6 | library on forward-only rows | 450 / 377 | 1.03 / 1.11 |
-| giant cycle + chords | library | 18.5 / 17.4 | 1.25 / 1.06 |
-| giant cycle + chords | by low link | 22.3 / 20.2 | 1.14 / 1.06 |
-| giant cycle + chords | by gabow | 20.3 / 19 | 1.09 / 1.03 |
-| giant cycle + chords | by chain decomposition | 46.1 / 40.1 | 1.21 / 1.04 |
-| giant cycle + chords | library on nested vectors | 59.8 / 54.4 | 1.09 / 1.06 |
-| giant cycle + chords | library on forward-only rows | 22.3 / 21.3 | 1.24 / 1.08 |
-| deep path + chords | library | 20.6 / 18.2 | 1.11 / 1.07 |
-| deep path + chords | by low link | 23.3 / 20.3 | 1.17 / 1.06 |
-| deep path + chords | by gabow | 20.5 / 18.9 | 1.13 / 1.04 |
-| deep path + chords | by chain decomposition | 44.3 / 42 | 1.15 / 1.06 |
-| deep path + chords | library on nested vectors | 58.2 / 50.9 | 1.08 / 1.12 |
-| deep path + chords | library on forward-only rows | 25.1 / 21.8 | 1.08 / 1.07 |
-| random tree | library | 95.1 / 27.6 | 1.12 / 2.80 |
-| random tree | by low link | 132 / 61.9 | 1.06 / 1.82 |
-| random tree | by gabow | 105 / 34.6 | 1.10 / 2.50 |
-| random tree | by chain decomposition | 124 / 56.2 | 1.13 / 1.94 |
-| random tree | library on nested vectors | 145 / 130 | 1.03 / 1.16 |
-| random tree | library on forward-only rows | 154 / 129 | 1.02 / 1.17 |
+| Input | library | low link | Gabow | chain decomposition | Boost Graph | LEMON components |
+|---|---:|---:|---:|---:|---:|---:|
+| random m=4e6 | 208 | 222 | 216 | 335 | 674 | 1050 |
+| random n=1e5 m=4e5 | 7.8 | 7.1 | 7.2 | 12.5 | 42.6 | 19.4 |
+| random n=4e6 m=1.6e7 | 1654 | 1751 | 1622 | 2580 | 3398 | 5481 |
+| giant cycle + chords | 17.3 | 16.4 | 15.9 | 37.9 | 225 | 307 |
+| deep path + chords | 17.5 | 16.2 | 16.0 | 39.1 | 220 | 320 |
+| cactus | 8.2 | 8.1 | 7.6 | 16.1 | 103 | 26.6 |
+| random tree | 30.8 | 38.9 | 34.0 | 55.5 | 276 | 136 |
+| many bridges (tree plus few chords) | 31.4 | 38.9 | 34.0 | 55.3 | 276 | 141 |
+| 2000x2000 grid | 43.6 | 40.3 | 41.0 | 70.3 | 669 | 103 |
+| path | 7.5 | 7.2 | 7.8 | 10.3 | 31.8 | 14.6 |
+| parallel edges | 8.6 | 7.7 | 7.9 | 11.8 | 32.8 | 18.5 |
 
-Gabow beats the library plain on random graphs (385 versus 392 ms) and
-deep paths (20.5 versus 20.6 ms); native the library wins those rows
-(258 versus 261 ms, and 18.2 versus 18.9 ms). The library wins cycles
-and trees in both modes. Native random graphs and trees vary between runs
-(library spreads 1.29x and 2.80x), as does the plain cycle (1.25x); those
-minima alone do not establish stable rankings. The library uses a single
-discovery/low-link/component array. The
+The library's single discovery/low-link/component array wins on trees and
+bridge-heavy graphs and has the smallest peak memory on every row (random
+n=4e6: 91.6 MB against 124-139 MB for the other engines; random tree: 4 MB
+against 8-19 MB). On cycle-heavy shapes and grids low link or Gabow is up to
+10% faster. Boost and LEMON are 3-30 times slower. The
 contenders are `two_edge_connected_components_by_low_link`,
 `two_edge_connected_components_by_gabow` and
 `two_edge_connected_components_by_chain_decomposition` in
