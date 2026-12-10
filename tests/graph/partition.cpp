@@ -53,3 +53,22 @@ TEST_CASE("vertex_partition: unused ids and empty slices", "[graph]") {
 	REQUIRE(partition.grouped()[1].empty());
 	REQUIRE(atl_test::aborts([&] { (void)partition.same(0, 2); }));
 }
+
+TEST_CASE("vertex_partition: many singleton components and unused ids", "[graph]") {
+	constexpr uint32 n = 100'000;
+	std::vector<uint32> ids(n);
+	for (uint32 v = 0; v < n; ++v) ids[v] = 2 * (n - 1 - v);
+	g::vertex_partition const p{std::move(ids), 2 * n};
+	auto const flat = p.grouped();
+	auto const nested = p.groups();
+	REQUIRE(flat.count() == 2 * n);
+	REQUIRE(flat.members.size() == n);
+	for (uint32 c = 0; c < 2 * n; ++c) {
+		if (c % 2 == 0) {
+			if (flat[c].size() != 1 || flat[c][0] != n - 1 - c / 2) FAIL("incorrect singleton " << c);
+		} else if (!flat[c].empty()) {
+			FAIL("nonempty unused component " << c);
+		}
+		if (!std::ranges::equal(flat[c], nested[c])) FAIL("group forms disagree for " << c);
+	}
+}

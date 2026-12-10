@@ -9,6 +9,33 @@
 #include <vector>
 
 namespace atl::graph {
+	namespace detail {
+		/**
+		 * @brief Settle the terminal singleton suffix without building DFS frames.
+		 * Once all larger vertices are settled, a row with no smaller target can
+		 * only reach itself or finished components. Stop at the first other row;
+		 * the remaining prefix still needs a Pearce/Tarjan/Gabow search.
+		 * @param g Unchanged graph with targets below component.size().
+		 * @param component Initially unassigned labels; suffix labels are filled in place.
+		 * @return Number of vertices left in the unassigned prefix.
+		 */
+		template<scannable_graph Graph>
+		constexpr uint32 scc_singleton_suffix(Graph const &g, std::vector<uint32> &component) {
+			auto const n = uint32(component.size());
+			for (vertex_id v = n; v-- > 0;) {
+				auto row = edge_scan<Graph, true>(g, v);
+				while (!row.exhausted()) {
+					vertex_id const w = graph::target(row.current());
+					atl_assert(w < n);
+					if (w < v) return v + 1;
+					row.advance();
+				}
+				component[v] = v;
+			}
+			return 0;
+		}
+	}
+
 	/**
 	 * @brief Strongly connected components in topological order, computed by an
 	 * iterative Pearce search with one discovery/low-link/component array.
@@ -38,101 +65,75 @@ namespace atl::graph {
 		// are assigned from n downward — the ranges cannot meet, so a
 		// plain `<` comparison ignores finished vertices for free.
 		auto const n = uint32(component.size());
+		auto const remaining = detail::scc_singleton_suffix(g, component);
+		if (remaining == 0) return vertex_partition{std::move(component), std::size_t(n)};
 		using scan = detail::edge_scan<Graph, true>;
 
 		struct frame {
 			vertex_id v;
 			[[no_unique_address]] typename scan::position at;
-			uint32 is_root_candidate;
+			uint32 discovery;
 		};
 
 		std::vector<frame> frames;
 		std::vector<vertex_id> open;
-		uint32 timer = 0, next_component = n;
-		constexpr bool rebuilds_rows = !detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>;
-		for (vertex_id s = 0; s < n; ++s) {
+		uint32 timer = 0, next_component = remaining;
+		for (vertex_id s = 0; s < remaining; ++s) {
 			if (component[s] != none) continue;
-			component[s] = timer++;
-			auto const root_at = scan::initial(g, s);
-			frames.push_back({s, root_at, 1});
-			auto es = [&] {
-				if constexpr (rebuilds_rows)
-					return detail::nothing{};
-				else
-					return scan(g, s, root_at);
-			}();
-			auto *active_component = &component[s];
+			vertex_id v = s;
+			auto at = scan::initial(g, v);
+			uint32 low = timer++;
+			uint32 discovery = low;
+			component[v] = low;
 			for (;;) {
+				// Only suspended parents need frames. Keep the active row and
+				// its minimum in locals, including for immediately closed SCCs.
+				auto row = scan(g, v, at);
 				bool has_descended = false;
-				if constexpr (rebuilds_rows) {
-					// Generated rows own inline storage: rebuild without assigning their scans.
-					frame &f = frames.back();
-					auto row = scan(g, f.v, f.at);
-					while (!row.exhausted()) {
-						vertex_id const w = graph::target(row.current());
-						atl_assert(w < n);
-						row.advance();
-						if (component[w] == none) {
-							f.at = row.pos(); // Save before stack growth can invalidate f.
-							component[w] = timer++;
-							frames.push_back({w, scan::initial(g, w), 1});
-							has_descended = true;
-							break;
-						}
-						if (component[w] < component[f.v]) {
-							component[f.v] = component[w];
-							f.is_root_candidate = 0;
-						}
+				while (!row.exhausted()) {
+					vertex_id const w = graph::target(row.current());
+					atl_assert(w < n);
+					row.advance();
+					uint32 const next = component[w];
+					if (next == none) {
+						component[v] = low; // Publish before descendants can probe v.
+						frames.push_back({v, row.pos(), discovery});
+						v = w;
+						at = scan::initial(g, v);
+						low = timer++;
+						component[v] = low;
+						discovery = low;
+						has_descended = true;
+						break;
 					}
-				} else {
-					while (!es.exhausted()) {
-						vertex_id const w = graph::target(es.current());
-						atl_assert(w < n);
-						es.advance();
-						if (component[w] == none) {
-							frames.back().at = es.pos();
-							component[w] = timer++;
-							auto const child_at = scan::initial(g, w);
-							frames.push_back({w, child_at, 1});
-							active_component = &component[w];
-							es = scan(g, w, child_at);
-							has_descended = true;
-							break;
-						}
-						if (component[w] < *active_component) {
-							*active_component = component[w];
-							frames.back().is_root_candidate = 0;
-						}
-					}
+					if (next < low) low = next;
 				}
 				if (has_descended) continue;
-				vertex_id const v = frames.back().v;
-				uint32 const is_root_candidate = frames.back().is_root_candidate;
-				frames.pop_back();
-				if (is_root_candidate) {
-					// close the component: everything on `open` with an
-					// index at or above the root's belongs to it
+				if (low == discovery) {
 					--next_component;
-					--timer;
-					while (!open.empty() && component[open.back()] >= component[v]) {
-						component[open.back()] = next_component;
-						open.pop_back();
-						--timer;
-					}
+					// Discovery counts the ancestors plus the open prefix at entry.
+					// Only descendants have changed open since then, so this gives
+					// the exact component slice without probing member low links.
+					atl_assert(std::size_t(discovery) >= frames.size());
+					auto const first = std::size_t(discovery) - frames.size();
+					atl_assert(first <= open.size());
+					for (std::size_t i = first; i < open.size(); ++i) component[open[i]] = next_component;
+					open.erase(open.begin() + std::ptrdiff_t(first), open.end());
 					component[v] = next_component;
+					timer = discovery;
 				} else {
-					open.push_back(vertex_id{v});
-					if (!frames.empty() && component[v] < component[frames.back().v]) {
-						component[frames.back().v] = component[v];
-						frames.back().is_root_candidate = 0;
-					}
+					component[v] = low;
+					open.push_back(v);
 				}
 				if (frames.empty()) break;
-				if constexpr (!rebuilds_rows) {
-					vertex_id const parent = frames.back().v;
-					active_component = &component[parent];
-					es = scan(g, parent, frames.back().at);
-				}
+				auto const parent = frames.back();
+				frames.pop_back();
+				v = parent.v;
+				at = parent.at;
+				discovery = parent.discovery;
+				// A closed child's discovery rank exceeds its parent's, so
+				// this minimum also handles closed components without a flag.
+				if (component[v] < low) low = component[v];
 			}
 		}
 		for (auto &c : component) c -= next_component;
