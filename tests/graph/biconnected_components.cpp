@@ -303,3 +303,31 @@ namespace {
 TEST_CASE("biconnected_components: generated rows constant-evaluate", "[graph]") {
 	REQUIRE(generated_blocks());
 }
+
+TEST_CASE("biconnected_components: reclaimed ranks preserve every small block partition", "[graph]") {
+	// All simple graphs on five vertices, with an isolated sixth vertex,
+	// parallel copies, loops and rotating labels. Closing a sibling block
+	// reuses ranks while earlier siblings may still be open; component roots
+	// can also occur between vertices already assigned a final block id.
+	constexpr uint32 n = 6;
+	for (uint32 mask = 0; mask < (uint32(1) << 10); ++mask) {
+		CAPTURE(mask);
+		std::vector<g::arc<>> arcs;
+		uint32 bit = 0;
+		auto relabel = [&](uint32 v) { return (v + mask % n) % n; };
+		for (uint32 v = 0; v < n; ++v) arcs.push_back({relabel(v), relabel(v)});
+		for (uint32 u = 0; u < 5; ++u)
+			for (uint32 v = u + 1; v < 5; ++v, ++bit)
+				if ((mask & (uint32(1) << bit)) != 0) {
+					arcs.push_back({relabel(u), relabel(v)});
+					if (bit % 2 == 0) arcs.push_back(arcs.back());
+				}
+		auto const net = g::undirected_csr(n, arcs);
+		auto const r = g::biconnected_components(net);
+		REQUIRE(same_labeling(edge_blocks(arcs, r), brute_blocks(n, arcs)));
+		REQUIRE(r.cut_vertex_mask() == brute_cuts(n, arcs));
+		REQUIRE(agrees(r, ex::biconnected_components_by_single_array(net)));
+		REQUIRE(agrees(r, ex::biconnected_components_by_low_link(net)));
+		REQUIRE(agrees(r, ex::biconnected_components_by_paired_boundaries(net)));
+	}
+}
