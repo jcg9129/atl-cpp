@@ -882,7 +882,7 @@ namespace graph_order_checks {
 		auto const dag = condensation(rows, p);
 		auto const parallel = condensation(rows, p, keep_parallel_arcs);
 		auto const fifo = topological_order(rows);
-		auto const heap = topological_order(rows, std::greater<>{});
+		auto const heap = lexicographic_topological_order(rows, std::greater<>{});
 		auto const cycle = topological_order(std::vector<std::vector<int>>{{0}});
 		return reversed.out_edges(2).size() == 3 && reversed.out_edges(2)[0] == 0
 			&& dag.edge_count() == 2 && parallel.edge_count() == 3

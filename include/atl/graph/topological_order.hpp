@@ -174,13 +174,14 @@ namespace atl::graph {
 
 	/**
 	 * @brief Lexicographically smallest topological order under cmp, using a binary heap.
+	 * Defaults to ascending vertex ids with `std::less<>`.
 	 * @param g Directed graph satisfying the same preconditions as the FIFO overload.
 	 * @param cmp Strict weak order on vertex ids; equivalent ids have unspecified tie order.
 	 * @return A complete order or one directed cycle, as in the FIFO overload.
 	 * @complexity O((n + m) log(n + 1)) time, O(n) auxiliary storage; comparison and graph access costs additional.
 	 */
-	template<detail::scannable_graph Graph, vertex_compare Compare>
-	[[nodiscard]] constexpr topological_order_result topological_order(Graph const &g, Compare cmp) {
+	template<detail::scannable_graph Graph, vertex_compare Compare = std::less<>>
+	[[nodiscard]] constexpr topological_order_result lexicographic_topological_order(Graph const &g, Compare cmp = {}) {
 		return detail::topological_order_dispatch<true>(g, std::move(cmp));
 	}
 }

@@ -9,8 +9,8 @@
 int main() {
 	using namespace atl::graph;
 	csr const graph(3, std::vector<arc<>>{{2, 0}});
-	auto const lexicographic = topological_order(graph, std::less<>{});
-	auto positions = topological_order(reversed_csr(graph), std::greater<>{});
+	auto const lexicographic = lexicographic_topological_order(graph, std::less<>{});
+	auto positions = lexicographic_topological_order(reversed_csr(graph), std::greater<>{});
 	if (!lexicographic || !positions) return 1;
 	std::ranges::reverse(positions.order);
 	for (auto const &order : {lexicographic.order, positions.order}) {
