@@ -579,7 +579,10 @@ namespace atl::graph {
 
 			/** @brief Reconstruct metadata using an iterator's cached discovery. */
 			constexpr visit read(vertex_id current) const {
-				bool const is_seed = seeding_;
+				// External generated-row runs enter expansion immediately, but their
+				// initial queue entry still yields the source at depth zero. Stored rows
+				// retain the seed phase so their metadata needs only that flag.
+				bool const is_seed = seeding_ || (!owns_marks && retains_row && scan_ == 0 && order_.size() == 1);
 				return {current, is_seed ? current : order_[scan_], is_seed ? 0 : depth_};
 			}
 		};
@@ -597,7 +600,6 @@ namespace atl::graph {
 			using cursor::order_;
 			using cursor::scan_;
 			using cursor::shared_;
-			[[no_unique_address]] row_type generated_{}; ///< Stable owner of a generated row.
 			Graph const *g_ = nullptr;
 			std::size_t cursors_ = 0; ///< Valid borrowing iterators in this run.
 
@@ -616,10 +618,38 @@ namespace atl::graph {
 			std::vector<vertex_id> pending_;
 			[[no_unique_address]] detail::marks_of<Marker> marks_;
 
+			/** @brief Stable row owner, placed after metadata to isolate indexed generation from cached pointers. */
+			[[no_unique_address]] row_type generated_{};
+
+			/** @brief Convert a deferred generator call directly into its final row storage. */
+			struct row_factory {
+				Graph const &graph; ///< Graph supplying the generated row.
+				vertex_id vertex;	///< Vertex whose adjacency is generated.
+
+				/** @brief Materialize the row with guaranteed copy elision. */
+				constexpr explicit operator row_type() const { return graph::out_edges(graph, vertex); }
+			};
+
 			/** @brief Generate into retained storage and reset its working indices. */
 			ATL_ALWAYS_INLINE constexpr void reset_scan(cursor &work, vertex_id u) {
 				if constexpr (retains_row) {
-					generated_ = graph::out_edges(*g_, u);
+					if constexpr (std::is_trivially_copyable_v<row_type> && std::is_nothrow_default_constructible_v<row_type>) {
+						/** @brief Restore a live empty row if generation throws during reconstruction. */
+						struct rollback {
+							row_type &row;		   ///< Storage whose lifetime is being replaced.
+							bool complete = false; ///< Whether direct row construction succeeded.
+
+							/** @brief Keep retained storage destructible after an exception. */
+							ATL_ALWAYS_INLINE constexpr ~rollback() {
+								if (!complete) std::construct_at(std::addressof(row));
+							}
+						} guard{generated_};
+
+						std::destroy_at(std::addressof(generated_));
+						std::construct_at(std::addressof(generated_), row_factory{*g_, u});
+						guard.complete = true;
+					} else
+						generated_ = graph::out_edges(*g_, u);
 					atl_assert(std::ranges::size(generated_) <= none);
 					work.edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
 				}
@@ -639,6 +669,7 @@ namespace atl::graph {
 				std::size_t first = 0;
 				while (first < sources.size() && !marks_.get().try_visit(sources[first])) ++first;
 				if (first == sources.size()) {
+					if constexpr (!owns_marks && retains_row) this->seeding_ = false;
 					is_done_ = true;
 					return;
 				}
@@ -646,10 +677,22 @@ namespace atl::graph {
 					pending_.assign(sources.rbegin(), sources.rend() - std::ptrdiff_t(first + 1));
 				if constexpr (owns_marks) order_.reserve(graph::vertex_count(*g_));
 				order_.push_back(sources[first]);
-				if constexpr (retains_row)
-					reset_scan(*this, sources[first]);
-				else
+				if constexpr (retains_row) {
+					// Keep the one-time seed assignment separate: direct reconstruction
+					// here obscures the initial cursor constants in generated code.
+					generated_ = graph::out_edges(*g_, sources[first]);
+					atl_assert(std::ranges::size(generated_) <= none);
+					edges_ = {0, static_cast<uint32>(std::ranges::size(generated_))};
+				} else
 					edges_ = detail::traversal_scan<Graph>(*g_, sources[first]);
+				if constexpr (!owns_marks && retains_row) {
+					// Publish the phase after callbacks, including on the already-marked path.
+					this->seeding_ = first + 1 < sources.size();
+					is_done_ = false;
+					scan_ = 0;
+					depth_ = this->seeding_ ? 0 : 1;
+					level_end_ = this->seeding_ ? 0 : static_cast<uint32>(order_.size());
+				}
 			}
 
 			constexpr void reset(std::span<vertex_id const> sources) {
@@ -685,7 +728,7 @@ namespace atl::graph {
 			constexpr state(state const &other)
 				requires(copyable_cursor)
 				: cursor(published(other)),
-				  generated_(other.generated_), g_(other.g_), pending_(other.pending_), marks_(other.marks_) {
+				  g_(other.g_), pending_(other.pending_), marks_(other.marks_), generated_(other.generated_) {
 				active_ = shared_ = false;
 				auto const source = order_;
 				order_ = {};
@@ -697,8 +740,7 @@ namespace atl::graph {
 			constexpr state(state &&other) noexcept(std::is_nothrow_move_constructible_v<cursor>
 													&& std::is_nothrow_move_constructible_v<row_type> && std::is_nothrow_move_constructible_v<detail::marks_of<Marker>>)
 				: cursor(std::move(published(other))),
-				  generated_(std::move(other.generated_)), g_(other.g_),
-				  pending_(std::move(other.pending_)), marks_(std::move(other.marks_)) {
+				  g_(other.g_), pending_(std::move(other.pending_)), marks_(std::move(other.marks_)), generated_(std::move(other.generated_)) {
 				active_ = shared_ = false;
 				other.active_ = other.shared_ = false;
 				other.cursors_ = 0;
@@ -2094,106 +2136,6 @@ namespace atl::graph {
 		requires vertex_range<Sources const>
 	[[nodiscard]] constexpr auto dfs(Graph const &g, Sources const &sources, Marker &marker) {
 		return dfs_view<Graph, Marker>(g, sources, marker);
-	}
-
-	/**
-	 * @brief The bfs_visit event: `step(v, parent, depth)` per discovered vertex, in
-	 * nondecreasing depth order (sources: `parent == v`, depth 0).
-	 */
-	template<typename F>
-	concept bfs_step_event = std::invocable<F &, vertex_id, vertex_id, uint32>;
-
-	namespace detail {
-		/**
-		 * @brief The BFS engine behind bfs_visit: expands @p queue in order,
-		 *        appending and reporting every newly marked vertex. The queue
-		 *        holds bare vertex ids; depths come from level boundaries
-		 *        (a third of the queue traffic of {vertex, parent, depth}
-		 *        records).
-		 * @pre @p queue holds the seeds, each already marked in @p marks and
-		 *      already reported to @p step at depth 0.
-		 */
-		template<scannable_graph Graph, visit_marker Marker, bfs_step_event Step>
-		constexpr void bfs_run(Graph const &g, std::vector<vertex_id> &queue, Marker &marks, Step &step) {
-			uint32 depth = 1;
-			std::size_t level_end = queue.size();
-			for (std::size_t head = 0; head < queue.size(); ++head) {
-				if (head == level_end) {
-					++depth;
-					level_end = queue.size();
-				}
-				vertex_id const u = queue[head];
-				for (auto const &e : graph::out_edges(g, u))
-					if (vertex_id const v = graph::target(e); marks.try_visit(v)) {
-						queue.push_back(v);
-						step(vertex_id{v}, vertex_id{u}, uint32{depth});
-					}
-			}
-		}
-
-		/**
-		 * @brief bfs_visit from a seed range; @p is_dense says the marker spans
-		 *        the whole graph, so the traversal may reserve the full queue
-		 *        up front (a caller's marker may be an epoch marker over tiny
-		 *        components, where an O(n) reserve would dominate).
-		 */
-		template<scannable_graph Graph, typename Sources, visit_marker Marker, bfs_step_event Step>
-			requires vertex_range<Sources const>
-		constexpr void bfs_visit_from(Graph const &g, Sources const &sources, Marker &marker, Step &step,
-									  bool is_dense) {
-			atl_assert(graph::vertex_count(g) <= none);
-			std::vector<vertex_id> queue;
-			if (is_dense) queue.reserve(graph::vertex_count(g));
-			for (auto const &s : sources) {
-				atl_assert(vertex_id(s) < graph::vertex_count(g));
-				if (marker.try_visit(vertex_id(s))) {
-					queue.push_back(vertex_id(s));
-					step(vertex_id(s), vertex_id(s), uint32{0});
-				}
-			}
-			detail::bfs_run(g, queue, marker, step);
-		}
-	}
-
-	/**
-	 * @brief Eager BFS via internal iteration: one `step(v, parent, depth)`
-	 *        call per reachable vertex, in nondecreasing depth order.
-	 *
-	 * The full-throughput counterpart of the @ref atl::graph::bfs_view — no per-vertex
-	 * yield boundary, so it runs at hand-rolled-loop speed (see docs/graph.md
-	 * for the measured ratios). Reach for the view when you need early exit
-	 * or composition; reach for this when you consume the whole traversal.
-	 * @complexity O(reached vertices + scanned edges), plus owned-marker initialization where applicable
-	 */
-	template<detail::scannable_graph Graph, visit_marker Marker, bfs_step_event Step>
-	constexpr void bfs_visit(Graph const &g, vertex_id source, Marker &marker, Step step) {
-		detail::bfs_visit_from(g, std::span<vertex_id const>(&source, 1), marker, step, false);
-	}
-
-	/** @brief bfs_visit with a fresh internal dense marker. */
-	template<detail::scannable_graph Graph, bfs_step_event Step>
-	constexpr void bfs_visit(Graph const &g, vertex_id source, Step step) {
-		dense_marker marks(graph::vertex_count(g));
-		detail::bfs_visit_from(g, std::span<vertex_id const>(&source, 1), marks, step, true);
-	}
-
-	/** @brief Multi-source bfs_visit: every source at depth 0 on one shared frontier.
-	 * @complexity O(K + reached vertices + scanned edges) time for K supplied sources,
-	 * duplicates included; O(reached vertices) queue storage plus the caller marker. */
-	template<detail::scannable_graph Graph, typename Sources, visit_marker Marker, bfs_step_event Step>
-		requires vertex_range<Sources const>
-	constexpr void bfs_visit(Graph const &g, Sources const &sources, Marker &marker, Step step) {
-		detail::bfs_visit_from(g, sources, marker, step, false);
-	}
-
-	/** @brief Multi-source bfs_visit with a fresh internal dense marker.
-	 * @complexity O(n / 64 + K + reached vertices + scanned edges) time for K supplied sources,
-	 * duplicates included; O(n) reserved queue storage plus O(n / 64 + 1) marker words. */
-	template<detail::scannable_graph Graph, typename Sources, bfs_step_event Step>
-		requires vertex_range<Sources const>
-	constexpr void bfs_visit(Graph const &g, Sources const &sources, Step step) {
-		dense_marker marks(graph::vertex_count(g));
-		detail::bfs_visit_from(g, sources, marks, step, true);
 	}
 
 	/**

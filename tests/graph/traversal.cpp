@@ -244,6 +244,104 @@ TEST_CASE("bfs retains generated rows across yields and cursor copies", "[graph]
 	REQUIRE(generated == std::array<std::size_t, 6>{1, 1, 1, 1, 1, 1});
 }
 
+TEST_CASE("BFS direct generated-row construction remains valid after generator exceptions", "[graph]") {
+	bool fail = true;
+	auto graph = g::implicit_graph(4, [&](g::vertex_id u) {
+		if (std::exchange(fail, false)) throw 7;
+		atl::static_vector<g::vertex_id, 4> row;
+		if (u + 1 < 4) row.push_back(u + 1);
+		return row;
+	});
+	auto check = [&](auto view, auto reset_marks) {
+		fail = true;
+		REQUIRE_THROWS_AS(view.begin(), int);
+		reset_marks();
+		{
+			auto cursor = view.begin();
+			++cursor;
+			REQUIRE((*cursor).vertex == 1);
+			fail = true;
+			REQUIRE_THROWS_AS(++cursor, int);
+			REQUIRE_FALSE(fail);
+		}
+		// A failed replacement still leaves a live, destructible row; a fresh
+		// run reuses the retained state and generates every row normally.
+		reset_marks();
+		std::vector<g::vertex_id> vertices;
+		for (auto node : view) vertices.push_back(node.vertex);
+		REQUIRE(vertices == std::vector<g::vertex_id>{0, 1, 2, 3});
+	};
+	check(g::bfs(graph, 0), [] {});
+	g::epoch_marker marks(4);
+	check(g::bfs(graph, 0, marks), [&] { marks.next_run(); });
+}
+
+namespace {
+	constexpr bool byte_bfs_seed_metadata() {
+		struct marker {
+			std::array<unsigned char, 4> seen{};
+
+			constexpr bool try_visit(g::vertex_id v) { return std::exchange(seen[v], static_cast<unsigned char>(1)) == 0; }
+		};
+
+		std::array<std::array<g::vertex_id, 1>, 4> const rows{{{1}, {2}, {3}, {3}}};
+		auto is = [](g::visit node, g::vertex_id v, g::vertex_id parent, uint32 depth) {
+			return node.vertex == v && node.parent == parent && node.depth == depth;
+		};
+		marker marks;
+		auto view = g::bfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			if (!is(*cursor, 0, 0, 0)) return false;
+			auto shared = cursor;
+			if (!is(*shared, 0, 0, 0)) return false;
+			++shared;
+			if (!is(*cursor, 1, 0, 1)) return false;
+		}
+		{
+			auto cursor = view.rest().begin();
+			if (!is(*cursor, 1, 0, 1)) return false;
+			++cursor;
+			if (!is(*cursor, 2, 1, 2)) return false;
+		}
+		marker skipped;
+		skipped.seen[0] = skipped.seen[1] = 1;
+		auto suffix = g::bfs(rows, std::array{0, 1, 2}, skipped);
+		{
+			auto cursor = suffix.begin();
+			if (!is(*cursor, 2, 2, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 3, 2, 1)) return false;
+		}
+		marker multiple;
+		auto seeds = g::bfs(rows, std::array{0, 2}, multiple);
+		{
+			auto cursor = seeds.begin();
+			if (!is(*cursor, 0, 0, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 2, 2, 0)) return false;
+			++cursor;
+			if (!is(*cursor, 1, 0, 1)) return false;
+			++cursor;
+			if (!is(*cursor, 3, 2, 1)) return false;
+		}
+		marker isolated;
+		auto single = g::bfs(rows, 3, isolated);
+		{
+			auto cursor = single.begin();
+			if (!is(*cursor, 3, 3, 0)) return false;
+			if (++cursor != std::default_sentinel) return false;
+		}
+		return single.begin() == std::default_sentinel;
+	}
+
+	static_assert(byte_bfs_seed_metadata());
+}
+
+TEST_CASE("BFS caller byte markers retain seed metadata across cursor modes", "[graph]") {
+	REQUIRE(byte_bfs_seed_metadata());
+}
+
 TEST_CASE("bfs view composes with range adaptors", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> adj{{1, 2}, {3}, {3}, {}};
 	auto got = g::bfs(adj, 0) | std::views::transform([](g::visit const &v) { return v.depth; })
@@ -629,37 +727,6 @@ TEST_CASE("shared marker across runs: component labelling", "[graph]") {
 	}
 	REQUIRE(c == 3);
 	REQUIRE(component == std::vector<int>{0, 0, 1, 1, 1, 2, 2});
-}
-
-TEST_CASE("bfs_visit: eager internal iteration matches the view", "[graph]") {
-	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
-	std::mt19937_64 rng(seed);
-	std::size_t const n = 1 + std::size_t(rng() % 60);
-	std::vector<std::vector<g::vertex_id>> adj(n);
-	for (std::size_t i = 0, m = std::size_t(rng() % (3 * n)); i < m; ++i)
-		adj[std::size_t(rng() % n)].push_back(g::vertex_id(rng() % n));
-	auto const s = g::vertex_id(rng() % n);
-
-	std::vector<g::visit> from_view, from_visit;
-	for (auto const &v : g::bfs(adj, s)) from_view.push_back(v);
-	g::bfs_visit(adj, s, [&](g::vertex_id v, g::vertex_id p, atl::uint32 d) {
-		from_visit.push_back({v, p, d});
-	});
-	REQUIRE(from_visit.size() == from_view.size());
-	for (std::size_t i = 0; i < from_view.size(); ++i) {
-		REQUIRE(from_visit[i].vertex == from_view[i].vertex);
-		REQUIRE(from_visit[i].parent == from_view[i].parent);
-		REQUIRE(from_visit[i].depth == from_view[i].depth);
-	}
-
-	g::epoch_marker marks(n);
-	std::size_t count = 0;
-	g::bfs_visit(adj, std::vector<g::vertex_id>{s}, marks,
-				 [&](g::vertex_id, g::vertex_id, atl::uint32) { ++count; });
-	REQUIRE(count == from_view.size());
-	g::bfs_visit(adj, std::vector<g::vertex_id>{s}, marks,
-				 [&](g::vertex_id, g::vertex_id, atl::uint32) { ++count; });
-	REQUIRE(count == from_view.size()); // marker retained: second run silent
 }
 
 namespace {

@@ -19,10 +19,10 @@ int main() {
 	for (int run = 0; run < 2; ++run) {
 		marks.next_run();
 		separator = "";
-		bfs_visit(graph, 0, marks, [&](vertex_id v, vertex_id, atl::uint32) {
-			std::cout << separator << v;
+		for (auto const node : bfs(graph, 0, marks)) {
+			std::cout << separator << node.vertex;
 			separator = " ";
-		});
+		}
 		std::cout << '\n';
 	}
 }

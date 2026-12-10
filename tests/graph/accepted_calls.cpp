@@ -193,15 +193,7 @@ TEST_CASE("graph accepted calls: callable categories, source proxies and marker 
 	proxy_sources const sources{&bits};
 	static_assert(vertex_range<proxy_sources const>);
 	int visits = 0;
-	auto step = [&](vertex_id, vertex_id, atl::uint32) mutable { ++visits; };
-	auto const const_step = [&](vertex_id, vertex_id, atl::uint32) { ++visits; };
 	epoch_marker marker(4);
-	bfs_visit(rows, 0, std::ref(step));
-	bfs_visit(rows, sources, const_step);
-	bfs_visit(rows, 0, marker, step);
-	marker.next_run();
-	bfs_visit(rows, sources, marker, std::ref(step));
-	REQUIRE(visits == 16);
 	int lazy_visits = 0;
 	for ([[maybe_unused]] auto const &node : bfs(rows, sources)) ++lazy_visits;
 	marker.next_run();
@@ -226,7 +218,7 @@ TEST_CASE("graph accepted calls: callable categories, source proxies and marker 
 	dfs_visit(rows, 0, marker, events(std::ref(enter)));
 	marker.next_run();
 	dfs_visit(rows, marker, events(exit, std::ref(enter)));
-	REQUIRE(visits == 72);
+	REQUIRE(visits == 56);
 }
 
 TEST_CASE("graph accepted calls: forward adjacency, generated rows and move-only folds", "[graph][accepted]") {
@@ -426,25 +418,17 @@ TEST_CASE("graph accepted calls: const projection and move-only source ids", "[g
 	int total = 0;
 	for ([[maybe_unused]] auto const &node : bfs(rows, seeds)) ++total;
 	for ([[maybe_unused]] auto const &node : bfs(rows, seeds, marks)) ++total;
-	bfs_visit(rows, seeds, [&](vertex_id, vertex_id, atl::uint32) { ++total; });
-	marks.next_run();
-	bfs_visit(rows, seeds, marks, [&](vertex_id, vertex_id, atl::uint32) { ++total; });
-	REQUIRE(total == 12);
+	REQUIRE(total == 6);
 }
 
 TEST_CASE("graph accepted calls: event scalar value categories", "[graph][accepted]") {
 	using namespace atl::graph;
 	std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0}, {0}};
-	int bfs_calls = 0, enter_calls = 0, seen_calls = 0, exit_calls = 0;
-	bfs_visit(rows, 0, [&](vertex_id, vertex_id, atl::uint32) { ++bfs_calls; });
-	bfs_visit(rows, 0, [&](vertex_id const &, vertex_id const &, atl::uint32 const &) { ++bfs_calls; });
-	bfs_visit(rows, 0, [&](vertex_id &&, vertex_id &&, atl::uint32 &&) { ++bfs_calls; });
-	bfs_visit(rows, 0, [&](auto &&, auto &&, auto &&) { ++bfs_calls; });
+	int enter_calls = 0, seen_calls = 0, exit_calls = 0;
 	dfs_visit(rows, 0, [&](vertex_id, vertex_id, atl::uint32, atl::uint32) { ++enter_calls; }, [&](vertex_id, atl::uint32, vertex_id) { ++seen_calls; }, [&](vertex_id, vertex_id) { ++exit_calls; });
 	dfs_visit(rows, 0, [&](vertex_id const &, vertex_id const &, atl::uint32 const &, atl::uint32 const &) { ++enter_calls; }, [&](vertex_id const &, atl::uint32 const &, vertex_id const &) { ++seen_calls; }, [&](vertex_id const &, vertex_id const &) { ++exit_calls; });
 	dfs_visit(rows, 0, events([&](vertex_id &&, vertex_id &&, atl::uint32 &&, atl::uint32 &&) { ++enter_calls; }, [&](vertex_id &&, atl::uint32 &&, vertex_id &&) { ++seen_calls; }, [&](vertex_id &&, vertex_id &&) { ++exit_calls; }));
 	dfs_visit(rows, 0, [&](auto &&, auto &&, auto &&, auto &&) { ++enter_calls; }, [&](auto &&, auto &&, auto &&) { ++seen_calls; }, [&](auto &&, auto &&) { ++exit_calls; });
-	REQUIRE(bfs_calls == 12);
 	REQUIRE(enter_calls == 12);
 	REQUIRE(seen_calls == 8);
 	REQUIRE(exit_calls == 12);
