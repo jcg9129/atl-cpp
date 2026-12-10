@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <string>
@@ -23,7 +25,8 @@ namespace topo_bench {
 	using result = g::topological_order_result;
 
 	/** @brief Recover a cycle from Kahn's residual graph, reusing degrees as marks. */
-	result residual_cycle(graph const &net, std::vector<atl::uint64> &degree, result answer) {
+	template<typename Degree>
+	result residual_cycle(graph const &net, std::vector<Degree> &degree, result answer) {
 		answer.order.clear();
 		std::vector<vertex> predecessor(net.vertex_count(), g::none);
 		vertex start = g::none;
@@ -51,12 +54,14 @@ namespace topo_bench {
 					   heap };
 
 	/** @brief Bounded ready storage avoids growth checks on every newly ready vertex. */
-	template<ready Method>
-	result kahn(graph const &net) {
+	template<ready Method, typename Degree>
+	result kahn_run(graph const &net, std::vector<Degree> degree) {
 		auto const n = net.vertex_count();
-		std::vector<atl::uint64> degree(n);
-		for (vertex u = 0; u < n; ++u)
-			for (auto v : net.out_edges(u)) ++degree[v];
+		// CSR owns one flat edge allocation, including across empty rows.
+		if (net.edge_count() != 0) {
+			auto const *edges = net.out_edges(0).data();
+			for (std::size_t i = 0; i < net.edge_count(); ++i) ++degree[edges[i]];
+		}
 		result answer;
 		answer.order.resize(n);
 		auto *const order = answer.order.data();
@@ -104,51 +109,62 @@ namespace topo_bench {
 		return residual_cycle(net, degree, std::move(answer));
 	}
 
-	/** @brief Iterative three-color DFS with compact frames and a local active row. */
+	/** @brief Select the same degree width as the library before entering Kahn. */
+	template<ready Method>
+	result kahn(graph const &net) {
+		if (net.edge_count() <= (std::numeric_limits<atl::uint32>::max)())
+			return kahn_run<Method>(net, std::vector<atl::uint32>(net.vertex_count()));
+		return kahn_run<Method>(net, std::vector<atl::uint64>(net.vertex_count()));
+	}
+
+	/** @brief Iterative three-color DFS with bounded frames and reverse row scans. */
 	result dfs(graph const &net) {
 		struct frame {
 			vertex v;			///< Active vertex.
-			std::uint32_t next; ///< First unscanned outgoing arc on resumption.
+			std::uint32_t next; ///< Number of outgoing arcs left to scan on resumption.
 		};
 
 		auto const n = net.vertex_count();
 		std::vector<unsigned char> color(n);
-		std::vector<frame> stack;
-		stack.reserve(n);
+		auto stack = std::make_unique_for_overwrite<frame[]>(n);
+		std::size_t depth = 0;
 		result answer;
 		answer.order.resize(n);
 		std::size_t remaining = n;
-		for (vertex root = 0; root < n; ++root) {
+		// Descending roots stream through backward-topologically labeled DAGs.
+		for (auto root_index = n; root_index != 0;) {
+			auto root = vertex(--root_index);
 			if (color[root] != 0) continue;
 			color[root] = 1;
-			stack.push_back({root, 0});
 			auto row = net.out_edges(root);
-			std::uint32_t next = 0;
+			auto next = std::uint32_t(row.size());
+			stack[depth++] = {root, next};
 			for (;;) {
-				if (next == row.size()) {
-					auto u = stack.back().v;
+				if (next == 0) {
+					auto u = stack[--depth].v;
 					color[u] = 2;
 					answer.order[--remaining] = u;
-					stack.pop_back();
-					if (stack.empty()) break;
-					row = net.out_edges(stack.back().v);
-					next = stack.back().next;
+					if (depth == 0) break;
+					row = net.out_edges(stack[depth - 1].v);
+					next = stack[depth - 1].next;
 					continue;
 				}
-				auto v = row[next++];
+				// Avoid committing DFS to a long first-arc chain before other arcs.
+				auto v = row[--next];
 				if (color[v] == 2) continue;
 				if (color[v] == 1) {
 					answer.order.clear();
-					auto first = stack.size() - 1;
+					auto first = depth - 1;
 					while (stack[first].v != v) --first;
-					for (; first < stack.size(); ++first) answer.cycle.push_back(stack[first].v);
+					answer.cycle.resize(depth - first);
+					for (std::size_t i = first; i < depth; ++i) answer.cycle[i - first] = stack[i].v;
 					return answer;
 				}
-				stack.back().next = next;
+				stack[depth - 1].next = next;
 				color[v] = 1;
-				stack.push_back({v, 0});
 				row = net.out_edges(v);
-				next = 0;
+				next = std::uint32_t(row.size());
+				stack[depth++] = {v, next};
 			}
 		}
 		return answer;
@@ -345,4 +361,31 @@ TEST_CASE("topological order candidate edge cases", "[topological_order][inputs]
 #if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON)
 	check_external(empty, true);
 #endif
+}
+
+TEST_CASE("topological order candidate reversed scans and bounded depth", "[topological_order][inputs]") {
+	using namespace topo_bench;
+	std::mt19937 rng(97);
+	for (unsigned trial = 0; trial < 120; ++trial) {
+		vertex const n = 12;
+		std::vector<g::arc<>> arcs;
+		for (vertex u = 0; u < n; ++u)
+			for (vertex v = 0; v < n; ++v)
+				if ((trial % 2 == 0 || u < v) && rng() % 7 == 0) arcs.push_back({u, v});
+		graph net(n, arcs);
+		auto const library = g::topological_order(net);
+		check(net, dfs(net), bool(library));
+		check(net, kahn<ready::fifo>(net), bool(library));
+		REQUIRE(kahn<ready::fifo>(net).order == library.order);
+	}
+	// Descending labels force full depth even with descending DFS roots.
+	constexpr vertex n = 100'000;
+	std::vector<g::arc<>> arcs;
+	for (vertex u = n - 1; u != 0; --u) arcs.push_back({u, u - 1});
+	check(graph(n, arcs), dfs(graph(n, arcs)), true);
+	arcs.push_back({0, n - 1});
+	graph cyclic(n, arcs);
+	auto const answer = dfs(cyclic);
+	check(cyclic, answer, false);
+	REQUIRE(answer.cycle.size() == n);
 }

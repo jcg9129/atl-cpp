@@ -4,10 +4,15 @@
 #include <array>
 #include <catch2/catch.hpp>
 #include <functional>
+#include <limits>
 #include <list>
 #include <numeric>
+#include <queue>
 #include <random>
+#include <ranges>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -117,6 +122,9 @@ TEST_CASE("topological_order: random graphs and DAGs against enumeration and sca
 
 TEST_CASE("topological_order: boundary shapes and million-vertex path", "[graph]") {
 	check({}, g::topological_order(rows{}), true);
+	g::csr<g::vertex_id> const empty_csr(0, std::vector<g::arc<>>{});
+	REQUIRE(bool(g::topological_order(empty_csr)));
+	REQUIRE(g::topological_order(empty_csr, std::less<>{}).order.empty());
 	check({{}}, g::topological_order(rows{{}}), true);
 	check({{0}}, g::topological_order(rows{{0}}), false);
 	check({{1, 1}, {}}, g::topological_order(rows{{1, 1}, {}}), true);
@@ -153,6 +161,7 @@ TEST_CASE("topological_order: full ready buffer and heap/output boundary", "[gra
 	std::vector<g::vertex_id> ascending(n);
 	std::iota(ascending.begin(), ascending.end(), g::vertex_id{0});
 	REQUIRE(g::topological_order(net).order == ascending);
+	REQUIRE(g::topological_order(g::csr<g::vertex_id>(n, std::vector<g::arc<>>{})).order == ascending);
 	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
 	auto descending = ascending;
 	std::ranges::reverse(descending);
@@ -171,4 +180,147 @@ TEST_CASE("topological_order: full ready buffer and heap/output boundary", "[gra
 	net.assign(n, {});
 	net[0].push_back(n - 1);
 	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+}
+
+TEST_CASE("topological_order: degree width boundary and wide residual kernel", "[graph]") {
+	struct counted_graph {
+		atl::uint64 count; ///< Arc count, independent of allocation size for the selector test.
+
+		constexpr std::size_t vertex_count() const { return 3; }
+
+		constexpr atl::uint64 edge_count() const { return count; }
+
+		constexpr auto out_edges(g::vertex_id u) const {
+			return std::views::repeat(g::vertex_id{2}, u == 0 ? count / 2 : u == 1 ? count - count / 2
+																				   : atl::uint64{0});
+		}
+	};
+
+	auto constexpr limit = (std::numeric_limits<atl::uint32>::max)();
+	STATIC_REQUIRE(g::detail::topological_order_small_degrees(counted_graph{limit}));
+	STATIC_REQUIRE(!g::detail::topological_order_small_degrees(counted_graph{atl::uint64(limit) + 1}));
+	// Counting sized rows without edge_count must not narrow or wrap the sum.
+	auto const huge = std::vector{std::views::repeat(g::vertex_id{1}, atl::uint64(limit)),
+								  std::views::repeat(g::vertex_id{0}, atl::uint64{1})};
+	REQUIRE(!g::detail::topological_order_small_degrees(huge));
+	for (rows const &net : {rows{{1, 1}, {2}, {}}, rows{{1, 1}, {2}, {1, 3}, {}}}) {
+		auto const narrow = g::topological_order(net);
+		auto const wide = g::detail::topological_order_run<false>(net, std::less<>{}, std::vector<atl::uint64>(net.size()));
+		REQUIRE(wide.order == narrow.order);
+		REQUIRE(wide.cycle == narrow.cycle);
+		check(net, wide, bool(narrow));
+		auto const wide_heap = g::detail::topological_order_run<true>(net, std::greater<>{}, std::vector<atl::uint64>(net.size()));
+		REQUIRE(wide_heap.order == g::topological_order(net, std::greater<>{}).order);
+		check(net, wide_heap, bool(narrow));
+	}
+}
+
+TEST_CASE("topological_order: row-major grid keeps exact FIFO order", "[graph]") {
+	constexpr g::vertex_id side = 80;
+	rows net(side * side);
+	for (g::vertex_id y = 0; y < side; ++y)
+		for (g::vertex_id x = 0; x < side; ++x) {
+			auto u = y * side + x;
+			if (x + 1 < side) net[u].push_back(u + 1);
+			if (y + 1 < side) net[u].push_back(u + side);
+		}
+	std::vector<g::vertex_id> expected;
+	for (g::vertex_id diagonal = 0; diagonal < 2 * side - 1; ++diagonal)
+		for (g::vertex_id y = 0; y < side; ++y)
+			if (diagonal >= y && diagonal - y < side) expected.push_back(y * side + diagonal - y);
+	REQUIRE(g::topological_order(net).order == expected);
+	std::vector<g::arc<>> arcs;
+	for (g::vertex_id u = 0; u < net.size(); ++u)
+		for (auto v : net[u]) arcs.push_back({u, v});
+	REQUIRE(g::topological_order(g::csr(net.size(), arcs)).order == expected);
+	arcs.push_back({side * side - 1, side * side - 1});
+	auto const cyclic = g::topological_order(g::csr(net.size(), arcs));
+	REQUIRE(!cyclic);
+	REQUIRE(cyclic.order.empty());
+	REQUIRE(cyclic.cycle == std::vector<g::vertex_id>{side * side - 1});
+	g::implicit_graph generated(side * side, [&](g::vertex_id u) { return net[u]; });
+	REQUIRE(g::topological_order(generated).order == expected);
+	std::vector<g::vertex_id> ascending(side * side);
+	std::iota(ascending.begin(), ascending.end(), g::vertex_id{0});
+	REQUIRE(g::topological_order(net, std::less<>{}).order == ascending);
+}
+
+TEST_CASE("topological_order: cached FIFO fallback and duplicate targets", "[graph]") {
+	auto verify = [](g::vertex_id n, std::vector<g::arc<>> const &arcs) {
+		rows net(n);
+		std::vector<std::size_t> degree(n);
+		for (auto [u, v] : arcs) {
+			net[u].push_back(v);
+			++degree[v];
+		}
+		std::queue<g::vertex_id> ready;
+		for (g::vertex_id u = 0; u < n; ++u)
+			if (degree[u] == 0) ready.push(u);
+		std::vector<g::vertex_id> expected;
+		while (!ready.empty()) {
+			auto u = ready.front();
+			ready.pop();
+			expected.push_back(u);
+			for (auto v : net[u])
+				if (--degree[v] == 0) ready.push(v);
+		}
+		REQUIRE(expected.size() == n);
+		REQUIRE(g::topological_order(g::csr(n, arcs)).order == expected);
+	};
+	constexpr g::vertex_id n = 8192, width = 64;
+	std::vector<g::arc<>> arcs;
+	for (g::vertex_id u = 0; u + width < n; ++u) {
+		arcs.push_back({u, u + width});
+		arcs.push_back({u, u + width});
+	}
+	verify(n, arcs);			  // Cached rows may contain the same target twice.
+	arcs.erase(arcs.begin() + 1); // A one-arc row alongside two-arc rows.
+	verify(n, arcs);
+	arcs.push_back({256, 256 + width + 1});
+	verify(n, arcs); // A ready row with three arcs stops caching mid-call.
+	arcs.clear();
+	constexpr g::vertex_id tree_n = 16383;
+	for (g::vertex_id u = 0; 2 * u + 2 < tree_n; ++u) {
+		arcs.push_back({u, 2 * u + 1});
+		arcs.push_back({u, 2 * u + 2});
+	}
+	verify(tree_n, arcs); // The ready frontier grows past the bounded ring.
+}
+
+TEST_CASE("topological_order: cached degree hints support constant evaluation", "[graph]") {
+	STATIC_REQUIRE([] {
+		constexpr g::vertex_id width = 64, n = 2 * width;
+		std::vector<g::arc<>> arcs;
+		for (g::vertex_id u = 0; u < width; ++u) {
+			arcs.push_back({u, u + width});
+			arcs.push_back({u, u + width});
+		}
+		g::csr const net(n, arcs);
+		std::vector<atl::uint32> degree(n);
+		std::vector<g::vertex_id> order(n);
+		for (g::vertex_id u = 0; u < width; ++u) {
+			order[u] = u;
+			degree[u + width] = 2;
+		}
+		auto const cursors = g::detail::topological_order_cache_fifo(net, degree.data(), order.data(), 0, width);
+		return cursors.first == n && cursors.second == n && std::ranges::is_sorted(order);
+	}());
+}
+
+TEST_CASE("topological_order: unrelated edge_count members are not graph requirements", "[graph]") {
+	struct custom_graph {
+		/** @brief Enough vertices to exercise sparse FIFO dispatch. */
+		std::size_t vertex_count() const { return 8192; }
+
+		/** @brief Empty stable adjacency. */
+		std::span<g::vertex_id const> out_edges(g::vertex_id) const { return {}; }
+
+		/** @brief An unrelated optional member that this algorithm must not call. */
+		std::size_t edge_count() const { throw std::logic_error("not an adjacency arc count"); }
+	};
+
+	auto const answer = g::topological_order(custom_graph{});
+	REQUIRE(bool(answer));
+	REQUIRE(answer.order.size() == 8192);
+	REQUIRE(std::ranges::is_sorted(answer.order));
 }
