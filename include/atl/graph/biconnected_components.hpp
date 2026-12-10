@@ -143,7 +143,8 @@ namespace atl::graph {
 	 * @return An owning atl::graph::block_decomposition. Block ids are dense
 	 * in `[0, count())`, with no ordering guarantee. Self-loops belong to no
 	 * block; isolated and loop-only vertices have no group. Parallel copies
-	 * share a block, using exactly one skipped parent arc per DFS frame.
+	 * share a block. Parent arcs are scanned normally: they cannot merge a
+	 * boundary past the parent, so they leave the block partition unchanged.
 	 * @complexity O(n + m) time and O(n) auxiliary storage, assuming O(1)
 	 * graph access, target extraction and iterator operations. Explicit heap stacks avoid recursion
 	 * proportional to path depth. Allocation failures propagate.
@@ -156,32 +157,38 @@ namespace atl::graph {
 		atl_assert(graph::vertex_count(g) < none);
 		auto const n = uint32(graph::vertex_count(g));
 		block_decomposition r{std::vector<uint32>(n, none), {}};
-		std::vector<uint32> disc(n, none);
+		// Unseen = none, live discovery ranks count down, finished ids count up.
+		// Reclaiming each closed subtree's rank suffix keeps these disjoint:
+		// live vertices + finished blocks <= n < none. No decoding pass or
+		// half-range restriction is needed. A completed root can become none
+		// again: its outer-loop index has passed, and symmetry forbids a later
+		// component from reaching it.
+		auto &disc = r.block;
 		std::vector<vertex_id> open;
-		// a pending block boundary is its child's parent's discovery index:
-		// live boundaries belong to path vertices, whose parents' indices
-		// strictly increase up the stack, so v's own boundary is on top at
-		// v's postorder iff `bounds.back() == disc[parent(v)]`
+		// A pending boundary is its child's parent's rank. Keep the newest
+		// boundary locally; the vector holds its predecessors. The root's
+		// implicit boundary has the largest rank, so back edges cannot pop
+		// past it and need no empty-stack test.
 		std::vector<uint32> bounds;
 		using scan = detail::edge_scan<Graph, true>;
 
-		// the DFS parent is not stored: it is always the vertex of the frame
-		// below, avoiding a redundant field
+		// Parent arcs need no filtering for blocks: their rank cannot merge
+		// the boundary past the parent. The frame below supplies the vertex
+		// to resume after finishing a row.
 		struct frame {
 			vertex_id v;
 			[[no_unique_address]] typename scan::position at;
-			uint8 has_skipped_parent;
 		};
 
 		std::vector<frame> frames;
-		uint32 timer = 0;
+		uint32 timer = none - 1;
 		for (vertex_id s = 0; s < n; ++s) {
 			if (disc[s] != none) continue;
-			disc[s] = timer++;
+			disc[s] = timer--;
+			uint32 active_boundary = disc[s]; // implicit root boundary
 			auto const root_at = scan::initial(g, s);
-			frames.push_back({s, root_at, 0});
-			vertex_id v = s, parent = none;
-			uint8 has_skipped_parent = 0;
+			frames.push_back({s, root_at});
+			vertex_id v = s;
 			constexpr bool rebuilds_rows = !detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>;
 			auto es = [&] {
 				if constexpr (rebuilds_rows)
@@ -199,72 +206,74 @@ namespace atl::graph {
 						vertex_id const w = graph::target(row.current());
 						atl_assert(w < n);
 						row.advance();
-						if (w == parent && !has_skipped_parent) {
-							has_skipped_parent = 1;
-							continue;
-						}
 						if (disc[w] == none) {
 							frames.back().at = row.pos();
-							frames.back().has_skipped_parent = has_skipped_parent;
-							disc[w] = timer++;
-							open.push_back(w);
-							bounds.push_back(disc[v]);
+							disc[w] = timer--;
+							bounds.push_back(active_boundary);
+							active_boundary = disc[v];
 							auto const child_at = scan::initial(g, w);
-							frames.push_back({w, child_at, 0});
-							parent = v;
+							frames.push_back({w, child_at});
 							v = w;
-							has_skipped_parent = 0;
 							has_descended = true;
 							break;
 						}
-						while (!bounds.empty() && bounds.back() > disc[w]) bounds.pop_back();
+						while (active_boundary < disc[w]) {
+							active_boundary = bounds.back();
+							bounds.pop_back();
+						}
 					}
 				} else {
 					while (!es.exhausted()) {
 						vertex_id const w = graph::target(es.current());
 						atl_assert(w < n);
 						es.advance();
-						if (w == parent && !has_skipped_parent) {
-							has_skipped_parent = 1;
-							continue;
-						}
 						if (disc[w] == none) {
 							frames.back().at = es.pos();
-							frames.back().has_skipped_parent = has_skipped_parent;
-							disc[w] = timer++;
-							open.push_back(w);
-							bounds.push_back(disc[v]);
+							disc[w] = timer--;
+							bounds.push_back(active_boundary);
+							active_boundary = disc[v];
 							auto const child_at = scan::initial(g, w);
-							frames.push_back({w, child_at, 0});
-							parent = v;
+							frames.push_back({w, child_at});
 							v = w;
-							has_skipped_parent = 0;
 							es = scan(g, w, child_at);
 							has_descended = true;
 							break;
 						}
-						while (!bounds.empty() && bounds.back() > disc[w]) bounds.pop_back();
+						while (active_boundary < disc[w]) {
+							active_boundary = bounds.back();
+							bounds.pop_back();
+						}
 					}
 				}
 				if (has_descended) continue;
 				frames.pop_back();
-				if (frames.empty()) break; // DFS root: no tree edge above
+				if (frames.empty()) {
+					disc[v] = none;
+					timer = none - 1;
+					break; // DFS root: no tree edge above
+				}
 				vertex_id const up = frames.back().v;
-				if (!bounds.empty() && bounds.back() == disc[up]) {
+				if (active_boundary == disc[up]) {
 					// The surviving boundary closes the block through up -> v.
+					active_boundary = bounds.back();
 					bounds.pop_back();
 					auto const id = uint32(r.top_vertices.size());
 					r.top_vertices.push_back(up);
-					vertex_id w = 0;
-					do {
-						w = open.back();
+					// Only finished, unassigned descendants remain in this rank
+					// suffix. They occupy the open stack's suffix in postorder;
+					// v itself has never been pushed. Bridges need no stack work.
+					uint32 remaining = disc[v] - timer - 1;
+					timer = disc[v];
+					while (remaining != 0) {
+						--remaining;
+						r.block[open.back()] = id;
 						open.pop_back();
-						r.block[w] = id;
-					} while (w != v);
+					}
+					r.block[v] = id;
+				} else {
+					open.push_back(v); // defer insertion until its boundary has merged
 				}
 				v = up;
-				parent = frames.size() > 1 ? frames[frames.size() - 2].v : none;
-				has_skipped_parent = frames.back().has_skipped_parent;
 				if constexpr (!rebuilds_rows) es = scan(g, v, frames.back().at);
 			}
 		}
