@@ -117,11 +117,11 @@ namespace topo_bench {
 		return kahn_run<Method>(net, std::vector<atl::uint64>(net.vertex_count()));
 	}
 
-	/** @brief Iterative three-color DFS with bounded frames and reverse row scans. */
+	/** @brief Iterative three-color DFS with bounded frames and forward row scans. */
 	result dfs(graph const &net) {
 		struct frame {
 			vertex v;			///< Active vertex.
-			std::uint32_t next; ///< Number of outgoing arcs left to scan on resumption.
+			std::uint32_t next; ///< First unscanned outgoing arc on resumption.
 		};
 
 		auto const n = net.vertex_count();
@@ -131,16 +131,14 @@ namespace topo_bench {
 		result answer;
 		answer.order.resize(n);
 		std::size_t remaining = n;
-		// Descending roots stream through backward-topologically labeled DAGs.
-		for (auto root_index = n; root_index != 0;) {
-			auto root = vertex(--root_index);
+		for (vertex root = 0; root < n; ++root) {
 			if (color[root] != 0) continue;
 			color[root] = 1;
 			auto row = net.out_edges(root);
-			auto next = std::uint32_t(row.size());
+			std::uint32_t next = 0;
 			stack[depth++] = {root, next};
 			for (;;) {
-				if (next == 0) {
+				if (next == row.size()) {
 					auto u = stack[--depth].v;
 					color[u] = 2;
 					answer.order[--remaining] = u;
@@ -149,8 +147,7 @@ namespace topo_bench {
 					next = stack[depth - 1].next;
 					continue;
 				}
-				// Avoid committing DFS to a long first-arc chain before other arcs.
-				auto v = row[--next];
+				auto v = row[next++];
 				if (color[v] == 2) continue;
 				if (color[v] == 1) {
 					answer.order.clear();
@@ -163,7 +160,7 @@ namespace topo_bench {
 				stack[depth - 1].next = next;
 				color[v] = 1;
 				row = net.out_edges(v);
-				next = std::uint32_t(row.size());
+				next = 0;
 				stack[depth++] = {v, next};
 			}
 		}
@@ -363,8 +360,13 @@ TEST_CASE("topological order candidate edge cases", "[topological_order][inputs]
 #endif
 }
 
-TEST_CASE("topological order candidate reversed scans and bounded depth", "[topological_order][inputs]") {
+TEST_CASE("topological order candidate forward scans and bounded depth", "[topological_order][inputs]") {
 	using namespace topo_bench;
+	// Lock the baseline's ascending roots and forward adjacency independently.
+	graph branching(4, std::vector<g::arc<>>{{0, 1}, {0, 2}});
+	REQUIRE(dfs(branching).order == std::vector<vertex>{3, 0, 2, 1});
+	graph two_cycles(4, std::vector<g::arc<>>{{0, 1}, {0, 3}, {1, 2}, {2, 0}, {3, 0}});
+	REQUIRE(dfs(two_cycles).cycle == std::vector<vertex>{0, 1, 2});
 	std::mt19937 rng(97);
 	for (unsigned trial = 0; trial < 120; ++trial) {
 		vertex const n = 12;
@@ -378,12 +380,12 @@ TEST_CASE("topological order candidate reversed scans and bounded depth", "[topo
 		check(net, kahn<ready::fifo>(net), bool(library));
 		REQUIRE(kahn<ready::fifo>(net).order == library.order);
 	}
-	// Descending labels force full depth even with descending DFS roots.
+	// Ascending labels force full depth with ascending DFS roots.
 	constexpr vertex n = 100'000;
 	std::vector<g::arc<>> arcs;
-	for (vertex u = n - 1; u != 0; --u) arcs.push_back({u, u - 1});
+	for (vertex u = 0; u + 1 < n; ++u) arcs.push_back({u, u + 1});
 	check(graph(n, arcs), dfs(graph(n, arcs)), true);
-	arcs.push_back({0, n - 1});
+	arcs.push_back({n - 1, 0});
 	graph cyclic(n, arcs);
 	auto const answer = dfs(cyclic);
 	check(cyclic, answer, false);
