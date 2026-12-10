@@ -2,8 +2,8 @@
 
 Dense vertex ids, named edge fields and constrained algorithms let the same graph
 code consume adjacency containers, compressed sparse rows or generated neighbors.
-Use the traversal views for early exit and range composition, and the eager
-visitors for complete traversals. This page covers vocabulary, representations,
+Use traversal views for BFS and DFS, including full traversals, early exit
+and range composition. DFS also offers event visitors and subtree folds. This page covers vocabulary, representations,
 traversal and the common partition result; algorithm guides are linked below.
 
 ```cpp
@@ -187,14 +187,9 @@ DFS never recurses per vertex, including on a million-vertex path.
 | `constexpr auto dfs(Graph const &g, vertex_id source, Marker &marker)` | preorder with persistent visited state |
 | `constexpr auto dfs(Graph const &g, Sources const &sources)` | successive preorder trees in source order |
 | `constexpr auto dfs(Graph const &g, Sources const &sources, Marker &marker)` | successive trees with persistent marks |
-| `constexpr void bfs_visit(Graph const &g, vertex_id source, Step step)` | eager `step(v, parent, depth)` per discovery |
-| `constexpr void bfs_visit(Graph const &g, vertex_id source, Marker &marker, Step step)` | eager with persistent marks |
-| `constexpr void bfs_visit(Graph const &g, Sources const &sources, Step step)` | eager multiple sources |
-| `constexpr void bfs_visit(Graph const &g, Sources const &sources, Marker &marker, Step step)` | eager multiple sources and marks |
 
 All graph parameters satisfy the resumable-scan constraints described above;
-`Sources const` satisfies `vertex_range`; `Marker` satisfies `visit_marker`;
-`Step` satisfies `bfs_step_event` (`std::invocable<Step &, vertex_id, vertex_id, uint32>`).
+`Sources const` satisfies `vertex_range`; `Marker` satisfies `visit_marker`.
 The views may also be constructed directly with these source/marker combinations.
 `begin()` starts over from the view's sources using retained storage;
 `end() const` returns `std::default_sentinel_t`. With owned marks, two full
@@ -301,8 +296,6 @@ For K supplied sources, duplicates included, multi-source BFS takes
 O(K + r + e) traversal time. Its view stores O(K + r) copied source ids,
 pending seeds and queue ids. With an owned marker, the view reserves O(n)
 queue capacity; with an external marker it grows with the reached set.
-Eager BFS stores O(r) queue ids with an external marker, or reserves O(n) queue
-capacity with an owned marker.
 Single-source BFS stores vertex ids; depths follow from level boundaries,
 and the scanning vertex supplies the parent. DFS holds O(depth) frames and
 O(min(r, n/1024)) touched ids with owned marks (plus O(K) source and pending
@@ -461,8 +454,8 @@ and caller `epoch_marker::next_run()` plus restart. These rows have no
 published timing table yet.
 
 [benchmarks/graph/traversal.cpp](../benchmarks/graph/traversal.cpp) compares
-complete traversal loops, lazy yields, eager event delivery, allocated seed
-lists, full visit-record queues and byte/bit markers. Setup builds graphs
+complete traversal loops, lazy yields, DFS event delivery, allocated seed
+lists and byte/bit markers. Setup builds graphs
 outside timing.
 
 Optional Boost Graph and LEMON rows accompany each explicit CSR input in the
@@ -491,6 +484,8 @@ order, so checks also compare exact full and early visit sequences, including
 small cases with loops, duplicate arcs, disconnected components and isolated
 vertices.
 
+Historical measurements before the current BFS cursor and generated-row changes.
+`bfs_visit` denotes the removed callback API in these tables, not a current entry point.
 AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-09; Boost
 1.83.0, LEMON 1.3.1 (C++17). Directed CSR inputs, source 0, owned bit marker
 for atl; minimum of 3 runs of 25 samples, milliseconds. "early" stops at
@@ -550,26 +545,10 @@ row from the frame after every push and pop; that is where the grid and path
 gains come from.
 
 The BFS view's iterator keeps its scan cursor and queue end in locals and
-writes them back only when it is destroyed or copied, so a range-for over the
-view compiles to the same loop as `bfs_visit`. Same server type, GCC 15.2.0,
-`-O2 -DNDEBUG`, 2026-12-09, full traversal from vertex 0, minimum of 2 runs of
-15 samples, milliseconds; view before / after / `bfs_visit`:
-
-| Input | owned bit marker | caller byte marker |
-|---|---:|---:|
-| random n=4e6 m=1.6e7 | 526 / 458 / 450 | 416 / 348 / 315 |
-| n=4e6 m=1.6e7 | 442 / 455 / 445 | 395 / 333 / 313 |
-| n=1e5 m=4e5 | 3.1 / 2.9 / 2.8 | 3.1 / 2.8 / 2.8 |
-| n=1e6 m=4e6, `vector<vector>` | 120 / 117 / 113 | 85.9 / 77.8 / 75.9 |
-| 2000x2000 grid, CSR | 48.2 / 47.2 / 45.3 | 48.2 / 46.5 / 43.0 |
-| path n=1e6 | 4.6 / 3.4 / 3.3 | 5.1 / 3.3 / 3.3 |
-| 2000x2000 grid, generated rows | 54.3 / 50.4 / 23.6 | 53.1 / 53.2 / 17.7 |
-
-These measurements precede direct construction of generated rows. The view now
-constructs trivially copyable rows with nothrow default construction directly
+writes them back when it is destroyed or copied. Generated contiguous rows
+with trivial copies and nothrow default construction are constructed directly
 in retained storage after the initial source row; other row types keep
-assignment. Its scan indices remain local to the iterator. This removes the repeated row transfer
-in the generated-grid benchmark; updated server timings are still needed.
+assignment. Scan indices remain local to the iterator.
 
 The DFS view keeps its active scan and path bounds in the iterator, retaining
 parent continuations for resumption. AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0,
@@ -590,6 +569,11 @@ except the early-stop row, minimum of 3 runs of 15 samples, milliseconds;
 The materialized grid is omitted because its unchanged retained-scan baseline
 swung from 53.8 to 33.0 ms between builds on that server, a code-placement effect.
 
+BFS uses `for (auto node : bfs(graph, source))` for both full traversal and
+early exit. The benchmark retains a hand-written eager loop with a vertex-id
+queue and level boundaries as its throughput reference.
+
+Older historical measurements (including the removed `bfs_visit` API):
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
@@ -642,7 +626,8 @@ Eager BFS holds bare vertex ids and tracks level boundaries, reducing queue
 traffic. It reserves the queue for an owned marker; caller-owned markers avoid
 an O(n) reserve when exploring tiny components. A single-source library view
 holds its seed inline. Use lazy views for early exit and lockstep searches;
-use eager visitors when consuming the entire traversal. Bit markers reduce the working set; their timings have no consistent
+use a full range-for when consuming the entire BFS traversal. In the historical
+measurements above, bit markers reduce the working set; their timings have no consistent
 advantage. At n=4e6 the library bit-marker BFS loses to byte markers
 (405/311 versus 287/268 ms); eager BFS also loses to raw arrays
 (404/321 versus 313/314 ms). Reused queues beat eager BFS on tiny

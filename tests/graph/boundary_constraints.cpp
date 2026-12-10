@@ -144,8 +144,6 @@ namespace {
 	concept has_shape_accessors = requires(Graph const &rows) { g::vertex_count(rows); g::out_edges(rows, 0); };
 	template<typename Graph>
 	concept has_traversal_views = requires(Graph const &rows) { g::bfs(rows, 0); g::dfs(rows, 0); };
-	template<typename Step>
-	concept accepts_bfs_step = requires(graph_rows const &rows, Step step) { g::bfs_visit(rows, 0, step); };
 	template<typename Event>
 	concept accepts_events = requires(Event event) { g::events(event); };
 	template<typename Init, typename Fold, typename Finalize>
@@ -162,8 +160,6 @@ namespace {
 	concept accepts_source_range = requires(graph_rows const &rows, Sources const &sources, g::epoch_marker &marker) {
 		g::bfs(rows, sources);
 		g::bfs(rows, sources, marker);
-		g::bfs_visit(rows, sources, g::skip);
-		g::bfs_visit(rows, sources, marker, g::skip);
 	};
 	template<typename Neighbors>
 	concept accepts_generated_graph = requires { typename g::implicit_graph<Neighbors>; };
@@ -286,7 +282,6 @@ namespace {
 	static_assert(!std::constructible_from<g::csr<g::vertex_id>, std::size_t, graph_arcs, wrong_callback>);
 	static_assert(!accepts_undirected_csr<std::vector<int>>);
 	static_assert(!accepts_bucket_csr<std::forward_list<g::arc<>>>);
-	static_assert(!accepts_bfs_step<wrong_callback>);
 	static_assert(!accepts_events<wrong_callback> && !accepts_events<ambiguous_event>);
 	static_assert(!accepts_fold<void_init, valid_fold, valid_finalize>);
 	static_assert(!accepts_fold<reference_init, valid_fold, valid_finalize>);

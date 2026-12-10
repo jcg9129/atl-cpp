@@ -47,7 +47,7 @@ namespace traversal_bench::external {
 			auto color_map = boost::make_iterator_property_map(colors.begin(), boost::get(boost::vertex_index, graph));
 			try {
 				if (algorithm == method::bfs) {
-					// Depths are not native to BGL BFS; track them only in the untimed check, like atl's rows.
+					// BGL BFS needs a depth map for the untimed check; the atl view yields depths directly.
 					std::vector<vertex> depths(order ? colors.size() : 0, 0);
 					boost::breadth_first_search(graph, source, boost::color_map(color_map).visitor(visitor<boost::default_bfs_visitor>(answer, target, order, order ? &depths : nullptr)));
 				} else

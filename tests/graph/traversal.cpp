@@ -729,37 +729,6 @@ TEST_CASE("shared marker across runs: component labelling", "[graph]") {
 	REQUIRE(component == std::vector<int>{0, 0, 1, 1, 1, 2, 2});
 }
 
-TEST_CASE("bfs_visit: eager internal iteration matches the view", "[graph]") {
-	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
-	std::mt19937_64 rng(seed);
-	std::size_t const n = 1 + std::size_t(rng() % 60);
-	std::vector<std::vector<g::vertex_id>> adj(n);
-	for (std::size_t i = 0, m = std::size_t(rng() % (3 * n)); i < m; ++i)
-		adj[std::size_t(rng() % n)].push_back(g::vertex_id(rng() % n));
-	auto const s = g::vertex_id(rng() % n);
-
-	std::vector<g::visit> from_view, from_visit;
-	for (auto const &v : g::bfs(adj, s)) from_view.push_back(v);
-	g::bfs_visit(adj, s, [&](g::vertex_id v, g::vertex_id p, atl::uint32 d) {
-		from_visit.push_back({v, p, d});
-	});
-	REQUIRE(from_visit.size() == from_view.size());
-	for (std::size_t i = 0; i < from_view.size(); ++i) {
-		REQUIRE(from_visit[i].vertex == from_view[i].vertex);
-		REQUIRE(from_visit[i].parent == from_view[i].parent);
-		REQUIRE(from_visit[i].depth == from_view[i].depth);
-	}
-
-	g::epoch_marker marks(n);
-	std::size_t count = 0;
-	g::bfs_visit(adj, std::vector<g::vertex_id>{s}, marks,
-				 [&](g::vertex_id, g::vertex_id, atl::uint32) { ++count; });
-	REQUIRE(count == from_view.size());
-	g::bfs_visit(adj, std::vector<g::vertex_id>{s}, marks,
-				 [&](g::vertex_id, g::vertex_id, atl::uint32) { ++count; });
-	REQUIRE(count == from_view.size()); // marker retained: second run silent
-}
-
 namespace {
 	// recursive reference for dfs_fold: returns {sum of w over subtree, size},
 	// and accumulates cross-subtree ordered-pair count through each vertex.

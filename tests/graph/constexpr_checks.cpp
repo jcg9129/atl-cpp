@@ -84,7 +84,7 @@ namespace graph_checks {
 			rows, 0, [&](atl::graph::vertex_id v, atl::graph::vertex_id, atl::uint32, atl::uint32) { order.push_back(v); },
 			atl::graph::skip, [&](atl::graph::vertex_id, atl::graph::vertex_id) { ++exits; });
 		std::array<atl::uint32, 4> depth{};
-		atl::graph::bfs_visit(rows, 0, [&](atl::graph::vertex_id v, atl::graph::vertex_id, atl::uint32 d) { depth[v] = d; });
+		for (auto const node : atl::graph::bfs(rows, 0)) depth[node.vertex] = node.depth;
 		int const size = atl::graph::dfs_fold(
 			rows, 0, [](atl::graph::visit) { return 1; },
 			[](int &acc, int child, atl::graph::visit, atl::graph::visit, atl::graph::vertex_id) { acc += child; });
@@ -169,12 +169,6 @@ namespace graph_checks {
 		for ([[maybe_unused]] auto const &node : bfs(rows, 0, marks)) ++count;
 		marks.next_run();
 		for ([[maybe_unused]] auto const &node : dfs(rows, 0, marks)) ++count;
-		auto step = [&](vertex_id, vertex_id, atl::uint32) { ++count; };
-		bfs_visit(rows, sources, step);
-		marks.next_run();
-		bfs_visit(rows, sources, marks, step);
-		marks.next_run();
-		bfs_visit(rows, 0, marks, step);
 		auto exit = [&](vertex_id, vertex_id) { ++count; };
 		dfs_visit(rows, skip, skip, exit);
 		marks.next_run();
@@ -191,7 +185,7 @@ namespace graph_checks {
 		std::array<arc<>, 1> const arcs{{{0, 1}}};
 		csr<vertex_id> const projected(2, arcs, [](arc<> const &a) { return a.to; });
 		csr<short> const narrow(2, arcs);
-		return count == 56 && folded == 4 && projected.out_edges(0)[0] == 1
+		return count == 44 && folded == 4 && projected.out_edges(0)[0] == 1
 			&& narrow.out_edges(0)[0] == 1 && vertex_groups{}.count() == 0;
 	}
 

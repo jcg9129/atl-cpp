@@ -1,10 +1,9 @@
 /** @file
  * @brief Full and fixed-target early traversal: raw-array loops, library lazy BFS/DFS views,
- * eager BFS/DFS events, BFS by allocated seeds, BFS by record queue, byte versus
+ * eager BFS loops and DFS events, BFS by allocated seeds, byte versus
  * bit markers, and implicit versus materialized grids. Timed loops consume the
  * traversal; graph construction is excluded. Same-order eager loops and untimed
- * allocation probes accompany view rows. Early bfs_visit uses an exception; its
- * runtime exception storage is outside the allocation census. Shapes include random digraphs,
+ * allocation probes accompany view rows. Shapes include random digraphs,
  * a million-vertex path, a 2000x2000 grid, and a million tiny-component runs.
  * Intel Xeon Platinum 8358, GCC 15.2.0, RelWithDebInfo, -O2 -g -DNDEBUG
  * -std=c++23, also -march=native, 2026-10-15: n=1e6,m=4e6 BFS library view
@@ -172,29 +171,6 @@ namespace atl::graph::bench_methods {
 		return bfs_by_allocated_seeds_view<Graph, Marker>(g, source, marker);
 	}
 
-	template<detail::scannable_graph Graph, visit_marker Marker, bfs_step_event Step>
-	constexpr void bfs_run_by_record_queue(Graph const &g, std::vector<visit> &queue, Marker &marks, Step &step) {
-		for (std::size_t head = 0; head < queue.size(); ++head) {
-			auto const [u, parent, depth] = queue[head];
-			for (auto const &e : graph::out_edges(g, u))
-				if (vertex_id const v = graph::target(e); marks.try_visit(v)) {
-					queue.push_back({v, u, depth + 1});
-					step(v, u, depth + 1);
-				}
-		}
-	}
-
-	/** @brief Eager BFS storing vertex, parent and depth together in every queue slot. */
-	template<detail::scannable_graph Graph, visit_marker Marker, bfs_step_event Step>
-	constexpr void bfs_visit_by_record_queue(Graph const &g, vertex_id source, Marker &marker, Step step) {
-		atl_assert(graph::vertex_count(g) <= none);
-		atl_assert(source < graph::vertex_count(g));
-		std::vector<visit> queue;
-		if (!marker.try_visit(source)) return;
-		queue.push_back({source, source, 0});
-		step(source, source, 0);
-		bfs_run_by_record_queue(g, queue, marker, step);
-	}
 }
 
 namespace {
@@ -230,7 +206,7 @@ namespace {
 	};
 
 	/** @brief Eager discovery-order BFS with an id queue and level boundaries. */
-	template<g::adjacency_graph Graph, g::visit_marker Marker, g::bfs_step_event Step>
+	template<g::adjacency_graph Graph, g::visit_marker Marker, typename Step>
 	uint64 bfs_by_id_queue(Graph const &h, g::vertex_id source, Marker &marks, bool should_reserve,
 						   g::vertex_id stop, Step step) {
 		std::vector<g::vertex_id> queue;
@@ -251,7 +227,7 @@ namespace {
 				auto const v = g::target(e);
 				if (!marks.try_visit(v)) continue;
 				queue.push_back(v);
-				acc += step(v, u, depth);
+				acc += step(g::vertex_id{v}, g::vertex_id{u}, uint32{depth});
 				if (v == stop) return acc;
 			}
 		}
@@ -697,23 +673,6 @@ namespace {
 					measure(prefix + " | bfs view restart" + suffix, bfs_expected, run);
 				}
 				measure(prefix + " | bfs eager" + suffix, bfs_expected, eager_bfs);
-				measure(prefix + " | bfs_visit" + suffix, bfs_expected, [&] {
-					uint64 acc = 0;
-					auto step = [&](g::vertex_id v, g::vertex_id, uint32) {
-						acc += v;
-						if (v == stop) throw traversal_stop{};
-					};
-					try {
-						if constexpr (owns_marker)
-							g::bfs_visit(h, 0, step);
-						else {
-							Marker marks(n);
-							g::bfs_visit(h, 0, marks, step);
-						}
-					} catch (traversal_stop const &) {
-					}
-					return acc;
-				});
 				auto eager_dfs = [&] {
 					Marker marks(n);
 					return dfs_by_saved_positions(h, 0, marks, stop);
@@ -862,28 +821,10 @@ namespace {
 		});
 	}
 
-	/** @brief Compare level-boundary and record queues with a raw-array BFS on one graph. */
-	void bfs_visit_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
-		std::size_t const n = h.vertex_count();
+	/** @brief Compare the view and level-boundary queue with a raw-array BFS. */
+	void bfs_queue_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
 		traversal_rows(name, h);
 		measure(name + " | bfs by raw arrays", bfs_by_raw_arrays(h), [&] { return bfs_by_raw_arrays(h); });
-		measure(name + " | bfs_visit library", bfs_by_raw_arrays(h), [&] {
-			uint64 acc = 0;
-			g::bfs_visit(h, 0, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-			return acc;
-		});
-		measure(name + " | bfs_visit library, caller marker, no reserve", bfs_by_raw_arrays(h), [&] {
-			uint64 acc = 0;
-			g::dense_marker marks(n);
-			g::bfs_visit(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-			return acc;
-		});
-		measure(name + " | bfs_visit by record queue", bfs_by_raw_arrays(h), [&] {
-			uint64 acc = 0;
-			g::dense_marker marks(n);
-			g::bench_methods::bfs_visit_by_record_queue(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-			return acc;
-		});
 		bfs_depth_row(name + " | bfs eager, bit marker, depths", h);
 		measure(name + " | bfs view library", bfs_by_raw_arrays(h), [&] {
 			uint64 acc = 0;
@@ -896,18 +837,6 @@ namespace {
 	void marker_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
 		std::size_t const n = h.vertex_count();
 		traversal_rows(name, h);
-		measure(name + " | bfs_visit library, bit marker", bfs_by_raw_arrays(h), [&] {
-			uint64 acc = 0;
-			g::dense_marker marks(n);
-			g::bfs_visit(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-			return acc;
-		});
-		measure(name + " | bfs_visit by byte marker", bfs_by_raw_arrays(h), [&] {
-			uint64 acc = 0;
-			visit_marker_by_bytes marks(n);
-			g::bfs_visit(h, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-			return acc;
-		});
 		measure(name + " | dfs eager, bit marker", uint64(n) * (n - 1) / 2, [&] {
 			g::dense_marker marks(n);
 			return dfs_by_saved_positions(h, 0, marks, g::none);
@@ -1034,26 +963,6 @@ TEST_CASE("graph traversal benchmarks", "[graph]") {
 		return acc;
 	});
 
-	measure("bfs_visit over csr", bfs_expected, [&] {
-		uint64 acc = 0;
-		g::bfs_visit(compressed, 0, [&](g::vertex_id, g::vertex_id, uint32 depth) { acc += depth; });
-		return acc;
-	});
-
-	measure("bfs_visit over csr, caller's marker (no reserve)", bfs_expected, [&] {
-		uint64 acc = 0;
-		g::dense_marker marks(n);
-		g::bfs_visit(compressed, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 depth) { acc += depth; });
-		return acc;
-	});
-
-	measure("bfs_visit by record queue over csr", bfs_expected, [&] {
-		uint64 acc = 0;
-		g::dense_marker marks(n);
-		g::bench_methods::bfs_visit_by_record_queue(compressed, 0, marks, [&](g::vertex_id, g::vertex_id, uint32 depth) { acc += depth; });
-		return acc;
-	});
-
 	bfs_depth_row("bfs eager over vector<vector>", adj);
 	measure("bfs view over vector<vector>", bfs_expected, [&] {
 		uint64 acc = 0;
@@ -1137,15 +1046,15 @@ TEST_CASE("implicit vs materialized grid", "[graph]") {
 	});
 }
 
-TEST_CASE("bfs_visit queue", "[graph]") {
+TEST_CASE("BFS queue", "[graph]") {
 	{
 		std::size_t const n = 1'000'000;
 		std::vector<g::arc<>> arcs;
 		for (uint32 v = 1; v < n; ++v) arcs.push_back({v - 1, v});
-		bfs_visit_rows("path n=1e6", g::csr<g::vertex_id>(n, arcs));
+		bfs_queue_rows("path n=1e6", g::csr<g::vertex_id>(n, arcs));
 	}
 	auto const largest = random_digraph(4'000'000, 16'000'000);
-	bfs_visit_rows("random n=4e6 m=1.6e7", largest);
+	bfs_queue_rows("random n=4e6 m=1.6e7", largest);
 	many_search_rows(largest);
 }
 
@@ -1229,24 +1138,6 @@ TEST_CASE("bfs over tiny components", "[graph]") {
 		for (uint32 s = 0; s < n; ++s) {
 			marks.next_run();
 			for (auto const &[v, parent, depth] : g::bench_methods::bfs_by_allocated_seeds(h, s, marks)) acc += depth;
-		}
-		return acc;
-	});
-	measure("tiny components | bfs_visit library", tiny_expected, [&] {
-		g::epoch_marker marks(n);
-		uint64 acc = 0;
-		for (uint32 s = 0; s < n; ++s) {
-			marks.next_run();
-			g::bfs_visit(h, s, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
-		}
-		return acc;
-	});
-	measure("tiny components | bfs_visit by record queue", tiny_expected, [&] {
-		g::epoch_marker marks(n);
-		uint64 acc = 0;
-		for (uint32 s = 0; s < n; ++s) {
-			marks.next_run();
-			g::bench_methods::bfs_visit_by_record_queue(h, s, marks, [&](g::vertex_id, g::vertex_id, uint32 d) { acc += d; });
 		}
 		return acc;
 	});
