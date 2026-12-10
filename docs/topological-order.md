@@ -90,8 +90,14 @@ lexicographically smallest order `2 3 1`, while the positions recipe gives
 ## How it works
 
 Kahn's invariant is that the ready vertices have zero remaining indegree. Each
-arc is counted once and removed once. The FIFO overload reuses its output vector
-as the queue; the priority overload reverses the heap comparator to expose the
+arc is counted once and removed once. In-degree counters use 32 bits when the
+total arc count fits, with a 64-bit fallback for larger graphs (including
+parallel arcs). CSR supplies this count directly; other adapters count their
+rows before selecting the counter width. The FIFO overload reuses its output vector
+as the queue. For sparse graphs with a wide ready frontier, a bounded cache can
+save short outgoing rows when a vertex becomes ready, while deferring degree
+updates until its FIFO removal. Oversized rows or frontiers resume the ordinary
+scan. The priority overload reverses the heap comparator to expose the
 user's smallest ready vertex. If removal stops early, each remaining vertex has
 a remaining predecessor. A linear scan chooses one predecessor per remaining
 vertex, then a walk reaches a repeated vertex. Reversing that cycle's predecessor
