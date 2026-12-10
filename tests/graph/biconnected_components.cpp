@@ -1,11 +1,15 @@
 #include <atl/ds/dsu.hpp>
+#include <atl/ds/static_vector.hpp>
 #include <atl/experimental/graph/biconnected_components_variants.hpp>
 #include <atl/graph/biconnected_components.hpp>
 #include <atl/graph/csr.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <cstddef>
 #include <limits>
+#include <list>
 #include <random>
+#include <span>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -217,4 +221,113 @@ TEST_CASE("block decomposition: articulation counts do not wrap at 256 blocks", 
 	REQUIRE(star.count() == 300);
 	REQUIRE(star.cut_vertex_mask() == expected);
 	REQUIRE(star.grouped().members.size() == 600);
+}
+
+TEST_CASE("biconnected_components: resume across branching stored and inline rows", "[graph]") {
+	// A deep cactus forces frame growth; reversed rows put some parent arcs
+	// after child scans. Parallel edges, loops and disconnected roots exercise
+	// the saved skip flag and root postorder on every representation.
+	constexpr uint32 n = 257;
+	std::vector<g::arc<>> arcs;
+	for (uint32 v = 0; v + 2 < n - 3; v += 2) {
+		arcs.push_back({v, v + 1});
+		arcs.push_back({v + 1, v + 2});
+		arcs.push_back({v + 2, v});
+	}
+	arcs.push_back({3, 4});
+	arcs.push_back({5, 5});
+	arcs.push_back({n - 3, n - 2});
+	arcs.push_back({n - 1, n - 1});
+	std::vector<std::vector<g::vertex_id>> rows(n);
+	for (auto const &a : arcs) {
+		rows[a.from].push_back(a.to);
+		rows[a.to].push_back(a.from);
+	}
+	for (auto &row : rows) std::reverse(row.begin(), row.end());
+	auto const expected = g::biconnected_components(rows);
+	auto check = [&](auto const &graph) {
+		REQUIRE(agrees(expected, g::biconnected_components(graph)));
+		REQUIRE(agrees(expected, ex::biconnected_components_by_paired_boundaries(graph)));
+	};
+	std::vector<std::list<g::vertex_id>> forward;
+	for (auto const &row : rows) forward.emplace_back(row.begin(), row.end());
+	check(forward);
+	g::implicit_graph borrowed(n, [&](g::vertex_id v) { return std::span<g::vertex_id const>(rows[v]); });
+	check(borrowed);
+	g::implicit_graph generated(n, [&](g::vertex_id v) {
+		atl::static_vector<g::vertex_id, 8> row;
+		for (auto w : rows[v]) row.push_back(w);
+		return row;
+	});
+	check(generated);
+	auto const net = g::undirected_csr(n, arcs);
+	// CSR can use a different DFS order; compare edge partitions and cuts.
+	auto check_csr = [&](auto const &result) {
+		REQUIRE(same_labeling(edge_blocks(arcs, expected), edge_blocks(arcs, result)));
+		REQUIRE(result.cut_vertex_mask() == expected.cut_vertex_mask());
+	};
+	check_csr(ex::biconnected_components_by_single_array(net));
+	check_csr(ex::biconnected_components_by_low_link(net));
+	REQUIRE(ex::cut_vertex_mask_by_chain_decomposition(net) == expected.cut_vertex_mask());
+}
+
+namespace {
+	constexpr bool generated_blocks() {
+		g::implicit_graph graph(5, [](g::vertex_id v) {
+			atl::static_vector<g::vertex_id, 4> row;
+			if (v == 0) {
+				row.push_back(1);
+				row.push_back(2);
+			}
+			if (v == 1) {
+				row.push_back(0);
+				row.push_back(2);
+			}
+			if (v == 2) {
+				row.push_back(0);
+				row.push_back(1);
+				row.push_back(3);
+			}
+			if (v == 3) row.push_back(2);
+			return row;
+		});
+		auto const lib = g::biconnected_components(graph);
+		auto const paired = ex::biconnected_components_by_paired_boundaries(graph);
+		return lib.count() == 2 && lib.cut_vertex_mask() == std::vector<uint8>{0, 0, 1, 0, 0}
+			&& lib.block == paired.block && lib.top_vertices == paired.top_vertices;
+	}
+
+	static_assert(generated_blocks());
+}
+
+TEST_CASE("biconnected_components: generated rows constant-evaluate", "[graph]") {
+	REQUIRE(generated_blocks());
+}
+
+TEST_CASE("biconnected_components: reclaimed ranks preserve every small block partition", "[graph]") {
+	// All simple graphs on five vertices, with an isolated sixth vertex,
+	// parallel copies, loops and rotating labels. Closing a sibling block
+	// reuses ranks while earlier siblings may still be open; component roots
+	// can also occur between vertices already assigned a final block id.
+	constexpr uint32 n = 6;
+	for (uint32 mask = 0; mask < (uint32(1) << 10); ++mask) {
+		CAPTURE(mask);
+		std::vector<g::arc<>> arcs;
+		uint32 bit = 0;
+		auto relabel = [&](uint32 v) { return (v + mask % n) % n; };
+		for (uint32 v = 0; v < n; ++v) arcs.push_back({relabel(v), relabel(v)});
+		for (uint32 u = 0; u < 5; ++u)
+			for (uint32 v = u + 1; v < 5; ++v, ++bit)
+				if ((mask & (uint32(1) << bit)) != 0) {
+					arcs.push_back({relabel(u), relabel(v)});
+					if (bit % 2 == 0) arcs.push_back(arcs.back());
+				}
+		auto const net = g::undirected_csr(n, arcs);
+		auto const r = g::biconnected_components(net);
+		REQUIRE(same_labeling(edge_blocks(arcs, r), brute_blocks(n, arcs)));
+		REQUIRE(r.cut_vertex_mask() == brute_cuts(n, arcs));
+		REQUIRE(agrees(r, ex::biconnected_components_by_single_array(net)));
+		REQUIRE(agrees(r, ex::biconnected_components_by_low_link(net)));
+		REQUIRE(agrees(r, ex::biconnected_components_by_paired_boundaries(net)));
+	}
 }
