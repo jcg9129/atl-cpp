@@ -569,6 +569,25 @@ Generated rows remain the exception: each row is produced by value and copied
 into the view's retained scan, which `bfs_visit` avoids by scanning its local
 row directly.
 
+The DFS view keeps its active scan and path bounds in the iterator, retaining
+parent continuations for resumption. AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0,
+`-O2 -DNDEBUG`, 2026-12-10, owned bit marker, full traversal from vertex 0
+except the early-stop row, minimum of 3 runs of 15 samples, milliseconds;
+`dfs eager retained` is the candidate build's retained-scan baseline:
+
+| Input | view before | view after | `dfs eager retained` |
+|---|---:|---:|---:|
+| random n=4e6 m=1.6e7 | 1000 | 959 | 914 |
+| n=4e6 m=1.6e7 | 993 | 948 | 939 |
+| main CSR, n=1e6 m=4e6 | 90.0 | 88.3 | 90.6 |
+| n=1e5 m=4e5 | 4.4 | 4.1 | 3.9 |
+| path n=1e6 | 9.7 | 5.7 | 5.2 |
+| 2000x2000 implicit grid | 130 | 115 | 107 |
+| path n=1e6, early target=n/2 | 4.8 | 2.4 | 1.8 |
+
+The materialized grid is omitted because its unchanged retained-scan baseline
+swung from 53.8 to 33.0 ms between builds on that server, a code-placement effect.
+
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
