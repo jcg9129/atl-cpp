@@ -119,13 +119,13 @@ TEST_CASE("biconnected_components: blocks and cuts match the definitional oracle
 	for (std::size_t b = 0; b < grouped.size(); ++b) {
 		REQUIRE(grouped[b].size() >= 2);
 		REQUIRE(grouped[b].front() == r.top_vertices[b]);
-		for (std::size_t i = 1; i < grouped[b].size(); ++i) REQUIRE(r.block[grouped[b][i]] == b);
+		std::vector<g::vertex_id> expected{r.top_vertices[b]};
+		for (g::vertex_id v = 0; v < n; ++v)
+			if (r.block[v] == b) expected.push_back(v);
+		REQUIRE(std::ranges::equal(grouped[b], expected));
 	}
 
-	auto const flat = r.grouped();
-	REQUIRE(flat.count() == grouped.size());
-	for (std::size_t b = 0; b < grouped.size(); ++b)
-		REQUIRE(std::vector<g::vertex_id>(flat[b].begin(), flat[b].end()) == grouped[b]);
+	REQUIRE(grouped.offsets.back() == grouped.members.size());
 
 	REQUIRE(r.cut_vertex_mask() == brute_cuts(n, arcs));
 
@@ -207,7 +207,7 @@ TEST_CASE("block decomposition: roots, empty graphs and saturated cuts", "[graph
 	auto const star = g::biconnected_components(g::undirected_csr(4, arcs));
 	REQUIRE(star.block[0] == g::none);
 	REQUIRE(star.cut_vertex_mask() == std::vector<uint8>{1, 0, 0, 0});
-	REQUIRE(star.grouped().members.size() == 6);
+	REQUIRE(star.groups().members.size() == 6);
 	std::vector<std::vector<int>> const empty;
 	REQUIRE(g::biconnected_components(empty).count() == 0);
 }
@@ -220,7 +220,7 @@ TEST_CASE("block decomposition: articulation counts do not wrap at 256 blocks", 
 	expected[0] = 1;
 	REQUIRE(star.count() == 300);
 	REQUIRE(star.cut_vertex_mask() == expected);
-	REQUIRE(star.grouped().members.size() == 600);
+	REQUIRE(star.groups().members.size() == 600);
 }
 
 TEST_CASE("biconnected_components: resume across branching stored and inline rows", "[graph]") {

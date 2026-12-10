@@ -15,7 +15,7 @@ int main() {
 	}
 	std::cout << '\n';
 	vertex_partition const partition{{0, 1, 0, 1}, 2};
-	auto const groups = partition.grouped();
+	auto const groups = partition.groups();
 	separator = "";
 	for (auto const v : groups[0]) {
 		std::cout << separator << v;

@@ -9,7 +9,7 @@
 namespace g = atl::graph;
 using atl::uint32;
 
-TEST_CASE("vertex_partition: grouped matches groups on random partitions", "[graph]") {
+TEST_CASE("vertex_partition: groups match bucket oracle on random partitions", "[graph]") {
 	std::mt19937 rng(3);
 	for (int iter = 0; iter < 500; ++iter) {
 		std::size_t const n = rng() % 40, count = n == 0 ? 0 : 1 + rng() % n;
@@ -17,22 +17,23 @@ TEST_CASE("vertex_partition: grouped matches groups on random partitions", "[gra
 		for (std::size_t v = 0; v < n; ++v) component[v] = v < count ? uint32(v) : uint32(rng() % count);
 		std::ranges::shuffle(component, rng);
 		g::vertex_partition const p{component, count};
-		auto const nested = p.groups();
-		auto const flat = p.grouped();
+		std::vector<std::vector<g::vertex_id>> nested(p.count());
+		for (std::size_t v = 0; v < p.component.size(); ++v) nested[p.component[v]].push_back(g::vertex_id(v));
+		auto const flat = p.groups();
 		REQUIRE(flat.count() == count);
 		REQUIRE(flat.members.size() == n);
 		REQUIRE(flat.offsets.back() == n);
 		for (std::size_t c = 0; c < count; ++c)
-			REQUIRE(std::vector<g::vertex_id>(flat[c].begin(), flat[c].end()) == nested[c]);
+			REQUIRE(std::ranges::equal(flat[c], nested[c]));
 	}
 }
 
 TEST_CASE("vertex_groups: empty and out-of-range", "[graph]") {
 	g::vertex_groups const none;
 	REQUIRE(none.count() == 0);
-	REQUIRE(g::vertex_partition{{}, 0}.grouped().count() == 0);
+	REQUIRE(g::vertex_partition{{}, 0}.groups().count() == 0);
 	g::vertex_partition const p{{1, 0, 1}, 2};
-	auto const flat = p.grouped();
+	auto const flat = p.groups();
 	REQUIRE(flat[0].size() == 1);
 	REQUIRE(flat[1].size() == 2);
 	CHECK(atl_test::aborts([&] { (void)flat[2]; }));
@@ -45,12 +46,11 @@ TEST_CASE("vertex_partition: out-of-range component id aborts", "[graph]") {
 
 TEST_CASE("vertex_partition: unused ids and empty slices", "[graph]") {
 	g::vertex_partition const empty{{}, 3};
-	auto const flat = empty.grouped();
+	auto const flat = empty.groups();
 	REQUIRE(empty.groups().size() == 3);
 	for (std::size_t group = 0; group < flat.count(); ++group) REQUIRE(flat[group].empty());
 	g::vertex_partition const partition{{0, 2}, 3};
 	REQUIRE(partition.groups()[1].empty());
-	REQUIRE(partition.grouped()[1].empty());
 	REQUIRE(atl_test::aborts([&] { (void)partition.same(0, 2); }));
 }
 
@@ -59,8 +59,7 @@ TEST_CASE("vertex_partition: many singleton components and unused ids", "[graph]
 	std::vector<uint32> ids(n);
 	for (uint32 v = 0; v < n; ++v) ids[v] = 2 * (n - 1 - v);
 	g::vertex_partition const p{std::move(ids), 2 * n};
-	auto const flat = p.grouped();
-	auto const nested = p.groups();
+	auto const flat = p.groups();
 	REQUIRE(flat.count() == 2 * n);
 	REQUIRE(flat.members.size() == n);
 	for (uint32 c = 0; c < 2 * n; ++c) {
@@ -69,6 +68,28 @@ TEST_CASE("vertex_partition: many singleton components and unused ids", "[graph]
 		} else if (!flat[c].empty()) {
 			FAIL("nonempty unused component " << c);
 		}
-		if (!std::ranges::equal(flat[c], nested[c])) FAIL("group forms disagree for " << c);
 	}
+}
+
+static_assert(std::ranges::random_access_range<g::vertex_groups>);
+static_assert(std::ranges::random_access_range<g::vertex_groups const>);
+static_assert(std::ranges::sized_range<g::vertex_groups>);
+static_assert(std::same_as<std::ranges::range_value_t<g::vertex_groups>, std::span<g::vertex_id const>>);
+
+TEST_CASE("vertex_groups: random access and range iteration", "[graph]") {
+	auto const groups = g::vertex_partition{{2, 0, 2}, 4}.groups();
+	REQUIRE(groups.end() - groups.begin() == 4);
+	REQUIRE((groups.begin() + 2)[0][1] == 2);
+	REQUIRE((*(2 + groups.begin())).size() == 2);
+	auto it = groups.end();
+	REQUIRE((*--it).empty());
+	it -= 2;
+	REQUIRE((*it++).empty());
+	REQUIRE((*it--).size() == 2);
+	REQUIRE(it < groups.end());
+	std::size_t members = 0;
+	for (auto group : groups) members += group.size();
+	REQUIRE(members == 3);
+	g::vertex_groups const empty;
+	REQUIRE(empty.begin() == empty.end());
 }

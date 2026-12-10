@@ -108,11 +108,12 @@ namespace graph_checks {
 
 	constexpr bool partitions() {
 		atl::graph::vertex_partition const partition{{0, 1, 0}, 2};
-		auto const flat = partition.grouped();
+		auto const flat = partition.groups();
 		return partition.count() == 2 && partition.same(0, 2) && !partition.same(0, 1)
 			&& partition.groups()[0].size() == 2 && flat.count() == 2
+			&& flat.end() - flat.begin() == 2 && (*(flat.begin() + 1))[0] == 1
 			&& flat[0].size() == 2 && flat[1][0] == 1
-			&& atl::graph::vertex_partition{{}, 2}.grouped()[0].empty();
+			&& atl::graph::vertex_partition{{}, 2}.groups()[0].empty();
 	}
 
 	constexpr bool lazy_traversals() {
@@ -225,8 +226,8 @@ namespace graph_components_checks {
 		auto const cut = bowtie.cut_vertex_mask();
 		auto const groups = bowtie.groups();
 		return bowtie.count() == 2 && cut == std::vector<atl::uint8>{0, 0, 1, 0, 0}
-			&& groups[1] == std::vector<atl::graph::vertex_id>{2, 3, 4} && bowtie.grouped().count() == 2
-			&& bowtie.grouped()[1].size() == 3 && bowtie.grouped()[1][0] == 2;
+			&& std::ranges::equal(groups[1], std::vector<atl::graph::vertex_id>{2, 3, 4}) && bowtie.groups().count() == 2
+			&& bowtie.groups()[1].size() == 3 && bowtie.groups()[1][0] == 2;
 	}
 
 	constexpr bool computed_bowtie() {
@@ -255,7 +256,7 @@ namespace graph_components_checks {
 		std::array<std::array<int, 0>, 0> const rows{};
 		auto const blocks = atl::graph::biconnected_components(rows);
 		return atl::graph::scc(rows).count() == 0 && atl::graph::two_edge_connected_components(rows).count() == 0
-			&& blocks.count() == 0 && blocks.groups().empty() && blocks.grouped().count() == 0
+			&& blocks.count() == 0 && blocks.groups().empty() && blocks.groups().count() == 0
 			&& blocks.cut_vertex_mask().empty();
 	}
 

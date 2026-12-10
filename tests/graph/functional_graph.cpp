@@ -120,7 +120,7 @@ namespace {
 			std::vector<g::arc<>> arcs;
 			for (uint32 v = 0; v < n; ++v) arcs.push_back({v, successors[v]});
 			auto const partition = g::scc(g::csr<uint32>(n, arcs));
-			auto const groups = partition.grouped();
+			auto const groups = partition.groups();
 			std::size_t cycle_count = 0;
 			for (std::size_t id = 0; id < groups.count(); ++id) {
 				auto const group = groups[id];

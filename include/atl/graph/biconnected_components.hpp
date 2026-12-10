@@ -79,15 +79,16 @@ namespace atl::graph {
 		}
 
 		/**
-		 * @brief The vertex lists of @ref atl::graph::block_decomposition::groups as one flat array (no per-block allocation): the
-		 *        flat form. The order matches groups().
+		 * @brief The vertices of every block in flat storage: its top first, then
+		 * tree-edge members ascending. Cut vertices occur in every block they touch.
+		 * No group is returned for isolated vertices; no per-block allocation.
 		 * @pre `count() + 1` fits `size_t`, and total membership fits `uint32`
 		 * (both asserted); total membership can be
 		 * as large as twice the number of non-root vertices.
 		 * @return Independent flat storage.
 		 * @complexity O(n + count()) time and storage.
 		 */
-		[[nodiscard]] constexpr vertex_groups grouped() const {
+		[[nodiscard]] constexpr vertex_groups groups() const {
 			std::size_t const blocks = top_vertices.size();
 			atl_assert(blocks < (std::numeric_limits<std::size_t>::max)());
 			vertex_groups out{std::vector<uint32>(blocks + 1, 0), {}};
@@ -100,31 +101,12 @@ namespace atl::graph {
 				out.offsets[b + 1] = uint32(total);
 			}
 			out.members.resize(out.offsets[blocks]);
-			std::vector<uint32> cursor(out.offsets.begin(), out.offsets.end() - 1);
-			for (std::size_t b = 0; b < blocks; ++b) out.members[cursor[b]++] = top_vertices[b];
-			for (vertex_id v = 0; v < block.size(); ++v)
-				if (block[v] != none) out.members[cursor[block[v]]++] = v;
-			return out;
-		}
-
-		/**
-		 * @brief The vertices of every block: its top first, then the vertices whose
-		 * tree edge lies in the block, ascending. Cut vertices appear in each
-		 * block they touch.
-		 * @return Independent nested storage, with no group for isolated vertices.
-		 * @complexity O(n + count()) time and storage.
-		 */
-		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> groups() const {
-			std::vector<std::vector<vertex_id>> out(top_vertices.size());
-			std::vector<uint32> sizes(top_vertices.size(), 1);
-			for (auto const b : block)
-				if (b != none) ++sizes[b];
-			for (std::size_t b = 0; b < top_vertices.size(); ++b) {
-				out[b].reserve(sizes[b]);
-				out[b].push_back(top_vertices[b]);
-			}
-			for (vertex_id v = 0; v < block.size(); ++v)
-				if (block[v] != none) out[block[v]].push_back(v);
+			// Fill backwards using the ends as cursors, preserving ascending members.
+			for (std::size_t v = block.size(); v-- > 0;)
+				if (block[v] != none) out.members[--out.offsets[block[v] + 1]] = vertex_id(v);
+			for (std::size_t b = 0; b < blocks; ++b) out.members[--out.offsets[b + 1]] = top_vertices[b];
+			for (std::size_t b = 0; b < blocks; ++b) out.offsets[b] = out.offsets[b + 1];
+			out.offsets[blocks] = uint32(total);
 			return out;
 		}
 	};

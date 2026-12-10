@@ -1,3 +1,4 @@
+#include <atl/graph/biconnected_components.hpp>
 #include <atl/graph/dijkstra.hpp>
 #include <atl/graph/traversal.hpp>
 #include <array>
@@ -15,6 +16,20 @@ namespace {
 		for ([[maybe_unused]] auto node : view) ++count;
 		return count;
 	}
+}
+
+TEST_CASE("flat vertex groups use two allocations regardless of group count", "[graph][allocations]") {
+	constexpr g::vertex_id n = 4096;
+	std::vector<atl::uint32> ids(n);
+	for (g::vertex_id v = 0; v < n; ++v) ids[v] = 2 * v;
+	g::vertex_partition const partition{std::move(ids), 2 * n};
+	auto partition_groups = [&] { return partition.groups(); };
+	REQUIRE(atl_bench::memory::probe(partition_groups).allocations == 2);
+
+	g::block_decomposition star{std::vector<atl::uint32>(n, g::none), std::vector<g::vertex_id>(n - 1, 0)};
+	for (g::vertex_id v = 1; v < n; ++v) star.block[v] = v - 1;
+	auto block_groups = [&] { return star.groups(); };
+	REQUIRE(atl_bench::memory::probe(block_groups).allocations == 2);
 }
 
 TEST_CASE("search views allocate no storage when repeating a warmed run", "[graph][allocations]") {
