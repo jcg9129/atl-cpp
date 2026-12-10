@@ -31,6 +31,9 @@ namespace atl::graph {
 	 * proportional to path depth. Allocation failures propagate.
 	 */
 	template<detail::scannable_graph Graph>
+#if defined(__GNUC__)
+	[[gnu::flatten]]
+#endif
 	[[nodiscard]] constexpr vertex_partition two_edge_connected_components(Graph const &g) {
 		atl_assert(graph::vertex_count(g) < none);
 		std::vector<uint32> component(graph::vertex_count(g), none);
@@ -39,10 +42,11 @@ namespace atl::graph {
 		// from n downward — the ranges cannot meet, so a plain `<` comparison
 		// ignores finished vertices for free.
 		auto const n = uint32(component.size());
-		using scan = detail::edge_scan<Graph>;
+		using scan = detail::edge_scan<Graph, true>;
 
+		/** @brief Suspended ancestor with compact row position and Pearce flags. */
 		struct frame {
-			vertex_id v, parent;
+			vertex_id v;
 			[[no_unique_address]] typename scan::position at;
 			uint8 is_root_candidate;
 			uint8 has_skipped_parent;
@@ -51,56 +55,107 @@ namespace atl::graph {
 		std::vector<frame> frames;
 		std::vector<vertex_id> open;
 		uint32 timer = 0, next_component = n;
+		constexpr bool rebuilds_rows = !detail::has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>;
 		for (vertex_id s = 0; s < n; ++s) {
 			if (component[s] != none) continue;
 			component[s] = timer++;
-			frames.push_back({s, none, scan::initial(g, s), 1, 0});
-			while (!frames.empty()) {
-				frame &f = frames.back();
-				auto es = scan(g, f.v, f.at);
+			std::size_t v = s;
+			vertex_id pending_parent = none;
+			auto *active_component = &component[s];
+			uint8 is_root_candidate = 1;
+			auto at = scan::initial(g, s);
+			auto es = [&] {
+				if constexpr (rebuilds_rows)
+					return detail::nothing{};
+				else
+					return scan(g, s, at);
+			}();
+			// Frames contain suspended ancestors only; the active row and flags
+			// stay local. The DFS parent is the top suspended vertex.
+			for (;;) {
 				bool has_descended = false;
-				while (!es.exhausted()) {
-					vertex_id const w = graph::target(es.current());
-					atl_assert(w < n);
-					es.advance();
-					if (w == f.parent && !f.has_skipped_parent) {
-						f.has_skipped_parent = 1;
-						continue;
+				if constexpr (rebuilds_rows) {
+					// Avoid assigning scans that own a generated row's inline storage.
+					auto row = scan(g, vertex_id(v), at);
+					while (!row.exhausted()) {
+						vertex_id const w = graph::target(row.current());
+						atl_assert(w < n);
+						row.advance();
+						if (w == pending_parent) {
+							pending_parent = none;
+							continue;
+						}
+						if (component[w] == none) {
+							frames.push_back({vertex_id(v), row.pos(), is_root_candidate, uint8(pending_parent == none)});
+							component[w] = timer++;
+							pending_parent = vertex_id(v);
+							v = w;
+							active_component = &component[w];
+							is_root_candidate = 1;
+							has_descended = true;
+							break;
+						}
+						if (component[w] < *active_component) {
+							*active_component = component[w];
+							is_root_candidate = 0;
+						}
 					}
-					if (component[w] == none) {
-						f.at = es.pos(); // Stack growth can invalidate f; save the resume position first.
-						component[w] = timer++;
-						frames.push_back({w, f.v, scan::initial(g, w), 1, 0});
-						has_descended = true;
-						break;
-					}
-					if (component[w] < component[f.v]) {
-						component[f.v] = component[w];
-						f.is_root_candidate = 0;
+					if (has_descended) at = scan::initial(g, vertex_id(v));
+				} else {
+					while (!es.exhausted()) {
+						vertex_id const w = graph::target(es.current());
+						atl_assert(w < n);
+						es.advance();
+						if (w == pending_parent) {
+							pending_parent = none;
+							continue;
+						}
+						if (component[w] == none) {
+							frames.push_back({vertex_id(v), es.pos(), is_root_candidate, uint8(pending_parent == none)});
+							component[w] = timer++;
+							pending_parent = vertex_id(v);
+							v = w;
+							active_component = &component[w];
+							is_root_candidate = 1;
+							es = scan(g, w, scan::initial(g, w));
+							has_descended = true;
+							break;
+						}
+						if (component[w] < *active_component) {
+							*active_component = component[w];
+							is_root_candidate = 0;
+						}
 					}
 				}
 				if (has_descended) continue;
-				frame const done = frames.back();
-				frames.pop_back();
-				if (done.is_root_candidate) {
-					// the tree edge into done.v is a bridge (or done.v roots a
-					// DFS tree): close the component — everything on `open`
-					// with an index at or above the root's belongs to it
+				if (is_root_candidate) {
+					// Close this bridge class (or the DFS root's class).
 					--next_component;
 					--timer;
-					while (!open.empty() && component[open.back()] >= component[done.v]) {
+					while (!open.empty() && component[open.back()] >= *active_component) {
 						component[open.back()] = next_component;
 						open.pop_back();
 						--timer;
 					}
-					component[done.v] = next_component;
+					component[v] = next_component;
 				} else {
-					open.push_back(done.v);
-					if (!frames.empty() && component[done.v] < component[frames.back().v]) {
-						component[frames.back().v] = component[done.v];
-						frames.back().is_root_candidate = 0;
-					}
+					open.push_back(vertex_id(v));
 				}
+				if (frames.empty()) break;
+				v = frames.back().v;
+				if (!is_root_candidate && *active_component < component[v]) {
+					component[v] = *active_component;
+					is_root_candidate = 0;
+				} else {
+					is_root_candidate = frames.back().is_root_candidate;
+				}
+				active_component = &component[v];
+				pending_parent = frames.back().has_skipped_parent || frames.size() == 1 ? none : frames[frames.size() - 2].v;
+				if constexpr (rebuilds_rows)
+					at = frames.back().at;
+				else
+					es = scan(g, vertex_id(v), frames.back().at);
+				frames.pop_back();
 			}
 		}
 		for (auto &c : component) c -= next_component;
