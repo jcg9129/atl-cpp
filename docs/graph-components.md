@@ -348,7 +348,7 @@ a single 32-bit cumulative offset.
 
 The library Gabow search uses bare discovery-index boundaries and reads the
 parent from the adjacent frame. Contenders store paired vertex/index
-boundaries plus frame parents, separate low-links, or single-array state
+boundaries, separate low-links, or single-array state
 with larger frames. Chain decomposition computes only cuts; groups() is timed
 on the library result independently. Unless a row states another size, n=1e6.
 
@@ -373,6 +373,9 @@ from dedicated-server results; these additional comparisons do not change it.
 
 Benchmarks are built in CI and
 measured separately.
+
+The table below predates the retained-row scans and compact frames now used
+by all contenders; it is retained as the last dedicated-server measurement.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
