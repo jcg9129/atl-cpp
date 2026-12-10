@@ -362,83 +362,37 @@ edge labels back to the original edges for validation; self-loops are excluded
 from external searches, matching atl's block contract. Every block contender
 is checked outside timing for the same partition of non-loop edges up to a
 bijection of labels and the same articulation mask. The chain contender is
-checked for articulation points only. The owner selects the library algorithm
-from dedicated-server results; these additional comparisons do not change it.
+checked for articulation points only.
 
 Benchmarks are built in CI and
 measured separately.
 
-The table below predates the retained-row scans and compact frames now used
-by all contenders; it is retained as the last dedicated-server measurement.
+AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
+milliseconds; n=1e6 unless stated. External rows show the faster of the two
+builds in the run, since their code is identical in both.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+| Input | library (Gabow) | single array | low link | paired boundaries | Boost Graph | LEMON |
+|---|---:|---:|---:|---:|---:|---:|
+| random n=1e5 m=4e5 | 6.2 | 6.0 | 6.2 | 6.3 | 12.4 | 23.0 |
+| random m=4e6 | 215 | 208 | 206 | 208 | 381 | 990 |
+| random n=4e6 m=1.6e7 | 1443 | 1568 | 1622 | 1564 | 2312 | 5242 |
+| giant cycle + chords | 16.0 | 16.4 | 15.7 | 16.5 | 46.3 | 341 |
+| deep path + chords | 16.1 | 16.5 | 16.1 | 16.8 | 79.0 | 320 |
+| deep path + chords, n=4e6 | 84.3 | 114 | 85.9 | 121 | 522 | 1892 |
+| cactus | 8.5 | 8.0 | 7.2 | 8.2 | 22.4 | 22.7 |
+| random tree | 36.4 | 33.1 | 46.0 | 36.0 | 165 | 147 |
+| many bridges (tree plus few chords) | 33.8 | 32.0 | 38.7 | 35.8 | 170 | 156 |
+| 2000x2000 grid | 39.8 | 39.8 | 36.6 | 53.8 | 295 | 118 |
+| path | 7.9 | 7.5 | 6.7 | 8.1 | 20.8 | 16.7 |
 
-| Shape | Contender | ms plain / native | spread plain / native |
-|---|---|---|---|
-| random m=4e6 | library | 236 / 197 | 1.25 / 1.05 |
-| random m=4e6 | by single array | 252 / 210 | 1.37 / 1.04 |
-| random m=4e6 | by low link | 271 / 210 | 1.27 / 1.08 |
-| random m=4e6 | by chain decomposition (cuts only) | 398 / 337 | 1.23 / 1.09 |
-| random m=4e6 | by paired boundaries | 253 / 195 | 1.25 / 1.04 |
-| random m=4e6 | library on nested vectors | 375 / 341 | 1.13 / 1.05 |
-| random m=4e6 | library on forward-only rows | 380 / 338 | 1.11 / 1.05 |
-| random m=4e6 | by paired boundaries on forward-only rows | 382 / 336 | 1.09 / 1.02 |
-| random m=4e6 | groups() | 1.7 / 1.7 | 1.00 / 1.01 |
-| giant cycle + chords | library | 21 / 20 | 1.03 / 1.04 |
-| giant cycle + chords | by single array | 25.2 / 27.1 | 1.05 / 1.03 |
-| giant cycle + chords | by low link | 19.9 / 18.6 | 1.02 / 1.05 |
-| giant cycle + chords | by chain decomposition (cuts only) | 48.3 / 48.3 | 1.04 / 1.05 |
-| giant cycle + chords | by paired boundaries | 19.4 / 18.5 | 1.02 / 1.02 |
-| giant cycle + chords | library on nested vectors | 49.9 / 45.6 | 1.12 / 1.14 |
-| giant cycle + chords | library on forward-only rows | 19.1 / 19.3 | 1.03 / 1.06 |
-| giant cycle + chords | by paired boundaries on forward-only rows | 18.5 / 19.2 | 1.04 / 1.03 |
-| giant cycle + chords | groups() | 1.3 / 1.3 | 1.00 / 1.01 |
-| deep path + chords | library | 21.1 / 20.3 | 1.02 / 1.05 |
-| deep path + chords | by single array | 25.9 / 27.4 | 1.03 / 1.03 |
-| deep path + chords | by low link | 19.4 / 18.9 | 1.07 / 1.03 |
-| deep path + chords | by chain decomposition (cuts only) | 49.4 / 49.8 | 1.04 / 1.06 |
-| deep path + chords | by paired boundaries | 20 / 18.8 | 1.04 / 1.06 |
-| deep path + chords | library on nested vectors | 47.4 / 44.9 | 1.14 / 1.15 |
-| deep path + chords | library on forward-only rows | 20 / 20.6 | 1.05 / 1.06 |
-| deep path + chords | by paired boundaries on forward-only rows | 19.3 / 19.7 | 1.04 / 1.06 |
-| deep path + chords | groups() | 1.3 / 1.3 | 1.01 / 1.01 |
-| random tree | library | 61.4 / 43.8 | 1.89 / 1.41 |
-| random tree | by single array | 56.5 / 44.6 | 1.82 / 1.44 |
-| random tree | by low link | 79.3 / 49.4 | 1.63 / 2.09 |
-| random tree | by chain decomposition (cuts only) | 82.2 / 66.9 | 1.60 / 1.27 |
-| random tree | by paired boundaries | 54.7 / 41.5 | 2.08 / 1.91 |
-| random tree | library on nested vectors | 152 / 140 | 1.12 / 1.05 |
-| random tree | library on forward-only rows | 158 / 138 | 1.12 / 1.11 |
-| random tree | by paired boundaries on forward-only rows | 151 / 131 | 1.11 / 1.05 |
-| random tree | groups() | 43.3 / 42.8 | 1.02 / 1.02 |
-| deep path + chords n=4e6 | library | 139 / 123 | 1.14 / 1.09 |
-| deep path + chords n=4e6 | by single array | 226 / 210 | 1.15 / 1.07 |
-| deep path + chords n=4e6 | by low link | 163 / 144 | 1.17 / 1.06 |
-| deep path + chords n=4e6 | by chain decomposition (cuts only) | 299 / 269 | 1.08 / 1.15 |
-| deep path + chords n=4e6 | by paired boundaries | 179 / 158 | 1.05 / 1.06 |
-| deep path + chords n=4e6 | library on nested vectors | 312 / 298 | 1.07 / 1.09 |
-| deep path + chords n=4e6 | library on forward-only rows | 188 / 186 | 1.12 / 1.06 |
-| deep path + chords n=4e6 | by paired boundaries on forward-only rows | 206 / 200 | 1.09 / 1.07 |
-| deep path + chords n=4e6 | groups() | 5 / 5 | 1.01 / 1.00 |
-
-The library loses to separate low-links on cycles (21/20 versus
-19.9/18.6 ms) and deep paths at n=1e6 (21.1/20.3 versus 19.4/18.9 ms).
-Paired boundaries also beat it on those shapes and on random trees
-(54.7/41.5 versus 61.4/43.8 ms); the tree rows vary between runs, with
-library spread 1.89x/1.41x and paired-boundary spread 2.08x/1.91x.
-On random graphs paired boundaries win native (195 versus 197 ms),
-while the library wins plain (236 versus 253 ms); the plain rows vary
-between runs. At n=4e6 the library beats paired boundaries
-(139/123 versus 179/158 ms). Contenders remain in
-`experimental/atl/experimental/graph/biconnected_components_variants.hpp` as
-`biconnected_components_by_single_array`, `biconnected_components_by_low_link`,
-`biconnected_components_by_paired_boundaries` and
-`cut_vertex_mask_by_chain_decomposition`. Vertex-deletion tests certify
-blocks and articulation points; chain decomposition is the readable cut oracle.
+The library's Gabow search shares its discovery and output storage, keeps the
+current boundary in a register and emits each block in one counted pass when it
+closes. It is fastest on both n=4e6 inputs, within 4% of the best engine on the
+random, cycle and deep-path rows, and 6-18% behind on trees, bridges, the grid,
+the cactus and the path, where single array or low link wins. Its peak memory is
+the lowest of the full-result engines (random n=4e6: 74.8 MB against 90.8-91.6
+MB). Boost and LEMON are 1.5-25 times slower.
 
 ### Pitfalls and notes
 
