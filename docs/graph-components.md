@@ -215,7 +215,20 @@ Allocation failures propagate.
 
 The single-array library search races low-link arrays, Gabow boundaries and
 two-pass chain decomposition with parent walks. Each call computes a whole
-partition at n=1e6; adjacency construction and correctness comparisons are outside timing.
+partition; adjacency construction and correctness comparisons are outside timing.
+The comparison includes random graphs at n=1e5, n=1e6 and n=4e6 (m=4n),
+a million-vertex cactus, a random tree with a few chords, a 2000x2000 grid,
+a million-vertex path, and parallel edges, alongside the original shapes.
+Every row reports peak search allocation through `benchmarks/memory.hpp`.
+With `ATL_BENCH_EXTERNAL=ON`, available LEMON rows use
+`biEdgeConnectedComponents` and `biEdgeConnectedCutEdges`; Boost derives
+bridges from singleton edge blocks of `biconnected_components`.
+Boost's prepared graph collapses parallel copies and retains multiplicities:
+a singleton block is a bridge only at multiplicity one. Self-loops are omitted
+from that prepared graph. Preparation is excluded from timing and search memory.
+Native class results are checked up to relabeling; native bridge flags are
+checked in original edge order and their non-bridge partition is checked too.
+The table below predates these additional rows.
 
 [benchmarks/graph/two_edge_connected_components.cpp](../benchmarks/graph/two_edge_connected_components.cpp).
 
