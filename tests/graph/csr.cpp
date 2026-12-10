@@ -1,8 +1,11 @@
 #include <atl/experimental/graph/csr_variants.hpp>
 #include <atl/graph/csr.hpp>
+#include <array>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <list>
 #include <random>
+#include <ranges>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -128,4 +131,61 @@ TEST_CASE("csr::adopt: broken invariants trip the asserts", "[graph]") {
 TEST_CASE("csr: narrow stored targets are checked", "[graph]") {
 	std::vector<g::arc<>> const arcs{{0, 40000}};
 	REQUIRE(atl_test::aborts([&] { g::csr<short> const rows(40001, arcs); (void)rows; }));
+}
+
+TEST_CASE("csr: buffered weighted scatter preserves exact stable rows", "[graph]") {
+	// Below, at and above dispatch: the last case has a partial cache line
+	// and a partial block. Vertex 0 spans many blocks; the last row is empty.
+	auto const m = GENERATE(std::size_t(1048575), std::size_t(1048576), std::size_t(1048577));
+	auto const n = GENERATE(uint32(262143), uint32(262144), uint32(262145));
+	std::mt19937 rng(19);
+	std::vector<g::arc<int64>> arcs;
+	std::vector<std::vector<g::edge<int64>>> want(n);
+	arcs.reserve(m);
+	for (std::size_t i = 0; i < m; ++i) {
+		auto const u = i % 7 == 0 ? 0U : static_cast<uint32>(rng() % (n - 1));
+		auto const v = i % 11 == 0 ? u : static_cast<uint32>(rng() % (n - 1));
+		auto const w = (i % 2 == 0 ? (int64(1) << 48) : -(int64(1) << 48)) + static_cast<int64>(i);
+		arcs.push_back({u, v, w});
+		want[u].push_back({v, w});
+		want[v].push_back({u, w});
+	}
+	auto verify = [&](auto const &input) {
+		auto const rows = g::undirected_csr(n, input);
+		REQUIRE(rows.edge_count() == 2 * m);
+		for (uint32 u = 0; u < n; ++u) {
+			auto const row = rows.out_edges(u);
+			REQUIRE(row.size() == want[u].size());
+			bool equal = true;
+			for (std::size_t i = 0; i < row.size(); ++i)
+				equal &= row[i].to == want[u][i].to && row[i].weight == want[u][i].weight;
+			REQUIRE(equal);
+		}
+	};
+	verify(arcs);
+	if (m == 1048577) {
+		// Multipass noncontiguous and prvalue computed inputs use the same
+		// buffering without retaining references into their source ranges.
+		verify(std::list<g::arc<int64>>(arcs.begin(), arcs.end()));
+		verify(arcs | std::views::transform([](auto a) { return a; }));
+
+		struct adapted_arc {
+			uint32 from, to;
+			int64 weight;
+		};
+
+		verify(arcs | std::views::transform([](auto a) { return adapted_arc{a.from, a.to, a.weight}; }));
+	}
+}
+
+namespace {
+	constexpr bool weighted_csr_constant() {
+		std::array<g::arc<int64>, 3> const arcs{{{1, 1, -7}, {0, 1, int64(1) << 48}, {1, 0, 9}}};
+		auto const rows = g::undirected_csr(3, arcs);
+		return rows.edge_count() == 6 && rows.out_edges(2).empty()
+			&& rows.out_edges(1)[0].weight == -7 && rows.out_edges(1)[1].weight == -7
+			&& rows.out_edges(1)[2].weight == (int64(1) << 48) && rows.out_edges(1)[3].weight == 9;
+	}
+
+	static_assert(weighted_csr_constant());
 }

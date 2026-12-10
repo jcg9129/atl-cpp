@@ -4,8 +4,11 @@
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -103,6 +106,67 @@ namespace atl::graph {
 		std::vector<Edge> edges_;
 
 		/**
+		 * @brief Combine four writes per cache line, then stably permute each
+		 *        32 KiB block locally. The output temporarily holds arc object
+		 *        representations, accessed only through memcpy until restored.
+		 * @pre Edge is edge<int64> with the same size as trivially copyable
+		 *      arc<int64>; input weights are int64. No input representation is copied.
+		 *      The output is 16-byte aligned and contains at least one full block.
+		 */
+		template<edge_list R>
+		void buffered_scatter(R const &arcs) {
+			constexpr std::size_t block_shift = 11;
+			constexpr std::size_t block_size = std::size_t(1) << block_shift;
+
+			struct alignas(64) buffer {
+				std::array<arc<int64>, 4> records;
+			};
+
+			// Align full flushes to physical cache lines, including when the
+			// vector starts partway through a line. Only block 0 has a prefix.
+			auto const phase = (reinterpret_cast<std::uintptr_t>(edges_.data()) & 63U) / sizeof(Edge);
+			auto const blocks = (edges_.size() + phase - 1) / block_size + 1;
+			std::vector<buffer> buffers(blocks);
+			std::vector<uint32> next(blocks);
+			for (std::size_t b = 1; b < blocks; ++b) next[b] = static_cast<uint32>(b * block_size - phase);
+			auto append = [&](uint32 slot, vertex_id to, int64 weight) {
+				auto const b = (std::size_t(slot) + phase) >> block_shift;
+				auto const pos = next[b]++;
+				buffers[b].records[(pos + phase) & 3U] = {slot, to, weight};
+				if (((pos + phase) & 3U) == 3U) {
+					if (pos < 3)
+						std::memcpy(static_cast<void *>(edges_.data()), buffers[b].records.data() + phase,
+									(4 - phase) * sizeof(Edge));
+					else
+						std::memcpy(static_cast<void *>(edges_.data() + pos - 3), buffers[b].records.data(), 64);
+				}
+			};
+			for (auto const &a : arcs) {
+				vertex_id const s = graph::source(a), t = graph::target(a);
+				append(offset_[s]++, t, graph::weight(a));
+				append(offset_[t]++, s, graph::weight(a));
+			}
+			for (std::size_t b = 0; b < blocks; ++b) {
+				auto const tail = (next[b] + phase) & 3U;
+				if (tail != 0)
+					std::memcpy(static_cast<void *>(edges_.data() + next[b] - tail), buffers[b].records.data(),
+								tail * sizeof(Edge));
+			}
+			std::array<arc<int64>, block_size> scratch;
+			for (std::size_t b = 0; b < blocks; ++b) {
+				auto const begin = b == 0 ? 0 : b * block_size - phase;
+				auto const count = (std::min)(block_size - (b == 0 ? phase : 0), edges_.size() - begin);
+				std::memcpy(scratch.data(), static_cast<void const *>(edges_.data() + begin), count * sizeof(Edge));
+				for (std::size_t i = 0; i < count; ++i) {
+					auto const &a = scratch[i];
+					auto &out = edges_[a.from];
+					out.to = a.to;
+					out.weight = a.weight;
+				}
+			}
+		}
+
+		/**
 		 * @brief Counting-sort build shared by every constructor: one stored
 		 *        edge per element (two when @p HasBothDirections), projected
 		 *        through `proj(element, head)`, in stable input order per source.
@@ -128,11 +192,30 @@ namespace atl::graph {
 			// offset_[u] doubles as u's write cursor, ending at u's slice end =
 			// the start of u + 1; one shift right restores the starts (cheaper
 			// than a separate cursor copy, measured in benchmarks/graph/csr.cpp)
-			for (auto const &a : arcs) {
-				vertex_id const s = graph::source(a), t = graph::target(a);
-				edges_[offset_[s]++] = std::invoke(proj, a, t);
-				if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+			bool buffered = false;
+			// Undirected construction always uses the built-in target/weight projection.
+			if constexpr (HasBothDirections && std::same_as<Edge, edge<int64>>
+						  && std::is_trivially_copyable_v<Edge> && std::is_trivially_copyable_v<arc<int64>>
+						  && sizeof(Edge) == 16 && sizeof(arc<int64>) == 16) {
+				using A = std::ranges::range_value_t<R>;
+				using Ref = std::remove_cvref_t<detail::list_reference_t<R>>;
+				if constexpr (std::same_as<edge_weight_t<A>, int64> && std::same_as<edge_weight_t<Ref>, int64>) {
+					// Keep small working sets and narrow output alignment on the
+					// simple path. The buffered path targets large random scatters.
+					if (!std::is_constant_evaluated() && n >= (std::size_t(1) << 18)
+						&& edges_.size() >= (std::size_t(1) << 21)
+						&& (reinterpret_cast<std::uintptr_t>(edges_.data()) & 15U) == 0) {
+						buffered_scatter(arcs);
+						buffered = true;
+					}
+				}
 			}
+			if (!buffered)
+				for (auto const &a : arcs) {
+					vertex_id const s = graph::source(a), t = graph::target(a);
+					edges_[offset_[s]++] = std::invoke(proj, a, t);
+					if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+				}
 			std::ranges::copy_backward(offset_.begin(), offset_.end() - 1, offset_.end());
 			offset_[0] = 0;
 		}
