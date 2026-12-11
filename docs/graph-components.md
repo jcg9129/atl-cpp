@@ -60,9 +60,15 @@ reference-returning rows remain valid during the call. Allocations may throw;
 assertion-disabled calls still require these preconditions. An empty graph
 returns zero components.
 
+Before searching, a terminal suffix whose edges only reach the same or larger
+vertices is settled as singleton components. If a later close contains every
+vertex of the remaining prefix, that prefix is filled with component zero in
+one pass and the suffix labels are normalized directly. Both shortcuts retain
+the same topological labels and need no additional storage.
+
 ### Measured performance
 
-The library single-array Pearce search races Tarjan with separate low-links,
+The library single-array iterative Tarjan search races Tarjan with separate low-links,
 Tarjan expressed through DFS events, Gabow path boundaries and Kosaraju's
 transpose plus second traversal. Kosaraju uses O(n + m) heap storage for its
 transpose and traversal buffers; the other SCC engines use O(n) auxiliary storage. All shapes use n=1e6. The nested-vector and forward-only cases
