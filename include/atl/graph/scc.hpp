@@ -80,27 +80,28 @@ namespace atl::graph {
 					// its minimum in locals, including for immediately closed SCCs.
 					auto row = scan(g, v, at);
 					bool has_descended = false;
-					vertex_id w = 0;
+
 					while (!row.exhausted()) {
-						w = graph::target(row.current());
+						vertex_id const w = graph::target(row.current());
 						atl_assert(w < n);
 						row.advance();
 						uint32 const next = component[w];
 						if (next == none) {
+							frames.push_back({v, row.pos(), low});
+							v = w;
+							at = scan::initial(g, v);
+							low = timer++;
+							component[v] = low;
 							has_descended = true;
 							break;
 						}
 						if (next < low) low = next;
 					}
-					if (has_descended) {
-						frames.push_back({v, row.pos(), low});
-						v = w;
-						at = scan::initial(g, v);
-						low = timer++;
-						component[v] = low;
-						continue;
-					}
-					if (low == component[v]) [[unlikely]] {
+
+					if (has_descended) continue;
+					if (low != component[v]) {
+						open.push_back(v);
+					} else {
 						--next_component;
 						// The live ranks count ancestors, the active root, and open
 						// nonroots. Completed child SCCs have returned their ranks,
@@ -108,7 +109,9 @@ namespace atl::graph {
 						auto const count = timer - low - 1;
 						if (count != 0) {
 							atl_assert(count <= open.size());
-							if (count == remaining - 1) {
+							// There are at most remaining - 1 nonroots. Testing
+							// that bound keeps the rank delta intact on GCC.
+							if (count >= remaining - 1) {
 								// Every prefix vertex is live in this component.
 								// The caller can fill it in vertex order.
 								return next_component;
@@ -119,8 +122,6 @@ namespace atl::graph {
 						}
 						component[v] = next_component;
 						timer = low;
-					} else {
-						open.push_back(v);
 					}
 					if (frames.empty()) break;
 					v = frames.back().v;
