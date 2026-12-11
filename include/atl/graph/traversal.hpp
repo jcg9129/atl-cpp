@@ -1950,9 +1950,16 @@ namespace atl::graph {
 			/** @brief Find the next discovery. @pre Valid and not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				atl_assert(view_ && run_ == view_->run_);
-				if (primary_)
-					current_ = advance(cursor_, scan_, *view_->state_, *graph_, *marks_, primary_);
-				else
+				if (primary_) {
+					auto &retained = *view_->state_;
+					// Owned marks are part of retained state: avoid keeping a second
+					// marker-object alias live across each yield. Caller markers keep
+					// their object reference and may replace their backing storage.
+					if constexpr (owns_marks)
+						current_ = advance(cursor_, scan_, retained, *graph_, retained.marks_.get(), primary_);
+					else
+						current_ = advance(cursor_, scan_, retained, *graph_, *marks_, primary_);
+				} else
 					advance_shared(*view_->state_);
 				return *this;
 			}
