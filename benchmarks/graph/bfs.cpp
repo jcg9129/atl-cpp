@@ -1,4 +1,5 @@
 #include "traversal_bench.hpp"
+#include "workload_inputs.hpp"
 
 /** @brief Traversal contenders with allocated seeds and complete queue records. */
 namespace atl::graph::bench_methods {
@@ -174,7 +175,7 @@ namespace {
 
 	/** @brief Same graph, marker, discovery checksum and fixed target for every contender. */
 	template<g::detail::scannable_graph Graph>
-	inline void traversal_rows(std::string const &name, Graph const &h) {
+	inline void traversal_rows(std::string const &name, Graph const &h, bool full_only = false) {
 		auto const n = g::vertex_count(h);
 		auto vertex_value = [](g::vertex_id v, g::vertex_id, uint32) -> uint64 { return v; };
 		auto early_target = g::vertex_id(n / 2);
@@ -185,6 +186,7 @@ namespace {
 		if constexpr (std::same_as<Graph, g::csr<g::vertex_id>>) contenders = prepare_external(h);
 #endif
 		for (auto const stop : {g::none, early_target}) {
+			if (full_only && stop != g::none) continue;
 			auto const suffix = stop == g::none			  ? " | full"
 							  : name == "tiny components" ? " | early target=component end"
 														  : " | early target=n/2";
@@ -271,14 +273,25 @@ namespace {
 	}
 
 	/** @brief Compare the view and level-boundary queue with a raw-array BFS. */
-	inline void bfs_queue_rows(std::string const &name, g::csr<g::vertex_id> const &h) {
-		traversal_rows(name, h);
+	inline void bfs_queue_rows(std::string const &name, g::csr<g::vertex_id> const &h, bool full_only = false) {
+		traversal_rows(name, h, full_only);
 		measure(name + " | bfs by raw arrays", bfs_by_raw_arrays(h), [&] { return bfs_by_raw_arrays(h); });
 		bfs_depth_row(name + " | bfs eager, bit marker, depths", h);
 		measure(name + " | bfs view library", bfs_by_raw_arrays(h), [&] {
 			uint64 acc = 0;
 			for (auto const &[v, parent, depth] : g::bfs(h, 0)) acc += depth;
 			return acc;
+		});
+	}
+
+	/** @brief Full-search matrix plus the queue/depth and allocated-seed contenders. */
+	void workload_rows(std::string const &name, g::csr<g::vertex_id> const &net) {
+		bfs_queue_rows(name, net, true);
+		auto const expected = bfs_by_raw_arrays(net);
+		measure(name + " | bfs by allocated seeds, depths", expected, [&] {
+			uint64 sum = 0;
+			for (auto node : g::bench_methods::bfs_by_allocated_seeds(net, 0)) sum += node.depth;
+			return sum;
 		});
 	}
 
@@ -501,3 +514,74 @@ TEST_CASE("external traversal edge cases", "[graph]") {
 	}
 }
 #endif
+
+TEST_CASE("bfs R-MAT", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 20u);
+	auto input = atl_bench::rmat(scale);
+	g::csr<g::vertex_id> net(input.vertex_count, input.arcs);
+	workload_rows("R-MAT scale=" + std::to_string(scale), net);
+}
+
+TEST_CASE("bfs real graphs", "[workload][real]") {
+	auto file = GENERATE(from_range(atl_bench::real_graph_files));
+	auto input = atl_bench::real_graph(file);
+	atl_bench::reaching_source_first(input);
+	g::csr<g::vertex_id> net(input.vertex_count, input.arcs);
+	workload_rows(file, net);
+}
+
+TEST_CASE("R-MAT deterministic stream and multigraphs", "[inputs]") {
+	for (bool dag : {false, true}) {
+		auto input = atl_bench::rmat(3, dag);
+		REQUIRE(input.vertex_count == 8);
+		REQUIRE(input.arcs.size() == (dag ? 105u : 128u));
+		std::uint64_t hash = 14695981039346656037ULL;
+		bool has_loop = false, has_backward = false;
+		std::vector<std::pair<g::vertex_id, g::vertex_id>> endpoints;
+		for (auto const &arc : input.arcs) {
+			REQUIRE(arc.from < input.vertex_count);
+			REQUIRE(arc.to < input.vertex_count);
+			has_loop = has_loop || arc.from == arc.to;
+			has_backward = has_backward || arc.from > arc.to;
+			endpoints.emplace_back(arc.from, arc.to);
+			hash = (hash ^ arc.from) * 1099511628211ULL;
+			hash = (hash ^ arc.to) * 1099511628211ULL;
+		}
+		REQUIRE(hash == (dag ? 3757544508215624572ULL : 8269908376303008025ULL));
+		REQUIRE(has_loop == !dag);
+		REQUIRE(has_backward);
+		std::ranges::sort(endpoints);
+		REQUIRE(std::ranges::adjacent_find(endpoints) != endpoints.end());
+		if (dag) {
+			// Independent tiny transitive closure detects cycles after relabeling.
+			bool reachable[8][8]{};
+			for (auto const &arc : input.arcs) reachable[arc.from][arc.to] = true;
+			for (std::size_t k = 0; k < 8; ++k)
+				for (std::size_t u = 0; u < 8; ++u)
+					for (std::size_t v = 0; v < 8; ++v)
+						reachable[u][v] = reachable[u][v] || (reachable[u][k] && reachable[k][v]);
+			for (std::size_t u = 0; u < 8; ++u) REQUIRE_FALSE(reachable[u][u]);
+		}
+	}
+	REQUIRE_THROWS_AS(atl_bench::rmat(0), std::invalid_argument);
+	REQUIRE_THROWS_AS(atl_bench::rmat(27), std::invalid_argument);
+}
+
+TEST_CASE("SNAP compaction and malformed records", "[inputs]") {
+	std::istringstream file("# comment\n \n42\t7\n7 9000000000\n42 7\n9000000000 9000000000\n");
+	auto input = atl_bench::read_snap(file);
+	REQUIRE(input);
+	REQUIRE(input->vertex_count == 3);
+	std::vector<std::pair<g::vertex_id, g::vertex_id>> endpoints;
+	for (auto const &arc : input->arcs) endpoints.emplace_back(arc.from, arc.to);
+	REQUIRE(endpoints == std::vector<std::pair<g::vertex_id, g::vertex_id>>{{0, 1}, {1, 2}, {0, 1}, {2, 2}});
+	for (auto text : {"1", "-1 2", "1 -2", "1 2 3", "18446744073709551616 2", "words"}) {
+		std::istringstream malformed(text);
+		REQUIRE_THROWS_AS(atl_bench::read_snap(malformed), std::runtime_error);
+	}
+	std::istringstream empty("# comment only\n");
+	REQUIRE(atl_bench::read_snap(empty)->vertex_count == 0);
+	empty.setstate(std::ios::badbit);
+	REQUIRE_FALSE(atl_bench::read_snap(empty));
+	REQUIRE_FALSE(atl_bench::read_snap(std::filesystem::path(".inputs-missing-snap-file")));
+}

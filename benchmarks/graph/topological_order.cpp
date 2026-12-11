@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include "../memory.hpp"
+#include "workload_inputs.hpp"
 
 namespace topo_bench {
 	namespace g = atl::graph;
@@ -390,4 +391,11 @@ TEST_CASE("topological order candidate forward scans and bounded depth", "[topol
 	auto const answer = dfs(cyclic);
 	check(cyclic, answer, false);
 	REQUIRE(answer.cycle.size() == n);
+}
+
+TEST_CASE("topological order R-MAT DAG", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 20u);
+	auto input = atl_bench::rmat(scale, true);
+	topo_bench::graph net(input.vertex_count, input.arcs);
+	topo_bench::race("R-MAT DAG scale=" + std::to_string(scale), net);
 }

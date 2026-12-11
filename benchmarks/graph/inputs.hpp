@@ -17,16 +17,132 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <istream>
 #include <limits>
 #include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace atl_bench {
+	struct graph_input {
+		std::size_t vertex_count;
+		std::vector<atl::graph::arc<>> arcs;
+	};
+
+	namespace input_detail {
+		// Rejection sampling and Fisher-Yates have a specified integer stream,
+		// unlike standard-library distributions and shuffle implementations.
+		inline std::uint64_t bounded(std::mt19937_64 &rng, std::uint64_t bound) {
+			auto const threshold = (std::uint64_t(0) - bound) % bound;
+			for (;;) {
+				auto const value = rng();
+				if (value >= threshold) return value % bound;
+			}
+		}
+
+		template<typename T>
+		void shuffle(std::vector<T> &values, std::mt19937_64 &rng) {
+			for (std::size_t i = values.size(); i > 1; --i)
+				std::swap(values[i - 1], values[static_cast<std::size_t>(bounded(rng, static_cast<std::uint64_t>(i)))]);
+		}
+
+		inline auto permutation(std::size_t n, std::mt19937_64 &rng) {
+			std::vector<atl::graph::vertex_id> labels(n);
+			for (std::size_t i = 0; i < n; ++i) labels[i] = static_cast<atl::graph::vertex_id>(i);
+			shuffle(labels, rng);
+			return labels;
+		}
+	}
+
+	/** @brief Graph500-style R-MAT: n=2^scale, 16n arcs, quadrants
+	 * (a,b,c,d)=(0.57,0.19,0.19,0.05), independently permuted labels and
+	 * shuffled arcs. Duplicates and self-loops are kept: these algorithms
+	 * accept multigraphs. DAG mode drops loops, orients by permuted label,
+	 * then applies a second permutation so labels are not a topological order.
+	 * Every random choice uses integer arithmetic for cross-library determinism.
+	 */
+	[[nodiscard]] inline graph_input rmat(unsigned scale, bool dag = false, std::uint64_t seed = 7) {
+		if (scale == 0 || scale > 26) throw std::invalid_argument("rmat scale");
+		auto const n = std::size_t(1) << scale;
+		std::mt19937_64 rng(seed);
+		graph_input result{n, {}};
+		result.arcs.reserve(16 * n);
+		for (std::size_t i = 0; i < 16 * n; ++i) {
+			atl::graph::vertex_id u = 0, v = 0;
+			for (unsigned bit = scale; bit != 0; --bit) {
+				auto const quadrant = input_detail::bounded(rng, 100);
+				auto const mask = atl::graph::vertex_id(1) << (bit - 1);
+				if (quadrant >= 76) u |= mask;
+				if ((quadrant >= 57 && quadrant < 76) || quadrant >= 95) v |= mask;
+			}
+			result.arcs.push_back({u, v});
+		}
+		auto const labels = input_detail::permutation(n, rng);
+		for (auto &arc : result.arcs) {
+			arc.from = labels[arc.from];
+			arc.to = labels[arc.to];
+			if (dag && arc.from > arc.to) std::swap(arc.from, arc.to);
+		}
+		if (dag) {
+			std::erase_if(result.arcs, [](auto const &arc) { return arc.from == arc.to; });
+			auto const relabel = input_detail::permutation(n, rng);
+			for (auto &arc : result.arcs) {
+				arc.from = relabel[arc.from];
+				arc.to = relabel[arc.to];
+			}
+		}
+		input_detail::shuffle(result.arcs, rng);
+		return result;
+	}
+
+	/** @brief Plain SNAP edge lists, with # comments. IDs are compacted to
+	 * 0..n-1 in order of first appearance (from, then to); duplicate lines
+	 * and self-loops are retained. Missing/unreadable files return nullopt;
+	 * malformed records throw, including negative IDs and trailing fields.
+	 */
+	[[nodiscard]] inline std::optional<graph_input> read_snap(std::istream &file) {
+		graph_input result{0, {}};
+		std::unordered_map<std::uint64_t, atl::graph::vertex_id> ids;
+		auto compact = [&](std::uint64_t id) {
+			auto found = ids.find(id);
+			if (found != ids.end()) return found->second;
+			if (ids.size() >= atl::graph::none) throw std::runtime_error("too many SNAP vertices");
+			auto const v = static_cast<atl::graph::vertex_id>(ids.size());
+			ids.emplace(id, v);
+			return v;
+		};
+		std::string line;
+		while (std::getline(file, line)) {
+			std::istringstream fields(line);
+			fields >> std::ws;
+			if (fields.eof() || fields.peek() == '#') continue;
+			std::uint64_t u = 0, v = 0;
+			if (fields.peek() == '-' || !(fields >> u >> std::ws) || fields.peek() == '-' || !(fields >> v))
+				throw std::runtime_error("malformed SNAP edge list");
+			std::string extra;
+			if (fields >> extra) throw std::runtime_error("malformed SNAP edge list");
+			// Separate statements specify first-appearance order independently
+			// of function argument evaluation order.
+			auto const from = compact(u);
+			auto const to = compact(v);
+			result.arcs.push_back({from, to});
+		}
+		if (file.bad()) return std::nullopt;
+		result.vertex_count = ids.size();
+		return result;
+	}
+
+	[[nodiscard]] inline std::optional<graph_input> read_snap(std::filesystem::path const &path) {
+		std::ifstream file(path);
+		if (!file) return std::nullopt;
+		return read_snap(file);
+	}
+
 	template<typename W>
 		requires(std::integral<W> || std::floating_point<W>)
 	struct shortest_path_input {

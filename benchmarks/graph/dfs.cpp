@@ -1,4 +1,5 @@
 #include "traversal_bench.hpp"
+#include "workload_inputs.hpp"
 
 namespace {
 	/** @brief Eager recursive-preorder DFS with saved row positions and no depth records. */
@@ -320,7 +321,7 @@ namespace {
 
 	/** @brief Same graph, marker, discovery checksum and fixed target for every contender. */
 	template<g::detail::scannable_graph Graph>
-	inline void traversal_rows(std::string const &name, Graph const &h) {
+	inline void traversal_rows(std::string const &name, Graph const &h, bool full_only = false) {
 		auto const n = g::vertex_count(h);
 		auto vertex_value = [](g::vertex_id v, g::vertex_id, uint32) -> uint64 { return v; };
 		auto early_target = g::vertex_id(n / 2);
@@ -331,6 +332,7 @@ namespace {
 		if constexpr (std::same_as<Graph, g::csr<g::vertex_id>>) contenders = prepare_external(h);
 #endif
 		for (auto const stop : {g::none, early_target}) {
+			if (full_only && stop != g::none) continue;
 			auto const suffix = stop == g::none			  ? " | full"
 							  : name == "tiny components" ? " | early target=component end"
 														  : " | early target=n/2";
@@ -568,3 +570,18 @@ TEST_CASE("external traversal edge cases", "[graph]") {
 	}
 }
 #endif
+
+TEST_CASE("dfs R-MAT", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 20u);
+	auto input = atl_bench::rmat(scale);
+	g::csr<g::vertex_id> net(input.vertex_count, input.arcs);
+	traversal_rows("R-MAT scale=" + std::to_string(scale), net, true);
+}
+
+TEST_CASE("dfs real graphs", "[workload][real]") {
+	auto file = GENERATE(from_range(atl_bench::real_graph_files));
+	auto input = atl_bench::real_graph(file);
+	atl_bench::reaching_source_first(input);
+	g::csr<g::vertex_id> net(input.vertex_count, input.arcs);
+	traversal_rows(file, net, true);
+}

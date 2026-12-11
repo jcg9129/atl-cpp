@@ -471,6 +471,17 @@ complete traversal loops, lazy yields, DFS event delivery, allocated seed
 lists and byte/bit markers. Setup builds graphs
 outside timing.
 
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). Unpacked [SNAP edge
+lists](https://snap.stanford.edu/data/) and the [DIMACS New York road
+graph](http://www.dis.uniroma1.it/challenge9/download.shtml) are read from
+`ATL_BENCH_DATA`, with missing files reported as skipped rows (Leskovec and Krevl, SNAP
+Datasets, 2014; the 9th DIMACS Challenge); SNAP identifiers are compacted in order of
+first appearance, preserving duplicate lines. Traversals on these graphs start at
+whichever of the first compacted vertex, the largest out-degree vertex and the largest
+in-degree vertex reaches the most vertices, and consume the complete reachable component.
+
 Optional Boost Graph and LEMON rows accompany each explicit CSR input in the
 traversal matrix, using directed arcs, source zero, full traversal and the same
 early target as atl. The implicit grid has no external row. Adapters use a

@@ -70,6 +70,15 @@ run the library algorithm; groups() materializes an already computed partition.
 
 [benchmarks/graph/scc.cpp](../benchmarks/graph/scc.cpp).
 
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). Unpacked [SNAP edge
+lists](https://snap.stanford.edu/data/) and the [DIMACS New York road
+graph](http://www.dis.uniroma1.it/challenge9/download.shtml) are read from
+`ATL_BENCH_DATA`, with missing files reported as skipped rows (Leskovec and Krevl, SNAP
+Datasets, 2014; the 9th DIMACS Challenge); directed SNAP arcs and road arcs are used as
+given.
+
 Benchmarks are built in CI and
 measured separately.
 
@@ -227,6 +236,15 @@ The table below predates these additional rows.
 
 [benchmarks/graph/two_edge_connected_components.cpp](../benchmarks/graph/two_edge_connected_components.cpp).
 
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). Unpacked [SNAP edge
+lists](https://snap.stanford.edu/data/) and the [DIMACS New York road
+graph](http://www.dis.uniroma1.it/challenge9/download.shtml) are read from
+`ATL_BENCH_DATA`, with missing files reported as skipped rows (Leskovec and Krevl, SNAP
+Datasets, 2014; the 9th DIMACS Challenge); directed SNAP inputs are symmetrized for this
+undirected benchmark and road arcs are used as given.
+
 Benchmarks are built in CI and
 measured separately.
 
@@ -343,6 +361,15 @@ with larger frames. Chain decomposition computes only cuts; groups() is timed
 on the library result independently. Unless a row states another size, n=1e6.
 
 [benchmarks/graph/biconnected_components.cpp](../benchmarks/graph/biconnected_components.cpp).
+
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). Unpacked [SNAP edge
+lists](https://snap.stanford.edu/data/) and the [DIMACS New York road
+graph](http://www.dis.uniroma1.it/challenge9/download.shtml) are read from
+`ATL_BENCH_DATA`, with missing files reported as skipped rows (Leskovec and Krevl, SNAP
+Datasets, 2014; the 9th DIMACS Challenge); directed SNAP inputs are symmetrized for this
+undirected benchmark and road arcs are used as given.
 
 The biconnected-components comparison also includes random graphs with
 n=100,000 and 4,000,000 (m=4n), a million-vertex cactus, a random tree with
