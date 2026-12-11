@@ -20,6 +20,7 @@
 #include <vector>
 #include "../memory.hpp"
 #include "forward_rows.hpp"
+#include "workload_inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -90,12 +91,10 @@ namespace {
 
 }
 
-TEST_CASE("two_edge_connected_components contenders", "[two_edge_connected_components]") {
-	constexpr std::size_t n = 1'000'000;
-	std::mt19937 rng(1);
-
-	auto race = [&](char const *name, std::size_t vertices, std::vector<g::arc<>> arcs) {
-		auto const net = graph_t::undirected(vertices, arcs);
+namespace {
+	void race(char const *name, std::size_t vertices, std::vector<g::arc<>> arcs, bool symmetric = false) {
+		auto const net = symmetric ? graph_t(vertices, arcs) : graph_t::undirected(vertices, arcs);
+		if (symmetric) atl_bench::road_edges(arcs);
 		auto const lib = g::two_edge_connected_components(net);
 		auto measure = [&]<typename Run>(char const *method, Run run)
 			requires std::is_invocable_r_v<std::size_t, Run &>
@@ -152,7 +151,12 @@ TEST_CASE("two_edge_connected_components contenders", "[two_edge_connected_compo
 		auto const rows = atl_bench::forward_rows(lists);
 		check(arcs, lib, g::two_edge_connected_components(rows));
 		measure("library on forward-only rows", [&] { return g::two_edge_connected_components(rows).count(); });
-	};
+	}
+}
+
+TEST_CASE("two_edge_connected_components contenders", "[two_edge_connected_components]") {
+	constexpr std::size_t n = 1'000'000;
+	std::mt19937 rng(1);
 
 	{
 		std::vector<g::arc<>> arcs;
@@ -265,3 +269,16 @@ TEST_CASE("two_edge_connected_components external adapter edge cases", "[two_edg
 	}
 }
 #endif
+
+TEST_CASE("two_edge_connected_components R-MAT", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 19u);
+	auto input = atl_bench::rmat(scale);
+	auto name = "R-MAT scale=" + std::to_string(scale);
+	race(name.c_str(), input.vertex_count, std::move(input.arcs));
+}
+
+TEST_CASE("two_edge_connected_components real graphs", "[workload][real]") {
+	auto file = GENERATE(from_range(atl_bench::real_graph_files));
+	auto input = atl_bench::real_graph(file);
+	race(file, input.vertex_count, std::move(input.arcs), atl_bench::is_road(file));
+}

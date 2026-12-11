@@ -79,6 +79,13 @@ cyclic graph. Construction and order/cycle validation happen outside timing.
 Each row reports peak additional live allocation bytes through the benchmark
 memory harness, including its returned result.
 
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). The DAG variant drops loops, orients arcs
+by label and permutes labels again so vertex order does not reveal a topological order;
+cyclic SNAP graphs (Leskovec and Krevl, SNAP Datasets, 2014) and road graphs from the
+9th DIMACS Challenge are excluded.
+
 With `ATL_BENCH_EXTERNAL=ON`, available Boost Graph `topological_sort` and LEMON
 `topologicalSort`/`checkedTopologicalSort` rows use prepared CSR representations
 with the same vertices, arcs and row order. Adapters are separate C++17

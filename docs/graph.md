@@ -343,6 +343,8 @@ refer to the resulting search when marks are prepopulated.
 | `constexpr void next_run()` | O(1), with an O(n) clear on epoch wrap |
 | `hash_marker` with `bool try_visit(vertex_id v)`, `bool visited(vertex_id v) const`, `void clear()` | O(marked vertices) storage; expected O(1) probes, amortized for insertion, worst-case O(marked vertices); clear O(capacity) |
 
+The default marker stores one bit per vertex; a caller-supplied byte marker costs n bytes instead of n/8 and is usually faster on large graphs.
+
 Dense and epoch marker operations constant-evaluate. Hash marks use a runtime
 hash table and are not constexpr. An epoch marker is useful for many short searches over a large graph; a hash
 marker can explore a tiny reachable region of an implicit domain with up to
@@ -463,10 +465,22 @@ searches from different sources, stopping after 64 visits: fresh view, restart,
 and caller `epoch_marker::next_run()` plus restart. These rows have no
 published timing table yet.
 
-[benchmarks/graph/traversal.cpp](../benchmarks/graph/traversal.cpp) compares
+[benchmarks/graph/bfs.cpp](../benchmarks/graph/bfs.cpp) and
+[benchmarks/graph/dfs.cpp](../benchmarks/graph/dfs.cpp) compare
 complete traversal loops, lazy yields, DFS event delivery, allocated seed
 lists and byte/bit markers. Setup builds graphs
 outside timing.
+
+Fixed-seed Graph500-style R-MAT inputs use a skewed quadrant distribution, a fixed edge
+factor, shuffled arcs and permuted vertex labels; the exact generator parameters are in
+[inputs.hpp](../benchmarks/graph/inputs.hpp). Unpacked [SNAP edge
+lists](https://snap.stanford.edu/data/) and the [DIMACS New York road
+graph](http://www.dis.uniroma1.it/challenge9/download.shtml) are read from
+`ATL_BENCH_DATA`, with missing files reported as skipped rows (Leskovec and Krevl, SNAP
+Datasets, 2014; the 9th DIMACS Challenge); SNAP identifiers are compacted in order of
+first appearance, preserving duplicate lines. Traversals on these graphs start at
+whichever of the first compacted vertex, the largest out-degree vertex and the largest
+in-degree vertex reaches the most vertices, and consume the complete reachable component.
 
 Optional Boost Graph and LEMON rows accompany each explicit CSR input in the
 traversal matrix, using directed arcs, source zero, full traversal and the same

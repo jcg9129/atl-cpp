@@ -21,6 +21,7 @@
 #include <vector>
 #include "../memory.hpp"
 #include "forward_rows.hpp"
+#include "workload_inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -55,18 +56,10 @@ namespace {
 
 }
 
-TEST_CASE("biconnected_components contenders", "[biconnected_components]") {
-	constexpr std::size_t n = 1'000'000;
-	std::mt19937 rng(1);
-#ifdef ATL_BENCH_HAS_BGL
-	std::cout << "ATL_BENCH_EXTERNAL\tBoost Graph\t" << bcc_bench::external::bgl_version() << '\n';
-#endif
-#ifdef ATL_BENCH_HAS_LEMON
-	std::cout << "ATL_BENCH_EXTERNAL\tLEMON\t" << bcc_bench::external::lemon_version() << '\n';
-#endif
-
-	auto race = [&](char const *name, std::vector<g::arc<>> arcs, std::size_t vertices) {
-		auto const net = graph_t::undirected(vertices, arcs);
+namespace {
+	void race(char const *name, std::vector<g::arc<>> arcs, std::size_t vertices, bool symmetric = false) {
+		auto const net = symmetric ? graph_t(vertices, arcs) : graph_t::undirected(vertices, arcs);
+		if (symmetric) atl_bench::road_edges(arcs);
 		auto const lib = g::biconnected_components(net);
 		auto const expected = edge_labels(arcs, lib);
 		auto const cuts = lib.cut_vertex_mask();
@@ -127,7 +120,18 @@ TEST_CASE("biconnected_components contenders", "[biconnected_components]") {
 		measure("library on forward-only rows", [&] { return g::biconnected_components(rows); });
 		measure("by paired boundaries on forward-only rows", [&] { return ex::biconnected_components_by_paired_boundaries(rows); });
 		measure("groups()", [&] { return lib.groups(); });
-	};
+	}
+}
+
+TEST_CASE("biconnected_components contenders", "[biconnected_components]") {
+	constexpr std::size_t n = 1'000'000;
+	std::mt19937 rng(1);
+#ifdef ATL_BENCH_HAS_BGL
+	std::cout << "ATL_BENCH_EXTERNAL\tBoost Graph\t" << bcc_bench::external::bgl_version() << '\n';
+#endif
+#ifdef ATL_BENCH_HAS_LEMON
+	std::cout << "ATL_BENCH_EXTERNAL\tLEMON\t" << bcc_bench::external::lemon_version() << '\n';
+#endif
 
 	{
 		constexpr std::size_t vertices = 100'000;
@@ -238,3 +242,16 @@ TEST_CASE("biconnected_components external multigraph validation", "[biconnected
 #endif
 }
 #endif
+
+TEST_CASE("biconnected_components R-MAT", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 19u);
+	auto input = atl_bench::rmat(scale);
+	auto name = "R-MAT scale=" + std::to_string(scale);
+	race(name.c_str(), std::move(input.arcs), input.vertex_count);
+}
+
+TEST_CASE("biconnected_components real graphs", "[workload][real]") {
+	auto file = GENERATE(from_range(atl_bench::real_graph_files));
+	auto input = atl_bench::real_graph(file);
+	race(file, std::move(input.arcs), input.vertex_count, atl_bench::is_road(file));
+}

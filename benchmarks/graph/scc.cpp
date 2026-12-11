@@ -20,6 +20,7 @@
 #include <vector>
 #include "../memory.hpp"
 #include "forward_rows.hpp"
+#include "workload_inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -84,11 +85,8 @@ namespace {
 	}
 }
 
-TEST_CASE("scc contenders", "[scc]") {
-	constexpr std::size_t n = 1'000'000;
-	std::mt19937 rng(1);
-
-	auto race = [&](char const *name, std::size_t vertices, std::vector<g::arc<>> arcs) {
+namespace {
+	void race(char const *name, std::size_t vertices, std::vector<g::arc<>> arcs) {
 		graph_t net(vertices, arcs);
 		auto const lib = g::scc(net);
 		auto measure = [&](char const *method, auto run) {
@@ -118,7 +116,12 @@ TEST_CASE("scc contenders", "[scc]") {
 		measure("library on forward-only rows", [&] { return g::scc(rows); });
 		measure("groups()", [&] { return lib.groups(); });
 		external_rows(name, net, lib);
-	};
+	}
+}
+
+TEST_CASE("scc contenders", "[scc]") {
+	constexpr std::size_t n = 1'000'000;
+	std::mt19937 rng(1);
 
 	{
 		std::vector<g::arc<>> arcs;
@@ -204,4 +207,17 @@ TEST_CASE("external SCC edge cases", "[scc]") {
 		graph_t const net(vertices, arcs);
 		external_rows("edge cases", net, g::scc(net), false);
 	}
+}
+
+TEST_CASE("scc R-MAT", "[workload][rmat]") {
+	auto scale = GENERATE(16u, 19u);
+	auto input = atl_bench::rmat(scale);
+	auto name = "R-MAT scale=" + std::to_string(scale);
+	race(name.c_str(), input.vertex_count, std::move(input.arcs));
+}
+
+TEST_CASE("scc real graphs", "[workload][real]") {
+	auto file = GENERATE(from_range(atl_bench::real_graph_files));
+	auto input = atl_bench::real_graph(file);
+	race(file, input.vertex_count, std::move(input.arcs));
 }
