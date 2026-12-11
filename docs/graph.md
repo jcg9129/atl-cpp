@@ -343,6 +343,8 @@ refer to the resulting search when marks are prepopulated.
 | `constexpr void next_run()` | O(1), with an O(n) clear on epoch wrap |
 | `hash_marker` with `bool try_visit(vertex_id v)`, `bool visited(vertex_id v) const`, `void clear()` | O(marked vertices) storage; expected O(1) probes, amortized for insertion, worst-case O(marked vertices); clear O(capacity) |
 
+The default marker stores one bit per vertex; a caller-supplied byte marker costs n bytes instead of n/8 and is usually faster on large graphs.
+
 Dense and epoch marker operations constant-evaluate. Hash marks use a runtime
 hash table and are not constexpr. An epoch marker is useful for many short searches over a large graph; a hash
 marker can explore a tiny reachable region of an implicit domain with up to
@@ -463,7 +465,8 @@ searches from different sources, stopping after 64 visits: fresh view, restart,
 and caller `epoch_marker::next_run()` plus restart. These rows have no
 published timing table yet.
 
-[benchmarks/graph/traversal.cpp](../benchmarks/graph/traversal.cpp) compares
+[benchmarks/graph/bfs.cpp](../benchmarks/graph/bfs.cpp) and
+[benchmarks/graph/dfs.cpp](../benchmarks/graph/dfs.cpp) compare
 complete traversal loops, lazy yields, DFS event delivery, allocated seed
 lists and byte/bit markers. Setup builds graphs
 outside timing.
