@@ -236,3 +236,21 @@ TEST_CASE("scc: reverse-labelled path and a deep path ending in a cycle", "[grap
 		check(atl::experimental::scc_by_kosaraju(net));
 	}
 }
+
+TEST_CASE("scc: recycled ranks preserve open siblings across closed child components", "[graph]") {
+	// Vertex 4 reaches the already completed, still-open vertex 2. The
+	// singleton children 5/6 and the cycle 7/8 return ranks while 0's SCC
+	// remains open. Vertex 9 is settled by the terminal singleton shortcut.
+	std::vector<g::arc<>> const arcs{{0, 1}, {0, 4}, {0, 7}, {1, 2}, {1, 3}, {2, 0}, {3, 1}, {3, 5}, {4, 2}, {4, 6}, {5, 5}, {6, 6}, {7, 8}, {8, 7}, {8, 5}, {9, 9}};
+	g::csr const net(10, arcs);
+	auto const reach = closure(10, arcs);
+	g::vertex_partition result;
+	for (int pass = 0; pass < 2; ++pass) {
+		g::scc(net, result);
+		REQUIRE(result.count() == 5);
+		for (g::vertex_id u = 0; u < 10; ++u)
+			for (g::vertex_id v = 0; v < 10; ++v)
+				REQUIRE(result.same(u, v) == (reach[u][v] && reach[v][u]));
+		for (auto const &arc : arcs) REQUIRE(result.component[arc.from] <= result.component[arc.to]);
+	}
+}
