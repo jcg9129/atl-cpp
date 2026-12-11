@@ -432,13 +432,20 @@ on high-degree stars.
 
 ### SCC
 
-Pearce's search reuses one integer array for discovery indices, low-links
-and final component ids. Live indices grow upward; final ids descend from
-n, so the ranges remain separate as completed vertices release live indices.
-Frames hold the current vertex, scan position and root-candidate flag;
-completed non-roots wait on an open stack. Closing a root drains its suffix
-and assigns a final id. A final shift makes ids dense and topological.
-Each frame, vertex and arc is processed a constant number of times.
+Tarjan's low-link search keeps discovery ranks in the component array and the
+active low link in a local variable. Suspended frames hold the parent vertex,
+scan position and low link; completed non-roots wait on an open stack. A closing
+root labels its exact open suffix: the number of members is the current rank
+counter minus its discovery rank minus one. It then returns those discovery
+ranks for reuse. Live ranks grow upward and final component ids descend from
+n, so a single minimum comparison ignores finished vertices. A final shift
+makes ids dense and topological. Each frame, vertex and arc is processed a
+constant number of times.
+
+Before the search, a terminal suffix of singleton components is settled while
+each row targets only itself or already settled larger vertices. Forward-labelled
+paths and DAGs can finish in this scan without DFS stacks. The historical timing
+tables above describe the implementation measured on their stated dates.
 
 ### Bridge components
 
@@ -461,7 +468,8 @@ block's top recover any non-self-loop edge's block in O(1): two blocks share
 at most one vertex, so one endpoint's entry either contains the other or
 that other endpoint must supply the block.
 
-Algorithm references: Pearce (2005), “An Improved Algorithm for Finding the
+Algorithm references: Tarjan (1972), “Depth-first search and linear graph
+algorithms”; Pearce (2005), “An Improved Algorithm for Finding the
 Strongly Connected Components of a Directed Graph”; Gabow (2000),
 “Path-based depth-first search for strong and biconnected components”;
 Schmidt (2013), “A simple test on 2-vertex- and 2-edge-connectivity”.

@@ -38,7 +38,7 @@ namespace atl::graph {
 
 	/**
 	 * @brief Strongly connected components in topological order, computed by an
-	 * iterative Pearce search with one discovery/low-link/component array.
+	 * iterative Tarjan search with recycled discovery ranks in the component array.
 	 * @tparam Graph Scannable adjacency graph; reference-returning rows are
 	 * forward ranges, value-returning rows are sized random-access ranges.
 	 * @param g Directed graph, unchanged throughout the call.
@@ -63,8 +63,8 @@ namespace atl::graph {
 		atl_assert(graph::vertex_count(g) < none);
 		auto &component = out.component;
 		component.assign(graph::vertex_count(g), none);
-		// component[] doubles as Pearce's rindex during the run: discovery
-		// indices grow upward from 0 for in-progress vertices, final ids
+		// component[] holds immutable discovery ranks for open vertices. Live
+		// ranks grow upward from 0, and completed SCCs return their ranks. Final ids
 		// are assigned from n downward — the ranges cannot meet, so a
 		// plain `<` comparison ignores finished vertices for free.
 		auto const n = uint32(component.size());
@@ -78,7 +78,8 @@ namespace atl::graph {
 		struct frame {
 			vertex_id v;
 			[[no_unique_address]] typename scan::position at;
-			uint32 discovery;
+			/** @brief Suspended parent's minimum reachable discovery rank. */
+			uint32 low;
 		};
 
 		std::vector<frame> frames;
@@ -89,57 +90,57 @@ namespace atl::graph {
 			vertex_id v = s;
 			auto at = scan::initial(g, v);
 			uint32 low = timer++;
-			uint32 discovery = low;
 			component[v] = low;
 			for (;;) {
 				// Only suspended parents need frames. Keep the active row and
 				// its minimum in locals, including for immediately closed SCCs.
 				auto row = scan(g, v, at);
 				bool has_descended = false;
+				vertex_id w = 0;
 				while (!row.exhausted()) {
-					vertex_id const w = graph::target(row.current());
+					w = graph::target(row.current());
 					atl_assert(w < n);
 					row.advance();
 					uint32 const next = component[w];
 					if (next == none) {
-						component[v] = low; // Publish before descendants can probe v.
-						frames.push_back({v, row.pos(), discovery});
-						v = w;
-						at = scan::initial(g, v);
-						low = timer++;
-						component[v] = low;
-						discovery = low;
 						has_descended = true;
 						break;
 					}
 					if (next < low) low = next;
 				}
-				if (has_descended) continue;
+				if (has_descended) {
+					frames.push_back({v, row.pos(), low});
+					v = w;
+					at = scan::initial(g, v);
+					low = timer++;
+					component[v] = low;
+					continue;
+				}
+				uint32 const discovery = component[v];
 				if (low == discovery) {
 					--next_component;
-					// Discovery counts the ancestors plus the open prefix at entry.
-					// Only descendants have changed open since then, so this gives
-					// the exact component slice without probing member low links.
-					atl_assert(std::size_t(discovery) >= frames.size());
-					auto const first = std::size_t(discovery) - frames.size();
-					atl_assert(first <= open.size());
-					for (std::size_t i = first; i < open.size(); ++i) component[open[i]] = next_component;
-					open.erase(open.begin() + std::ptrdiff_t(first), open.end());
+					// The live ranks count ancestors, the active root, and open
+					// nonroots. Completed child SCCs have returned their ranks,
+					// so the ranks acquired since entry give this exact suffix.
+					auto const count = timer - discovery - 1;
+					if (count != 0) {
+						atl_assert(count <= open.size());
+						auto const first = open.end() - std::ptrdiff_t(count);
+						for (auto it = first; it != open.end(); ++it) component[*it] = next_component;
+						open.erase(first, open.end());
+					}
 					component[v] = next_component;
 					timer = discovery;
 				} else {
-					component[v] = low;
 					open.push_back(v);
 				}
 				if (frames.empty()) break;
-				auto const parent = frames.back();
+				v = frames.back().v;
+				at = frames.back().at;
+				// A closed child's minimum is its own discovery rank, which
+				// exceeds the parent's. No separate closed-child test is needed.
+				if (frames.back().low < low) low = frames.back().low;
 				frames.pop_back();
-				v = parent.v;
-				at = parent.at;
-				discovery = parent.discovery;
-				// A closed child's discovery rank exceeds its parent's, so
-				// this minimum also handles closed components without a flag.
-				if (component[v] < low) low = component[v];
 			}
 		}
 		for (auto &c : component) c -= next_component;
