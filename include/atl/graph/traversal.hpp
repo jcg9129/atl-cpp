@@ -1712,8 +1712,10 @@ namespace atl::graph {
 				view_->state_->shared_ = true;
 			}
 
+			// Inline both release and the destructor, including on unwinding paths:
+			// an out-of-line cleanup exposes the iterator's address and forces hot cursor spills.
 			/** @brief Save a valid private position; invalidated cursors have no effects. */
-			constexpr void release() {
+			ATL_ALWAYS_INLINE constexpr void release() {
 				if (!view_) return;
 				if (run_ == view_->run_) {
 					if (primary_) {
@@ -1786,15 +1788,16 @@ namespace atl::graph {
 				}
 			}
 
-			/** @brief Prepare capacity and sparse reset bookkeeping, flushing only on failure. */
+			/** @brief Prepare capacity and sparse reset bookkeeping, flushing only on failure.
+			 * @pre The path contains the parent frame. */
 			ATL_ALWAYS_INLINE static constexpr void prepare(cursor &work, state &retained, bool &primary, vertex_id v) {
 				if (work.end_ >= work.limit_) [[unlikely]] {
 					if consteval {
-						auto const length = work.size(retained.storage_.get());
+						auto const length = static_cast<std::size_t>(work.end_ - retained.storage_.get());
 						retained.prepare(retained.storage_.get(), length, retained.allocated_, v, owns_marks && !retained.dense_reset_);
 						work.bounds(retained.storage_.get(), length, owns_marks && !retained.dense_reset_ ? 0 : retained.allocated_);
 					} else {
-						auto const length = work.size(retained.storage_.get());
+						auto const length = static_cast<std::size_t>(work.end_ - retained.storage_.get());
 						auto result = state::try_prepare(retained, retained.storage_.get(), v, length);
 						work.bounds(result.data, length, result.capacity);
 						if (result.error) {
@@ -1810,10 +1813,25 @@ namespace atl::graph {
 				}
 			}
 
+			/** @brief Skip marked neighbours without updating the path or yielding.
+			 * @pre The scan has an edge. */
+			ATL_ALWAYS_INLINE static constexpr vertex_id next_unmarked(scan_type &scan, state const &retained, marker_type &marks) {
+				do {
+					auto const v = graph::target(retained.current_edge(scan));
+					// Valid targets exclude none, which also denotes an exhausted scan.
+					atl_assert(v != none);
+					if (v == none) std::unreachable();
+					scan.advance();
+					if (marks.try_visit(v)) return v;
+				} while (!scan.exhausted());
+				return none;
+			}
+
 			/** @brief Resume the retained row, constructing a child's scan from its new position. */
 			ATL_ALWAYS_INLINE static constexpr visit advance(cursor &work, scan_type &scan, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
 				for (;;) {
-					if (scan.exhausted()) {
+					vertex_id v = none;
+					if (scan.exhausted() || (v = next_unmarked(scan, retained, marks)) == none) {
 						if (--work.end_ == retained.storage_.get()) {
 							if (retained.pending_.empty()) {
 								return {none, none, 0};
@@ -1843,18 +1861,13 @@ namespace atl::graph {
 						retained.reset_scan(scan, graph, parent.v, parent.at);
 						continue;
 					}
-					auto const v = graph::target(retained.current_edge(scan));
-					// Valid targets exclude none, which encodes a private cursor's end.
-					atl_assert(v != none);
-					if (v == none) std::unreachable();
-					scan.advance();
-					if (!marks.try_visit(v)) continue;
 					auto &parent = work.end_[-1];
 					parent.at = scan.pos();
 					auto const p = parent.v;
 					prepare(work, retained, primary, v);
 					auto const at = saved_scan::initial(graph, v);
-					auto const depth = static_cast<uint32>(work.size(retained.storage_.get()));
+					// The parent frame guarantees non-null storage, including after growth.
+					auto const depth = static_cast<uint32>(work.end_ - retained.storage_.get());
 					*work.end_++ = {v, at};
 					retained.reset_scan(scan, graph, v, at);
 					return {v, p, depth};
@@ -1926,7 +1939,7 @@ namespace atl::graph {
 			}
 
 			/** @brief Publish the private cursor, including on early loop exit. */
-			constexpr ~iterator() { release(); }
+			ATL_ALWAYS_INLINE constexpr ~iterator() { release(); }
 
 			/** @brief Current discovery by value. @pre Valid and not at end. */
 			[[nodiscard]] constexpr visit operator*() const {
@@ -1937,9 +1950,16 @@ namespace atl::graph {
 			/** @brief Find the next discovery. @pre Valid and not at end. */
 			ATL_ALWAYS_INLINE constexpr iterator &operator++() {
 				atl_assert(view_ && run_ == view_->run_);
-				if (primary_)
-					current_ = advance(cursor_, scan_, *view_->state_, *graph_, *marks_, primary_);
-				else
+				if (primary_) {
+					auto &retained = *view_->state_;
+					// Owned marks are part of retained state: avoid keeping a second
+					// marker-object alias live across each yield. Caller markers keep
+					// their object reference and may replace their backing storage.
+					if constexpr (owns_marks)
+						current_ = advance(cursor_, scan_, retained, *graph_, retained.marks_.get(), primary_);
+					else
+						current_ = advance(cursor_, scan_, retained, *graph_, *marks_, primary_);
+				} else
 					advance_shared(*view_->state_);
 				return *this;
 			}

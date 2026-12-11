@@ -932,6 +932,37 @@ TEST_CASE("search traversals restart, resume and finish in retained storage", "[
 	check([&](auto source) { return g::dfs(rows, source); });
 }
 
+TEST_CASE("DFS caller marker can replace its byte storage between discoveries", "[graph]") {
+	struct byte_marker {
+		std::vector<unsigned char> bytes;
+
+		bool try_visit(g::vertex_id v) {
+			if (bytes[v]) return false;
+			bytes[v] = 1;
+			return true;
+		}
+
+		bool visited(g::vertex_id v) const { return bytes[v] != 0; }
+	};
+
+	g::csr<g::vertex_id> const rows(4, std::vector<g::arc<>>{{0, 1}, {1, 2}, {2, 3}});
+	byte_marker marks{std::vector<unsigned char>(4)};
+	auto view = g::dfs(rows, 0, marks);
+	{
+		auto cursor = view.begin();
+		for (g::vertex_id v = 0; v < 4; ++v) {
+			REQUIRE((*cursor).vertex == v);
+			REQUIRE(view.reachable(v));
+			// Allocate while the old buffer is live, then free it before advancing.
+			marks.bytes = std::vector<unsigned char>(marks.bytes);
+			++cursor;
+		}
+		REQUIRE(cursor == view.end());
+	}
+	view.restart(0).finish();
+	REQUIRE(std::ranges::all_of(marks.bytes, [](auto mark) { return mark == 1; }));
+}
+
 TEST_CASE("search traversal restart preserves external markers and supports epochs", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> const rows{{1}, {2}, {}, {4}, {}};
 	auto check = [&](auto make) {
