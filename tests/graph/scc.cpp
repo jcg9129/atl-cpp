@@ -254,3 +254,27 @@ TEST_CASE("scc: recycled ranks preserve open siblings across closed child compon
 		for (auto const &arc : arcs) REQUIRE(result.component[arc.from] <= result.component[arc.to]);
 	}
 }
+
+namespace {
+	/** @brief A whole-prefix close normalizes the already settled singleton suffix. */
+	constexpr bool whole_prefix_with_suffix() {
+		std::vector<std::vector<g::vertex_id>> const rows{{1, 3}, {0, 2}, {3}, {4}, {}};
+		g::vertex_partition out;
+		out.component.reserve(64);
+		auto const *storage = out.component.data();
+		auto const capacity = out.component.capacity();
+		g::scc(rows, out);
+		return out.count() == 4 && out.component == std::vector<g::vertex_id>{0, 0, 1, 2, 3}
+			&& out.component.data() == storage && out.component.capacity() == capacity;
+	}
+
+	static_assert(whole_prefix_with_suffix());
+}
+
+TEST_CASE("scc: whole-prefix close preserves the singleton suffix and reused storage", "[graph]") {
+	REQUIRE(whole_prefix_with_suffix());
+	std::vector<g::arc<>> const arcs{{0, 1}, {0, 3}, {1, 0}, {1, 2}, {2, 3}, {3, 4}};
+	auto const result = g::scc(g::csr(5, arcs));
+	REQUIRE(result.component == std::vector<g::vertex_id>{0, 0, 1, 2, 3});
+	REQUIRE(result.count() == 4);
+}
