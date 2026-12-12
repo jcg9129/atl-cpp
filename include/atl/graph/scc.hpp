@@ -4,6 +4,7 @@
 #include <atl/graph/traversal.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -19,7 +20,11 @@ namespace atl::graph {
 		 * @param component Initially unassigned labels; suffix labels are filled in place.
 		 * @return Number of vertices left in the unassigned prefix.
 		 */
+		// Keep this indexed scan independent of the caller's register pressure.
 		template<scannable_graph Graph>
+#if defined(__GNUC__)
+		[[gnu::noinline]]
+#endif
 		constexpr uint32 scc_singleton_suffix(Graph const &g, std::vector<uint32> &component) {
 			auto const n = uint32(component.size());
 			for (vertex_id v = n; v-- > 0;) {
@@ -34,6 +39,102 @@ namespace atl::graph {
 			}
 			return 0;
 		}
+
+		/**
+		 * @brief Search the unassigned prefix using immutable recycled discovery ranks.
+		 * @param g Unchanged graph, with the public SCC input preconditions.
+		 * @param component State/output array of vertex_count(g) entries; the prefix
+		 * is unassigned and the terminal singleton suffix is already labelled.
+		 * @param remaining Size of the unassigned prefix, strictly positive.
+		 * @return First used descending component id. A single component covering
+		 * the whole prefix is left for the caller to fill in vertex order.
+		 */
+		// Clang keeps the raw state pointer here without the result wrapper's
+		// metadata; GCC spills fewer search locals when flattening this helper.
+		template<scannable_graph Graph>
+#if defined(__clang__)
+		[[gnu::noinline]]
+#endif
+		constexpr uint32 scc_search(Graph const &g, uint32 *component, uint32 remaining) {
+			using scan = edge_scan<Graph, true>;
+			[[maybe_unused]] auto const n = uint32(graph::vertex_count(g));
+
+			struct frame {
+				vertex_id v;									  ///< Suspended vertex.
+				[[no_unique_address]] typename scan::position at; ///< Position after the tree edge.
+				/** @brief Suspended parent's minimum reachable discovery rank. */
+				uint32 low;
+			};
+
+			std::vector<frame> frames;
+			std::vector<vertex_id> open;
+			uint32 timer = 0, next_component = remaining;
+			for (vertex_id s = 0; s < remaining; ++s) {
+				if (component[s] != none) continue;
+				vertex_id v = s;
+				auto at = scan::initial(g, v);
+				uint32 low = timer++;
+				component[v] = low;
+				for (;;) {
+					// Only suspended parents need frames. Keep the active row and
+					// its minimum in locals, including for immediately closed SCCs.
+					auto row = scan(g, v, at);
+					bool has_descended = false;
+
+					while (!row.exhausted()) {
+						vertex_id const w = graph::target(row.current());
+						atl_assert(w < n);
+						row.advance();
+						uint32 const next = component[w];
+						if (next == none) {
+							frames.push_back({v, row.pos(), low});
+							v = w;
+							at = scan::initial(g, v);
+							low = timer++;
+							component[v] = low;
+							has_descended = true;
+							break;
+						}
+						if (next < low) low = next;
+					}
+
+					if (has_descended) continue;
+					if (low != component[v]) {
+						open.push_back(v);
+					} else {
+						--next_component;
+						// The live ranks count ancestors, the active root, and open
+						// nonroots. Completed child SCCs have returned their ranks,
+						// so the ranks acquired since entry give this exact suffix.
+						auto const count = timer - low - 1;
+						if (count != 0) {
+							atl_assert(count <= open.size());
+							// There are at most remaining - 1 nonroots. Testing
+							// that bound keeps the rank delta intact on GCC.
+							if (count >= remaining - 1) {
+								// Every prefix vertex is live in this component.
+								// The caller can fill it in vertex order.
+								return next_component;
+							}
+							auto const first = open.end() - std::ptrdiff_t(count);
+							for (auto it = first; it != open.end(); ++it) component[*it] = next_component;
+							open.erase(first, open.end());
+						}
+						component[v] = next_component;
+						timer = low;
+					}
+					if (frames.empty()) break;
+					v = frames.back().v;
+					at = frames.back().at;
+					// A closed child's minimum is its own discovery rank, which
+					// exceeds the parent's. No separate closed-child test is needed.
+					if (frames.back().low < low) low = frames.back().low;
+					frames.pop_back();
+				}
+			}
+			return next_component;
+		}
+
 	}
 
 	/**
@@ -73,77 +174,13 @@ namespace atl::graph {
 			out = vertex_partition{std::move(component), std::size_t(n)};
 			return;
 		}
-		using scan = detail::edge_scan<Graph, true>;
-
-		struct frame {
-			vertex_id v;
-			[[no_unique_address]] typename scan::position at;
-			/** @brief Suspended parent's minimum reachable discovery rank. */
-			uint32 low;
-		};
-
-		std::vector<frame> frames;
-		std::vector<vertex_id> open;
-		uint32 timer = 0, next_component = remaining;
-		for (vertex_id s = 0; s < remaining; ++s) {
-			if (component[s] != none) continue;
-			vertex_id v = s;
-			auto at = scan::initial(g, v);
-			uint32 low = timer++;
-			component[v] = low;
-			for (;;) {
-				// Only suspended parents need frames. Keep the active row and
-				// its minimum in locals, including for immediately closed SCCs.
-				auto row = scan(g, v, at);
-				bool has_descended = false;
-				vertex_id w = 0;
-				while (!row.exhausted()) {
-					w = graph::target(row.current());
-					atl_assert(w < n);
-					row.advance();
-					uint32 const next = component[w];
-					if (next == none) {
-						has_descended = true;
-						break;
-					}
-					if (next < low) low = next;
-				}
-				if (has_descended) {
-					frames.push_back({v, row.pos(), low});
-					v = w;
-					at = scan::initial(g, v);
-					low = timer++;
-					component[v] = low;
-					continue;
-				}
-				uint32 const discovery = component[v];
-				if (low == discovery) {
-					--next_component;
-					// The live ranks count ancestors, the active root, and open
-					// nonroots. Completed child SCCs have returned their ranks,
-					// so the ranks acquired since entry give this exact suffix.
-					auto const count = timer - discovery - 1;
-					if (count != 0) {
-						atl_assert(count <= open.size());
-						auto const first = open.end() - std::ptrdiff_t(count);
-						for (auto it = first; it != open.end(); ++it) component[*it] = next_component;
-						open.erase(first, open.end());
-					}
-					component[v] = next_component;
-					timer = discovery;
-				} else {
-					open.push_back(v);
-				}
-				if (frames.empty()) break;
-				v = frames.back().v;
-				at = frames.back().at;
-				// A closed child's minimum is its own discovery rank, which
-				// exceeds the parent's. No separate closed-child test is needed.
-				if (frames.back().low < low) low = frames.back().low;
-				frames.pop_back();
-			}
+		auto const next_component = detail::scc_search(g, component.data(), remaining);
+		if (next_component == remaining - 1) {
+			std::ranges::fill(component.begin(), component.begin() + std::ptrdiff_t(remaining), uint32(0));
+			for (vertex_id w = remaining; w < n; ++w) component[w] -= next_component;
+		} else {
+			for (auto &c : component) c -= next_component;
 		}
-		for (auto &c : component) c -= next_component;
 		out = vertex_partition{std::move(component), std::size_t(n - next_component)};
 	}
 
