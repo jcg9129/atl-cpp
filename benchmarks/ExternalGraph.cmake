@@ -47,7 +47,7 @@ function(atl_graph_external target benchmark)
         add_library(${adapter} STATIC "${source}")
         target_link_libraries(${adapter} PRIVATE atl_project_options)
         # In particular, do not link atl here: it would force LEMON to C++23.
-        if(lib STREQUAL "LEMON" OR benchmark STREQUAL "bfs" OR benchmark STREQUAL "dfs" OR benchmark STREQUAL "topological_order" OR benchmark STREQUAL "scc" OR benchmark STREQUAL "two_edge_connected_components" OR benchmark STREQUAL "biconnected_components")
+        if(lib STREQUAL "LEMON" OR benchmark STREQUAL "max_flow" OR benchmark STREQUAL "min_cost_flow" OR benchmark STREQUAL "bfs" OR benchmark STREQUAL "dfs" OR benchmark STREQUAL "topological_order" OR benchmark STREQUAL "scc" OR benchmark STREQUAL "two_edge_connected_components" OR benchmark STREQUAL "biconnected_components")
             set_target_properties(${adapter} PROPERTIES CXX_STANDARD 17)
             if(benchmark STREQUAL "csr" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
                 # LEMON 1.3.1 SmartDigraph pushes NodeT() before setting its fields;
@@ -57,6 +57,11 @@ function(atl_graph_external target benchmark)
         else()
             set_target_properties(${adapter} PROPERTIES CXX_STANDARD 23)
         endif()
+        if(lib STREQUAL "BGL" AND benchmark STREQUAL "min_cost_flow" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # GCC 15 falsely diagnoses Boost 1.83's adjacency-list edge iterator
+            # after inlining the native flow algorithms at -O3.
+            target_compile_options(${adapter} PRIVATE -Wno-maybe-uninitialized)
+        endif()
         target_include_directories(${adapter} SYSTEM PRIVATE "${ATL_BENCH_${lib}_INCLUDE}")
         target_compile_definitions(${adapter} PRIVATE "ATL_BENCH_HAS_${lib}")
         target_compile_definitions(${target} PRIVATE "ATL_BENCH_HAS_${lib}")
@@ -64,7 +69,7 @@ function(atl_graph_external target benchmark)
         if(lib STREQUAL "LEMON")
             target_link_libraries(${adapter} PRIVATE "${ATL_BENCH_LEMON_LIBRARY}")
         elseif(lib STREQUAL "ORTOOLS")
-            if(benchmark STREQUAL "csr" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            if((benchmark STREQUAL "csr" OR benchmark STREQUAL "max_flow") AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
                 # OR-Tools SVector's empty reserve/clear and Abseil IgnoreLeak
                 # trigger GCC 15 diagnostics after inlining their system headers.
                 target_compile_options(${adapter} PRIVATE -Wno-array-bounds -Wno-maybe-uninitialized)
@@ -89,6 +94,9 @@ function(atl_graph_external target benchmark)
             else()
                 # The graph API instantiates Abseil logging in this TU. Shared
                 # bundles expose the required Abseil libraries alongside ortools.
+                # Flow headers include generated protobuf declarations with this
+                # export marker; ortools::ortools supplies it in package mode.
+                target_compile_definitions(${adapter} PRIVATE OR_PROTO_DLL=)
                 file(GLOB _absl_libraries "${_ortools_libdir}/libabsl_*.so" "${_ortools_libdir}/libabsl_*.dylib")
                 target_link_libraries(${adapter} PRIVATE "${ATL_BENCH_ORTOOLS_LIBRARY}" ${_absl_libraries})
                 message(STATUS "graph OR-Tools: using shared-library fallback")
