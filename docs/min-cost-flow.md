@@ -141,7 +141,10 @@ adapter correctness checks. The comparison uses LEMON 1.3.1, Boost 1.83.0 and OR
 9.15; each adapter reports its linked version. Each timed external row builds
 its native graph from the same arcs and terminals inside timing, as the library
 rows build their residual network (after the common supply reduction).
-Fixed-supply APIs receive the original total positive supply. Each
+Fixed-supply APIs receive the original total positive supply. The row
+`library given the flow value` solves that same fixed s-t supply problem with
+`min_cost_feasible_flow`, so it is the like-for-like library row for them;
+`library` solves min-cost max-flow without knowing the value. Each
 external result must match the library's flow value and minimum cost. Every timed row also
 prints an untimed peak extra live allocation census and allocation count,
 including the native or residual graph built by the row. Server comparison numbers will come from
@@ -150,7 +153,7 @@ the CI record. ACL is not wired into the benchmark build or image.
 ### Standard families
 
 `benchmarks/graph/inputs.hpp` independently implements these distributions.
-The standard cases time complete solvers only: library, SPFA, Dijkstra, zkw,
+The standard cases time complete solvers only: library (also given the flow value), SPFA, Dijkstra, zkw,
 capacity scaling, cost scaling and cost scaling with price updates, subject to
 the family-specific pilot exclusions below. They check every retained solver's
 flow value and cost; the older shapes retain their core and certificate rows.

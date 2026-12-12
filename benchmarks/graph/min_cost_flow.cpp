@@ -560,6 +560,18 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 			measure(std::string(name) + " | " + label, [&] { return solve().cost; });
 		};
 		measure(std::string(name) + " | library", [&] { return g::min_cost_max_flow(n + 2, input.arcs, s, t).cost; });
+		// The same fixed s-t supply the external fixed-supply APIs receive.
+		auto const given_value = [&] {
+			std::vector<int64> b(n + 2, 0);
+			b[s] = requested;
+			b[t] = -requested;
+			return g::min_cost_feasible_flow(n + 2, input.arcs, std::move(b));
+		};
+		auto const fixed = given_value();
+		REQUIRE(fixed.has_value());
+		REQUIRE(fixed->value == reduced.value);
+		REQUIRE(fixed->cost == reduced.cost);
+		measure(std::string(name) + " | library given the flow value", [&] { return given_value()->cost; });
 		if (keep.spfa) run("by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
 		if (keep.dijkstra) run("by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
 		if (keep.zkw) run("by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
