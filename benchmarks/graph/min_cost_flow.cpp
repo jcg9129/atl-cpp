@@ -101,7 +101,9 @@ namespace {
 			auto answer = native->run();
 			REQUIRE(answer.value == expected.value);
 			REQUIRE(answer.cost == expected.cost);
-			if (timed) atl_bench::measure(row, [&] { return native->run(); }, true);
+			native.reset();
+			// atl rows build their residual graph from the arc list inside timing; so do these.
+			if (timed) atl_bench::measure(row, [&] { return prepare()->run(); }, true);
 		};
 #ifdef ATL_BENCH_HAS_BGL
 		check("Boost successive_shortest_path_nonnegative_weights", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, requested, 0); });

@@ -138,12 +138,13 @@ serial GCC 15 Release pilots keep one solve within
 uses this cutoff; permanent exclusions print the family, method and measured
 reason in an `ATL_BENCH_SKIP` line. Cycle-canceling remains available in the
 adapter correctness checks. The comparison uses LEMON 1.3.1, Boost 1.83.0 and OR-Tools
-9.15; each adapter reports its linked version. Native graphs are prepared
-outside timing from the same arcs and terminals (after the common supply reduction).
+9.15; each adapter reports its linked version. Each timed external row builds
+its native graph from the same arcs and terminals inside timing, as the library
+rows build their residual network (after the common supply reduction).
 Fixed-supply APIs receive the original total positive supply. Each
 external result must match the library's flow value and minimum cost. Every timed row also
-prints an untimed peak extra live allocation census and allocation count;
-prepared graph storage is excluded. Server comparison numbers will come from
+prints an untimed peak extra live allocation census and allocation count,
+including the native or residual graph built by the row. Server comparison numbers will come from
 the CI record. ACL is not wired into the benchmark build or image.
 
 ### Standard families

@@ -21,7 +21,7 @@ namespace max_flow_bench::external {
 		/** @brief Dense sink index. */
 		int sink;
 
-		/** @brief Build the native graph and map capacities outside timing. */
+		/** @brief Build the native graph and map capacities. */
 		ortools_prepared(std::size_t n, std::vector<arc> const &arcs, std::uint32_t s, std::uint32_t t)
 			: graph(static_cast<int>(n), static_cast<int>(arcs.size())), capacity(arcs.size()),
 			  source(static_cast<int>(s)), sink(static_cast<int>(t)) {

@@ -104,7 +104,9 @@ namespace {
 			auto native = prepare();
 			auto answer = native->run();
 			REQUIRE(answer == expected);
-			if (timed) atl_bench::measure(row, [&] { return native->run(); }, true);
+			native.reset();
+			// atl rows build their residual graph from the arc list inside timing; so do these.
+			if (timed) atl_bench::measure(row, [&] { return prepare()->run(); }, true);
 		};
 #ifdef ATL_BENCH_HAS_BGL
 		check("Boost push_relabel_max_flow", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, 0); });

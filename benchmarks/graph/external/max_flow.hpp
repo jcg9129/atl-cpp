@@ -20,7 +20,7 @@ namespace max_flow_bench::external {
 		std::int64_t capacity;
 	};
 
-	/** @brief Native graph prepared outside timing; each run resets solver state. */
+	/** @brief Native graph built from the input arcs; each run resets solver state. */
 	struct prepared {
 		/** @brief Release native graph storage. */
 		virtual ~prepared() = default;
@@ -28,7 +28,7 @@ namespace max_flow_bench::external {
 		virtual std::int64_t run() = 0;
 	};
 #ifdef ATL_BENCH_HAS_BGL
-	/** @brief Prepare the named native solver outside timing, preserving input arcs.
+	/** @brief Build the named native solver's graph, preserving input arcs.
 	 * Method: 0 selects push-relabel; 1 selects Boykov-Kolmogorov.
 	 */
 	std::unique_ptr<prepared> prepare_bgl(std::size_t n, std::vector<arc> const &arcs, std::uint32_t source, std::uint32_t sink, int method);
@@ -36,7 +36,7 @@ namespace max_flow_bench::external {
 	std::string bgl_version();
 #endif
 #ifdef ATL_BENCH_HAS_LEMON
-	/** @brief Prepare the named native solver outside timing, preserving input arcs.
+	/** @brief Build the named native solver's graph, preserving input arcs.
 	 * Method: 0 selects Preflow.
 	 */
 	std::unique_ptr<prepared> prepare_lemon(std::size_t n, std::vector<arc> const &arcs, std::uint32_t source, std::uint32_t sink, int method);
@@ -44,7 +44,7 @@ namespace max_flow_bench::external {
 	std::string lemon_version();
 #endif
 #ifdef ATL_BENCH_HAS_ORTOOLS
-	/** @brief Prepare the named native solver outside timing, preserving input arcs. */
+	/** @brief Build the named native solver's graph, preserving input arcs. */
 	std::unique_ptr<prepared> prepare_ortools(std::size_t n, std::vector<arc> const &arcs, std::uint32_t source, std::uint32_t sink);
 	/** @brief Version of the external library used by this adapter. */
 	std::string ortools_version();

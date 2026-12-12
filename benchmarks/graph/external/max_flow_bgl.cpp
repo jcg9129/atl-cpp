@@ -60,7 +60,7 @@ namespace max_flow_bench::external {
 			return net;
 		}
 
-		/** @brief Prepare native forward/reverse pairs outside timing. */
+		/** @brief Build native forward/reverse pairs. */
 		bgl_prepared(std::size_t n, std::vector<arc> const &arcs, std::uint32_t s, std::uint32_t t, int algorithm)
 			: graph(build(n, arcs)), source(s), sink(t), method(algorithm) {}
 
