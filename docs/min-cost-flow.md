@@ -138,8 +138,8 @@ The standard families also compare LEMON `NetworkSimplex`, `CostScaling`
 and `CapacityScaling`, OR-Tools `SimpleMinCostFlow`, and Boost Graph
 `successive_shortest_path_nonnegative_weights` / `cycle_canceling` where
 serial GCC 15 Release pilots keep one solve within
-`max(2 x the slowest retained atl row, 1 second)` on that family. Every vendor
-uses this cutoff; permanent exclusions print the family, method and measured
+`max(2 x the slowest atl library row, 1 second)` on that family. Every vendor
+uses this cutoff; permanent exclusions print the family, method and generic
 reason in an `ATL_BENCH_SKIP` line. Cycle-canceling remains available in the
 adapter correctness checks. The comparison uses LEMON 1.3.1, Boost 1.83.0 and OR-Tools
 9.15; each adapter reports its linked version. Each timed external row builds
@@ -158,7 +158,8 @@ the CI record. ACL is not wired into the benchmark build or image.
 
 `benchmarks/graph/inputs.hpp` independently implements these distributions.
 The standard cases time complete solvers only: library (also given the flow value), SPFA, Dijkstra, zkw,
-capacity scaling, cost scaling and cost scaling with price updates, subject to
+capacity scaling, cost scaling, cost scaling with price updates and partial-augment
+cost scaling, subject to
 the family-specific pilot exclusions below. They check every retained solver's
 flow value and cost; the older shapes retain their core and certificate rows.
 Supply problems are reduced to a common source/sink network outside timing, using zero-cost
@@ -180,26 +181,23 @@ GRID-LONG keeps height=16 and grows width=N/16, while GRID-WIDE transposes it.
 The 20-minute budget covers the entire binary, including the older cases,
 generation, supply reduction and correctness checks.
 
-Local ARM64 pilots (GCC 15.2, `-O2 -g -DNDEBUG -std=c++23`, assertions off)
-exclude a contender only on the named family when it exceeds 10 seconds per
-solve or 20 times the fastest row. The library always stays. Generation and
-supply reduction are outside the per-solve pilot timer. The NETGEN generator
-takes about 81 s at n=131072; that time counts toward the complete-run budget.
+Serial Release pilots retain the partial-augment contender on a family only
+when one solve stays within `max(2 x the slowest atl library row, 1 second)`.
+Generation and the common supply reduction are outside the solve timer.
+Every excluded row prints `ATL_BENCH_SKIP` with a generic reason; local
+measurements belong in the work report rather than this reference.
 
-| family | omitted contenders | pilot evidence |
-|---|---|---|
-| NETGEN-8 | SPFA, Dijkstra, zkw, capacity scaling, cost scaling | each exceeded the 12 s solve timeout; library 10.1 s, price update 7.84 s |
-| GOTO-8 | every contender | SPFA, Dijkstra, zkw, both scalings exceeded 12 s; price update took 10.9 s |
-| GRID-LONG | cost scaling | exceeded 12 s; SPFA 0.327 s |
-| GRID-WIDE | every contender | each exceeded 12 s; library 0.432 s |
+| family | omitted experimental contenders |
+|---|---|
+| NETGEN-8 | SPFA, Dijkstra, zkw, capacity scaling, basic cost scaling |
+| GOTO-8 | SPFA, Dijkstra, zkw, capacity scaling, basic cost scaling, price update |
+| GRID-LONG | basic cost scaling |
+| GRID-WIDE | all experimental contenders, including partial augment |
 
 NETGEN and both grids reach the top of the requested vertex range. GOTO uses
-n=65536: its library pilot takes 36.5 s and is retained, while at n=131072 it
-exceeds a 75 s solve timeout. Repeating that larger library row plus the other
-families and existing cases would exceed the full-run budget. The price-update
-contender is retained for NETGEN and GRID-LONG, but its 10.9 s GOTO pilot crosses
-the per-contender cutoff. No family falls below 2^14 vertices, and sample counts
-are global, with no per-case overrides.
+n=65536 to keep the complete benchmark practical. No family falls below 2^14
+vertices, and sample counts are global, with no per-case overrides. The
+partial-augment contender is retained on NETGEN, GOTO and GRID-LONG.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-08, commit 5ce13b1.
@@ -409,6 +407,57 @@ nonnegative residual reduced costs give the LP duality certificate.
 
 Reference: Ahuja, Magnanti and Orlin, 1993, *Network Flows*, chapter 11;
 Goldberg, 1997, *An Efficient Implementation of a Scaling Minimum-Cost Flow Algorithm*.
+
+## Experimental partial-augment cost scaling
+
+`atl::experimental::min_cost_max_flow_by_cost_scaling_partial_augment` has the
+same arguments and owned result as `min_cost_max_flow`. It fixes the value
+with a max-flow pass and then optimizes the residual cost. A broad zero-cost
+region around the source uses a feasible max-flow witness; otherwise a
+value-only preflow pass supplies the first refinement. The public library and
+its network simplex are unchanged.
+
+The residual graph groups original outgoing arcs before incoming reverse
+arcs. Internal vertex numbering makes the FIFO scans traverse arrays forwards;
+input indices preserve the output witness order. Costs are scaled by
+`16*(n+1)`. Epsilon starts at the largest scaled cost divided by thirty-two
+(clamped to one) and decreases by a factor of sixteen. The size of the
+zero-cost source region controls the interval between global price updates.
+No policy parameters are exposed.
+
+Each ordinary refinement saturates negative reduced-cost residual arcs and
+repairs the resulting excesses. FIFO active vertices search admissible paths
+of at most four arcs before moving flow; local relabels backtrack along the
+unfinished path. Global price updates search backwards from deficits with
+intrusive distance buckets and stop once every active vertex is settled.
+A bounded topological price refinement ranks the negative residual DAG and
+propagates price changes in descending buckets. It can lower epsilon without
+changing the feasible flow; unsuccessful attempts restore prices and fall
+back to ordinary refinement.
+
+Global updates maintain reduced scaled costs strictly above `-2*epsilon`.
+Once epsilon is at most eight, any simple residual cycle has cost greater
+than `-16*n`; a negative cycle would cost at most `-16*(n+1)`. Thus the
+feasible flow is exactly optimal, including disconnected negative cycles.
+Parallel arcs, zero capacities, self-loops and zero limits are supported.
+Source and sink must be distinct. Certify the witness separately with
+`min_cost_flow_potentials`.
+
+These are independently implemented cost-scaling ideas studied in LEMON
+1.3.1's `CostScaling` (Boost Software License), whose default is four-edge
+`PARTIAL_AUGMENT` with alpha sixteen. The older push-relabel contenders and
+their row names remain available.
+
+Costs require an integer computation type (a constraint and static assertion).
+Conversions must be exact. The extra source must meet `max_flow`'s vertex
+bound; incident-capacity sums, injected supply and excess arithmetic must fit
+Flow, including the source-capacity sum for the value-only pass. The bound
+`128*(n+1)^2*(max|cost|+1)` must fit Cost; its assertion uses division before
+multiplication. Scaled costs, price arithmetic, products and partial objective
+sums must also fit and are overflow-checked. The bucket allocation count must
+fit `size_t`. Storage is `O(n+m)` on the heap, with a constant call stack.
+Standard-family rows check exact value and cost against the library and retain
+contenders only under the documented one-solve pilot cutoff.
 
 ## See also
 

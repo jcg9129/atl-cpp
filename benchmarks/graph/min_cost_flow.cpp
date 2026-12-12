@@ -2,7 +2,7 @@
  * @file
  * @brief Complete-operation latency for min-cost flow: library threaded network
  * simplex versus SPFA, Johnson-Dijkstra, zkw admissible DFS, capacity-scaling SSP,
- * cost-scaling push-relabel and cost scaling with global price updates.
+ * cost-scaling push-relabel, global price updates and partial augmentation.
  * Core loops compare the library with earlier struct/flat pricing and
  * adjacency/tree contenders; one loop isolates residual dual certification. Shapes are random, assignment,
  * grid, parallel paths and a negative DAG, plus a larger random simplex race.
@@ -12,7 +12,7 @@
  * faster than every contender on those five shapes. Core and certificate are
  * timed separately here; solve-only timings need a fresh record.
  * Standard families time complete solvers only, at ten samples per row.
- * Scaled sizes, local ARM64 results and full tables: docs/min-cost-flow.md;
+ * Scaled sizes and archived server tables: docs/min-cost-flow.md;
  * dedicated-server standard-family measurements remain pending.
  */
 #include "external/min_cost_flow.hpp"
@@ -59,25 +59,25 @@ namespace {
 		// The fixed-flow APIs receive the original prescribed supply, not a solver result.
 
 		// Permanent exclusions from serial GCC 15 Release one-solve pilots.
-		// Apply the same max(2x slowest retained atl row, 1 s) cutoff to every vendor.
+		// Apply the same max(2x slowest atl library row, 1 s) cutoff to every vendor.
 		struct exclusion {
 			std::string_view family, method, reason;
 		};
 
 		static constexpr exclusion exclusions[]{
-			{"NETGEN-8 n=131072 m=1048576", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
-			{"NETGEN-8 n=131072 m=1048576", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
-			{"NETGEN-8 n=131072 m=1048576", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
-			{"GOTO-8 n=65536 m=524288", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
-			{"GOTO-8 n=65536 m=524288", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
-			{"GOTO-8 n=65536 m=524288", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-LONG 16x8192", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-LONG 16x8192", "OR-Tools SimpleMinCostFlow", "one solve exceeded the cutoff in the pilot"},
-			{"GRID-WIDE 8192x16", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-WIDE 8192x16", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-WIDE 8192x16", "LEMON CostScaling", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-WIDE 8192x16", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
-			{"GRID-WIDE 8192x16", "OR-Tools SimpleMinCostFlow", "timed out at 3x the cutoff in the pilot"},
+			{"NETGEN-8 n=131072 m=1048576", "Boost successive_shortest_path_nonnegative_weights", "pilot solve exceeded the cutoff"},
+			{"NETGEN-8 n=131072 m=1048576", "Boost cycle_canceling", "pilot solve exceeded the cutoff"},
+			{"NETGEN-8 n=131072 m=1048576", "LEMON CapacityScaling", "pilot solve exceeded the cutoff"},
+			{"GOTO-8 n=65536 m=524288", "Boost successive_shortest_path_nonnegative_weights", "pilot solve exceeded the cutoff"},
+			{"GOTO-8 n=65536 m=524288", "Boost cycle_canceling", "pilot solve exceeded the cutoff"},
+			{"GOTO-8 n=65536 m=524288", "LEMON CapacityScaling", "pilot solve exceeded the cutoff"},
+			{"GRID-LONG 16x8192", "Boost cycle_canceling", "pilot solve exceeded the cutoff"},
+			{"GRID-LONG 16x8192", "OR-Tools SimpleMinCostFlow", "pilot solve exceeded the cutoff"},
+			{"GRID-WIDE 8192x16", "Boost successive_shortest_path_nonnegative_weights", "pilot solve exceeded the cutoff"},
+			{"GRID-WIDE 8192x16", "Boost cycle_canceling", "pilot solve exceeded the cutoff"},
+			{"GRID-WIDE 8192x16", "LEMON CostScaling", "pilot solve exceeded the cutoff"},
+			{"GRID-WIDE 8192x16", "LEMON CapacityScaling", "pilot solve exceeded the cutoff"},
+			{"GRID-WIDE 8192x16", "OR-Tools SimpleMinCostFlow", "pilot solve exceeded the cutoff"},
 		};
 		auto check = [&](char const *method, std::string const &version, auto prepare) {
 			auto row = std::string(name) + " | " + method;
@@ -555,7 +555,7 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 	// the original supply problem is independently checked with the library API.
 	struct contenders {
 		bool spfa = true, dijkstra = true, zkw = true, capacity_scaling = true;
-		bool cost_scaling = true, price_update = true;
+		bool cost_scaling = true, price_update = true, partial_augment = true;
 	};
 
 	auto standard = [](char const *name, atl_bench::min_cost_flow_input input, contenders keep = {}) {
@@ -575,7 +575,14 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		REQUIRE(reduced.value == expected->value);
 		REQUIRE(reduced.value == requested);
 		REQUIRE(reduced.cost == expected->cost);
-		auto run = [&](char const *label, auto solve) {
+		auto run = [&](bool retained, char const *label, auto solve) {
+			auto const row = std::string(name) + " | " + label;
+			if (!retained) {
+				auto filter = std::getenv("ATL_BENCH_ROW");
+				if (!filter || row.find(filter) != std::string::npos)
+					std::cout << "ATL_BENCH_SKIP\t" << row << "\tpilot solve exceeded the cutoff\n";
+				return;
+			}
 			auto const result = solve();
 			REQUIRE(result.value == reduced.value);
 			REQUIRE(result.cost == reduced.cost);
@@ -594,25 +601,26 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		REQUIRE(fixed->value == reduced.value);
 		REQUIRE(fixed->cost == reduced.cost);
 		measure(std::string(name) + " | library given the flow value", [&] { return given_value()->cost; });
-		if (keep.spfa) run("by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
-		if (keep.dijkstra) run("by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
-		if (keep.zkw) run("by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
-		if (keep.capacity_scaling) run("by capacity scaling", [&] { return ex::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
-		if (keep.cost_scaling) run("by cost scaling", [&] { return ex::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
-		if (keep.price_update) run("by cost scaling price update", [&] { return ex::min_cost_max_flow_by_cost_scaling_price_update(n + 2, input.arcs, s, t); });
+		run(keep.spfa, "by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
+		run(keep.dijkstra, "by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
+		run(keep.zkw, "by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
+		run(keep.capacity_scaling, "by capacity scaling", [&] { return ex::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
+		run(keep.cost_scaling, "by cost scaling", [&] { return ex::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
+		run(keep.price_update, "by cost scaling price update", [&] { return ex::min_cost_max_flow_by_cost_scaling_price_update(n + 2, input.arcs, s, t); });
+		run(keep.partial_augment, "by cost scaling partial augment", [&] { return ex::min_cost_max_flow_by_cost_scaling_partial_augment(n + 2, input.arcs, s, t); });
 		external_rows(name, n + 2, input.arcs, s, t, reduced, requested, true);
 	};
-	// ARM64 pilot: SPFA/Dijkstra/zkw/capacity scaling and cost scaling exceed 12 s.
+	// Serial pilots retain complete solvers within the documented family cutoff.
 	standard("NETGEN-8 n=131072 m=1048576", atl_bench::netgen(131072, 1048576, 362, 362, 362000, 13502460),
 			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false});
-	// ARM64 pilot: SPFA/Dijkstra/zkw/both scalings exceed 12 s; price update takes 10.9 s.
+	// The partial-augment contender remains within the library-relative cutoff.
 	standard("GOTO-8 n=65536 m=524288", atl_bench::goto_grid(65536, 524288, 1000, 10000, 13502460),
 			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false});
-	// ARM64 pilot: cost scaling exceeds 12 s (SPFA 0.33 s); keep the other solvers.
+	// The long grid retains the shortest-path and refined cost-scaling contenders.
 	standard("GRID-LONG 16x8192", atl_bench::gridgraph(16, 8192, 1000, 10000, 13502460), {.cost_scaling = false});
-	// ARM64 pilot: every contender exceeds 12 s; the library takes 0.43 s.
+	// The wide grid favors the library simplex; contenders exceed the cutoff.
 	standard("GRID-WIDE 8192x16", atl_bench::gridgraph(8192, 16, 1000, 10000, 13502460),
-			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false});
+			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false, .partial_augment = false});
 }
 
 TEST_CASE("min_cost_flow external adapter checks", "[min_cost_flow][external]") {

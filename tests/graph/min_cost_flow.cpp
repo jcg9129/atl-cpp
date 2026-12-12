@@ -114,6 +114,11 @@ TEST_CASE("min_cost_flow: the race contenders agree with the library simplex", "
 	while (t == s) t = g::vertex_id(rng() % n);
 	auto const library = g::min_cost_max_flow(n, edges, s, t);
 
+	auto const partial = ex::min_cost_max_flow_by_cost_scaling_partial_augment(n, edges, s, t);
+	REQUIRE(partial.value == library.value);
+	REQUIRE(partial.cost == library.cost);
+	certify(n, edges, s, t, partial);
+
 	auto const scaled = ex::min_cost_max_flow_by_cost_scaling_price_update(n, edges, s, t);
 	REQUIRE(scaled.value == library.value);
 	REQUIRE(scaled.cost == library.cost);
@@ -521,4 +526,74 @@ TEST_CASE("min_cost_flow: a supply sum of max(Flow) stays feasible", "[graph]") 
 	REQUIRE(result.has_value());
 	REQUIRE(result->value == top);
 	REQUIRE(result->cost == -int64(top));
+}
+
+TEST_CASE("partial augment cost scaling certifies cyclic random networks and limits", "[graph]") {
+	std::mt19937_64 rng(0x1979);
+	for (int trial = 0; trial < 240; ++trial) {
+		std::size_t const n = 2 + std::size_t(rng() % 29);
+		std::vector<g::flow_arc<int64, int64>> edges;
+		for (std::size_t a = 0, m = std::size_t(rng() % (6 * n)); a < m; ++a)
+			edges.push_back({uint32(rng() % n), uint32(rng() % n), int64(rng() % 12), int64(rng() % 51) - 25});
+		uint32 const s = uint32(rng() % n), t = uint32((s + 1 + rng() % (n - 1)) % n);
+		int64 const limit = trial % 3 == 0 ? std::numeric_limits<int64>::max() : int64(rng() % 21);
+		auto const expected = g::min_cost_max_flow(n, edges, s, t, limit);
+		auto const actual = ex::min_cost_max_flow_by_cost_scaling_partial_augment(n, edges, s, t, limit);
+		REQUIRE(actual.value == expected.value);
+		REQUIRE(actual.cost == expected.cost);
+		certify(n, edges, s, t, actual, limit);
+	}
+}
+
+TEST_CASE("partial augment cost scaling handles loops parallel arcs and disconnected terminals", "[graph]") {
+	std::vector<g::flow_arc<int64, int64>> const edges{
+		{0, 1, 0, -20}, {0, 1, 3, -4}, {0, 1, 2, 7}, {1, 2, 9, 1}, {0, 0, 3, -9}, {1, 1, 2, 0}, {2, 2, 4, 8}, {3, 4, 2, -5}, {4, 3, 2, 1}};
+	for (int64 const limit : {int64(0), int64(2), int64(100)}) {
+		auto const expected = g::min_cost_max_flow(6, edges, 0, 2, limit);
+		auto const actual = ex::min_cost_max_flow_by_cost_scaling_partial_augment(6, edges, 0, 2, limit);
+		REQUIRE(actual.value == expected.value);
+		REQUIRE(actual.cost == expected.cost);
+		certify(6, edges, 0, 2, actual, limit);
+	}
+	auto const disconnected = ex::min_cost_max_flow_by_cost_scaling_partial_augment(6, edges, 0, 5);
+	REQUIRE(disconnected.value == 0);
+	REQUIRE(disconnected.cost == g::min_cost_max_flow(6, edges, 0, 5).cost);
+	certify(6, edges, 0, 5, disconnected);
+	std::vector<g::flow_arc<int64, int64>> const empty;
+	certify(2, empty, 0, 1, ex::min_cost_max_flow_by_cost_scaling_partial_augment(2, empty, 0, 1));
+	// The shared s-t API requires distinct terminals, even when disconnected.
+	REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_cost_scaling_partial_augment(6, edges, 5, 5); }));
+}
+
+TEST_CASE("partial augment cost scaling checks its arithmetic bound", "[graph]") {
+	int64 const bound = std::numeric_limits<int64>::max() / 128 / 3 / 3;
+	for (int64 const sign : {int64(-1), int64(1)}) {
+		std::vector<g::flow_arc<int64, int64>> const edges{{0, 1, 1, sign * (bound - 1)}};
+		auto const actual = ex::min_cost_max_flow_by_cost_scaling_partial_augment(2, edges, 0, 1);
+		REQUIRE(actual.value == 1);
+		REQUIRE(actual.cost == edges[0].cost);
+		certify(2, edges, 0, 1, actual);
+		REQUIRE(actual.cost == g::min_cost_max_flow(2, edges, 0, 1).cost);
+		std::vector<g::flow_arc<int64, int64>> const outside{{0, 1, 1, sign * bound}};
+		REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_cost_scaling_partial_augment(2, outside, 0, 1); }));
+	}
+	std::vector<g::flow_arc<int64, int64>> const lowest{{0, 1, 1, std::numeric_limits<int64>::lowest()}};
+	REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_cost_scaling_partial_augment(2, lowest, 0, 1); }));
+}
+
+TEST_CASE("partial augment cost scaling certifies a broad zero-cost supply region", "[graph]") {
+	std::vector<g::flow_arc<int64, int64>> edges;
+	for (uint32 v = 1; v <= 12; ++v) {
+		edges.push_back({0, v, 3, 0});
+		edges.push_back({v, v + 12, 4, int64(v) - 8});
+		edges.push_back({v + 12, 25, 3, int64(v % 3)});
+		edges.push_back({v, v % 12 + 1, 2, -1});
+	}
+	for (int64 const limit : {int64(5), int64(100)}) {
+		auto const actual = ex::min_cost_max_flow_by_cost_scaling_partial_augment(26, edges, 0, 25, limit);
+		auto const expected = g::min_cost_max_flow(26, edges, 0, 25, limit);
+		REQUIRE(actual.value == expected.value);
+		REQUIRE(actual.cost == expected.cost);
+		certify(26, edges, 0, 25, actual, limit);
+	}
 }
