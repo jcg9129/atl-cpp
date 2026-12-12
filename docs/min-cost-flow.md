@@ -357,15 +357,18 @@ provides `min_cost_max_flow_by_spfa`, `min_cost_max_flow_by_dijkstra`,
 `min_cost_max_flow_by_cost_scaling` and
 `min_cost_max_flow_by_cost_scaling_price_update`. They share the maximum-flow
 entry's template defaults, arguments and witness. SPFA is the readable oracle;
-all contenders are cross-checked for value and cost, and the oracle and global
-price update implementation also receive dual checks in tests.
+all contenders are cross-checked for value and cost. The oracle, capacity
+scaling and refined cost-scaling implementations also receive primal and dual
+checks in tests.
 
-SSP and zkw require no negative-cost input cycles. Both scaling contenders
-retain that documented input restriction; use the library for arbitrary
-negative cycles. All experimental intermediate arithmetic must fit its types:
+SSP and zkw require no negative-cost input cycles. Capacity scaling requires
+nonnegative input costs, including zero-capacity edges (asserted); use the
+library for arbitrary signed costs and negative cycles. Basic and price-update
+cost scaling retain their no-negative-cycle precondition. All experimental intermediate arithmetic must fit its types:
 F covers incident-capacity excesses and injected supply; C covers path sums,
 reduced costs, potentials, each objective product and sum. Capacity scaling
-also forms `2*(1+sum|cost|)`; cost scaling forms `abs((n+1)*cost)`, epsilon-scaled
+also forms the checked closure reward `n*max(cost)+1`; cost scaling forms
+`abs((n+1)*cost)`, epsilon-scaled
 labels and price shifts. Exact epsilon scaling needs integer-valued costs.
 Cost scaling also inherits `max_flow_value`'s n < 2³¹ and source-capacity
 sum bounds. All experimental residuals have at most UINT32_MAX/2 edges,
@@ -465,3 +468,46 @@ contenders only under the documented one-solve pilot cutoff.
 - [Maximum flow and lower bounds](max-flow.md)
 - [Dense assignment](assignment.md)
 - [128-bit integers](int128.md)
+
+## Experimental capacity scaling
+
+`atl::experimental::min_cost_max_flow_by_capacity_scaling` uses a capacity
+threshold to route excesses to deficits in a residual circulation. A
+sink-to-source closure arc has capacity bounded by the requested limit and
+the source's outgoing capacity. Its reward `n*max(input cost)+1` exceeds the
+cost of any simple source-to-sink path, so minimizing circulation cost first
+maximizes flow value. The returned objective excludes the closure, and the
+owned per-edge witness follows input order, including parallel arcs and loops.
+
+The initial delta is the largest power of two no greater than both the
+largest original capacity and the closure capacity. The closure starts fully
+used, creating source excess and sink deficit. Its return residual is hidden
+until the unit phase: a failed coarse search retains supply for the next
+threshold rather than cancelling it and forcing later phases to repair that
+cancellation. At each phase the solver
+saturates eligible negative-reduced-cost arcs, creating excesses and deficits.
+Dijkstra searches arcs of residual capacity at least delta and stops when the
+nearest eligible deficit reaches the heap top. It pushes the full path
+bottleneck, then divides delta by four, ending with delta one. An explicit
+deficit list prevents searches after all eligible deficits have disappeared.
+
+The indexed binary heap stores one entry per queued vertex and supports
+decrease-key. Only settled vertices receive potential updates, by their
+shortest distance minus the target distance. This differs from the usual
+clamped all-vertex update by a common offset and preserves the same reduced
+costs. Heap and search storage are reused. Residual arrays group arcs by tail
+and store reverse indices, giving O(n+m) heap storage and O(1) call stack.
+The worst-case bound is O(m log U (m+n log n)), where U bounds capacities.
+These ideas were studied in LEMON 1.3.1 CapacityScaling (Boost Software
+License 1.0); the implementation is independent.
+
+This contender requires nonnegative input costs and integer-valued capacities.
+Negative edges, including those on negative cycles, assert with `ATL_ASSERT`;
+without assertions they violate the preconditions. The closure reward must
+fit C, checked by division before multiplication. Every excess and its
+negation must fit F. Distances, potentials, reduced-cost arithmetic, each
+flow-times-cost product and partial objective sum must fit C. Additions,
+subtractions and products are checked before evaluation with `ATL_ASSERT`,
+using the library's arithmetic helpers. Conversions must be exact, vector sizes
+must fit, n is below `none-1`, and at most `UINT32_MAX/2` residual edge pairs
+are admitted, including the closure. No template policy parameters are added.

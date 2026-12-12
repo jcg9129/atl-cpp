@@ -58,7 +58,7 @@ namespace {
 
 		// The fixed-flow APIs receive the original prescribed supply, not a solver result.
 
-		// Permanent exclusions from serial GCC 15 Release one-solve pilots.
+		// Exclusions rechecked with serial GCC 15 Release one-solve pilots.
 		// Apply the same max(2x slowest atl library row, 1 s) cutoff to every vendor.
 		struct exclusion {
 			std::string_view family, method, reason;
@@ -384,9 +384,12 @@ namespace {
 		auto const zkw = ex::min_cost_max_flow_by_zkw(n, edges, s, t);
 		REQUIRE(want.value == zkw.value);
 		REQUIRE(want.cost == zkw.cost);
-		auto const sc = ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t);
-		REQUIRE(want.value == sc.value);
-		REQUIRE(want.cost == sc.cost);
+		bool const capacity_feasible = std::ranges::all_of(edges, [](auto const &e) { return e.cost >= 0; });
+		if (capacity_feasible) {
+			auto const sc = ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t);
+			REQUIRE(want.value == sc.value);
+			REQUIRE(want.cost == sc.cost);
+		}
 		auto const dij = ex::min_cost_max_flow_by_dijkstra(n, edges, s, t);
 		REQUIRE(want.value == dij.value);
 		REQUIRE(want.cost == dij.cost);
@@ -407,9 +410,13 @@ namespace {
 		measure(std::string(name) + " | by zkw", [&] {
 			return ex::min_cost_max_flow_by_zkw(n, edges, s, t).cost;
 		});
-		measure(std::string(name) + " | by capacity scaling", [&] {
-			return ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t).cost;
-		});
+		if (capacity_feasible) {
+			measure(std::string(name) + " | by capacity scaling", [&] {
+				return ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t).cost;
+			});
+		} else {
+			std::cout << "ATL_BENCH_SKIP\t" << name << " | by capacity scaling\tnonnegative input costs required\n";
+		}
 		measure(std::string(name) + " | library", [&] {
 			return g::min_cost_max_flow(n, edges, s, t).cost;
 		});
@@ -610,7 +617,7 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		run(keep.partial_augment, "by cost scaling partial augment", [&] { return ex::min_cost_max_flow_by_cost_scaling_partial_augment(n + 2, input.arcs, s, t); });
 		external_rows(name, n + 2, input.arcs, s, t, reduced, requested, true);
 	};
-	// Serial pilots retain complete solvers within the documented family cutoff.
+	// Rechecked SSP-family pilots retain the same rows under the family cutoff.
 	standard("NETGEN-8 n=131072 m=1048576", atl_bench::netgen(131072, 1048576, 362, 362, 362000, 13502460),
 			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false});
 	// The partial-augment contender remains within the library-relative cutoff.

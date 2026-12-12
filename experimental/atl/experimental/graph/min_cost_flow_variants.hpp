@@ -28,7 +28,7 @@
  * injected supply is sufficient); Cost covers path sums, reduced costs,
  * potentials, cost-times-flow products and partial objective sums. No rounding
  * tolerance is applied. SSP costs need headroom for infinity=max(Cost).
- * Capacity scaling also requires 2*(1+sum|cost|) and its potential differences
+ * Capacity scaling requires nonnegative input costs and n*max(cost)+1
  * to fit Cost; cost scaling requires abs((n+1)*cost) and eps*distance to fit Cost.
  * Cost scaling inherits max_flow_value's n < 2^31 and source-capacity sum
  * bounds; residuals allow at most UINT32_MAX/2 edges (closure arc included).
@@ -42,7 +42,8 @@
  * certificate definitionally (feasibility + no negative residual cycle +
  * non-negative reduced costs); `min_cost_max_flow_by_cost_scaling_price_update`
  * and `min_cost_max_flow_by_cost_scaling_partial_augment` are certified the
- * same way and `detail::network_simplex_by_adjacency` must
+ * same way. Capacity scaling has random primal/dual and arithmetic-boundary
+ * tests. `detail::network_simplex_by_adjacency` must
  * reproduce the library simplex's flows exactly (tests/graph/min_cost_flow.cpp);
  * the others are checked by flow value and cost in the benchmark binary only.
  */
@@ -279,26 +280,26 @@ namespace atl::experimental {
 	}
 
 	/**
-	 * @brief Capacity-scaling SSP (Edmonds–Karp scaling), in its natural
-	 *        excess/deficit circulation form: phases with threshold delta
-	 *        halving each round; at phase start every residual arc with
-	 *        capacity >= delta and negative reduced cost is saturated
-	 *        outright, then Dijkstra routes delta-sized excesses to deficits.
-	 *        Removes SSP's dependence on the flow value: O(m log U · m log n).
-	 *        The s-t problem is reduced to a min-cost circulation via a t->s
-	 *        arc of cost -2 · (1 + sum |cost|).
-	 * @pre no negative-cost cycle in the input.
+	 * @brief Capacity-scaling primal-dual circulation with a factor of four,
+	 * indexed binary-heap Dijkstra, nearest-deficit early stop and settled-only
+	 * potential updates. A negative-reward sink-to-source arc maximizes value.
+	 * @pre Input costs are nonnegative (asserted, including zero-capacity arcs).
+	 * Negative edges and negative cycles are outside this contender's contract.
+	 * @pre Capacities are integer-valued. Conversions are exact; excesses fit F.
+	 * C holds n*max(cost)+1, distances, potentials, their sums/differences,
+	 * flow-times-cost products and partial objective sums. Arithmetic is checked
+	 * before addition, subtraction and multiplication with ATL_ASSERT enabled.
 	 * @tparam Flow Flow arithmetic, or void for the edge capacity type.
 	 * @tparam Cost Cost arithmetic, or void for the edge cost type.
-	 * @tparam EdgeList Const forward costed edge range without lower bounds.
-	 * @param n Vertex count; ids are below n and n < none-1.
-	 * @param edges Stable input edges in witness order.
-	 * @param source Source vertex, distinct from sink.
-	 * @param sink Sink vertex.
-	 * @param limit Nonnegative maximum value.
-	 * @return Owned value, cost and per-edge flow, without a dual.
-	 * @pre Numeric intermediates obey the bounds in this file's contract.
-	 * @note Not constexpr (runtime residual construction and queue operations).
+	 * @tparam EdgeList Stable const forward costed edge range without lower bounds.
+	 * @param n Vertex count, below none-1.
+	 * @param edges Input edges, in output witness order.
+	 * @param source Valid source vertex, distinct from sink.
+	 * @param sink Valid sink vertex.
+	 * @param limit Nonnegative maximum flow value.
+	 * @return Exact maximum value, minimum cost and owned per-edge flows.
+	 * @complexity O(m log U (m+n log n)) time, O(n+m) heap storage and O(1) stack.
+	 * @note Runtime only. Allocation failures propagate. No tie order is promised.
 	 */
 	template<typename Flow = void, typename Cost = void, graph::cost_capacitated_edge_list EdgeList>
 		requires(graph::detail::cost_network<graph::detail::flow_t<Flow, EdgeList>, graph::detail::cost_type<Cost, EdgeList>, EdgeList>
@@ -308,87 +309,153 @@ namespace atl::experimental {
 		graph::detail::flow_t<Flow, EdgeList> limit = (std::numeric_limits<graph::detail::flow_t<Flow, EdgeList>>::max)()) {
 		using F = graph::detail::flow_t<Flow, EdgeList>;
 		using C = graph::detail::cost_type<Cost, EdgeList>;
-		atl_assert(source < n && sink < n && source != sink && limit >= 0);
-		atl_assert(n < graph::none);
+		atl_assert(n < graph::none - 1 && source < n && sink < n && source != sink && limit >= 0);
 		graph::min_cost_flow_result<F, C> r;
-
-		C big = 1;
-		F out = 0;
+		C largest = 0;
+		F out = 0, top = 0;
 		std::vector<graph::flow_arc<F, C>> arcs;
-		for (auto const &e : edges) {
-			arcs.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e)),
-							C(graph::cost(e))});
-			C const c = C(graph::cost(e));
-			atl_assert(c != std::numeric_limits<C>::lowest());
-			graph::detail::add_flow(big, c < C(0) ? C(-c) : c);
-			if (graph::vertex_id(graph::source(e)) == source)
-				out = F(graph::capacity(e)) > limit - out ? limit : F(out + F(graph::capacity(e)));
+		if constexpr (std::ranges::sized_range<EdgeList const>) {
+			atl_assert(std::ranges::size(edges) < arcs.max_size());
+			arcs.reserve(std::ranges::size(edges) + 1);
 		}
-		big = graph::detail::cost_product(big, C(2)); // any simple-path cost is strictly beaten by one t->s unit
-		arcs.push_back({sink, source, (std::min)(limit, out), C(-big)});
+		for (auto const &e : edges) {
+			atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0 && graph::cost(e) >= 0);
+			arcs.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e)), C(graph::cost(e))});
+			atl_assert(arcs.size() < (std::numeric_limits<uint32>::max)() / 2);
+			largest = (std::max)(largest, arcs.back().cost);
+			top = (std::max)(top, arcs.back().capacity);
+			if (arcs.back().from == source && arcs.back().to != source)
+				out = arcs.back().capacity > limit - out ? limit : F(out + arcs.back().capacity);
+		}
+		if constexpr (std::numeric_limits<C>::is_integer && std::numeric_limits<C>::digits < std::numeric_limits<std::size_t>::digits)
+			atl_assert(n <= std::size_t((std::numeric_limits<C>::max)()));
+		// Strictly beats every simple source-to-sink path. Division checks
+		// the bound before multiplication; the objective excludes this arc.
+		atl_assert(largest <= ((std::numeric_limits<C>::max)() - 1) / C(n));
+		C const reward = C(graph::detail::cost_product(C(n), largest) + 1);
+		arcs.push_back({sink, source, out, C(-reward)});
 		graph::detail::cost_residual<F, C> net(n, arcs);
-
-		C constexpr unreached = (std::numeric_limits<C>::max)();
 		std::vector<C> pi(n, 0), dist(n);
 		std::vector<F> excess(n, 0);
-		std::vector<uint32> in_arc(n);
-		std::priority_queue<std::pair<C, uint32>, std::vector<std::pair<C, uint32>>, std::greater<>>
-			heap;
+		// Start with the closure fully used, but hide its return residual
+		// until the unit phase. A coarse phase must retain unroutable excess
+		// for smaller thresholds instead of cancelling its injected supply.
+		uint32 const closure = net.input_arc.back(), fallback = net.mate[closure];
+		net.capacity[closure] = 0;
+		net.capacity[fallback] = 0;
+		excess[source] = out;
+		excess[sink] = F(-out);
+		std::vector<uint32> in_arc(n), position(n, graph::none), settled, deficits;
 
-		F top = 0;
-		for (auto const c : net.capacity) top = (std::max)(top, c);
+		struct label {
+			C distance;
+			uint32 vertex;
+		};
+
+		std::vector<label> heap;
+		heap.reserve(n);
+		settled.reserve(n);
+		deficits.reserve(n);
+		auto const reduced = [&](C c, C from, C to) {
+			graph::detail::add_flow(c, from);
+			return graph::detail::flow_difference(c, to);
+		};
+		auto const offer = [&](uint32 v, C d) {
+			uint32 at = position[v];
+			if (at == graph::none) {
+				at = uint32(heap.size());
+				heap.push_back({d, v});
+			}
+			while (at != 0) {
+				uint32 const parent = (at - 1) / 2;
+				if (heap[parent].distance <= d) break;
+				heap[at] = heap[parent];
+				position[heap[at].vertex] = at;
+				at = parent;
+			}
+			heap[at] = {d, v};
+			position[v] = at;
+		};
 		F delta = 1;
+		top = (std::min)(top, out);
 		while (delta <= top / 2) delta *= 2;
-		for (; delta > 0; delta /= 2) {
+		for (;;) {
+			// Complete the closure residual pair when every positive
+			// integer capacity is eligible; returning unused supply is now safe.
+			if (delta == 1) net.capacity[fallback] = out;
+			// Restore dual feasibility on the newly admitted residual arcs.
 			for (uint32 v = 0; v < n; ++v)
 				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
 					if (net.capacity[a] < delta) continue;
 					uint32 const w = net.head[a];
-					if (net.cost[a] + pi[v] - pi[w] >= C(0)) continue;
-					graph::detail::add_flow(excess[v], F(-net.capacity[a]));
-					graph::detail::add_flow(excess[w], net.capacity[a]);
-					net.capacity[net.mate[a]] += net.capacity[a];
+					if (reduced(net.cost[a], pi[v], pi[w]) >= C(0)) continue;
+					F const amount = net.capacity[a];
+					graph::detail::add_flow(excess[v], F(-amount));
+					graph::detail::add_flow(excess[w], amount);
+					net.capacity[net.mate[a]] += amount;
 					net.capacity[a] = 0;
 				}
+			deficits.clear();
+			for (uint32 v = 0; v < n; ++v)
+				if (excess[v] <= -delta) deficits.push_back(v);
+			std::size_t next_deficit = 0;
 			for (uint32 src = 0; src < n; ++src)
 				while (excess[src] >= delta) {
-					// Dijkstra over reduced costs in the delta-residual, to
-					// the nearest delta-deficit
-					std::ranges::fill(dist, unreached);
-					dist[src] = 0;
-					heap.push({0, src});
+					while (next_deficit < deficits.size() && excess[deficits[next_deficit]] > -delta) ++next_deficit;
+					if (next_deficit == deficits.size()) break;
+					offer(src, C(0));
 					uint32 dst = src;
-					C reach = unreached;
+					C reach = 0;
 					while (!heap.empty()) {
-						auto const [d, v] = heap.top();
-						heap.pop();
-						if (d != dist[v]) continue;
+						auto const [d, v] = heap.front();
 						if (excess[v] <= -delta) {
 							dst = v;
 							reach = d;
 							break;
 						}
+						position[v] = graph::none - 1;
+						dist[v] = d;
+						settled.push_back(v);
+						label const last = heap.back();
+						heap.pop_back();
+						if (!heap.empty()) {
+							uint32 at = 0;
+							while (std::size_t(at) * 2 + 1 < heap.size()) {
+								uint32 child = at * 2 + 1;
+								if (child + 1 < heap.size() && heap[child + 1].distance < heap[child].distance) ++child;
+								if (last.distance <= heap[child].distance) break;
+								heap[at] = heap[child];
+								position[heap[at].vertex] = at;
+								at = child;
+							}
+							heap[at] = last;
+							position[last.vertex] = at;
+						}
+						C base = d;
+						graph::detail::add_flow(base, pi[v]);
 						for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
 							if (net.capacity[a] < delta) continue;
-							uint32 const w = net.head[a];
-							C const step = C(net.cost[a] + pi[v] - pi[w]);
-							if (dist[w] == unreached || d + step < dist[w]) {
-								dist[w] = d + step;
+							uint32 const w = net.head[a], at = position[w];
+							if (at == graph::none - 1) continue;
+							C const candidate = reduced(net.cost[a], base, pi[w]);
+							atl_assert(candidate >= d);
+							if (at == graph::none || candidate < heap[at].distance) {
 								in_arc[w] = a;
-								heap.push({dist[w], w});
+								offer(w, candidate);
 							}
 						}
 					}
-					while (!heap.empty()) heap.pop();
-					if (dst == src) break; // no deficit in reach: next phase
-					for (uint32 v = 0; v < n; ++v)
-						if (dist[v] != unreached)
-							pi[v] += (std::min)(dist[v], reach);
-						else
-							pi[v] += reach;
-					// push the whole bottleneck, not just delta: the threshold
-					// only gates which arcs and excesses participate
-					F push = (std::min)(excess[src], F(-excess[dst]));
+					// Subtracting reach from the usual clamped update changes
+					// only a common offset: unsettled potentials stay untouched.
+					for (uint32 v : settled) {
+						if (dst != src) graph::detail::add_flow(pi[v], graph::detail::flow_difference(dist[v], reach));
+						position[v] = graph::none;
+					}
+					for (auto const &entry : heap) position[entry.vertex] = graph::none;
+					heap.clear();
+					settled.clear();
+					if (dst == src) break;
+					F push = (std::min)(excess[src], graph::detail::flow_difference(F(0), excess[dst]));
 					for (uint32 v = dst; v != src; v = net.head[net.mate[in_arc[v]]])
 						push = (std::min)(push, net.capacity[in_arc[v]]);
 					for (uint32 v = dst; v != src; v = net.head[net.mate[in_arc[v]]]) {
@@ -398,12 +465,15 @@ namespace atl::experimental {
 					excess[src] -= push;
 					excess[dst] += push;
 				}
+			if (delta == 1) break;
+			delta = delta <= 4 ? F(1) : F(delta / 4);
 		}
-
+		for (auto const ex : excess) atl_assert(ex == 0);
 		r.edge_flow = graph::detail::edge_flows(net);
 		r.value = r.edge_flow.back();
 		r.edge_flow.pop_back();
-		for (std::size_t i = 0; i < r.edge_flow.size(); ++i) graph::detail::add_flow(r.cost, graph::detail::cost_product(C(r.edge_flow[i]), arcs[i].cost));
+		for (std::size_t i = 0; i < r.edge_flow.size(); ++i)
+			graph::detail::add_flow(r.cost, graph::detail::cost_product(C(r.edge_flow[i]), arcs[i].cost));
 		return r;
 	}
 

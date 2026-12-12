@@ -337,7 +337,7 @@ struct atl::graph::graph_traits<renamed_cost_arc> {
 static_assert(g::cost_capacitated_edge_list<std::vector<renamed_cost_arc>>);
 
 TEST_CASE("min_cost_flow: the scaling variants read endpoints through graph_traits", "[graph]") {
-	std::vector<renamed_cost_arc> const edges{{0, 1, 5, 1}, {0, 2, 4, 3}, {1, 2, 2, -1}, {1, 3, 3, 4}, {2, 3, 6, 2}, {0, 3, 1, 9}};
+	std::vector<renamed_cost_arc> const edges{{0, 1, 5, 1}, {0, 2, 4, 3}, {1, 2, 2, 1}, {1, 3, 3, 4}, {2, 3, 6, 2}, {0, 3, 1, 9}};
 	std::vector<g::flow_arc<int64, int64>> plain;
 	for (auto const &e : edges) plain.push_back({e.tail, e.head, e.cap, e.price});
 	auto const want = g::min_cost_max_flow(std::size_t(4), plain, 0, 3);
@@ -596,4 +596,84 @@ TEST_CASE("partial augment cost scaling certifies a broad zero-cost supply regio
 		REQUIRE(actual.cost == expected.cost);
 		certify(26, edges, 0, 25, actual, limit);
 	}
+}
+
+TEST_CASE("capacity scaling: random cyclic multigraphs are certified", "[graph][capacity_scaling]") {
+	std::mt19937_64 rng(0xcab5ca1e);
+	for (int trial = 0; trial < 300; ++trial) {
+		std::size_t const n = 2 + std::size_t(rng() % 40);
+		g::vertex_id const source = g::vertex_id(rng() % n);
+		g::vertex_id sink = g::vertex_id(rng() % n);
+		while (sink == source) sink = g::vertex_id(rng() % n);
+		std::vector<g::flow_arc<int64, int64>> edges;
+		std::size_t const m = std::size_t(rng() % (5 * n));
+		for (std::size_t a = 0; a < m; ++a)
+			edges.push_back({g::vertex_id(rng() % n), g::vertex_id(rng() % n), int64(rng() % 1025), int64(rng() % 32)});
+		for (int64 const limit : {int64(0), int64(1), int64(257), (std::numeric_limits<int64>::max)()}) {
+			CAPTURE(trial, n, limit);
+			auto const want = g::min_cost_max_flow(n, edges, source, sink, limit);
+			auto const got = ex::min_cost_max_flow_by_capacity_scaling(n, edges, source, sink, limit);
+			REQUIRE(got.value == want.value);
+			REQUIRE(got.cost == want.cost);
+			certify(n, edges, source, sink, got, limit);
+		}
+	}
+}
+
+TEST_CASE("capacity scaling: ordered witness and disconnected terminals", "[graph][capacity_scaling]") {
+	std::vector<g::flow_arc<int64, int64>> const edges{
+		{0, 0, 99, 0}, {0, 1, 0, 1}, {0, 1, 3, 5}, {0, 1, 2, 1}, {1, 1, 99, 7}, {1, 2, 5, 2}, {2, 0, 8, 0}, {3, 3, 1000, 0}};
+	auto const got = ex::min_cost_max_flow_by_capacity_scaling(4, edges, 0, 2, int64(4));
+	REQUIRE(got.edge_flow == std::vector<int64>{0, 0, 2, 2, 0, 4, 0, 0});
+	certify(4, edges, 0, 2, got, 4);
+	for (auto const &net : {edges, std::vector<g::flow_arc<int64, int64>>{}}) {
+		auto const none = ex::min_cost_max_flow_by_capacity_scaling(4, net, 0, 3);
+		REQUIRE(none.value == 0);
+		REQUIRE(none.cost == 0);
+		certify(4, net, 0, 3, none);
+	}
+}
+
+TEST_CASE("capacity scaling: checked arithmetic boundaries", "[graph][capacity_scaling]") {
+	using atl::int32;
+	std::vector<g::flow_arc<int64, int64>> const maximum{{0, 1, (std::numeric_limits<int64>::max)(), 0}};
+	auto const maximum_result = ex::min_cost_max_flow_by_capacity_scaling(2, maximum, 0, 1);
+	REQUIRE(maximum_result.value == (std::numeric_limits<int64>::max)());
+	certify(2, maximum, 0, 1, maximum_result);
+	int32 constexpr flow_bound = (std::numeric_limits<int32>::max)();
+	// Several source arcs at the capacity bound: the default limit caps their sum.
+	std::vector<g::flow_arc<int32, int64>> const capacious{{0, 1, flow_bound, 1}, {0, 1, flow_bound, 2}};
+	auto const full = ex::min_cost_max_flow_by_capacity_scaling(2, capacious, 0, 1);
+	REQUIRE(full.value == flow_bound);
+	REQUIRE(full.cost == int64(flow_bound));
+	REQUIRE(full.edge_flow == std::vector<int32>{flow_bound, 0});
+	// n*D+1 is exactly max(C); use a wider library oracle for its stricter bound.
+	int32 constexpr cost_bound = (flow_bound - 1) / 2;
+	std::vector<g::flow_arc<int64, int32>> const expensive{{0, 1, 1, cost_bound}};
+	auto const at_bound = ex::min_cost_max_flow_by_capacity_scaling(2, expensive, 0, 1);
+	auto const oracle = g::min_cost_max_flow<int64, int64>(2, expensive, 0, 1);
+	REQUIRE(at_bound.value == oracle.value);
+	REQUIRE(at_bound.cost == oracle.cost);
+	REQUIRE(at_bound.edge_flow == oracle.edge_flow);
+	REQUIRE(atl_test::aborts([&] {
+		std::vector<g::flow_arc<int64, int32>> const too_costly{{0, 1, 1, int32(cost_bound + 1)}};
+		(void)ex::min_cost_max_flow_by_capacity_scaling(2, too_costly, 0, 1);
+	}));
+	REQUIRE(atl_test::aborts([&] {
+		std::vector<g::flow_arc<int64, int32>> const product{{0, 1, 3, cost_bound}};
+		(void)ex::min_cost_max_flow_by_capacity_scaling(2, product, 0, 1);
+	}));
+	REQUIRE(atl_test::aborts([&] {
+		std::vector<g::flow_arc<int64, int32>> const sum{{0, 1, 2, cost_bound}, {0, 1, 2, cost_bound}};
+		(void)ex::min_cost_max_flow_by_capacity_scaling(2, sum, 0, 1);
+	}));
+}
+
+TEST_CASE("capacity scaling: invalid inputs assert", "[graph][capacity_scaling]") {
+	using edges = std::vector<g::flow_arc<int64, int64>>;
+	for (auto const &net : {edges{{0, 1, 0, -1}}, edges{{0, 1, 1, -1}, {1, 0, 1, 0}},
+							edges{{0, 0, 1, -1}}, edges{{0, 2, 1, 0}}, edges{{0, 1, -1, 0}}})
+		REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_capacity_scaling(2, net, 0, 1); }));
+	REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_capacity_scaling(2, edges{}, 0, 0); }));
+	REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_capacity_scaling(2, edges{}, 0, 1, int64(-1)); }));
 }
