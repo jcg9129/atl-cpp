@@ -1,6 +1,9 @@
 /** @file
  * @brief Native LEMON flow solvers on a prepared StaticDigraph (Boost Software License 1.0).
  */
+// LEMON 1.3.1 capacity_scaling.h requires RangeMap to be declared first.
+#include <lemon/maps.h>
+
 #include <lemon/capacity_scaling.h>
 #include <lemon/config.h>
 #include <lemon/cost_scaling.h>

@@ -72,7 +72,7 @@ it certifies the returned value, rather than optimizing value again.
 ## Complexity
 
 The primal network simplex uses O(n+m) heap memory. Each pivot walks a tree
-cycle and a detached subtree in O(n); block pricing can scan O(n+m) arcs to
+cycle and a side of a tree cut in O(n); block pricing can scan O(m) arcs to
 find an improving entry. This pivot rule has no polynomial bound on the number
 of pivots. The certificate uses an O(nm+n+m) worst-case queue Bellman-Ford pass
 and O(n+m) storage. All graph walks use heap queues or explicit paths, with
@@ -92,7 +92,8 @@ Asserted with `ATL_ASSERT`:
   closure arc. The certificate has at most `UINT32_MAX/2` input edges.
 - For a simplex whose real arcs have largest absolute cost D, the checked
   sufficient cost bound is `D < max(C)/5/(n+1)` using integer division.
-  Artificial arcs cost `(n+1)*(D+1)`; their potentials and reduced costs fit
+  Demand artificial arcs cost `(n+1)*(D+1)`; supply and zero-supply
+  artificial arcs cost zero. Potentials and reduced costs fit
   under this bound. A cost cannot be the lowest representable C.
 - Maximum flow adds a closure arc of reward `n*max|input cost|+1`, also checked
   without overflowing. Apply the simplex bound to this enlarged D: internal
@@ -121,9 +122,12 @@ scaled integers give exact certificates most directly.
 
 `benchmarks/graph/min_cost_flow.cpp` races threaded network simplex against
 SPFA SSP, Johnson-Dijkstra SSP, zkw admissible-subgraph DFS, capacity scaling,
-and cost scaling with and without global price updates. Separate loops isolate
-arc layout, adjacency-tree traversal and the residual certificate. Samples
-measure complete operations with their local working-storage allocation.
+and cost scaling with and without global price updates. Separate loops compare
+solver cores and measure the residual certificate. The experimental struct/flat
+pricing and adjacency-tree cores retain the earlier pivot rule, so comparisons
+with the current library also include pricing and initialization differences.
+Samples measure complete operations with their local working-storage allocation.
+The archived tables below describe the implementation at their recorded dates.
 
 Separate measurements isolate the solver core and certificate. The isolated rows report those costs directly, without
 subtracting independently measured minima.
@@ -379,17 +383,25 @@ A subtree walk can dominate at tens of thousands of vertices.
 ## How it works
 
 The primal network simplex keeps a strongly feasible spanning tree rooted at
-an artificial vertex. Wraparound block pricing selects a violating arc; the
-induced cycle is pushed until the last blocking arc from the apex leaves.
-That leaving rule prevents degenerate cycling. Each subtree is a contiguous
-preorder thread segment with a stored size and final vertex. Reattachment
-splices segments using heap-backed stem arrays, then shifts all potentials
-in the detached subtree by one constant. Flat arrays store arc endpoints
-and costs for pricing, including the artificial arcs.
+an artificial vertex. Cyclic pricing selects the most-violating real arc in a
+block of `max(10, floor(sqrt(m)))` arcs. Source groups are interleaved across the
+scan to spread pricing candidates. Flat arrays store endpoints, capacities,
+flows and costs; a permutation restores the input-order witness.
 
-Artificial costs exceed every real simple-path cost, so feasible supplies
-eliminate all artificial flow. Lower bounds shift supplies, then get added to
-the returned witness. Maximum flow adds a sink-to-source reward arc that makes
+The induced cycle is pushed until the last blocking arc from the apex leaves.
+Asymmetric blocking ties preserve strong feasibility and prevent degenerate
+cycling. Zero-flow pivots skip flow updates. Each subtree is a contiguous
+preorder thread segment with a stored size and final vertex. Reattachment
+splices segments using heap-backed stem arrays. Potentials shift by a constant
+on the smaller side of the cut when the shift is within the artificial-cost
+bound; larger shifts update the detached subtree. A bounded common offset,
+occasionally removed by rebasing all potentials, keeps the original arithmetic
+guarantees while allowing either side to be updated.
+
+Supply and zero-supply artificial arcs cost zero. Demand artificial arcs cost
+more than every real simple path, so feasible supplies eliminate all artificial
+flow. Artificial arcs can leave the tree but are excluded from pricing.
+Lower bounds shift supplies, then get added to the returned witness. Maximum flow adds a sink-to-source reward arc that makes
 every augmenting path profitable; finite input capacities bound the optimum,
 including profitable cycles. The separate Bellman-Ford pass builds bounded
 potentials from a virtual source adjacent to every vertex. Feasibility and

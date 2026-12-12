@@ -3,8 +3,8 @@
  * @brief Complete-operation latency for min-cost flow: library threaded network
  * simplex versus SPFA, Johnson-Dijkstra, zkw admissible DFS, capacity-scaling SSP,
  * cost-scaling push-relabel and cost scaling with global price updates.
- * Core loops isolate struct/flat arc pricing and adjacency/thread tree storage;
- * one loop isolates residual dual certification. Shapes are random, assignment,
+ * Core loops compare the library with earlier struct/flat pricing and
+ * adjacency/tree contenders; one loop isolates residual dual certification. Shapes are random, assignment,
  * grid, parallel paths and a negative DAG, plus a larger random simplex race.
  * Intel Xeon Platinum 8358, GCC 15.2, RelWithDebInfo, assertions disabled,
  * 2026-10-15: -O2 -g -DNDEBUG -std=c++23, also with -march=native.
@@ -359,6 +359,25 @@ namespace {
 }
 
 namespace {
+	// Pricing orders can select different optimal witnesses. Check their full
+	// feasibility and objective instead of requiring identical tie choices.
+	void check_simplex(std::size_t n, std::vector<g::flow_arc<int64, int64>> const &arcs,
+					   std::optional<std::vector<int64>> const &flow, int64 expected) {
+		REQUIRE(flow.has_value());
+		REQUIRE(flow->size() == arcs.size());
+		std::vector<int64> divergence(n, 0);
+		int64 objective = 0;
+		for (std::size_t a = 0; a < arcs.size(); ++a) {
+			REQUIRE((*flow)[a] >= 0);
+			REQUIRE((*flow)[a] <= arcs[a].capacity);
+			divergence[arcs[a].from] += (*flow)[a];
+			divergence[arcs[a].to] -= (*flow)[a];
+			objective += (*flow)[a] * arcs[a].cost;
+		}
+		REQUIRE(divergence == std::vector<int64>(n, 0));
+		REQUIRE(objective == expected);
+	}
+
 	void race(char const *name, std::size_t n, std::vector<g::flow_arc<int64, int64>> edges,
 			  g::vertex_id s, g::vertex_id t, bool spfa_feasible = true) {
 		auto const want = g::min_cost_max_flow(n, edges, s, t);
@@ -405,8 +424,9 @@ namespace {
 		});
 		auto const circ = circulation(n, edges, s, t);
 		std::vector<int64> const zero(n, 0);
-		REQUIRE(*g::detail::network_simplex(n, circ, zero) == *network_simplex_by_arc_layout<true>(n, circ, zero));
-		REQUIRE(*g::detail::network_simplex(n, circ, zero) == *network_simplex_by_arc_layout<false>(n, circ, zero));
+		check_simplex(n, circ, g::detail::network_simplex(n, circ, zero), want.cost + want.value * circ.back().cost);
+		check_simplex(n, circ, network_simplex_by_arc_layout<true>(n, circ, zero), want.cost + want.value * circ.back().cost);
+		check_simplex(n, circ, network_simplex_by_arc_layout<false>(n, circ, zero), want.cost + want.value * circ.back().cost);
 		measure(std::string(name) + " | simplex core library", [&] {
 			return g::detail::network_simplex(n, circ, zero)->back();
 		});
@@ -416,7 +436,7 @@ namespace {
 		measure(std::string(name) + " | simplex core by flat arcs", [&] {
 			return network_simplex_by_arc_layout<true>(n, circ, zero)->back();
 		});
-		REQUIRE(*g::detail::network_simplex(n, circ, zero) == *ex::detail::network_simplex_by_adjacency(n, circ, zero));
+		check_simplex(n, circ, ex::detail::network_simplex_by_adjacency(n, circ, zero), want.cost + want.value * circ.back().cost);
 		measure(std::string(name) + " | simplex core by adjacency", [&] {
 			return ex::detail::network_simplex_by_adjacency(n, circ, zero)->back();
 		});
@@ -508,9 +528,11 @@ TEST_CASE("min_cost_flow contenders", "[min_cost_flow]") {
 		std::vector<g::flow_arc<int64, int64>> edges;
 		for (std::size_t i = 0; i < 6 * n; ++i)
 			edges.push_back({uint32(rng() % n), uint32(rng() % n), int64(1 + rng() % 100), int64(1 + rng() % 1000)});
+		auto const want = g::min_cost_max_flow(n, edges, 0, 1);
 		auto const circ = circulation(n, edges, 0, 1);
 		std::vector<int64> const zero(n, 0);
-		REQUIRE(*g::detail::network_simplex(n, circ, zero) == *ex::detail::network_simplex_by_adjacency(n, circ, zero));
+		check_simplex(n, circ, g::detail::network_simplex(n, circ, zero), want.cost + want.value * circ.back().cost);
+		check_simplex(n, circ, ex::detail::network_simplex_by_adjacency(n, circ, zero), want.cost + want.value * circ.back().cost);
 		measure("random n=5e4 m=3e5 | library", [&] { return g::min_cost_max_flow(n, edges, 0, 1).cost; });
 		measure("random n=5e4 m=3e5 | simplex core library", [&] {
 			return g::detail::network_simplex(n, circ, zero)->back();
