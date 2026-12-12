@@ -510,3 +510,15 @@ TEST_CASE("min_cost_flow: degenerate cyclic supply problems match exhaustive opt
 		}
 	}
 }
+
+TEST_CASE("min_cost_flow: a supply sum of max(Flow) stays feasible", "[graph]") {
+	// Root throughput reaches max(Flow) exactly; an artificial arc saturated
+	// along itself must not leave the tree and strand its flow.
+	int const top = std::numeric_limits<int>::max();
+	std::vector<g::flow_arc<int, int64>> const edges{
+		{0, 0, 0, 0}, {2, 1, top, 0}, {2, 2, 0, 0}, {1, 2, top, 0}, {0, 2, top, 0}, {1, 2, top, 0}, {2, 0, top, -1}, {0, 1, 0, 0}, {0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {2, 0, top, 0}, {2, 2, top, 0}, {2, 2, 0, 0}};
+	auto const result = g::min_cost_feasible_flow(3, edges, std::vector<int>{0, -top, top});
+	REQUIRE(result.has_value());
+	REQUIRE(result->value == top);
+	REQUIRE(result->cost == -int64(top));
+}

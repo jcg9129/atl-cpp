@@ -328,7 +328,15 @@ namespace atl::graph {
 				bool leaves_on_a = false;
 				auto const step = [&](uint32 &v, bool is_a_side) {
 					uint32 const pa = parent_arc[v];
-					F const res = residual(pa, is_a_side ? !is_up[v] : bool(is_up[v]));
+					bool const is_along = is_a_side ? !is_up[v] : bool(is_up[v]);
+					F const res = residual(pa, is_along);
+					// An artificial arc never blocks along itself: its flow stays within
+					// the positive supply sum, and it could not re-enter to drain a
+					// saturated max(F) flow, since pricing scans real arcs only.
+					if (pa >= m && is_along) {
+						v = parent[v];
+						return;
+					}
 					if (is_a_side ? res < delta : res <= delta) {
 						delta = res;
 						leave = pa;
