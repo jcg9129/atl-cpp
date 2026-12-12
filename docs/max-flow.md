@@ -122,6 +122,23 @@ construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
 O(nm²+n+m) and O((n+m)m log(U+1)+n+m) bounds exclude them from timing at these sizes.
 
+### External comparison
+
+The standard families also compare LEMON `Preflow`, Boost Graph
+`push_relabel_max_flow` and `boykov_kolmogorov_max_flow`, and OR-Tools
+`GenericMaxFlow` on a static graph. Every vendor uses the same serial GCC 15
+Release pilot cutoff: one solve must take at most
+`max(2 x the slowest retained atl row, 1 second)` on that family. Permanent
+exclusions print the family, method and measured reason in an `ATL_BENCH_SKIP`
+line. The comparison uses LEMON 1.3.1, Boost 1.83.0 and OR-Tools
+9.15; each adapter reports its linked version. Each timed external row builds
+its native graph from the same arcs and terminals inside timing, as the library
+rows build their residual graph, including the optional DTU input. Each
+external result must match the library's flow value. Every timed row also
+prints an untimed peak extra live allocation census and allocation count,
+including the native or residual graph built by the row. Server comparison numbers will come from
+the CI record. ACL is not wired into the benchmark build or image.
+
 ### Standard families
 
 The shared independent generators in `benchmarks/graph/inputs.hpp` extend the

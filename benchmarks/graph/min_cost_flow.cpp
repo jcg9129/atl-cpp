@@ -15,6 +15,7 @@
  * Scaled sizes, local ARM64 results and full tables: docs/min-cost-flow.md;
  * dedicated-server standard-family measurements remain pending.
  */
+#include "external/min_cost_flow.hpp"
 #include <atl/experimental/graph/min_cost_flow_variants.hpp>
 #include <atl/graph/min_cost_flow.hpp>
 #include <atl/types/alias.hpp>
@@ -23,15 +24,19 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <random>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "../memory.hpp"
 #include "inputs.hpp"
 
 namespace g = atl::graph;
@@ -42,12 +47,91 @@ using atl::uint32;
 using atl::uint8;
 
 namespace {
-	/** @brief Times one complete operation, including its local allocation. */
-	template<typename Solver>
-		requires std::invocable<Solver &>
-	void measure(std::string const &name, Solver solve) {
-		BENCHMARK(std::string(name)) { return std::invoke(solve); };
+	/** @brief Check and measure standard-family external solvers on identical input arcs. */
+	void external_rows(char const *name, std::size_t n, std::vector<g::flow_arc<int64, int64>> const &edges,
+					   g::vertex_id source, g::vertex_id sink, g::min_cost_flow_result<int64, int64> const &expected, int64 requested, bool timed = true) {
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON) || defined(ATL_BENCH_HAS_ORTOOLS)
+		namespace external = min_cost_flow_bench::external;
+		std::vector<external::arc> arcs;
+		arcs.reserve(edges.size());
+		for (auto const &a : edges) arcs.push_back({a.from, a.to, a.capacity, a.cost});
+
+		// The fixed-flow APIs receive the original prescribed supply, not a solver result.
+
+		// Permanent exclusions from serial GCC 15 Release one-solve pilots.
+		// Apply the same max(2x slowest retained atl row, 1 s) cutoff to every vendor.
+		struct exclusion {
+			std::string_view family, method, reason;
+		};
+
+		static constexpr exclusion exclusions[]{
+			{"NETGEN-8 n=131072 m=1048576", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
+			{"NETGEN-8 n=131072 m=1048576", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
+			{"NETGEN-8 n=131072 m=1048576", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
+			{"GOTO-8 n=65536 m=524288", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
+			{"GOTO-8 n=65536 m=524288", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
+			{"GOTO-8 n=65536 m=524288", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-LONG 16x8192", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-LONG 16x8192", "OR-Tools SimpleMinCostFlow", "one solve exceeded the cutoff in the pilot"},
+			{"GRID-WIDE 8192x16", "Boost successive_shortest_path_nonnegative_weights", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-WIDE 8192x16", "Boost cycle_canceling", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-WIDE 8192x16", "LEMON CostScaling", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-WIDE 8192x16", "LEMON CapacityScaling", "timed out at 3x the cutoff in the pilot"},
+			{"GRID-WIDE 8192x16", "OR-Tools SimpleMinCostFlow", "timed out at 3x the cutoff in the pilot"},
+		};
+		auto check = [&](char const *method, std::string const &version, auto prepare) {
+			auto row = std::string(name) + " | " + method;
+			auto filter = std::getenv("ATL_BENCH_ROW");
+			if (filter && row.find(filter) == std::string::npos) return;
+			// Optional exclusion for time-bounded local audits, before native preparation.
+			auto omit = std::getenv("ATL_BENCH_EXTERNAL_SKIP");
+			if (omit && *omit && row.find(omit) != std::string::npos) {
+				std::cout << "ATL_BENCH_SKIP\t" << row << "\tlocal ATL_BENCH_EXTERNAL_SKIP filter\n";
+				return;
+			}
+			for (auto const &entry : exclusions) {
+				if (entry.family == name && entry.method == method) {
+					std::cout << "ATL_BENCH_SKIP\t" << row << '\t' << entry.reason << '\n';
+					return;
+				}
+			}
+			INFO(method << " " << version);
+			std::cout << "ATL_BENCH_EXTERNAL\t" << method << '\t' << version << '\n';
+			auto native = prepare();
+			auto answer = native->run();
+			REQUIRE(answer.value == expected.value);
+			REQUIRE(answer.cost == expected.cost);
+			native.reset();
+			// atl rows build their residual graph from the arc list inside timing; so do these.
+			if (timed) atl_bench::measure(row, [&] { return prepare()->run(); }, true);
+		};
+#ifdef ATL_BENCH_HAS_BGL
+		check("Boost successive_shortest_path_nonnegative_weights", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, requested, 0); });
+		check("Boost cycle_canceling", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, requested, 1); });
+#endif
+#ifdef ATL_BENCH_HAS_LEMON
+		check("LEMON NetworkSimplex", external::lemon_version(), [&] { return external::prepare_lemon(n, arcs, source, sink, requested, 0); });
+		check("LEMON CostScaling", external::lemon_version(), [&] { return external::prepare_lemon(n, arcs, source, sink, requested, 1); });
+		check("LEMON CapacityScaling", external::lemon_version(), [&] { return external::prepare_lemon(n, arcs, source, sink, requested, 2); });
+#endif
+#ifdef ATL_BENCH_HAS_ORTOOLS
+		check("OR-Tools SimpleMinCostFlow", external::ortools_version(), [&] { return external::prepare_ortools(n, arcs, source, sink, requested); });
+#endif
+#else
+		(void)name;
+		(void)n;
+		(void)edges;
+		(void)source;
+		(void)sink;
+		(void)expected;
+		(void)requested;
+		(void)timed;
+#endif
 	}
+}
+
+namespace {
+	using atl_bench::measure;
 
 	/** @brief Threaded simplex with struct fields or materialized flat pricing arrays. */
 	template<bool is_soa, g::signed_flow_value Flow, g::detail::cost_arithmetic Cost>
@@ -457,12 +541,17 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		REQUIRE(expected.has_value());
 		auto n = input.vertex_count;
 		auto s = g::vertex_id(n), t = g::vertex_id(n + 1);
+		int64 requested = 0;
 		for (std::size_t v = 0; v < n; ++v) {
-			if (input.supplies[v] > 0) input.arcs.push_back({s, g::vertex_id(v), input.supplies[v], 0});
+			if (input.supplies[v] > 0) {
+				requested += input.supplies[v];
+				input.arcs.push_back({s, g::vertex_id(v), input.supplies[v], 0});
+			}
 			if (input.supplies[v] < 0) input.arcs.push_back({g::vertex_id(v), t, -input.supplies[v], 0});
 		}
 		auto reduced = g::min_cost_max_flow(n + 2, input.arcs, s, t);
 		REQUIRE(reduced.value == expected->value);
+		REQUIRE(reduced.value == requested);
 		REQUIRE(reduced.cost == expected->cost);
 		auto run = [&](char const *label, auto solve) {
 			auto const result = solve();
@@ -471,12 +560,25 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 			measure(std::string(name) + " | " + label, [&] { return solve().cost; });
 		};
 		measure(std::string(name) + " | library", [&] { return g::min_cost_max_flow(n + 2, input.arcs, s, t).cost; });
+		// The same fixed s-t supply the external fixed-supply APIs receive.
+		auto const given_value = [&] {
+			std::vector<int64> b(n + 2, 0);
+			b[s] = requested;
+			b[t] = -requested;
+			return g::min_cost_feasible_flow(n + 2, input.arcs, std::move(b));
+		};
+		auto const fixed = given_value();
+		REQUIRE(fixed.has_value());
+		REQUIRE(fixed->value == reduced.value);
+		REQUIRE(fixed->cost == reduced.cost);
+		measure(std::string(name) + " | library given the flow value", [&] { return given_value()->cost; });
 		if (keep.spfa) run("by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
 		if (keep.dijkstra) run("by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
 		if (keep.zkw) run("by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
 		if (keep.capacity_scaling) run("by capacity scaling", [&] { return ex::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
 		if (keep.cost_scaling) run("by cost scaling", [&] { return ex::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
 		if (keep.price_update) run("by cost scaling price update", [&] { return ex::min_cost_max_flow_by_cost_scaling_price_update(n + 2, input.arcs, s, t); });
+		external_rows(name, n + 2, input.arcs, s, t, reduced, requested, true);
 	};
 	// ARM64 pilot: SPFA/Dijkstra/zkw/capacity scaling and cost scaling exceed 12 s.
 	standard("NETGEN-8 n=131072 m=1048576", atl_bench::netgen(131072, 1048576, 362, 362, 362000, 13502460),
@@ -489,4 +591,18 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 	// ARM64 pilot: every contender exceeds 12 s; the library takes 0.43 s.
 	standard("GRID-WIDE 8192x16", atl_bench::gridgraph(8192, 16, 1000, 10000, 13502460),
 			 {.spfa = false, .dijkstra = false, .zkw = false, .capacity_scaling = false, .cost_scaling = false, .price_update = false});
+}
+
+TEST_CASE("min_cost_flow external adapter checks", "[min_cost_flow][external]") {
+	// Nonnegative input costs satisfy Boost SSP's contract. The witness
+	// requires 64-bit flow and objective arithmetic, including parallel arcs.
+	std::vector<g::flow_arc<int64, int64>> edges{{2, 0, 3'000'000'000, 70'000'000},
+												 {2, 0, 4'000'000'000, 60'000'000},
+												 {0, 2, 11, 1},
+												 {0, 3, 6'000'000'000, 9},
+												 {2, 3, 2'000'000'000, 80'000'000},
+												 {0, 0, 99, 1},
+												 {2, 1, 0, 1}};
+	auto expected = g::min_cost_max_flow(5, edges, 2, 3);
+	external_rows("adapter checks", 5, edges, 2, 3, expected, expected.value, false);
 }

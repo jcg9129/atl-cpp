@@ -16,6 +16,7 @@
  * Scaled study sizes and local ARM64 results: docs/max-flow.md; server data pending.
  * Full tables and the remaining shapes: docs/max-flow.md.
  */
+#include "external/max_flow.hpp"
 #include <atl/experimental/graph/max_flow_variants.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <atl/types/alias.hpp>
@@ -27,18 +28,107 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+#include "../memory.hpp"
 #include "inputs.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
 using atl::int64;
 using atl::uint32;
+
+namespace {
+	/** @brief Check and measure standard-family external solvers on identical input arcs. */
+	void external_rows(char const *name, std::size_t n, std::vector<g::flow_arc<int64>> const &edges,
+					   g::vertex_id source, g::vertex_id sink, int64 expected, bool timed = true) {
+#if defined(ATL_BENCH_HAS_BGL) || defined(ATL_BENCH_HAS_LEMON) || defined(ATL_BENCH_HAS_ORTOOLS)
+		namespace external = max_flow_bench::external;
+		std::vector<external::arc> arcs;
+		arcs.reserve(edges.size());
+		for (auto const &a : edges) arcs.push_back({a.from, a.to, a.capacity});
+
+		// Permanent exclusions from serial GCC 15 Release one-solve pilots.
+		// Apply the same max(2x slowest retained atl row, 1 s) cutoff to every vendor.
+		struct exclusion {
+			std::string_view family, method, reason;
+		};
+
+		static constexpr exclusion exclusions[]{
+			{"GENRMF-Long a=32 b=1024", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"GENRMF-Long a=32 b=1024", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"GENRMF-Long a=32 b=1024", "LEMON Preflow", "timed out at 3x the cutoff in the pilot"},
+			{"GENRMF-Long a=32 b=1024", "OR-Tools GenericMaxFlow", "one solve exceeded the cutoff in the pilot"},
+			{"GENRMF-Wide a=147 b=12", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"GENRMF-Wide a=147 b=12", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"GENRMF-Wide a=147 b=12", "LEMON Preflow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington RLG-Long 64x16384", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington RLG-Long 64x16384", "LEMON Preflow", "one solve exceeded the cutoff in the pilot"},
+			{"Washington RLG-Wide 8192x64", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"Washington RLG-Wide 8192x64", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington RLG-Wide 8192x64", "LEMON Preflow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington Line-Moderate 32768x4 deg=91", "Boost boykov_kolmogorov_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"Washington Dinic killer n=8388608", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"Washington Dinic killer n=8388608", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington Goldberg killer k=4194304", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"Washington Goldberg killer k=4194304", "Boost boykov_kolmogorov_max_flow", "timed out at 3x the cutoff in the pilot"},
+			{"Washington Goldberg killer k=4194304", "LEMON Preflow", "timed out at 3x the cutoff in the pilot"},
+			{"AK k=32768", "Boost push_relabel_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"AK k=32768", "Boost boykov_kolmogorov_max_flow", "one solve exceeded the cutoff in the pilot"},
+			{"AK k=32768", "OR-Tools GenericMaxFlow", "one solve exceeded the cutoff in the pilot"},
+		};
+		auto check = [&](char const *method, std::string const &version, auto prepare) {
+			auto row = std::string(name) + " | " + method;
+			auto filter = std::getenv("ATL_BENCH_ROW");
+			if (filter && row.find(filter) == std::string::npos) return;
+			// Optional exclusion for time-bounded local audits, before native preparation.
+			auto omit = std::getenv("ATL_BENCH_EXTERNAL_SKIP");
+			if (omit && *omit && row.find(omit) != std::string::npos) {
+				std::cout << "ATL_BENCH_SKIP\t" << row << "\tlocal ATL_BENCH_EXTERNAL_SKIP filter\n";
+				return;
+			}
+			for (auto const &entry : exclusions) {
+				if (entry.family == name && entry.method == method) {
+					std::cout << "ATL_BENCH_SKIP\t" << row << '\t' << entry.reason << '\n';
+					return;
+				}
+			}
+			INFO(method << " " << version);
+			std::cout << "ATL_BENCH_EXTERNAL\t" << method << '\t' << version << '\n';
+			auto native = prepare();
+			auto answer = native->run();
+			REQUIRE(answer == expected);
+			native.reset();
+			// atl rows build their residual graph from the arc list inside timing; so do these.
+			if (timed) atl_bench::measure(row, [&] { return prepare()->run(); }, true);
+		};
+#ifdef ATL_BENCH_HAS_BGL
+		check("Boost push_relabel_max_flow", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, 0); });
+		check("Boost boykov_kolmogorov_max_flow", external::bgl_version(), [&] { return external::prepare_bgl(n, arcs, source, sink, 1); });
+#endif
+#ifdef ATL_BENCH_HAS_LEMON
+		check("LEMON Preflow", external::lemon_version(), [&] { return external::prepare_lemon(n, arcs, source, sink, 0); });
+#endif
+#ifdef ATL_BENCH_HAS_ORTOOLS
+		check("OR-Tools GenericMaxFlow", external::ortools_version(), [&] { return external::prepare_ortools(n, arcs, source, sink); });
+#endif
+#else
+		(void)name;
+		(void)n;
+		(void)edges;
+		(void)source;
+		(void)sink;
+		(void)expected;
+		(void)timed;
+#endif
+	}
+}
 
 namespace {
 	template<bool IsDirectDebit, bool IsHeightFirst, g::flow_value F>
@@ -226,7 +316,7 @@ namespace {
 			requires std::is_invocable_r_v<int64, Solve &>
 		{
 			REQUIRE(std::invoke(solve) == expected);
-			BENCHMARK(std::string(name) + " | " + label) { return std::invoke(solve); };
+			atl_bench::measure(std::string(name) + " | " + label, solve);
 		};
 		run("by dinic", [&] { return ex::max_flow_by_dinic(n, edges, s, t).value; });
 		run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
@@ -247,7 +337,7 @@ namespace {
 			requires std::is_invocable_r_v<std::size_t, Build &>
 		{
 			REQUIRE(std::invoke(construct) == 2 * edges.size());
-			BENCHMARK(std::string(name) + " | " + label) { return std::invoke(construct); };
+			atl_bench::measure(std::string(name) + " | " + label, construct);
 		};
 		build("residual library", [&] { return g::detail::residual<int64>(n, edges).head.size(); });
 		build("residual by bucket grouping", [&] { return residual_by_bucket_grouping(n, edges).head.size(); });
@@ -335,13 +425,14 @@ TEST_CASE("max_flow standard families", "[max_flow][standard]") {
 		auto const expected = g::max_flow(n, edges, s, t).value;
 		auto run = [&](char const *label, auto solve) {
 			REQUIRE(solve() == expected);
-			BENCHMARK(std::string(name) + " | " + label) { return solve(); };
+			atl_bench::measure(std::string(name) + " | " + label, solve);
 		};
-		BENCHMARK(std::string(name) + " | library") { return g::max_flow(n, edges, s, t).value; };
+		atl_bench::measure(std::string(name) + " | library", [&] { return g::max_flow(n, edges, s, t).value; });
 		run("library value", [&] { return g::max_flow_value(n, edges, s, t); });
 		if (keep.dinic) run("by dinic", [&] { return ex::max_flow_by_dinic(n, edges, s, t).value; });
 		if (keep.scaling) run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
 		if (keep.isap) run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });
+		external_rows(name, n, edges, s, t, expected);
 	};
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 0.58 s).
 	standard("GENRMF-Long a=32 b=1024", atl_bench::genrmf(32, 1024, 1, 10000, 13502460),
@@ -375,5 +466,15 @@ TEST_CASE("max_flow DTU super-resolution", "[max_flow][vision]") {
 	if (!input) SKIP("dtu-superres_graph.max is missing or unreadable");
 	REQUIRE(input->vertex_count == 43522);
 	REQUIRE(input->arcs.size() == 742732);
+	external_rows("DTU superres n=43522 m=742732", input->vertex_count, input->arcs, input->source, input->sink,
+				  g::max_flow(input->vertex_count, input->arcs, input->source, input->sink).value);
 	race("DTU superres n=43522 m=742732", input->vertex_count, std::move(input->arcs), input->source, input->sink);
+}
+
+TEST_CASE("max_flow external adapter checks", "[max_flow][external]") {
+	// Parallel, antiparallel, zero-capacity and self arcs, plus disconnected
+	// vertices and capacities above INT32_MAX. Terminals are deliberately nonstandard.
+	std::vector<g::flow_arc<int64>> edges{{2, 0, 3'000'000'000}, {2, 0, 4'000'000'000}, {0, 2, 11}, {0, 3, 6'000'000'000}, {2, 3, 2'000'000'000}, {0, 0, 99}, {2, 1, 0}};
+	auto expected = g::max_flow(5, edges, 2, 3).value;
+	external_rows("adapter checks", 5, edges, 2, 3, expected, false);
 }
