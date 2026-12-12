@@ -192,32 +192,30 @@ namespace atl::graph {
 		 *        spanning-tree polytope (Ahuja–Magnanti–Orlin ch. 11).
 		 *
 		 * Maintains a strongly feasible spanning tree rooted at an artificial
-		 * vertex, pivots in a most-violating arc found by wraparound block
-		 * search, pushes around the induced cycle and kicks out the last
-		 * blocking arc from the apex (this keeps the tree strongly feasible,
-		 * which is what rules out degenerate cycling). Potentials of the
-		 * re-hung subtree shift by a constant, so a pivot costs one cycle
-		 * walk plus one subtree walk.
+		 * vertex. Cyclic block pricing selects a most-violating real arc from
+		 * blocks of max(10, floor(sqrt(m))) arcs. Source groups are interleaved
+		 * across the pricing order, with flat endpoint, cost, capacity and flow
+		 * arrays; an inverse permutation restores the input-order witness.
+		 * The last blocking arc from the apex leaves the induced cycle. The
+		 * asymmetric blocking ties preserve strong feasibility and prevent
+		 * degenerate cycling; zero-flow pivots skip flow updates.
 		 *
-		 * The tree is a preorder thread (`thread`/`rev_thread`, cyclic
-		 * through the root) with subtree sizes and each subtree's last
-		 * vertex: a subtree is the segment `[v .. last[v]]`, so re-hanging
-		 * the cut-off subtree S is unlink the segment, re-root it at the
-		 * entering endpoint by splicing the stem pieces (the endpoint's detached
-		 * segment, then for each stem vertex up to S's detached root its segment
-		 * minus the preceding stem vertex's), and link it in after the hook;
-		 * `last` and `size` change only along the stem and the two paths to
-		 * the apex, and the apex is found by subtree sizes (an ancestor's is
-		 * strictly larger). The potential shift is then one walk of |S|
-		 * thread links. Raced against per-vertex adjacency lists walked with
-		 * an explicit stack (experimental `network_simplex_by_adjacency`; see
-		 * its docstring for the numbers).
+		 * A preorder thread (`thread`/`rev_thread`) stores each subtree as
+		 * a contiguous segment with a size and final vertex. Reattachment
+		 * splices the detached segment's stem pieces; subtree metadata changes
+		 * only along the stem and the two paths to the apex. Potentials shift
+		 * on the smaller side of the cut when the shift is at most A in
+		 * magnitude. A common offset keeps the root potential in [-A,A],
+		 * rebasing all potentials when needed; larger shifts use the detached
+		 * subtree. These shifts leave every tree arc tight.
 		 *
-		 * The artificial-root arcs cost `(n + 1) · (max|cost| + 1)`, more than
-		 * any simple path of real arcs, so a b-flow that exists never keeps
-		 * artificial flow. Tree potentials stay within one artificial arc plus
-		 * a simple path, and reduced costs within twice that, so the cost type
-		 * must hold `5 (n + 1) (max|cost| + 1)` (asserted, overflow-checked).
+		 * Supply and zero-supply artificial arcs cost zero; demand artificial
+		 * arcs cost A = (n + 1) * (max|cost| + 1), more than any real simple
+		 * path. Artificial arcs may leave but never enter the tree. A feasible
+		 * b-flow eliminates all artificial flow, and pricing real arcs then
+		 * proves optimality. Relative to the root, potentials are bounded by
+		 * A + n * max|cost|; the bounded root offset and reduced-cost probes
+		 * fit the original sufficient bound 5A (asserted, overflow-checked).
 		 * @param arcs The network; endpoints in `[0, n)`, capacities `>= 0`.
 		 * @param b The vertex supplies (positive = surplus to ship out).
 		 * @return The per-arc flows, or nullopt if no b-flow exists.
@@ -239,7 +237,7 @@ namespace atl::graph {
 			C const artificial_cost = simplex_artificial_cost(n, largest);
 			F const infinite_capacity = (std::numeric_limits<F>::max)();
 
-			std::vector<F> x(m, 0);
+			std::vector<F> arc_flow(m + n, 0), arc_capacity(m + n, infinite_capacity);
 			std::vector<int8> state(m + n, 1); // 1 at lower bound, -1 at upper, 0 in tree
 			std::vector<C> potentials(n + 1, 0);
 			std::vector<uint32> parent(n + 1, root), parent_arc(n + 1), thread(n + 1), rev_thread(n + 1),
@@ -247,24 +245,32 @@ namespace atl::graph {
 			parent[root] = none;
 			size[root] = uint32(n + 1);
 
-			std::vector<uint8> is_outward(n);
-			std::vector<F> artificial_flow(n);
-			// every arc's tail, head and cost materialized once (artificial arcs
-			// oriented at setup), so a pricing probe is three flat loads with
-			// no branch: 4-15% faster on every benchmark shape (record
-			// 2026-10-15, Xeon Platinum 8358, both flag sets)
+			std::vector<uint8> is_up(n + 1);
+			// Group by source, then interleave groups across pricing blocks.
+			// Keep the input permutation so the witness retains input order.
+			std::vector<uint32> input_arc(m), order(m), offset(n + 1, 0);
+			for (auto const &e : arcs) ++offset[e.from + 1];
+			for (std::size_t v = 1; v <= n; ++v) offset[v] += offset[v - 1];
+			for (std::size_t a = 0; a < m; ++a) order[offset[arcs[a].from]++] = uint32(a);
 			std::vector<uint32> tail(m + n), head(m + n);
 			std::vector<C> arc_cost(m + n);
-			for (std::size_t a = 0; a < m; ++a) {
-				tail[a] = arcs[a].from;
-				head[a] = arcs[a].to;
-				arc_cost[a] = arcs[a].cost;
+			std::size_t const stride = (std::max<std::size_t>)(n == 0 ? 0 : m / n, 3);
+			std::size_t at = 0, lane = 0;
+			for (std::size_t k = m; k > 0; --k) {
+				uint32 const a = order[k - 1];
+				input_arc[a] = uint32(at);
+				tail[at] = arcs[a].from;
+				head[at] = arcs[a].to;
+				arc_cost[at] = arcs[a].cost;
+				arc_capacity[at] = arcs[a].capacity;
+				at += stride;
+				if (at >= m) at = ++lane;
 			}
 			auto const from = [&](uint32 a) { return tail[a]; };
 			auto const to = [&](uint32 a) { return head[a]; };
 			auto const acost = [&](uint32 a) { return arc_cost[a]; };
-			auto const flow = [&](uint32 a) -> F & { return a < m ? x[a] : artificial_flow[a - m]; };
-			auto const capacity = [&](uint32 a) { return a < m ? arcs[a].capacity : infinite_capacity; };
+			auto const flow = [&](uint32 a) -> F & { return arc_flow[a]; };
+			auto const capacity = [&](uint32 a) { return arc_capacity[a]; };
 			auto const residual = [&](uint32 a, bool is_along) { return is_along ? F(capacity(a) - flow(a)) : F(flow(a)); };
 			auto const link = [&](uint32 u, uint32 v) {
 				thread[u] = v;
@@ -273,14 +279,14 @@ namespace atl::graph {
 
 			for (uint32 v = 0; v < n; ++v) {
 				atl_assert(b[v] != std::numeric_limits<F>::lowest());
-				is_outward[v] = b[v] >= 0;
-				artificial_flow[v] = b[v] >= 0 ? b[v] : -b[v];
-				potentials[v] = is_outward[v] ? -artificial_cost : artificial_cost;
+				is_up[v] = b[v] >= 0;
+				arc_flow[m + v] = b[v] >= 0 ? b[v] : -b[v];
+				potentials[v] = is_up[v] ? C(0) : artificial_cost;
 				state[m + v] = 0;
 				parent_arc[v] = uint32(m + v);
-				tail[m + v] = is_outward[v] ? v : root;
-				head[m + v] = is_outward[v] ? root : v;
-				arc_cost[m + v] = artificial_cost;
+				tail[m + v] = is_up[v] ? v : root;
+				head[m + v] = is_up[v] ? root : v;
+				arc_cost[m + v] = is_up[v] ? C(0) : artificial_cost;
 				last[v] = v;
 			}
 			for (uint32 v = 0; v < n; ++v) link(v == 0 ? root : v - 1, v);
@@ -288,36 +294,45 @@ namespace atl::graph {
 			last[root] = n == 0 ? root : root - 1;
 
 			std::vector<uint32> stem, stem_last, stem_prev, stem_after, stem_size;
-			std::size_t const block = (std::max<std::size_t>)(64, std::size_t(std::sqrt(double(m + n))));
+			std::size_t const block = (std::max<std::size_t>)(10, std::size_t(std::sqrt(double(m))));
 			std::size_t probe = 0;
 			while (true) {
 				uint32 enter = uint32(m + n);
 				C best = 0;
-				for (std::size_t seen = 0; seen < m + n; seen += (std::min)(block, m + n - seen)) {
-					for (std::size_t k = 0; k < block; ++k, ++probe) {
-						if (probe == m + n) probe = 0;
-						C const rc = C(acost(uint32(probe)) + potentials[from(uint32(probe))] - potentials[to(uint32(probe))]);
-						C const score = C(state[probe]) * rc;
-						if (score < best) {
-							best = score;
-							enter = uint32(probe);
+				std::size_t remaining = m;
+				while (enter == m + n && remaining != 0) {
+					std::size_t count = (std::min)(block, remaining);
+					while (count != 0) {
+						if (probe == m) probe = 0;
+						std::size_t const length = (std::min)(count, m - probe), end = probe + length;
+						for (; probe != end; ++probe) {
+							C const rc = C(acost(uint32(probe)) + potentials[from(uint32(probe))] - potentials[to(uint32(probe))]);
+							C const score = C(state[probe]) * rc;
+							if (score < best) {
+								best = score;
+								enter = uint32(probe);
+							}
 						}
+						count -= length;
+						remaining -= length;
 					}
-					if (enter != m + n) break;
+					// Retain the last scanned arc as the next block's start.
+					if (enter != m + n) --probe;
 				}
 				if (enter == uint32(m + n)) break;
 				bool const is_forward = state[enter] > 0;
 				uint32 const a = is_forward ? from(enter) : to(enter);
 				uint32 const bb = is_forward ? to(enter) : from(enter);
 				F delta = residual(enter, is_forward);
-				uint32 leave = enter;
+				uint32 leave = enter, out = none;
 				bool leaves_on_a = false;
 				auto const step = [&](uint32 &v, bool is_a_side) {
 					uint32 const pa = parent_arc[v];
-					F const res = residual(pa, is_a_side ? to(pa) == v : from(pa) == v);
+					F const res = residual(pa, is_a_side ? !is_up[v] : bool(is_up[v]));
 					if (is_a_side ? res < delta : res <= delta) {
 						delta = res;
 						leave = pa;
+						out = v;
 						leaves_on_a = is_a_side;
 					}
 					v = parent[v];
@@ -331,14 +346,16 @@ namespace atl::graph {
 					else
 						step(vb, false);
 				uint32 const apex = va;
-				flow(enter) = F(flow(enter) + (is_forward ? delta : F(-delta)));
-				for (uint32 v = a; v != apex; v = parent[v]) {
-					uint32 const pa = parent_arc[v];
-					flow(pa) = F(flow(pa) + (to(pa) == v ? delta : F(-delta)));
-				}
-				for (uint32 v = bb; v != apex; v = parent[v]) {
-					uint32 const pa = parent_arc[v];
-					flow(pa) = F(flow(pa) + (from(pa) == v ? delta : F(-delta)));
+				if (delta > 0) {
+					flow(enter) = F(flow(enter) + (is_forward ? delta : F(-delta)));
+					for (uint32 v = a; v != apex; v = parent[v]) {
+						uint32 const pa = parent_arc[v];
+						flow(pa) = F(flow(pa) + (is_up[v] ? F(-delta) : delta));
+					}
+					for (uint32 v = bb; v != apex; v = parent[v]) {
+						uint32 const pa = parent_arc[v];
+						flow(pa) = F(flow(pa) + (is_up[v] ? delta : F(-delta)));
+					}
 				}
 				if (leave == enter) {
 					state[enter] = int8(-state[enter]);
@@ -348,7 +365,6 @@ namespace atl::graph {
 				state[enter] = 0;
 				uint32 const cut = leaves_on_a ? a : bb;
 				uint32 const hook = leaves_on_a ? bb : a;
-				uint32 const out = parent[from(leave)] == to(leave) ? from(leave) : to(leave);
 				uint32 const out_parent = parent[out];
 				uint32 const moved = size[out];
 
@@ -397,18 +413,33 @@ namespace atl::graph {
 					size[stem[i]] = moved - stem_size[i - 1];
 					parent[stem[i]] = stem[i - 1];
 					parent_arc[stem[i]] = parent_arc[stem[i - 1]];
+					is_up[stem[i]] = uint8(!is_up[stem[i - 1]]);
 				}
 				size[cut] = moved;
 				parent[cut] = hook;
 				parent_arc[cut] = enter;
+				is_up[cut] = cut == from(enter);
 
 				C const rc = C(acost(enter) + potentials[from(enter)] - potentials[to(enter)]);
 				C const shift = cut == from(enter) ? -rc : rc;
-				uint32 v = cut;
-				for (uint32 i = 0; i < moved; ++i, v = thread[v]) potentials[v] += shift;
+				// A uniform potential offset changes no reduced cost. Shift the
+				// smaller side of the cut; keep the root offset within +/-A so
+				// the original finite arithmetic bound still covers all probes.
+				if (moved > n + 1 - moved && shift >= -artificial_cost && shift <= artificial_cost) {
+					C const root_after = C(potentials[root] - shift);
+					if (root_after < -artificial_cost || root_after > artificial_cost) {
+						C const bias = potentials[root];
+						for (auto &potential : potentials) potential -= bias;
+					}
+					for (uint32 v = thread[last[cut]]; v != cut; v = thread[v]) potentials[v] -= shift;
+				} else {
+					for (uint32 v = cut, end = thread[last[cut]]; v != end; v = thread[v]) potentials[v] += shift;
+				}
 			}
 			for (uint32 v = 0; v < n; ++v)
-				if (artificial_flow[v] != 0) return std::nullopt;
+				if (arc_flow[m + v] != 0) return std::nullopt;
+			std::vector<F> x(m);
+			for (std::size_t a = 0; a < m; ++a) x[a] = arc_flow[input_arc[a]];
 			return x;
 		}
 	}
@@ -419,12 +450,10 @@ namespace atl::graph {
 	 *        `flow(e) · cost(e)`. Costs may be negative; capacities must not.
 	 *
 	 * Solved as a min-cost circulation (a t->s arc whose reward beats every
-	 * simple path) by the primal network simplex — the winner of the
-	 * benchmark race against SSP (SPFA and Dijkstra+potentials), zkw,
-	 * capacity scaling and cost-scaling push-relabel on all five measured
-	 * shapes (see
-	 * docs/min-cost-flow.md; the contenders live in
-	 * experimental/atl/experimental/graph/min_cost_flow_variants.hpp).
+	 * simple path) by the primal network simplex with block pricing and
+	 * a strongly feasible threaded spanning tree. Comparisons with SSP,
+	 * zkw and scaling methods are in docs/min-cost-flow.md; the contenders
+	 * live in experimental/atl/experimental/graph/min_cost_flow_variants.hpp.
 	 *
 	 * Optimality can be certified separately by @ref atl::graph::min_cost_flow_potentials
 	 * (a dual, by LP duality); the solver itself skips that post-pass, which
@@ -437,11 +466,9 @@ namespace atl::graph {
 	 * potentials reach that order; the exact `5 (n + 1) (n · max|cost| + 2)`
 	 * is asserted, overflow-checked); endpoints in `[0, n)`, capacities and
 	 * @p limit nonnegative (asserted)
-	 * @complexity no useful worst-case bound for this pivot rule; in practice
-	 * the fastest contender on the recorded five shapes. Pivots walk
-	 * the re-hung subtree, which starts to bite around n ~ 5e4 — costless
-	 * bounded-flow problems at that scale belong to @ref atl::graph::max_flow via the
-	 * double-max-flow reduction instead
+	 * @complexity no useful worst-case bound for this pivot rule. Tree and
+	 * potential updates can walk O(n) vertices per pivot. Costless bounded
+	 * flow can use @ref atl::graph::max_flow via the double-max-flow reduction
 	 * @tparam Flow Signed arithmetic type, or void for the capacity type.
 	 * @tparam Cost Signed arithmetic type, or void for the edge cost type.
 	 * @tparam EdgeList Stable const forward range of costed capacitated edges.
@@ -459,8 +486,8 @@ namespace atl::graph {
 	 * @param sink Sink vertex.
 	 * @param limit Nonnegative value cap.
 	 * @return Owned optimum value, cost and per-edge flow witness.
-	 * @complexity O(n+m) heap storage; each pivot costs O(n+sqrt(n+m)) apart from pricing,
-	 * whose full unsuccessful search costs O(n+m). The pivot count has no polynomial bound.
+	 * @complexity O(n+m) heap storage; each pivot costs O(n+sqrt(m)) apart from pricing,
+	 * whose full unsuccessful search costs O(m). The pivot count has no polynomial bound.
 	 */
 	template<typename Flow = void, typename Cost = void, cost_capacitated_edge_list EdgeList>
 		requires(detail::cost_network<detail::flow_t<Flow, EdgeList>, detail::cost_type<Cost, EdgeList>, EdgeList>

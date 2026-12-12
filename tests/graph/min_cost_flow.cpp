@@ -96,7 +96,8 @@ TEST_CASE("min_cost_flow: random networks are certified optimal", "[graph]") {
 }
 
 TEST_CASE("min_cost_flow: the race contenders agree with the library simplex", "[graph]") {
-	// Equal pivot rules must preserve exact flows; mixed sizes exercise deep reattachments.
+	// Different pricing orders may select different optima; certify both witnesses.
+	// Mixed sizes exercise deep reattachments.
 	auto seed = GENERATE(take(40, random(uint64(0), std::numeric_limits<uint64>::max())));
 	std::mt19937_64 rng(seed);
 	std::size_t const n = 2 + std::size_t(rng() % (rng() % 4 == 0 ? 400 : 12));
@@ -132,7 +133,27 @@ TEST_CASE("min_cost_flow: the race contenders agree with the library simplex", "
 		auto const want = g::detail::network_simplex(n, net, supply);
 		auto const got = ex::detail::network_simplex_by_adjacency(n, net, supply);
 		REQUIRE(want.has_value() == got.has_value());
-		if (want) REQUIRE(*want == *got);
+		if (want) {
+			auto const check = [&](std::vector<int64> const &flow) {
+				REQUIRE(flow.size() == net.size());
+				std::vector<int64> divergence(n, 0);
+				int64 objective = 0;
+				auto const potential = g::min_cost_flow_potentials(n, net, flow);
+				for (std::size_t a = 0; a < net.size(); ++a) {
+					REQUIRE(flow[a] >= 0);
+					REQUIRE(flow[a] <= net[a].capacity);
+					divergence[net[a].from] += flow[a];
+					divergence[net[a].to] -= flow[a];
+					objective += flow[a] * net[a].cost;
+					auto const rc = net[a].cost + potential[net[a].from] - potential[net[a].to];
+					if (flow[a] < net[a].capacity) REQUIRE(rc >= 0);
+					if (flow[a] > 0) REQUIRE(rc <= 0);
+				}
+				REQUIRE(divergence == supply);
+				return objective;
+			};
+			REQUIRE(check(*want) == check(*got));
+		}
 	};
 	agree(edges, b);
 	agree(with_reward, std::vector<int64>(n, 0));
@@ -448,4 +469,44 @@ TEST_CASE("min-cost flow represents the finite floating capacity bound exactly",
 TEST_CASE("cost scaling checks the absolute scaled cost", "[graph]") {
 	std::vector<g::flow_arc<int, int64>> const edges{{0, 1, 1, std::numeric_limits<int64>::lowest() / 4}};
 	REQUIRE(atl_test::aborts([&] { (void)ex::min_cost_max_flow_by_cost_scaling(3, edges, 0, 2); }));
+}
+
+TEST_CASE("min_cost_flow: degenerate cyclic supply problems match exhaustive optima", "[graph]") {
+	// Tiny capacities make exhaustive enumeration cheap, including infeasible
+	// supplies, zero-capacity arcs, parallel arcs and negative self-loops.
+	std::mt19937 rng(73);
+	for (int trial = 0; trial < 80; ++trial) {
+		std::vector<g::flow_arc<int64, int64>> edges;
+		for (int a = 0; a < 7; ++a)
+			edges.push_back({uint32(rng() % 4), uint32(rng() % 4), int64(rng() % 3), int64(rng() % 5) - 2});
+		std::vector<int64> b(4, 0);
+		for (std::size_t v = 0; v < 3; ++v) {
+			b[v] = int64(rng() % 5) - 2;
+			b[3] -= b[v];
+		}
+		std::optional<int64> optimum;
+		std::vector<int64> candidate(edges.size(), 0);
+		while (true) {
+			std::vector<int64> divergence(4, 0);
+			int64 objective = 0;
+			for (std::size_t a = 0; a < edges.size(); ++a) {
+				divergence[edges[a].from] += candidate[a];
+				divergence[edges[a].to] -= candidate[a];
+				objective += candidate[a] * edges[a].cost;
+			}
+			if (divergence == b && (!optimum || objective < *optimum)) optimum = objective;
+			std::size_t a = 0;
+			while (a < edges.size() && candidate[a] == edges[a].capacity) candidate[a++] = 0;
+			if (a == edges.size()) break;
+			++candidate[a];
+		}
+		auto const result = g::min_cost_feasible_flow(4, edges, b);
+		REQUIRE(result.has_value() == optimum.has_value());
+		if (result) {
+			REQUIRE(result->cost == *optimum);
+			std::vector<g::bounded_flow_arc<int64, int64>> bounded;
+			for (auto const &e : edges) bounded.push_back({e.from, e.to, 0, e.capacity, e.cost});
+			certify_b_flow(4, bounded, b, *result);
+		}
+	}
 }
