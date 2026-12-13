@@ -109,13 +109,24 @@ right.
 
 ## Complexity
 
-A breakpoint is pushed once per heap when added and again each time
-`insert_segment` moves it; clips pop it at most once per heap, and
-`minimizers` and `take_breakpoints` walk by popping and pushing back. Pops
-are O(log n) amortized (pairing heaps). Root linking is O(1); hinge
-insertion is O(1) amortized because the vectors can reallocate. Memory is one
-weight record and two heap nodes per push, so a run that moves breakpoints
-grows by the moves. Nothing recurses.
+Hinge insertion is O(1) amortized: it adds a weight record without walking
+across the minimum. Clipping eats records in place, and each exhausted record
+is popped at most once per heap, including stale entries at the other end.
+Thus hinges and destructive clips alone cost O(log n) amortized per operation,
+even when heavy hinges alternate across many existing positions.
+
+Windows and segments have a different bound: `insert_segment` and
+`take_window_minimum` pop and reinsert the records on the moved side. Those
+records can be moved repeatedly, so the number of pops per operation can grow
+linearly and a sequence can take quadratic time and storage. Alternating heavy
+absolute hinges with windows can exhibit this behavior even with slope clips
+after every window. `minimizers` also walks by popping and pushing back; its
+walk is not paid for by insertion or clipping.
+
+Pops cost O(log n) amortized (pairing heaps), and root linking is O(1).
+Here n counts allocated entries, including those created by moves.
+Memory is one weight record and two heap nodes per push, so a run that moves
+breakpoints grows by the moves. Nothing recurses.
 
 **Values are not tracked, only the shape.** The natural value to carry (the
 intercept of the left asymptote) is a slope of up to 2e11 times a position
