@@ -3,6 +3,8 @@
 #include <atl/geometry/convex_polygon_tangents_core.hpp>
 #include <atl/geometry/monotone_hull_core.hpp>
 #include <atl/geometry/triangulation_integral.hpp>
+#include <atl/graph/min_cost_flow_capacity_scaling.hpp>
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
 #include <atl/nt/mod_int_static.hpp>
 #include <atl/nt/online_convolution_ntt.hpp>
 #include <atl/nt/power_series_ntt.hpp>
@@ -45,4 +47,11 @@ inline bool split_geometry() {
 	return atl::geometry::triangulation_of(points).triangles.size() == 1
 		&& atl::geometry::contains_convex(points, {1, 1}) == atl::geometry::containment::inside
 		&& atl::geometry::tangents_from(points, {4, 4}).first == 1;
+}
+
+inline bool split_min_cost_flow() {
+	std::array<atl::graph::flow_arc<int, int>, 3> const edges{{{0, 1, 3, -2}, {1, 0, 2, 1}, {1, 1, 2, -1}}};
+	auto const cost = atl::graph::min_cost_max_flow_by_cost_scaling(2, edges, 0, 1, 1);
+	auto const capacity = atl::graph::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1, 1);
+	return cost.value == 1 && cost.cost == -6 && capacity.value == cost.value && capacity.cost == cost.cost;
 }

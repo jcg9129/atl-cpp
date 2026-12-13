@@ -60,6 +60,13 @@ def check(root, forbidden_headers=(), forbidden_names=(), required_names=()):
 
 
 def main():
+    scaling_headers = ("atl/graph/min_cost_flow_cost_scaling.hpp",
+                       "atl/graph/min_cost_flow_capacity_scaling.hpp")
+    check("include/atl/graph/min_cost_flow.hpp", scaling_headers)
+    check("include/atl/graph/min_cost_flow_cost_scaling.hpp",
+          ("atl/graph/min_cost_flow.hpp", scaling_headers[1]), ("network_simplex",))
+    check("include/atl/graph/min_cost_flow_capacity_scaling.hpp",
+          ("atl/graph/min_cost_flow.hpp", scaling_headers[0]), ("network_simplex",))
     arithmetic_headers = (
         "atl/nt/mod_int_io.hpp", "atl/nt/detail/uint128_stream.hpp",
         "atl/nt/sieve.hpp", "atl/ds/static_vector.hpp",

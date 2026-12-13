@@ -18,6 +18,8 @@
 #include "external/min_cost_flow.hpp"
 #include <atl/experimental/graph/min_cost_flow_variants.hpp>
 #include <atl/graph/min_cost_flow.hpp>
+#include <atl/graph/min_cost_flow_capacity_scaling.hpp>
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
 #include <atl/types/alias.hpp>
 #include <algorithm>
 #include <catch2/catch.hpp>
@@ -384,9 +386,8 @@ namespace {
 		auto const zkw = ex::min_cost_max_flow_by_zkw(n, edges, s, t);
 		REQUIRE(want.value == zkw.value);
 		REQUIRE(want.cost == zkw.cost);
-		bool const capacity_feasible = std::ranges::all_of(edges, [](auto const &e) { return e.cost >= 0; });
-		if (capacity_feasible) {
-			auto const sc = ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t);
+		{
+			auto const sc = g::min_cost_max_flow_by_capacity_scaling(n, edges, s, t);
 			REQUIRE(want.value == sc.value);
 			REQUIRE(want.cost == sc.cost);
 		}
@@ -410,12 +411,10 @@ namespace {
 		measure(std::string(name) + " | by zkw", [&] {
 			return ex::min_cost_max_flow_by_zkw(n, edges, s, t).cost;
 		});
-		if (capacity_feasible) {
+		{
 			measure(std::string(name) + " | by capacity scaling", [&] {
-				return ex::min_cost_max_flow_by_capacity_scaling(n, edges, s, t).cost;
+				return g::min_cost_max_flow_by_capacity_scaling(n, edges, s, t).cost;
 			});
-		} else {
-			std::cout << "ATL_BENCH_SKIP\t" << name << " | by capacity scaling\tnonnegative input costs required\n";
 		}
 		measure(std::string(name) + " | library", [&] {
 			return g::min_cost_max_flow(n, edges, s, t).cost;
@@ -611,10 +610,10 @@ TEST_CASE("min_cost_flow standard families", "[min_cost_flow][standard]") {
 		run(keep.spfa, "by spfa", [&] { return ex::min_cost_max_flow_by_spfa(n + 2, input.arcs, s, t); });
 		run(keep.dijkstra, "by dijkstra", [&] { return ex::min_cost_max_flow_by_dijkstra(n + 2, input.arcs, s, t); });
 		run(keep.zkw, "by zkw", [&] { return ex::min_cost_max_flow_by_zkw(n + 2, input.arcs, s, t); });
-		run(keep.capacity_scaling, "by capacity scaling", [&] { return ex::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
+		run(keep.capacity_scaling, "by capacity scaling", [&] { return g::min_cost_max_flow_by_capacity_scaling(n + 2, input.arcs, s, t); });
 		run(keep.cost_scaling, "by cost scaling", [&] { return ex::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
 		run(keep.price_update, "by cost scaling price update", [&] { return ex::min_cost_max_flow_by_cost_scaling_price_update(n + 2, input.arcs, s, t); });
-		run(keep.partial_augment, "by cost scaling partial augment", [&] { return ex::min_cost_max_flow_by_cost_scaling_partial_augment(n + 2, input.arcs, s, t); });
+		run(keep.partial_augment, "by cost scaling partial augment", [&] { return g::min_cost_max_flow_by_cost_scaling(n + 2, input.arcs, s, t); });
 		external_rows(name, n + 2, input.arcs, s, t, reduced, requested, true);
 	};
 	// Rechecked SSP-family pilots retain the same rows under the family cutoff.
