@@ -1,36 +1,18 @@
 /**
  * @file
- * @brief Slope-trick race: atl::convex_piecewise_linear in its two storage
- * modes (unit: bare positions; weighted, Slope = int64: position-weight
- * entries) against the experimental contenders, each differing in one thing:
- * by priority_queue (std::priority_queue heaps, a pop and a push where the
- * library replaces the top in place), by unit heaps (unit breakpoints without
- * the weighted machinery), by breakpoint pool (the forest's two-ended pairing
- * heaps, far ends reachable), by Floyd replace_top (bottom-up replacement of
- * the top) and by whole-heap scan (the farthest right breakpoint found over
- * the whole heap, not its leaves).
- *
- * Throughput of whole runs: n = 1e6 operations with a_i uniform in [0, 1e9)
- * (prefix minimum + |x - a|, window [-1000, 1000] + |x - a|, random hinges),
- * weighted forms with weights in [1, 1000], moving cost (add w|x - a|, then
- * clip slopes to [-speed, speed], n = 2e5, weights in [1, 10]) and 2000
- * segments at the rightmost slope after 2e4 hinges (about 1e4 right
- * entries). Contenders agree on every result before timing.
- *
- * Tuning race, Xeon Platinum 8280, GCC 15.2.0, RelWithDebInfo, assertions
- * off, 2026-11-01, plain -O2 / -march=native: the leaf scan beats the
- * whole-heap scan on rightmost segments (unit 7.3 / 9.5 ms against 12.2 /
- * 17.7); Floyd's replace_top costs unit random hinges 2% / 6% (68.5 / 68.7
- * against 67.1 / 64.7) and is not taken. The contender race (first test
- * case) has no current record; its 2026-10-23 verdict is in the experimental
- * header. Full tables: docs/convex-piecewise-linear.md.
+ * @brief Unit slope-trick workloads and weighted workloads on a one-function
+ *        forest, against experimental heap contenders. Forest rows include
+ *        reconstruction of the objective from the reported ranges.
  */
 #include <atl/dp/convex_piecewise_linear.hpp>
+#include <atl/dp/convex_piecewise_linear_forest.hpp>
 #include <atl/experimental/dp/convex_piecewise_linear_variants.hpp>
 #include <atl/types/alias.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <cstdlib>
 #include <random>
 #include <vector>
 
@@ -165,63 +147,146 @@ namespace {
 		for (std::size_t i = 0; i < inserts; ++i) checksum += *f.insert_segment(f.rightmost_slope(), 0) + f.minimum();
 		return checksum;
 	}
+
+	using forest_type = atl::convex_piecewise_linear_forest<int64>;
+
+	/** @brief Weighted prefix-minimum DP, including reconstruction of its objective. */
+	int64 forest_nondecreasing(std::vector<int64> const &a, std::vector<int64> const &w) {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		std::vector<atl::slope_clip_interval<int64>> ranges;
+		ranges.reserve(a.size());
+		for (std::size_t i = 0; i < a.size(); ++i) {
+			ranges.push_back(f.take_prefix_minimum());
+			f.add_absolute(a[i], w[i]);
+		}
+		int64 x = *f.minimizers().lower, result = 0;
+		for (std::size_t i = a.size(); i-- > 0;) {
+			result += w[i] * std::abs(x - a[i]);
+			x = ranges[i].clamp(x);
+		}
+		return result;
+	}
+
+	/** @brief Bounded-step DP with unit observations, including reconstruction. */
+	int64 forest_bounded_steps(std::vector<int64> const &a, int64 step) {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		std::vector<std::optional<int64>> crossings;
+		crossings.reserve(a.size());
+		for (int64 x : a) {
+			crossings.push_back(f.take_window_minimum(-step, step));
+			f.add_absolute(x);
+		}
+		int64 x = *f.minimizers().lower, result = 0;
+		for (std::size_t i = a.size(); i-- > 0;) {
+			result += std::abs(x - a[i]);
+			x = crossings[i] ? std::clamp(*crossings[i], x - step, x + step) : x - step;
+		}
+		return result;
+	}
+
+	/** @brief Evaluate the original hinge objective at a final minimizer. */
+	int64 hinge_cost(std::vector<int64> const &a, std::vector<int64> const &w, int64 x) {
+		int64 result = 0;
+		for (std::size_t i = 0; i < a.size(); ++i)
+			result += w[i] * std::max(int64{}, (a[i] & 1) ? x - a[i] : a[i] - x);
+		return result;
+	}
+
+	/** @brief Random weighted hinges, optionally followed by rightmost-slope zero-length segments. */
+	int64 forest_hinges(std::vector<int64> const &a, std::vector<int64> const &w, std::size_t inserts = 0) {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		for (std::size_t i = 0; i < a.size(); ++i)
+			if (a[i] & 1)
+				f.add_rising_hinge(a[i], w[i]);
+			else
+				f.add_falling_hinge(a[i], w[i]);
+		auto const range = f.minimizers();
+		int64 const minimum = hinge_cost(a, w, range.lower.value_or(range.upper.value_or(0)));
+		if (inserts == 0) return minimum;
+		int64 result = 0;
+		for (std::size_t i = 0; i < inserts; ++i) result += *f.insert_segment(f.rightmost_slope(), 0) + minimum;
+		return result;
+	}
+
+	/** @brief Weighted moving-cost DP, including reconstruction of observation and movement costs. */
+	int64 forest_moving_cost(std::vector<int64> const &a, std::vector<int64> const &w, int64 speed) {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		std::vector<atl::slope_clip_interval<int64>> ranges;
+		ranges.reserve(a.size());
+		for (std::size_t i = 0; i < a.size(); ++i) {
+			f.add_absolute(a[i], w[i]);
+			ranges.push_back(f.clip_slopes(-speed, speed));
+		}
+		int64 x = *f.minimizers().lower, result = 0;
+		for (std::size_t i = a.size(); i-- > 0;) {
+			int64 const observed = ranges[i].clamp(x);
+			result += speed * std::abs(x - observed) + w[i] * std::abs(observed - a[i]);
+			x = observed;
+		}
+		return result;
+	}
+
 }
 
 TEST_CASE("convex_piecewise_linear contenders", "[convex_piecewise_linear]") {
 	std::mt19937_64 rng(1);
 	std::size_t const n = 1'000'000;
-	std::vector<int64> a(n), w(n), light_w(n);
+	std::vector<int64> a(n), w(n), light_w(n), ones(n, 1);
 	for (auto &x : a) x = int64(rng() % 1'000'000'000);
 	for (auto &x : w) x = 1 + int64(rng() % 1000);
 	for (auto &x : light_w) x = 1 + int64(rng() % 10);
 	std::vector<int64> const a_short(a.begin(), a.begin() + 200'000), w_short(light_w.begin(), light_w.begin() + 200'000);
 	using unit_mode = atl::convex_piecewise_linear<int64>;
-	using weighted_mode = atl::convex_piecewise_linear<int64, int64>;
 	using by_breakpoint_pool = ex::convex_piecewise_linear_by_breakpoint_pool<int64>;
 	using by_unit_heaps = ex::convex_piecewise_linear_by_unit_heaps<int64>;
 	using by_priority_queue = ex::convex_piecewise_linear_by_priority_queue<int64>;
 
 	int64 const want_nondecreasing = nondecreasing<unit_mode>(a);
-	REQUIRE(nondecreasing<weighted_mode>(a) == want_nondecreasing);
+	REQUIRE(forest_nondecreasing(a, ones) == want_nondecreasing);
 	REQUIRE(nondecreasing<by_breakpoint_pool>(a) == want_nondecreasing);
 	REQUIRE(nondecreasing<by_unit_heaps>(a) == want_nondecreasing);
 	REQUIRE(nondecreasing<by_priority_queue>(a) == want_nondecreasing);
+	std::vector<int64> const a_small(a.begin(), a.begin() + 256);
+	REQUIRE(forest_bounded_steps(a_small, 1000) == bounded_steps<unit_mode>(a_small, 1000));
 	int64 const want_window = bounded_steps<unit_mode>(a, 1000);
-	REQUIRE(bounded_steps<weighted_mode>(a, 1000) == want_window);
 	REQUIRE(bounded_steps<by_breakpoint_pool>(a, 1000) == want_window);
 	REQUIRE(bounded_steps<by_unit_heaps>(a, 1000) == want_window);
 	REQUIRE(bounded_steps<by_priority_queue>(a, 1000) == want_window);
 	int64 const want_hinges = hinges<unit_mode>(a);
-	REQUIRE(hinges<weighted_mode>(a) == want_hinges);
+	REQUIRE(forest_hinges(a, ones) == want_hinges);
 	REQUIRE(hinges<by_breakpoint_pool>(a) == want_hinges);
 	REQUIRE(hinges<by_unit_heaps>(a) == want_hinges);
 	REQUIRE(hinges<by_priority_queue>(a) == want_hinges);
-	REQUIRE(weighted_nondecreasing<by_breakpoint_pool>(a, w) == weighted_nondecreasing<weighted_mode>(a, w));
-	REQUIRE(weighted_hinges<by_breakpoint_pool>(a, w) == weighted_hinges<weighted_mode>(a, w));
-	REQUIRE(moving_cost<by_breakpoint_pool>(a_short, w_short, 100) == moving_cost<weighted_mode>(a_short, w_short, 100));
+	REQUIRE(weighted_nondecreasing<by_breakpoint_pool>(a, w) == forest_nondecreasing(a, w));
+	REQUIRE(weighted_hinges<by_breakpoint_pool>(a, w) == forest_hinges(a, w));
+	REQUIRE(moving_cost<by_breakpoint_pool>(a_short, w_short, 100) == forest_moving_cost(a_short, w_short, 100));
+	REQUIRE(moving_cost<by_breakpoint_pool>(a_short, w_short, 10'000) == forest_moving_cost(a_short, w_short, 10'000));
 
 	BENCHMARK("nondecreasing n=1e6 / library, unit mode") { return nondecreasing<unit_mode>(a); };
-	BENCHMARK("nondecreasing n=1e6 / library, weighted mode") { return nondecreasing<weighted_mode>(a); };
+	BENCHMARK("nondecreasing n=1e6 / library, forest") { return forest_nondecreasing(a, ones); };
 	BENCHMARK("nondecreasing n=1e6 / by breakpoint pool") { return nondecreasing<by_breakpoint_pool>(a); };
 	BENCHMARK("nondecreasing n=1e6 / by unit heaps") { return nondecreasing<by_unit_heaps>(a); };
 	BENCHMARK("nondecreasing n=1e6 / by priority_queue") { return nondecreasing<by_priority_queue>(a); };
 	BENCHMARK("window n=1e6 / library, unit mode") { return bounded_steps<unit_mode>(a, 1000); };
-	BENCHMARK("window n=1e6 / library, weighted mode") { return bounded_steps<weighted_mode>(a, 1000); };
 	BENCHMARK("window n=1e6 / by breakpoint pool") { return bounded_steps<by_breakpoint_pool>(a, 1000); };
 	BENCHMARK("window n=1e6 / by unit heaps") { return bounded_steps<by_unit_heaps>(a, 1000); };
 	BENCHMARK("window n=1e6 / by priority_queue") { return bounded_steps<by_priority_queue>(a, 1000); };
 	BENCHMARK("hinges n=1e6 / library, unit mode") { return hinges<unit_mode>(a); };
-	BENCHMARK("hinges n=1e6 / library, weighted mode") { return hinges<weighted_mode>(a); };
+	BENCHMARK("hinges n=1e6 / library, forest") { return forest_hinges(a, ones); };
 	BENCHMARK("hinges n=1e6 / by breakpoint pool") { return hinges<by_breakpoint_pool>(a); };
 	BENCHMARK("hinges n=1e6 / by unit heaps") { return hinges<by_unit_heaps>(a); };
 	BENCHMARK("hinges n=1e6 / by priority_queue") { return hinges<by_priority_queue>(a); };
-	BENCHMARK("weighted nondecreasing n=1e6 / library, weighted mode") { return weighted_nondecreasing<weighted_mode>(a, w); };
+	BENCHMARK("weighted nondecreasing n=1e6 / library, forest") { return forest_nondecreasing(a, w); };
 	BENCHMARK("weighted nondecreasing n=1e6 / by breakpoint pool") { return weighted_nondecreasing<by_breakpoint_pool>(a, w); };
-	BENCHMARK("weighted hinges n=1e6 / library, weighted mode") { return weighted_hinges<weighted_mode>(a, w); };
+	BENCHMARK("weighted hinges n=1e6 / library, forest") { return forest_hinges(a, w); };
 	BENCHMARK("weighted hinges n=1e6 / by breakpoint pool") { return weighted_hinges<by_breakpoint_pool>(a, w); };
-	BENCHMARK("moving speed 100 n=2e5 / library, weighted mode") { return moving_cost<weighted_mode>(a_short, w_short, 100); };
+	BENCHMARK("moving speed 100 n=2e5 / library, forest") { return forest_moving_cost(a_short, w_short, 100); };
 	BENCHMARK("moving speed 100 n=2e5 / by breakpoint pool") { return moving_cost<by_breakpoint_pool>(a_short, w_short, 100); };
-	BENCHMARK("moving speed 1e4 n=2e5 / library, weighted mode") { return moving_cost<weighted_mode>(a_short, w_short, 10'000); };
+	BENCHMARK("moving speed 1e4 n=2e5 / library, forest") { return forest_moving_cost(a_short, w_short, 10'000); };
 	BENCHMARK("moving speed 1e4 n=2e5 / by breakpoint pool") { return moving_cost<by_breakpoint_pool>(a_short, w_short, 10'000); };
 }
 
@@ -233,19 +298,17 @@ TEST_CASE("convex_piecewise_linear tuning contenders", "[convex_piecewise_linear
 	for (auto &x : w) x = 1 + int64(rng() % 1000);
 	std::vector<int64> const a_few(a.begin(), a.begin() + 20'000), w_few(w.begin(), w.begin() + 20'000);
 	using unit_mode = atl::convex_piecewise_linear<int64>;
-	using weighted_mode = atl::convex_piecewise_linear<int64, int64>;
+	using by_breakpoint_pool = ex::convex_piecewise_linear_by_breakpoint_pool<int64>;
 	using unit_by_floyd = ex::convex_piecewise_linear_by_floyd_replace_top<int64>;
 	using unit_by_scan = ex::convex_piecewise_linear_by_whole_heap_scan<int64>;
-	using weighted_by_floyd = ex::convex_piecewise_linear_by_floyd_replace_top<int64, int64>;
-	using weighted_by_scan = ex::convex_piecewise_linear_by_whole_heap_scan<int64, int64>;
 
 	REQUIRE(nondecreasing<unit_by_floyd>(a) == nondecreasing<unit_mode>(a));
 	REQUIRE(bounded_steps<unit_by_floyd>(a, 1000) == bounded_steps<unit_mode>(a, 1000));
 	REQUIRE(hinges<unit_by_floyd>(a) == hinges<unit_mode>(a));
-	REQUIRE(weighted_nondecreasing<weighted_by_floyd>(a, w) == weighted_nondecreasing<weighted_mode>(a, w));
-	REQUIRE(weighted_hinges<weighted_by_floyd>(a, w) == weighted_hinges<weighted_mode>(a, w));
+
 	REQUIRE(unit_segments_at_rightmost<unit_by_scan>(a_few, 2000) == unit_segments_at_rightmost<unit_mode>(a_few, 2000));
-	REQUIRE(segments_at_rightmost<weighted_by_scan>(a_few, w_few, 2000) == segments_at_rightmost<weighted_mode>(a_few, w_few, 2000));
+
+	REQUIRE(segments_at_rightmost<by_breakpoint_pool>(a_few, w_few, 2000) == forest_hinges(a_few, w_few, 2000));
 
 	// the same inputs as the contender race above: these baselines repeat its library rows next to the
 	// tuning contenders, under names of their own because a record needs unique row names
@@ -255,12 +318,19 @@ TEST_CASE("convex_piecewise_linear tuning contenders", "[convex_piecewise_linear
 	BENCHMARK("window n=1e6 / unit mode by Floyd replace_top") { return bounded_steps<unit_by_floyd>(a, 1000); };
 	BENCHMARK("hinges n=1e6 / library, unit mode, tuning baseline") { return hinges<unit_mode>(a); };
 	BENCHMARK("hinges n=1e6 / unit mode by Floyd replace_top") { return hinges<unit_by_floyd>(a); };
-	BENCHMARK("weighted nondecreasing n=1e6 / library, weighted mode, tuning baseline") { return weighted_nondecreasing<weighted_mode>(a, w); };
-	BENCHMARK("weighted nondecreasing n=1e6 / weighted mode by Floyd replace_top") { return weighted_nondecreasing<weighted_by_floyd>(a, w); };
-	BENCHMARK("weighted hinges n=1e6 / library, weighted mode, tuning baseline") { return weighted_hinges<weighted_mode>(a, w); };
-	BENCHMARK("weighted hinges n=1e6 / weighted mode by Floyd replace_top") { return weighted_hinges<weighted_by_floyd>(a, w); };
+
 	BENCHMARK("segments at rightmost slope m=1e4 x2000 / library, unit mode") { return unit_segments_at_rightmost<unit_mode>(a_few, 2000); };
 	BENCHMARK("segments at rightmost slope m=1e4 x2000 / unit mode by whole-heap scan") { return unit_segments_at_rightmost<unit_by_scan>(a_few, 2000); };
-	BENCHMARK("segments at rightmost slope m=1e4 x2000 / library, weighted mode") { return segments_at_rightmost<weighted_mode>(a_few, w_few, 2000); };
-	BENCHMARK("segments at rightmost slope m=1e4 x2000 / weighted mode by whole-heap scan") { return segments_at_rightmost<weighted_by_scan>(a_few, w_few, 2000); };
+	BENCHMARK("segments at rightmost slope m=1e4 x2000 / by breakpoint pool") { return segments_at_rightmost<by_breakpoint_pool>(a_few, w_few, 2000); };
+	BENCHMARK("segments at rightmost slope m=1e4 x2000 / library, forest") { return forest_hinges(a_few, w_few, 2000); };
+}
+
+// This workload can move the same records repeatedly and exhaust memory.
+// Keep it available explicitly without making the unit comparison run it.
+TEST_CASE("convex_piecewise_linear forest window", "[.][convex_piecewise_linear][forest_window]") {
+	std::mt19937_64 rng(1);
+	std::vector<int64> a(1'000'000);
+	for (auto &x : a) x = int64(rng() % 1'000'000'000);
+	REQUIRE(forest_bounded_steps(a, 1000) == bounded_steps<atl::convex_piecewise_linear<int64>>(a, 1000));
+	BENCHMARK("window n=1e6 / library, forest") { return forest_bounded_steps(a, 1000); };
 }

@@ -204,17 +204,17 @@ TEST_CASE("exact_count_optimum accepts narrow, wide and floating value types", "
 namespace {
 	/**
 	 * @brief Every member of @ref atl::convex_piecewise_linear (and the
-	 *        configuration contender's) with `Value` positions and `Slope`
-	 *        storage, on 2|x - 3| + max(0, x - 5) + 1 or its unit form.
+	 *        configuration contender's) with `Value` positions on
+	 *        2|x - 3| + max(0, x - 5) + 1, using unit hinges.
 	 *        Narrow types (`int16`, `int8`) promote to `int` in the class's
 	 *        sums and must be converted back there.
 	 */
-	template<atl::piecewise_linear_value Value, atl::piecewise_linear_slope Slope, typename Function>
+	template<atl::piecewise_linear_value Value, typename Function>
 		requires std::same_as<typename Function::value_type, Value>
 	void check_piecewise_linear_members() {
 		Function f;
 		f.reserve(8);
-		if constexpr (requires { requires Function::is_unit; }) {
+		if constexpr (!requires(Function h) { h.add_absolute(Value(0), 2); }) {
 			f.add_absolute(Value(3));
 			f.add_absolute(Value(3));
 			f.add_rising_hinge(Value(5));
@@ -246,27 +246,24 @@ namespace {
 		REQUIRE(f.take_breakpoints().empty());
 	}
 
-	template<atl::piecewise_linear_value Value, atl::piecewise_linear_slope Slope>
+	template<atl::piecewise_linear_value Value>
 	void check_piecewise_linear_types() {
-		check_piecewise_linear_members<Value, Slope, atl::convex_piecewise_linear<Value, Slope>>();
-		check_piecewise_linear_members<Value, Slope,
-									   atl::experimental::convex_piecewise_linear_by_configuration<Value, Slope, true>>();
-		check_piecewise_linear_members<Value, Slope,
-									   atl::experimental::convex_piecewise_linear_by_configuration<Value, Slope, false>>();
+		check_piecewise_linear_members<Value, atl::convex_piecewise_linear<Value>>();
+		check_piecewise_linear_members<Value,
+									   atl::experimental::convex_piecewise_linear_by_configuration<Value, true>>();
+		check_piecewise_linear_members<Value,
+									   atl::experimental::convex_piecewise_linear_by_configuration<Value, false>>();
 	}
 }
 
-TEST_CASE("convex_piecewise_linear accepts narrow, wide and floating positions and slopes", "[dp][accepted_calls]") {
-	check_piecewise_linear_types<int64, atl::unit_weight>();
-	check_piecewise_linear_types<int64, int64>();
-	check_piecewise_linear_types<atl::int16, atl::unit_weight>();
-	check_piecewise_linear_types<atl::int16, atl::int16>();
-	check_piecewise_linear_types<atl::int32, atl::int8>();
-	check_piecewise_linear_types<atl::int128, atl::int128>();
-	check_piecewise_linear_types<atl::int128, atl::unit_weight>();
-	check_piecewise_linear_types<double, int64>();
-	check_piecewise_linear_types<float, atl::unit_weight>();
-	check_piecewise_linear_members<int64, int64, atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64>>();
+TEST_CASE("convex_piecewise_linear accepts narrow, wide and floating values", "[dp][accepted_calls]") {
+	check_piecewise_linear_types<int64>();
+	check_piecewise_linear_types<atl::int16>();
+	check_piecewise_linear_types<atl::int32>();
+	check_piecewise_linear_types<atl::int128>();
+	check_piecewise_linear_types<double>();
+	check_piecewise_linear_types<float>();
+	check_piecewise_linear_members<int64, atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64>>();
 	// the vocabulary types on their own
 	atl::slope_clip_interval<atl::int16> const window{atl::int16(-2), std::nullopt};
 	REQUIRE(window.clamp(atl::int16(-5)) == atl::int16(-2));

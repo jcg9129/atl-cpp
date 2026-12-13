@@ -66,7 +66,7 @@ namespace {
 
 	/** @brief Whether `Function` stores unit breakpoints (its hinges take no weight). */
 	template<typename Function>
-	constexpr bool is_unit_engine = requires { requires Function::is_unit; };
+	constexpr bool is_unit_engine = !requires(Function f) { f.add_absolute(0, 2); };
 
 	/** @brief `clamp(p, low, high)` with an absent `p` read as minus infinity. */
 	int64 clamp_crossing(std::optional<int64> const &p, int64 low, int64 high) {
@@ -238,12 +238,7 @@ namespace {
 
 TEST_CASE("convex_piecewise_linear matches an explicit function", "[convex_piecewise_linear]") {
 	static_assert(is_unit_engine<atl::convex_piecewise_linear<int64>>);
-	static_assert(!is_unit_engine<atl::convex_piecewise_linear<int64, int64>>);
 	for (unsigned seed = 0; seed < 800; ++seed) check_against_oracle<atl::convex_piecewise_linear<int64>>(seed);
-}
-
-TEST_CASE("convex_piecewise_linear, weighted, matches an explicit function", "[convex_piecewise_linear]") {
-	for (unsigned seed = 0; seed < 800; ++seed) check_against_oracle<atl::convex_piecewise_linear<int64, int64>>(seed);
 }
 
 TEST_CASE("convex_piecewise_linear contenders match an explicit function", "[convex_piecewise_linear]") {
@@ -251,25 +246,25 @@ TEST_CASE("convex_piecewise_linear contenders match an explicit function", "[con
 		check_against_oracle<atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64>>(seed);
 	for (unsigned seed = 0; seed < 200; ++seed) {
 		check_against_oracle<atl::experimental::convex_piecewise_linear_by_whole_heap_scan<int64>>(seed);
-		check_against_oracle<atl::experimental::convex_piecewise_linear_by_floyd_replace_top<int64, int64>>(seed);
+		check_against_oracle<atl::experimental::convex_piecewise_linear_by_floyd_replace_top<int64>>(seed);
 	}
 }
 
-TEST_CASE("convex_piecewise_linear: make a sequence nondecreasing, weighted", "[convex_piecewise_linear]") {
+TEST_CASE("convex_piecewise_linear: make a sequence nondecreasing", "[convex_piecewise_linear]") {
 	// min sum w_i |b_i - a_i| over nondecreasing b: dp_i(x) = prefix-min of
 	// dp_{i-1} plus w_i |x - a_i|, checked against the O(n * V) table DP
 	std::mt19937_64 rng(42);
 	for (int iter = 0; iter < 400; ++iter) {
 		std::size_t const n = 1 + std::size_t(rng() % 15);
 		bool const is_unit = iter % 2 == 0;
-		atl::convex_piecewise_linear<int64, int64> f;
+		atl::convex_piecewise_linear<int64> f;
 		atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64> h;
 		atl::convex_piecewise_linear<int64> u;
 		std::vector<int64> dp(12, 0);
 		for (std::size_t i = 0; i < n; ++i) {
 			int64 const a = int64(rng() % 12), w = is_unit ? 1 : int64(rng() % 5);
 			f.take_prefix_minimum();
-			f.add_absolute(a, w);
+			for (int64 copy = 0; copy < w; ++copy) f.add_absolute(a);
 			h.take_prefix_minimum();
 			h.add_absolute(a, w);
 			if (is_unit) {
@@ -322,22 +317,6 @@ TEST_CASE("convex_piecewise_linear edge cases", "[convex_piecewise_linear]") {
 	CHECK(f.take_suffix_minimum().lower == 5);
 	CHECK(!f.minimizers().lower);
 	CHECK(f(-100) == 0);
-	// a weighted hinge moves the minimum across several breakpoints at once
-	atl::convex_piecewise_linear<int64, int64> h;
-	h.add_falling_hinge(10);
-	h.add_falling_hinge(20);
-	h.add_falling_hinge(30);  // slopes -3, -2, -1, 0 past 30
-	h.add_rising_hinge(0, 2); // + 2 max(0, x)
-	CHECK(h.minimum() == 30 + 20 - 0 - 0);
-	CHECK(h.minimizers().lower == 10);
-	CHECK(h.minimizers().upper == 20);
-	CHECK(h(15) == 50);
-	CHECK(h(20) == 50);
-	CHECK(h(25) == 55);
-	// zero weights change nothing
-	h.add_absolute(-7, 0);
-	CHECK(h.minimum() == 50);
-	CHECK(h.leftmost_slope() == -3);
 	// large coordinates: no overflow with breakpoints near +-2^61
 	atl::convex_piecewise_linear<int64> g;
 	int64 const big = int64(1) << 61;
@@ -365,13 +344,13 @@ TEST_CASE("convex_piecewise_linear: ties between optimal arguments", "[convex_pi
 	f = make();
 	CHECK(f.take_suffix_minimum().lower == 3);
 	// a stretch of slope exactly s qualifies whole: p is its end nearest the minimum
-	atl::convex_piecewise_linear<int64, int64> h;
-	h.add_absolute(3, 1);
-	h.add_rising_hinge(7, 1); // slopes -1, 1 on [3, 7], 2
+	atl::convex_piecewise_linear<int64> h;
+	h.add_absolute(3);
+	h.add_rising_hinge(7); // slopes -1, 1 on [3, 7], 2
 	CHECK(h.insert_segment(1, 4) == 3);
 	h = {};
-	h.add_absolute(3, 1);
-	h.add_falling_hinge(-2, 1); // slopes -2, -1 on [-2, 3], 1
+	h.add_absolute(3);
+	h.add_falling_hinge(-2); // slopes -2, -1 on [-2, 3], 1
 	CHECK(h.insert_segment(-1, 4) == 3);
 	CHECK(h.minimum() == -4);
 }
@@ -387,31 +366,19 @@ TEST_CASE("convex_piecewise_linear at the bounds of its value and slope types", 
 	CHECK(f(0) == 0);
 	CHECK(f.minimizers().lower == bottom + 10);
 	CHECK(f.minimizers().upper == top - 10);
-	// weights summing to the largest int8 slope
-	atl::convex_piecewise_linear<int64, atl::int8> w;
-	w.add_rising_hinge(0, 100);
-	w.add_rising_hinge(5, 27);
-	w.add_falling_hinge(0, 127);
-	CHECK(w.rightmost_slope() == 127);
-	CHECK(w.leftmost_slope() == -127);
-	CHECK(w(10) == 1000 + 27 * 5);
-	CHECK(w(-1) == 127);
-	auto const clipped = w.clip_slopes(-127, 100);
-	CHECK(!clipped.lower);
-	CHECK(clipped.upper == 5);
-	CHECK(w(10) == 1000);
 	// int128 values past the int64 range
-	atl::convex_piecewise_linear<atl::int128, int64> wide;
+	atl::convex_piecewise_linear<atl::int128> wide;
 	atl::int128 const far_point = atl::int128(top) * 4;
-	wide.add_absolute(far_point, 3);
+	for (int i = 0; i < 3; ++i) wide.add_absolute(far_point);
 	CHECK(wide(0) == far_point * 3);
 	CHECK(wide.minimizers().lower == far_point);
 }
 
 TEST_CASE("convex_piecewise_linear over double", "[convex_piecewise_linear]") {
-	atl::convex_piecewise_linear<double, int64> f;
+	atl::convex_piecewise_linear<double> f;
 	f.add_absolute(0.5);
-	f.add_absolute(2.5, 2);
+	f.add_absolute(2.5);
+	f.add_absolute(2.5);
 	CHECK(f.minimum() == 2.0);
 	CHECK(*f.minimizers().lower == 2.5);
 	CHECK(*f.minimizers().upper == 2.5);
@@ -423,10 +390,10 @@ TEST_CASE("convex_piecewise_linear over double", "[convex_piecewise_linear]") {
 }
 
 TEST_CASE("convex_piecewise_linear preconditions", "[convex_piecewise_linear]") {
-	atl::convex_piecewise_linear<int64, int64> f;
-	f.add_absolute(0, 2);
+	atl::convex_piecewise_linear<int64> f;
+	f.add_absolute(0);
+	f.add_absolute(0);
 	CHECK(atl_test::aborts([&] { f.take_window_minimum(3, 2); }));
-	CHECK(atl_test::aborts([&] { f.add_rising_hinge(1, -1); }));
 	CHECK(atl_test::aborts([&] { f.clip_slopes(1, 2); }));
 	CHECK(atl_test::aborts([&] { f.clip_slopes(-2, -1); }));
 	CHECK(atl_test::aborts([&] { f.insert_segment(0, -1); }));
@@ -480,19 +447,19 @@ TEST_CASE("convex_piecewise_linear_by_breakpoint_pool agrees with the library on
 	// wide coordinates, weights and every operation: the minimum and the minimizers agree throughout
 	std::mt19937_64 rng(44);
 	for (int iter = 0; iter < 100; ++iter) {
-		atl::convex_piecewise_linear<int64, int64> f;
+		atl::convex_piecewise_linear<int64> f;
 		atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64> g;
 		for (int step = 0; step < 400; ++step) {
-			int64 const a = int64(rng() % 2001) - 1000, w = 1 + int64(rng() % 5);
+			int64 const a = int64(rng() % 2001) - 1000, w = 1;
 			switch (rng() % 9) {
 			case 0:
-				f.add_rising_hinge(a, w), g.add_rising_hinge(a, w);
+				f.add_rising_hinge(a), g.add_rising_hinge(a, w);
 				break;
 			case 1:
-				f.add_falling_hinge(a, w), g.add_falling_hinge(a, w);
+				f.add_falling_hinge(a), g.add_falling_hinge(a, w);
 				break;
 			case 2:
-				f.add_absolute(a, w), g.add_absolute(a, w);
+				f.add_absolute(a), g.add_absolute(a, w);
 				break;
 			case 3:
 				REQUIRE(f.take_prefix_minimum().upper == g.take_prefix_minimum().upper);
@@ -543,7 +510,7 @@ namespace {
 	/** @brief A hinge on `f`: unit (no weight argument) or of weight `w`. */
 	template<slope_trick_engine Function>
 	void add_hinge(Function &f, int kind, int64 a, int64 w) {
-		if constexpr (Function::is_unit) {
+		if constexpr (is_unit_engine<Function>) {
 			if (kind == 0)
 				f.add_rising_hinge(a);
 			else if (kind == 1)
@@ -561,10 +528,10 @@ namespace {
 	}
 
 	/** @brief Drive the library class and a configuration contender through the same random operations; every observable agrees. */
-	template<atl::piecewise_linear_slope Slope, bool UsesFloydReplaceTop>
+	template<bool UsesFloydReplaceTop>
 	void check_configuration_agrees(std::uint64_t seed, int steps, int64 spread) {
-		using library = atl::convex_piecewise_linear<int64, Slope>;
-		using contender = atl::experimental::convex_piecewise_linear_by_configuration<int64, Slope, UsesFloydReplaceTop>;
+		using library = atl::convex_piecewise_linear<int64>;
+		using contender = atl::experimental::convex_piecewise_linear_by_configuration<int64, UsesFloydReplaceTop>;
 		std::mt19937_64 rng(seed);
 		library f;
 		contender g;
@@ -591,7 +558,7 @@ namespace {
 				break;
 			}
 			case 6:
-				if constexpr (!library::is_unit) {
+				if constexpr (!is_unit_engine<library>) {
 					int64 const low = -int64(rng() % 30), high = int64(rng() % 30);
 					auto const x = f.clip_slopes(low, high), y = g.clip_slopes(low, high);
 					REQUIRE(x.lower == y.lower);
@@ -616,26 +583,21 @@ namespace {
 }
 
 TEST_CASE("convex_piecewise_linear_by_configuration agrees with the library", "[convex_piecewise_linear]") {
-	// narrow spreads force ties and tiny heaps, wide ones deep heaps; both replace_top forms, both modes
+	// narrow spreads force ties and tiny heaps, wide ones deep heaps; both replace_top forms
 	for (std::uint64_t seed = 1; seed <= 60; ++seed)
 		for (int64 const spread : {2, 30, 1000}) {
 			int const steps = seed % 4 == 0 ? 3 : 250;
-			check_configuration_agrees<atl::unit_weight, true>(seed, steps, spread);
-			check_configuration_agrees<atl::unit_weight, false>(seed, steps, spread);
-			check_configuration_agrees<int64, true>(seed, steps, spread);
-			check_configuration_agrees<int64, false>(seed, steps, spread);
+			check_configuration_agrees<true>(seed, steps, spread);
+			check_configuration_agrees<false>(seed, steps, spread);
 		}
 }
 
 TEST_CASE("convex_piecewise_linear: rightmost lookup at edge heap sizes", "[convex_piecewise_linear]") {
-	auto const check = []<atl::piecewise_linear_slope Slope>() {
+	auto const check = []() {
 		for (int64 n : {0, 1, 2, 3, 4, 7, 8, 9, 19'999, 20'000, 20'001}) {
-			atl::convex_piecewise_linear<int64, Slope> f;
+			atl::convex_piecewise_linear<int64> f;
 			for (int64 i = 0; i < n; ++i) {
-				if constexpr (decltype(f)::is_unit)
-					f.add_rising_hinge(i / 2);
-				else
-					f.add_rising_hinge(i / 2, 2);
+				f.add_rising_hinge(i / 2);
 			}
 			f.translate(17);
 			auto const value_at_30 = f(30);
@@ -647,8 +609,7 @@ TEST_CASE("convex_piecewise_linear: rightmost lookup at edge heap sizes", "[conv
 			CHECK(f(30) == value_at_30);
 		}
 	};
-	check.template operator()<atl::unit_weight>();
-	check.template operator()<int64>();
+	check();
 	atl::convex_piecewise_linear<double> other_type;
 	other_type.add_rising_hinge(3.5);
 	CHECK(other_type.insert_segment(1, 2.0) == 3.5);
@@ -657,9 +618,9 @@ TEST_CASE("convex_piecewise_linear: rightmost lookup at edge heap sizes", "[conv
 namespace {
 	/** @brief The engines with the whole vocabulary, unit and weighted, on `Value` positions. */
 	template<typename Value>
-	using full_engines = std::tuple<atl::convex_piecewise_linear<Value>, atl::convex_piecewise_linear<Value, int64>,
-									atl::experimental::convex_piecewise_linear_by_configuration<Value, atl::unit_weight, true>,
-									atl::experimental::convex_piecewise_linear_by_configuration<Value, int64, false>,
+	using full_engines = std::tuple<atl::convex_piecewise_linear<Value>,
+									atl::experimental::convex_piecewise_linear_by_configuration<Value, true>,
+									atl::experimental::convex_piecewise_linear_by_configuration<Value, false>,
 									atl::experimental::convex_piecewise_linear_by_breakpoint_pool<Value, int64>>;
 
 	/** @brief The unit engines with only the hinge, clip and read interface. */
@@ -719,11 +680,9 @@ TEST_CASE("convex_piecewise_linear forms distances, products and sums wide", "[c
 		CHECK(f.minimum() == 2 - top);
 		CHECK(f(2) == 2 - top);
 	};
-	through_left(atl::convex_piecewise_linear<int64, int64>{});
-	through_left(atl::experimental::convex_piecewise_linear_by_configuration<int64, int64, true>{});
 	through_left(atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64, int64>{});
 	// int16 values promote through int32: 30000 - (-30000) leaves int16
-	atl::convex_piecewise_linear<atl::int16, atl::int16> narrow;
+	atl::convex_piecewise_linear<atl::int16> narrow;
 	narrow.add_constant(atl::int16(-30000));
 	narrow.add_falling_hinge(atl::int16(30000));
 	narrow.add_rising_hinge(atl::int16(-30000));
@@ -792,24 +751,6 @@ TEST_CASE("convex_piecewise_linear: an emptied side forgets its offset", "[conve
 	for_each_engine<unit_only_engines<double>>(left);
 }
 
-TEST_CASE("convex_piecewise_linear asserts that combined breakpoint weights fit", "[convex_piecewise_linear]") {
-	// side weights of 127 each fit int8, but the breakpoint at 0 carries 254
-	auto const check = [](auto f) {
-		f.add_absolute(0, 127);
-		CHECK(f.rightmost_slope() == 127);
-		CHECK(atl_test::aborts([&] { (void)f.take_breakpoints(); }));
-	};
-	check(atl::convex_piecewise_linear<int64, atl::int8>{});
-	check(atl::experimental::convex_piecewise_linear_by_configuration<int64, atl::int8, true>{});
-	check(atl::experimental::convex_piecewise_linear_by_breakpoint_pool<int64, atl::int8>{});
-	// within the type, the weights combine
-	atl::convex_piecewise_linear<int64, atl::int8> f;
-	f.add_absolute(0, 63);
-	auto const breakpoints = f.take_breakpoints();
-	REQUIRE(breakpoints.size() == 1);
-	CHECK(breakpoints[0].weight == 126);
-}
-
 TEST_CASE("convex_piecewise_linear: breakpoint-form constant", "[convex_piecewise_linear]") {
 	auto const check = [](auto f) {
 		CHECK(f.constant_term() == 0);
@@ -842,40 +783,14 @@ TEST_CASE("convex_piecewise_linear: breakpoint-form constant", "[convex_piecewis
 		CHECK(f.constant_term() == 0); // intermediate sums use the wide type
 	};
 	check(atl::convex_piecewise_linear<int64>{});
-	check(atl::convex_piecewise_linear<int64, int64>{});
-	atl::convex_piecewise_linear<double, int64> real;
-	real.add_absolute(2.5, 3);
+	atl::convex_piecewise_linear<double> real;
+	for (int i = 0; i < 3; ++i) real.add_absolute(2.5);
 	CHECK(real.constant_term() == 7.5);
 }
 
 static_assert([] {
-	atl::convex_piecewise_linear<int64, int64> f;
-	f.add_absolute(2, 3);
+	atl::convex_piecewise_linear<int64> f;
+	for (int i = 0; i < 3; ++i) f.add_absolute(2);
 	f.add_constant(-1);
 	return f.constant_term() == 5;
 }());
-
-TEST_CASE("convex_piecewise_linear: side weights checked at insertion", "[convex_piecewise_linear]") {
-	atl::convex_piecewise_linear<int64, atl::int8> f;
-	f.add_rising_hinge(0, 127);
-	CHECK(atl_test::aborts([&] { f.add_rising_hinge(0, 1); }));
-	CHECK(atl_test::aborts([&] { f.add_absolute(0, 1); }));
-	auto points = f.take_breakpoints();
-	REQUIRE(points.size() == 1);
-	CHECK(points[0].weight == 127);
-	f.add_falling_hinge(0, 127);
-	CHECK(atl_test::aborts([&] { f.add_falling_hinge(0, 1); }));
-	points = f.take_breakpoints();
-	REQUIRE(points.size() == 1);
-	CHECK(points[0].weight == 127);
-	// Extraction can combine both sides exactly at the bound.
-	f.add_absolute(0, 63);
-	f.add_rising_hinge(0, 1);
-	points = f.take_breakpoints();
-	REQUIRE(points.size() == 1);
-	CHECK(points[0].weight == 127);
-	// Large side totals at different positions do not constrain extraction.
-	f.add_falling_hinge(-1, 127);
-	f.add_rising_hinge(1, 127);
-	CHECK(f.take_breakpoints().size() == 2);
-}

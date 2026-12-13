@@ -3,7 +3,7 @@
 /**
  * @file
  * @brief @ref atl::convex_piecewise_linear, a convex piecewise-linear function
- *        of one variable kept as its weighted breakpoints in two heaps around
+ *        of one variable kept as its unit breakpoints in two heaps around
  *        the minimum (the "slope trick" representation of a DP row that is
  *        convex in its index), and the vocabulary types it shares with
  *        @ref atl::convex_piecewise_linear_forest.
@@ -117,31 +117,9 @@ namespace atl {
 	}
 
 	/**
-	 * @brief The `Slope` argument of @ref atl::convex_piecewise_linear that
-	 *        selects unit breakpoints (the default): every hinge has weight 1
-	 *        and a breakpoint is a bare position, the fastest storage for the
-	 *        unit slope trick.
-	 */
-	struct unit_weight {};
-
-	/**
-	 * @brief A `Slope` argument of @ref atl::convex_piecewise_linear —
-	 *        @ref atl::unit_weight (unit breakpoints) or a signed integer type
-	 *        (weighted breakpoints of that weight type).
-	 */
-	template<typename Slope>
-	concept piecewise_linear_slope = std::same_as<Slope, unit_weight> || signed_integral<Slope>;
-
-	namespace detail {
-		/** @brief The slope type a `Slope` argument reports slopes in: `int64` for @ref atl::unit_weight. */
-		template<piecewise_linear_slope Slope>
-		using slope_count_t = std::conditional_t<std::same_as<Slope, unit_weight>, int64, Slope>;
-	}
-
-	/**
 	 * @brief A convex piecewise-linear function `f` of one variable with
 	 *        integer slopes, starting from `f = 0`, under adding hinges
-	 *        `w max(0, x - a)`, `w max(0, a - x)`, `w |x - a|` and constants,
+	 *        `max(0, x - a)`, `max(0, a - x)`, `|x - a|` and constants,
 	 *        translation, slope clipping (prefix / suffix minimum as special
 	 *        cases), sliding-window minimum and segment insertion (the "slope
 	 *        trick"), with its minimum value tracked.
@@ -150,15 +128,12 @@ namespace atl {
 	 * rising at each. The breakpoints left of the minimum sit in a max-heap,
 	 * those right of it in a min-heap, each with a lazy offset, so the
 	 * minimum is between the two tops. A hinge that lands across the minimum
-	 * moves weight from one top to the other; the window and the prefix /
-	 * suffix minimum touch only offsets or drop a heap.
+	 * moves one breakpoint from one top to the other; the window and the
+	 * prefix / suffix minimum touch only offsets or drop a heap.
 	 *
-	 * Two storage modes, by `Slope`: @ref atl::unit_weight (the default) keeps
-	 * bare positions, a breakpoint of multiplicity `m` stored `m` times, and
-	 * the hinges take no weight; a signed integer `Slope` keeps `(position,
-	 * weight)` entries and the hinges take a weight (default 1). Unit storage
-	 * removes the weight field and its padding; the size ratio depends on the
-	 * types and alignment, and unit hinges need no weight bookkeeping.
+	 * Every hinge has weight one. Breakpoints are bare positions, with a
+	 * breakpoint of multiplicity `m` stored `m` times. For weighted hinges,
+	 * use @ref atl::convex_piecewise_linear_forest.
 	 *
 	 * The same vocabulary (names, arguments, return values) as a function of
 	 * @ref atl::convex_piecewise_linear_forest; this class also tracks the
@@ -178,7 +153,7 @@ namespace atl {
 	 *
 	 * Overflow: for an integral `Value` up to 64 bits, the distances,
 	 * products and sums that only feed the tracked values -- `p - a` and
-	 * `weight * |p - a|` of a hinge crossing the minimum, `slope * length`
+	 * `|p - a|` of a hinge crossing the minimum, `slope * length`
 	 * of a segment, the hinge terms summed by `f(x)` -- are formed in a
 	 * wider integer (`int128` for `int64`, `int32` below 32 bits) and only
 	 * the minimum or `f(x)` is narrowed back, so they need not fit `Value`
@@ -195,42 +170,32 @@ namespace atl {
 	 *         side was last emptied) and the minimum each must fit, and so
 	 *         must `f(x)` for every evaluated `x` (documented); intermediates
 	 *         as under Overflow.
-	 * @tparam Slope @ref atl::unit_weight, or the slope and weight type (a
-	 *         signed integer); slopes are reported as `slope_type` (`int64` in
-	 *         unit mode). Each side's total weight must fit it (asserted on insertion);
-	 *         extraction additionally requires each combined breakpoint weight
-	 *         to fit, even when both side totals fit.
+	 * Slopes are reported as `slope_type` (`int64`). Each side's count must
+	 * fit it (asserted on insertion); extraction additionally requires each
+	 * combined breakpoint count to fit, even when both side totals fit.
 	 */
-	template<piecewise_linear_value Value, piecewise_linear_slope Slope = unit_weight>
-		requires scalable_by<Value, detail::slope_count_t<Slope>>
+	template<piecewise_linear_value Value>
+		requires scalable_by<Value, int64>
 	class convex_piecewise_linear {
 	public:
 		/** @brief The coordinate and value type. */
 		using value_type = Value;
 		/** @brief The type of a position (a breakpoint, an interval end): the same as @ref value_type, spelled as on @ref atl::convex_piecewise_linear_forest. */
 		using position_type = Value;
-		/** @brief The type slopes and weights are reported in (`int64` in unit mode). */
-		using slope_type = detail::slope_count_t<Slope>;
-		/** @brief Whether breakpoints are unit (bare positions, hinges without a weight). */
-		static constexpr bool is_unit = std::same_as<Slope, unit_weight>;
+		/** @brief The type slopes and weights are reported in (`int64`). */
+		using slope_type = int64;
 
 	private:
 		/** @brief The type intermediate distances, products and sums are formed in (see Overflow). */
 		using wide = detail::dp_wide_t<Value>;
 
-		/** @brief A stored breakpoint: its position minus the side's offset, and in weighted mode its weight. */
-		using entry = std::conditional_t<is_unit, Value, weighted_breakpoint<Value, slope_type>>;
+		/** @brief A stored breakpoint: its position minus the side's offset. */
+		using entry = Value;
 
 		/** @brief One side of the minimum: a heap of stored breakpoints and the lazy offset. */
 		struct side {
 			std::vector<entry> heap;
 			Value offset{};
-			/**
-			 * @brief The total weight in weighted mode: minus the slope at minus
-			 *        infinity (left), the slope at plus infinity (right). Unit
-			 *        mode counts the heap instead.
-			 */
-			slope_type weight{};
 		};
 
 	public:
@@ -247,79 +212,30 @@ namespace atl {
 		constexpr void add_constant(Value const &c) { minimum_ = Value(minimum_ + c); }
 
 		/**
-		 * @brief `f(x) += max(0, x - a)` (unit mode): a hinge rising to the right of `a`.
+		 * @brief `f(x) += max(0, x - a)`: a hinge rising to the right of `a`.
 		 * @complexity O(log n) amortized for `n` breakpoints
 		 */
-		constexpr void add_rising_hinge(Value const &a)
-			requires is_unit
-		{
+		constexpr void add_rising_hinge(Value const &a) {
 			add_unit_hinge<true>(a);
 		}
 
 		/**
-		 * @brief `f(x) += weight * max(0, x - a)` (weighted mode).
-		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
-		 *      (asserted); a zero weight changes nothing
-		 * @complexity O((k + 1) log n) amortized for `n` breakpoints and the `k` the hinge
-		 *      carries across the minimum (`k <= weight`; 1 for a unit hinge)
-		 */
-		constexpr void add_rising_hinge(Value const &a, slope_type weight = slope_type{1})
-			requires(!is_unit)
-		{
-			add_weighted_hinge<true>(a, weight);
-		}
-
-		/**
-		 * @brief `f(x) += max(0, a - x)` (unit mode): a hinge rising to the left of `a`.
+		 * @brief `f(x) += max(0, a - x)`: a hinge rising to the left of `a`.
 		 * @complexity O(log n) amortized
 		 */
-		constexpr void add_falling_hinge(Value const &a)
-			requires is_unit
-		{
+		constexpr void add_falling_hinge(Value const &a) {
 			add_unit_hinge<false>(a);
 		}
 
 		/**
-		 * @brief `f(x) += weight * max(0, a - x)` (weighted mode).
-		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
-		 *      (asserted); a zero weight changes nothing
-		 * @complexity as the weighted @ref add_rising_hinge
-		 */
-		constexpr void add_falling_hinge(Value const &a, slope_type weight = slope_type{1})
-			requires(!is_unit)
-		{
-			add_weighted_hinge<false>(a, weight);
-		}
-
-		/**
-		 * @brief `f(x) += |x - a|` (unit mode).
+		 * @brief `f(x) += |x - a|`.
 		 * @complexity O(log n) amortized
 		 */
-		constexpr void add_absolute(Value const &a)
-			requires is_unit
-		{
+		constexpr void add_absolute(Value const &a) {
 			// `a` may refer to the minimum, which the first hinge changes
 			Value const point = a;
 			add_unit_hinge<true>(point);
 			add_unit_hinge<false>(point);
-		}
-
-		/**
-		 * @brief `f(x) += weight * |x - a|` (weighted mode).
-		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
-		 *      (asserted); a zero weight changes nothing
-		 * @complexity as the weighted @ref add_rising_hinge
-		 */
-		constexpr void add_absolute(Value const &a, slope_type weight = slope_type{1})
-			requires(!is_unit)
-		{
-			atl_assert(weight >= 0);
-			atl_assert(weight <= std::numeric_limits<slope_type>::max() - total(left_)
-					   && weight <= std::numeric_limits<slope_type>::max() - total(right_)
-					   && "add_absolute: each side total must fit slope_type");
-			Value const point = a;
-			add_weighted_hinge<true>(point, weight);
-			add_weighted_hinge<false>(point, weight);
 		}
 
 		/** @brief `f(x) := f(x - d)`: the graph moves `d` to the right. O(1). */
@@ -353,13 +269,11 @@ namespace atl {
 				range.lower = take_suffix_minimum().lower;
 			else if (slope_type const excess = slope_type(total(left_) + min_slope); excess > 0) {
 				range.lower = eat_far<true>(left_, excess);
-				if constexpr (!is_unit) left_.weight = slope_type(-min_slope);
 			}
 			if (max_slope == 0)
 				range.upper = take_prefix_minimum().upper;
 			else if (slope_type const excess = slope_type(total(right_) - max_slope); excess > 0) {
 				range.upper = eat_far<false>(right_, excess);
-				if constexpr (!is_unit) right_.weight = max_slope;
 			}
 			return range;
 		}
@@ -458,9 +372,9 @@ namespace atl {
 				// leaves start at size / 2; keeping the farthest position rather
 				// than its index avoids a dependent reload on every comparison
 				std::size_t const first = right_.heap.size() / 2;
-				Value farthest = position_of(right_.heap[first]);
+				Value farthest = right_.heap[first];
 				for (std::size_t i = first + 1; i < right_.heap.size(); ++i)
-					if (farthest < position_of(right_.heap[i])) farthest = position_of(right_.heap[i]);
+					if (farthest < right_.heap[i]) farthest = right_.heap[i];
 				return Value(farthest + right_.offset);
 			}
 			moved_.clear();
@@ -468,11 +382,11 @@ namespace atl {
 				// the pieces up to slope `slope` stay; the offset moves the rest
 				Value const crossing = eat_near<false>(right_, slope);
 				right_.offset = Value(right_.offset + length);
-				for (auto const &[position, weight] : moved_) push<false>(right_, position, weight);
+				for (Value const &position : moved_) push<false>(right_, position);
 				return crossing;
 			}
 			Value const crossing = eat_near<true>(left_, slope_type(-slope));
-			for (auto const &[position, weight] : moved_) push<true>(left_, Value(position + length), weight);
+			for (Value const &position : moved_) push<true>(left_, Value(position + length));
 			right_.offset = Value(right_.offset + length);
 			add_to_minimum(slope, wide(length));
 			return crossing;
@@ -486,14 +400,12 @@ namespace atl {
 
 		/**
 		 * @brief The breakpoints of `f` by increasing position, equal positions
-		 *        combined (in unit mode too: the weight counts them), and `f`
+		 *        combined (the weight counts them), and `f`
 		 *        reset to the zero function (read the slopes, `constant_term()` and
 		 *        the minimum beforehand if needed).
 		 * @pre the combined weight at every position fits `slope_type`
 		 *      (asserted). Each side's weight fits by the class contract, but
-		 *      a position at the minimum can carry weight from both sides:
-		 *      `add_absolute(0, 127)` on `Slope = int8` makes a breakpoint of
-		 *      weight 254. Unit mode counts combined weights in `int64`.
+		 *      a position at the minimum can carry counts from both sides.
 		 * @complexity O(n log n)
 		 */
 		constexpr std::vector<weighted_breakpoint<Value, slope_type>> take_breakpoints() {
@@ -502,14 +414,14 @@ namespace atl {
 			breakpoints.reserve(left_.heap.size() + right_.heap.size());
 			// every left breakpoint is at most every right one, so the sides concatenate
 			for (side *s : {&left_, &right_}) {
-				std::ranges::sort(s->heap, {}, by_position{});
+				std::ranges::sort(s->heap);
 				for (entry const &e : s->heap) {
-					Value const position = Value(position_of(e) + s->offset);
+					Value const position = Value(e + s->offset);
 					if (!breakpoints.empty() && !(breakpoints.back().position < position)) {
-						atl_assert(weight_of(e) <= std::numeric_limits<slope_type>::max() - breakpoints.back().weight);
-						breakpoints.back().weight = slope_type(breakpoints.back().weight + weight_of(e));
+						atl_assert(slope_type{1} <= std::numeric_limits<slope_type>::max() - breakpoints.back().weight);
+						breakpoints.back().weight = slope_type(breakpoints.back().weight + slope_type{1});
 					} else
-						breakpoints.push_back({position, weight_of(e)});
+						breakpoints.push_back({position, slope_type{1}});
 				}
 				clear(*s);
 			}
@@ -527,7 +439,7 @@ namespace atl {
 		[[nodiscard]] constexpr detail::dp_wide_t<Value> constant_term() const {
 			wide result = wide(minimum_);
 			for (entry const &e : left_.heap)
-				result = wide(result + scaled(e, wide(Value(position_of(e) + left_.offset))));
+				result = wide(result + wide(Value(e + left_.offset)));
 			return result;
 		}
 
@@ -555,11 +467,11 @@ namespace atl {
 			wide result = wide(minimum_);
 			wide const at = wide(x);
 			for (entry const &e : left_.heap)
-				if (Value const a = Value(position_of(e) + left_.offset); x < a)
-					result = wide(result + scaled(e, wide(wide(a) - at)));
+				if (Value const a = Value(e + left_.offset); x < a)
+					result = wide(result + wide(wide(a) - at));
 			for (entry const &e : right_.heap)
-				if (Value const a = Value(position_of(e) + right_.offset); a < x)
-					result = wide(result + scaled(e, wide(at - wide(a))));
+				if (Value const a = Value(e + right_.offset); a < x)
+					result = wide(result + wide(at - wide(a)));
 			return Value(result);
 		}
 
@@ -573,44 +485,16 @@ namespace atl {
 			slope_type combined{};
 			for (side const *s : {&left_, &right_})
 				for (entry const &e : s->heap)
-					if (Value const at = Value(position_of(e) + s->offset); !(at < boundary) && !(boundary < at)) {
-						if (weight_of(e) > std::numeric_limits<slope_type>::max() - combined) return false;
-						combined = slope_type(combined + weight_of(e));
+					if (Value const at = Value(e + s->offset); !(at < boundary) && !(boundary < at)) {
+						if (slope_type{1} > std::numeric_limits<slope_type>::max() - combined) return false;
+						combined = slope_type(combined + slope_type{1});
 					}
 			return true;
 		}
 
 		/** @brief The heap order of a side: the top is the breakpoint nearest the minimum. */
 		template<bool IsLeft>
-		using order = std::conditional_t<is_unit, std::conditional_t<IsLeft, std::less<>, std::greater<>>,
-										 std::conditional_t<IsLeft, detail::breakpoint_left_of, detail::breakpoint_right_of>>;
-
-		[[nodiscard]] static constexpr Value const &position_of(entry const &e) {
-			if constexpr (is_unit)
-				return e;
-			else
-				return e.position;
-		}
-
-		/** @brief The projection of the sorts. */
-		struct by_position {
-			[[nodiscard]] constexpr Value const &operator()(entry const &e) const { return position_of(e); }
-		};
-
-		[[nodiscard]] static constexpr slope_type weight_of(entry const &e) {
-			if constexpr (is_unit)
-				return slope_type{1};
-			else
-				return e.weight;
-		}
-
-		/** @brief The entry's weighted contribution `weight * distance`, in the wide type. */
-		[[nodiscard]] static constexpr wide scaled(entry const &e, wide const &distance) {
-			if constexpr (is_unit)
-				return distance;
-			else
-				return wide(wide(e.weight) * distance);
-		}
+		using order = std::conditional_t<IsLeft, std::less<>, std::greater<>>;
 
 		/**
 		 * @brief `minimum += slope * distance`, formed in the wide type: the
@@ -621,26 +505,14 @@ namespace atl {
 			minimum_ = Value(wide(wide(minimum_) + wide(wide(slope) * distance)));
 		}
 
-		/** @brief The weight of a side: its heap's size in unit mode. */
+		/** @brief The count of a side: its heap's size. */
 		[[nodiscard]] static constexpr slope_type total(side const &s) {
-			if constexpr (is_unit) {
-				atl_assert(std::in_range<slope_type>(s.heap.size()));
-				return slope_type(s.heap.size());
-			} else {
-				return s.weight;
-			}
+			atl_assert(std::in_range<slope_type>(s.heap.size()));
+			return slope_type(s.heap.size());
 		}
 
 		/** @brief The true position of the top of a non-empty side. */
-		[[nodiscard]] static constexpr Value top_position(side const &s) { return Value(position_of(s.heap.front()) + s.offset); }
-
-		/** @brief The entry storing a breakpoint at true `position` on side `s`, of weight `weight`. */
-		[[nodiscard]] static constexpr entry make_entry(side const &s, Value const &position, [[maybe_unused]] slope_type weight) {
-			if constexpr (is_unit)
-				return Value(position - s.offset);
-			else
-				return entry{Value(position - s.offset), weight};
-		}
+		[[nodiscard]] static constexpr Value top_position(side const &s) { return Value(s.heap.front() + s.offset); }
 
 		/** @brief Whether `x` lies farther from the minimum than `y` on the left (`IsLeft`) or right side. */
 		template<bool IsLeft>
@@ -651,36 +523,11 @@ namespace atl {
 				return y < x;
 		}
 
-		/** @brief Push the breakpoint `(position, weight)` onto a side (`weight` copies in unit mode). */
+		/** @brief Push a unit breakpoint at `position` onto a side. */
 		template<bool IsLeft>
-		static constexpr void push(side &s, Value const &position, slope_type weight) {
-			slope_type copies{1};
-			if constexpr (is_unit) copies = weight;
-			for (; copies != 0; --copies) {
-				s.heap.push_back(make_entry(s, position, weight));
-				std::ranges::push_heap(s.heap, order<IsLeft>{});
-			}
-		}
-
-		/**
-		 * @brief @ref push, or add the weight to the top when it sits at
-		 *        `position` (weighted mode). Every breakpoint a hinge moves
-		 *        across the minimum lands at the top of its new side, so this
-		 *        keeps a position split between the sides to one entry per
-		 *        side; without it a position crossing back and forth fragments
-		 *        into many entries that every later crossing walks (weighted
-		 *        random hinges ran superlinearly).
-		 */
-		template<bool IsLeft>
-		static constexpr void push_near(side &s, Value const &position, slope_type weight)
-			requires(!is_unit)
-		{
-			if (!s.heap.empty())
-				if (entry &top = s.heap.front(); Value(top.position + s.offset) == position) {
-					top.weight = slope_type(top.weight + weight);
-					return;
-				}
-			push<IsLeft>(s, position, weight);
+		static constexpr void push(side &s, Value const &position) {
+			s.heap.push_back(Value(position - s.offset));
+			std::ranges::push_heap(s.heap, order<IsLeft>{});
 		}
 
 		/** @brief Remove the top of a non-empty side. */
@@ -713,20 +560,17 @@ namespace atl {
 		static constexpr void clear(side &s) {
 			s.heap.clear();
 			s.offset = Value{};
-			s.weight = slope_type{};
 		}
 
 		/**
-		 * @brief Add `max(0, x - a)` (`IsRising`) or `max(0, a - x)` in unit
-		 *        mode: if the near top of the side the hinge rises out of (the
-		 *        left for a rising hinge) lies past `a`, that unit crosses to
+		 * @brief Add `max(0, x - a)` (`IsRising`) or `max(0, a - x)`: if the
+		 *        near top of the side the hinge rises out of (left for a rising
+		 *        hinge) lies past `a`, that unit crosses to
 		 *        the other side, the minimum rises by the distance, and `a`
 		 *        takes the top's place by one sift-down.
 		 */
 		template<bool IsRising>
-		constexpr void add_unit_hinge(Value const a) // by value: the caller's `a` may be the minimum
-			requires is_unit
-		{
+		constexpr void add_unit_hinge(Value const a) { // by value: the caller's `a` may be the minimum
 			side &from = IsRising ? left_ : right_;
 			side &to = IsRising ? right_ : left_;
 			atl_assert(std::cmp_less(to.heap.size(), std::numeric_limits<slope_type>::max())
@@ -749,72 +593,18 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Add `weight * max(0, x - a)` (`IsRising`) or `weight * max(0,
-		 *        a - x)` in weighted mode: the hinge's weight crosses from the
-		 *        near top of the side it rises out of while that top lies past
-		 *        `a`, each crossed unit at `p` raising the minimum by `|p - a|`;
-		 *        the crossed weight lands at `a` on that side, the rest of the
-		 *        hinge at `a` on the other.
-		 */
-		template<bool IsRising>
-		constexpr void add_weighted_hinge(Value const a, slope_type weight) // by value: `a` may be the minimum
-			requires(!is_unit)
-		{
-			atl_assert(weight >= 0);
-			side &from = IsRising ? left_ : right_;
-			side &to = IsRising ? right_ : left_;
-			atl_assert(weight <= std::numeric_limits<slope_type>::max() - to.weight
-					   && "hinge: the resulting side total must fit slope_type");
-			to.weight = slope_type(to.weight + weight);
-			slope_type rest = weight;
-			while (rest != 0 && !from.heap.empty()) {
-				entry &top = from.heap.front();
-				Value const p = Value(top.position + from.offset);
-				if (!is_farther<IsRising>(a, p)) break;
-				slope_type const moved = top.weight < rest ? top.weight : rest;
-				// every step raises the minimum toward its final value, so each
-				// partial minimum fits and only the product needs the wide type
-				if constexpr (IsRising)
-					add_to_minimum(moved, wide(wide(p) - wide(a)));
-				else
-					add_to_minimum(moved, wide(wide(a) - wide(p)));
-				push_near<!IsRising>(to, p, moved);
-				rest = slope_type(rest - moved);
-				if (top.weight != moved) {
-					top.weight = slope_type(top.weight - moved);
-					break;
-				}
-				if (rest == 0) {
-					// the crossed weight takes the emptied top's place
-					replace_top<IsRising>(from, make_entry(from, a, weight));
-					return;
-				}
-				pop<IsRising>(from);
-			}
-			if (rest != weight) push_near<IsRising>(from, a, slope_type(weight - rest));
-			if (rest != 0) push_near<!IsRising>(to, a, rest);
-		}
-
-		/**
-		 * @brief Remove `amount > 0` of weight from the near end of a side
-		 *        (the last breakpoint touched may be split), appending the
-		 *        removed pieces with true positions to `moved_`; returns the
+		 * @brief Remove `amount > 0` unit breakpoints from the near end of a
+		 *        side, appending their true positions to `moved_`; returns the
 		 *        position of the last breakpoint touched.
-		 * @pre `amount` is less than the side's weight (the callers' bounds)
+		 * @pre `amount` is less than the side's count (the callers' bounds)
 		 */
 		template<bool IsLeft>
 		constexpr Value eat_near(side &s, slope_type amount) {
 			for (;;) {
 				entry &top = s.heap.front();
-				Value const position = Value(position_of(top) + s.offset);
-				if constexpr (!is_unit)
-					if (amount < top.weight) {
-						top.weight = slope_type(top.weight - amount);
-						moved_.push_back({position, amount});
-						return position;
-					}
-				moved_.push_back({position, weight_of(top)});
-				amount = slope_type(amount - weight_of(top));
+				Value const position = Value(top + s.offset);
+				moved_.push_back(position);
+				amount = slope_type(amount - slope_type{1});
 				pop<IsLeft>(s);
 				if (amount == 0) return position;
 			}
@@ -824,13 +614,13 @@ namespace atl {
 		static constexpr int far_scan_limit = 4;
 
 		/**
-		 * @brief Remove `amount > 0` of weight from the far end of a side
-		 *        (the last breakpoint touched may be split); returns its
-		 *        position. Up to @ref far_scan_limit entries are found by a scan
+		 * @brief Remove `amount > 0` unit breakpoints from the far end of a
+		 *        side and return the last position. Up to @ref far_scan_limit entries
+		 *        are found by a scan
 		 *        of the heap's leaves (O(m) each); past that the side is sorted
 		 *        nearest first (a sorted array is a valid heap) and eaten from
 		 *        the back.
-		 * @pre `amount` is less than the side's weight (the callers' bounds)
+		 * @pre `amount` is less than the side's count (the callers' bounds)
 		 */
 		template<bool IsLeft>
 		static constexpr Value eat_far(side &s, slope_type amount) {
@@ -844,13 +634,8 @@ namespace atl {
 				for (std::size_t i = farthest + 1; i < n; ++i)
 					if (is_farther_entry(heap[i], heap[farthest])) farthest = i;
 				entry &eaten = heap[farthest];
-				Value const position = Value(position_of(eaten) + s.offset);
-				if constexpr (!is_unit)
-					if (amount < eaten.weight) {
-						eaten.weight = slope_type(eaten.weight - amount);
-						return position;
-					}
-				amount = slope_type(amount - weight_of(eaten));
+				Value const position = Value(eaten + s.offset);
+				amount = slope_type(amount - slope_type{1});
 				// the last entry fills the leaf slot, still a leaf in the smaller heap
 				eaten = std::move(heap.back());
 				heap.pop_back();
@@ -859,18 +644,13 @@ namespace atl {
 				if (amount == 0) return position;
 			}
 			if constexpr (IsLeft)
-				std::ranges::sort(heap, std::greater<>{}, by_position{});
+				std::ranges::sort(heap, std::greater<>{});
 			else
-				std::ranges::sort(heap, std::less<>{}, by_position{});
+				std::ranges::sort(heap);
 			for (;;) {
 				entry &back = heap.back();
-				Value const position = Value(position_of(back) + s.offset);
-				if constexpr (!is_unit)
-					if (amount < back.weight) {
-						back.weight = slope_type(back.weight - amount);
-						return position;
-					}
-				amount = slope_type(amount - weight_of(back));
+				Value const position = Value(back + s.offset);
+				amount = slope_type(amount - slope_type{1});
 				heap.pop_back();
 				if (amount == 0) return position;
 			}
@@ -879,6 +659,6 @@ namespace atl {
 		side left_, right_;
 		Value minimum_{};
 		/** @brief Scratch for the pieces @ref insert_segment moves. */
-		std::vector<weighted_breakpoint<Value, slope_type>> moved_;
+		std::vector<Value> moved_;
 	};
 }

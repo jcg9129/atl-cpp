@@ -47,8 +47,8 @@ Document new conventions here alongside their technical rationale.
   on every public header.
 - Argument tags are `struct X_t { explicit X_t() = default; };` plus a
   documented `inline constexpr X_t X{};` (`inline constexpr sorted_unique_t
-  sorted_unique{};`). Template-only selectors (never passed as a value, e.g.
-  `unit_weight`) are a bare documented struct with no value.
+  sorted_unique{};`). Template-only selectors (never passed as a value) are a bare documented
+  struct with no value.
 - Counts: a bare `count()` means only the number of classes of a
   partition-like structure (`vertex_partition::count()`); every other count
   is `<noun>_count()` (`state_count()`, `edge_count()`).
