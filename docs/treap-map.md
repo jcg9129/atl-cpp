@@ -136,3 +136,44 @@ recurses into matching sides, preserving this map's duplicate value.
  [Treap sequence](treap-sequence.md), [Splay engine](splay-engine.md),
 [Splay map](splay-map.md),
 [Hierarchical bitset](hierarchical-bitset.md).
+
+## External benchmark comparisons
+
+The treap and splay map benchmarks include separate common-operation streams
+for insert-or-assign/erase/find, insert-or-assign/erase/rank/select, and
+insert-or-assign/erase/range sum. GNU pb_ds red-black and splay trees use native
+order-statistics updates for the first two streams and a custom subtree-sum
+node update for the third. The sum adapter erases and reinserts on assignment
+because writing a pb_ds mapped value does not refresh metadata; that extra work
+is timed. Sum queries subtract two prefix sums. This comparison applies to
+addition, not arbitrary ordered monoids. Boost.Intrusive `treap_set`,
+`splay_set` and `avl_set` compare only insert-or-assign/erase/find. Their adapters
+own and individually allocate/free the nodes, including treap priorities.
+Rows explicitly identify missing aggregates.
+
+The [treap sequence](treap-sequence.md) and [splay sequence](splay-sequence.md)
+benchmarks compare GNU rope with separate positional insert/erase/read and
+split/concat rotation streams. These streams have no folds, lazy tags or
+reversal on either side. A rope split uses two `substr` calls and concat uses
+rope concatenation; shared rope storage and atl's shared node pools retain
+their native ownership behavior. Both sequence and map streams include
+construction, queries, mutations, a final ordered hash and destruction.
+Checksums include query results and the final keys/values or sequence contents,
+and every external row is checked against its atl counterpart before timing.
+
+All five executables use the graph benchmarks' allocation census: one untimed
+replay emits `ATL_BENCH_MEMORY` with peak live bytes and allocation count for
+each row. The benchmark recorder converts bytes to peak MB. This measures
+allocations during replay, excluding prebuilt input streams; it is not process
+RSS. The existing union rows exclude their prebuilt tree and shared pool from
+the census; reused pool storage is outside the reported increment.
+`ATL_BENCH_ROW` selects row-name substrings for timing and memory probes;
+correctness checks still run. `--skip-benchmarks` checks checksums and memory
+passes without timing. `ATL_BENCH_RSS=1` additionally audits external rows.
+
+External headers remain private to adapter translation units. Configure with
+`-DATL_BENCH_EXTERNAL=ON` to enable available libraries or `OFF` to omit all
+external rows. Missing dependencies produce configure status messages.
+GNU pb_ds and rope require GCC's libstdc++, including when using Clang; they
+are omitted with libc++ or MSVC. Boost header detection reuses the graph
+external include prefix. No dependency is downloaded or vendored by this setup.

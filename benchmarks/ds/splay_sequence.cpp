@@ -26,6 +26,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "external/compare.hpp"
 
 using atl::uint32;
 using atl::uint64;
@@ -156,7 +157,7 @@ TEST_CASE("splay_sequence benchmarks: uniform random insert/erase/fold", "[splay
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "uniform insert/erase/fold", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "uniform insert/erase/fold", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -173,7 +174,7 @@ TEST_CASE("splay_sequence benchmarks: random at", "[splay_sequence]") {
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "random at", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "random at", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -189,7 +190,7 @@ TEST_CASE("splay_sequence benchmarks: sequential scan by index", "[splay_sequenc
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "sequential at(0..n-1)", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "sequential at(0..n-1)", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -223,7 +224,7 @@ TEST_CASE("splay_sequence benchmarks: cursor editing within +-16", "[splay_seque
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "cursor +-16 insert/erase/at/fold", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "cursor +-16 insert/erase/at/fold", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -255,7 +256,7 @@ TEST_CASE("splay_sequence benchmarks: hot range (90% of ops on 1% of positions)"
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "hot range 90%/1% at/set/fold", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "hot range 90%/1% at/set/fold", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -295,7 +296,7 @@ TEST_CASE("splay_sequence benchmarks: reverse-heavy", "[splay_sequence]") {
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "reverse/fold 50/50", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "reverse/fold 50/50", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -396,7 +397,7 @@ TEST_CASE("splay_sequence benchmarks: range affine + range sum (batch dynamic se
 		auto const expected = compute_checksum(sequence_by_treap_sequence{});
 		for_each_kind([&]<sequence_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "insert/erase/reverse/apply/fold", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "insert/erase/reverse/apply/fold", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -472,9 +473,13 @@ TEST_CASE("splay_sequence benchmarks: engine handle splays + reversal", "[splay_
 		REQUIRE(run_by_store_buffer() == expected);
 		REQUIRE(run_by_pointer_reversal() == expected);
 		REQUIRE(run_by_parity_walk() == expected);
-		BENCHMARK(label("library", "handle splay + reverse prefix", n)) { return run_library(); };
-		BENCHMARK(label("by store buffer", "handle splay + reverse prefix", n)) { return run_by_store_buffer(); };
-		BENCHMARK(label("by pointer reversal", "handle splay + reverse prefix", n)) { return run_by_pointer_reversal(); };
-		BENCHMARK(label("by parity walk", "handle splay + reverse prefix", n)) { return run_by_parity_walk(); };
+		atl_bench::measure(label("library", "handle splay + reverse prefix", n), [&] { return run_library(); });
+		atl_bench::measure(label("by store buffer", "handle splay + reverse prefix", n), [&] { return run_by_store_buffer(); });
+		atl_bench::measure(label("by pointer reversal", "handle splay + reverse prefix", n), [&] { return run_by_pointer_reversal(); });
+		atl_bench::measure(label("by parity walk", "handle splay + reverse prefix", n), [&] { return run_by_parity_walk(); });
 	}
+}
+
+TEST_CASE("splay_sequence external common operations", "[splay_sequence][external]") {
+	ds_bench::sequence_rows<atl::splay_sequence<ll>>();
 }

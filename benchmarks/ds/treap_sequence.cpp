@@ -17,6 +17,7 @@
 #include <random>
 #include <utility>
 #include <vector>
+#include "external/compare.hpp"
 
 using atl::uint32;
 using atl::uint64;
@@ -129,8 +130,8 @@ TEST_CASE("treap_sequence benchmarks: engine vs hand-rolled", "[treap_sequence]"
 		return tree;
 	};
 	REQUIRE(compute_checksum(make_library) == compute_checksum(make_direct_fields));
-	BENCHMARK("library -- insert/fold mix") { return compute_checksum(make_library); };
-	BENCHMARK("by direct fields -- insert/fold mix") { return compute_checksum(make_direct_fields); };
+	atl_bench::measure("library -- insert/fold mix", [&] { return compute_checksum(make_library); });
+	atl_bench::measure("by direct fields -- insert/fold mix", [&] { return compute_checksum(make_direct_fields); });
 }
 
 TEST_CASE("treap_sequence benchmarks: vs lazy_segment_tree", "[treap_sequence]") {
@@ -180,6 +181,10 @@ TEST_CASE("treap_sequence benchmarks: vs lazy_segment_tree", "[treap_sequence]")
 	auto const make_library = [&] { return atl::treap_sequence(std::vector<node>(n, node{1, 1}), node{0, 0}, aff{1, 0}, op, mp, cp); };
 	auto const make_dense = [&] { return atl::lazy_segment_tree(std::vector<node>(n, node{1, 1}), node{0, 0}, aff{1, 0}, op, mp, cp); };
 	REQUIRE(compute_checksum(make_library) == compute_checksum(make_dense));
-	BENCHMARK("library -- fixed-size apply/fold") { return compute_checksum(make_library); };
-	BENCHMARK("by lazy segment tree -- fixed-size apply/fold") { return compute_checksum(make_dense); };
+	atl_bench::measure("library -- fixed-size apply/fold", [&] { return compute_checksum(make_library); });
+	atl_bench::measure("by lazy segment tree -- fixed-size apply/fold", [&] { return compute_checksum(make_dense); });
+}
+
+TEST_CASE("treap_sequence external common operations", "[treap_sequence][external]") {
+	ds_bench::sequence_rows<atl::treap_sequence<ll>>();
 }
