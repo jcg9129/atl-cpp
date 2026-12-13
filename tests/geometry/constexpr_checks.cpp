@@ -15,6 +15,7 @@
 #include <atl/geometry/halfplane.hpp>
 #include <atl/geometry/halfplane_intersection.hpp>
 #include <atl/geometry/line.hpp>
+#include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/point_location.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -633,4 +634,51 @@ namespace convex_polygon_query_checks {
 TEST_CASE("convex polygon queries evaluate at compile time and runtime", "[geometry][constexpr]") {
 	CHECK(convex_polygon_query_checks::endpoints());
 	CHECK(convex_polygon_query_checks::degenerates());
+}
+
+namespace monotone_hull_checks {
+	using namespace atl::geometry;
+
+	constexpr bool exercise() {
+		monotone_hull<int> h;
+		h.reserve(8);
+		if (!h.empty() || h.size() != 0 || h.points_pushed() != 0) return false;
+		if (h.contains({0, 0}) != containment::outside || h.tangents({0, 0}).where != containment::outside) return false;
+		std::array const input{point{0, 2}, point{0, 0}, point{0, 2}, point{1, 1}, point{2, 2}, point{2, 0}};
+		for (auto const q : input) h.push(q);
+		monotone_hull<int> const bulk(input, exact{});
+		if (!std::ranges::equal(h.polygon(), bulk.polygon()) || h.points_pushed() != input.size()) return false;
+		if (h.size() != 4 || h.upper().size() != 3 || h.lower().size() != 3) return false;
+		if (h.upper_ids()[1] != 0 || h.lower_ids()[0] != 1 || h.polygon_ids()[3] != 0) return false;
+		auto poly = h.polygon();
+		auto it = poly.begin();
+		if (*it++ != point{0, 0} || *it != point{2, 0} || it[-1] != point{0, 0}) return false;
+		if (*(1 + it) != point{2, 2} || *(poly.end() - 1) != point{0, 2}) return false;
+		--it;
+		it += 3;
+		it -= 1;
+		if (it - poly.begin() != 2 || it <= poly.begin() || it != poly.begin() + 2) return false;
+		if (h.extreme({1, 0}) != 1 || h.extreme({0, 1}) != 3 || h.extreme({-1, 0}) != 0 || h.extreme({0, -1}) != 0) return false;
+		if (h.extreme({1, 1}) != 2 || h.extreme({-1, 1}) != 3 || h.extreme({1, -1}) != 1 || h.extreme({-1, -1}) != 0) return false;
+		if (h.contains({1, 1}) != containment::inside || h.tangents({3, 0}).first != 1) return false;
+		auto copy = h;
+		auto moved = std::move(copy);
+		copy = h;
+		copy = std::move(moved);
+		if (!std::ranges::equal(copy.polygon_ids(), h.polygon_ids())) return false;
+		monotone_hull<int, fast> loose(fast{});
+		loose.push({0, 0});
+		monotone_hull<int, approx> tolerant(approx{0.0});
+		tolerant.push({0, 0});
+		monotone_hull<double> floating;
+		floating.push({-1, 0});
+		floating.push({0x1p53, 1});
+		return floating.extreme({1, -0x1p53}) == 1 && loose.size() == 1 && tolerant.size() == 1;
+	}
+
+	static_assert(exercise());
+}
+
+TEST_CASE("monotone hull operations evaluate at compile time", "[geometry][constexpr]") {
+	CHECK(monotone_hull_checks::exercise());
 }

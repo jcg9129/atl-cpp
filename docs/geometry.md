@@ -22,6 +22,7 @@ its own page:
   distance, exact over the full integer range.
 
 - [Convex hulls and layers](convex-hull.md): hulls, merging, Minkowski sums and onion peeling.
+- [Monotone hull](monotone-hull.md): semi-online hulls for points pushed in x order.
 - [Rotating calipers](calipers.md): support events, diameters, strips and rectangles.
 - [Convex polygon operations](convex-polygon-operations.md): intersection, union and closest hull-region points.
 - [Half-plane intersection](halfplane-intersection.md): coefficient constraints, exact region kinds and boundary indices.
