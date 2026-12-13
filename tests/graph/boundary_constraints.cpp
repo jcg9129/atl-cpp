@@ -24,6 +24,8 @@
 #include <atl/graph/lca.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <atl/graph/min_cost_flow.hpp>
+#include <atl/graph/min_cost_flow_capacity_scaling.hpp>
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
 #include <atl/graph/ternarization.hpp>
@@ -585,9 +587,11 @@ namespace graph_cost_constraints {
 	template<typename Flow, typename Cost>
 	concept min_cost_max_flow_by_capacity_scaling_accepts = requires(std::vector<atl::graph::flow_arc<int, int>> const &edges,
 																	 std::vector<Flow> const &flow) {
-		atl::experimental::min_cost_max_flow_by_capacity_scaling<Flow, Cost>(2, edges, 0, 1);
+		atl::graph::min_cost_max_flow_by_capacity_scaling<Flow, Cost>(2, edges, 0, 1);
 	};
 	static_assert(min_cost_max_flow_by_capacity_scaling_accepts<int, int> && min_cost_max_flow_by_capacity_scaling_accepts<atl::int128, atl::int128>);
+	static_assert(!min_cost_max_flow_by_capacity_scaling_accepts<int, double>);
+	static_assert(min_cost_max_flow_by_capacity_scaling_accepts<double, int>);
 	static_assert(!min_cost_max_flow_by_capacity_scaling_accepts<unsigned, int> && !min_cost_max_flow_by_capacity_scaling_accepts<int, unsigned>);
 	static_assert(!min_cost_max_flow_by_capacity_scaling_accepts<bool, int> && !min_cost_max_flow_by_capacity_scaling_accepts<int, std::string>);
 	template<typename Flow, typename Cost>
@@ -610,14 +614,25 @@ namespace graph_cost_constraints {
 	static_assert(!min_cost_max_flow_by_cost_scaling_price_update_accepts<bool, int> && !min_cost_max_flow_by_cost_scaling_price_update_accepts<int, std::string>);
 
 	template<typename Flow, typename Cost>
-	concept partial_augment_accepts = requires(std::vector<atl::graph::flow_arc<int, int>> const &edges) {
-		atl::experimental::min_cost_max_flow_by_cost_scaling_partial_augment<Flow, Cost>(2, edges, 0, 1);
+	concept public_cost_scaling_accepts = requires(std::vector<atl::graph::flow_arc<int, int>> const &edges) {
+		atl::graph::min_cost_max_flow_by_cost_scaling<Flow, Cost>(2, edges, 0, 1);
 	};
-	static_assert(partial_augment_accepts<int, int> && partial_augment_accepts<atl::int128, atl::int128>);
-	static_assert(!partial_augment_accepts<int, double> && !partial_augment_accepts<int, unsigned>);
-	static_assert(!partial_augment_accepts<unsigned, int> && !partial_augment_accepts<bool, int>);
-	static_assert(!partial_augment_accepts<int, std::string>);
+	static_assert(public_cost_scaling_accepts<int, int> && public_cost_scaling_accepts<atl::int128, atl::int128>);
+	static_assert(!public_cost_scaling_accepts<int, double> && !public_cost_scaling_accepts<int, unsigned>);
+	static_assert(!public_cost_scaling_accepts<unsigned, int> && !public_cost_scaling_accepts<bool, int>);
+	static_assert(!public_cost_scaling_accepts<int, std::string>);
 
+	template<typename Edges>
+	concept public_scaling_edges = requires(Edges const &edges) {
+		atl::graph::min_cost_max_flow_by_cost_scaling(2, edges, 0, 1);
+		atl::graph::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1);
+	};
+	static_assert(public_scaling_edges<std::forward_list<atl::graph::flow_arc<int, int>>>);
+	static_assert(!public_scaling_edges<std::vector<atl::graph::bounded_flow_arc<int, int>>>);
+	static_assert(!public_scaling_edges<std::vector<atl::graph::flow_arc<bool, int>>>);
+	static_assert(!public_scaling_edges<std::vector<atl::graph::flow_arc<int, double>>>);
+	static_assert(!public_scaling_edges<std::vector<atl::graph::arc<int>>>);
+	static_assert(!public_scaling_edges<std::vector<int>>);
 }
 
 namespace graph_matching_constraints {
