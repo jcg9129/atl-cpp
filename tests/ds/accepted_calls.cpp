@@ -1216,3 +1216,68 @@ TEST_CASE("aggregate queue and deque accept const-only callables, wrappers, capt
 	maximum.emplace_back(4);
 	REQUIRE(maximum.fold() == 4);
 }
+
+template class atl::treap_sequence<int>;
+template class atl::treap_sequence<int, std::plus<>>;
+template class atl::treap_sequence<int, std::plus<>, void, void, void, true>;
+template class atl::persistent_treap_sequence<int>;
+template class atl::persistent_treap_sequence<int, std::plus<>>;
+template class atl::treap_map<int>;
+template class atl::treap_map<int, int>;
+template class atl::treap_map<int, int, std::less<>, std::plus<>>;
+template class atl::splay_sequence<int>;
+template class atl::splay_sequence<int, std::plus<>>;
+template class atl::splay_map<int>;
+template class atl::splay_map<int, int>;
+
+namespace treap_accepted_calls {
+	struct multiply_mapping {
+		long long operator()(long long f, long long x) const { return f * x; }
+	};
+
+	using tagged = atl::treap_sequence<long long, std::plus<>, long long, multiply_mapping, std::multiplies<>>;
+	static_assert(requires(tagged &sequence) { sequence.apply(0, 1, 2); });
+	static_assert(requires(tagged &sequence, long long &tag) { sequence.apply(0, 1, tag); });
+	template<typename Sequence>
+	concept accepts_wrong_explicit_tag = requires(Sequence &sequence) { sequence.template apply<int>(0, 1, 2); };
+	static_assert(!accepts_wrong_explicit_tag<tagged>);
+
+	struct value {
+		unsigned data = 0;
+
+		value(unsigned x = 0) : data(x) {}
+
+		operator unsigned() const { return data; }
+	};
+
+	struct convertible_sum {
+		unsigned operator()(value const &a, value const &b) const { return a.data + b.data; }
+	};
+}
+
+TEST_CASE("treap_sequence: convertible fold result and non deduced tag", "[accepted_calls][treap_sequence]") {
+	using namespace treap_accepted_calls;
+	atl::treap_sequence<value, convertible_sum> sequence(std::vector<value>{1, 2, 3, 4}, value{}, convertible_sum{});
+	for (std::size_t l = 0; l <= sequence.size(); ++l)
+		for (std::size_t r = l; r <= sequence.size(); ++r) {
+			unsigned expected = 0;
+			for (std::size_t i = l; i < r; ++i) expected += unsigned(i + 1);
+			REQUIRE(sequence.fold(l, r).data == expected);
+		}
+	tagged tags(std::vector{1LL, 2LL}, 0LL, 1LL, std::plus<>{}, multiply_mapping{}, std::multiplies<>{});
+	tags.apply(0, 2, 2);
+	REQUIRE(tags.fold() == 6);
+}
+
+template class atl::treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>>;
+template class atl::treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
+template class atl::persistent_treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>>;
+template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_interleaved, int, void, void, void, void, false>;
+template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_split, int, std::plus<>, void, void, void, true>;
+template class atl::detail::splay_sequence_impl<atl::splay_sequence<int>, atl::splay_engine, atl::detail::splay_layout_interleaved, int, void, void, void, void, false>;
+template class atl::detail::splay_map_impl<atl::splay_map<int>, atl::splay_engine, atl::detail::splay_layout_split, int, void, std::ranges::less, void>;
+template class atl::treap_sequence<int, void, void, void, void, true>;
+template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_columnar, int, void, void, void, void, false>;
+template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_interleaved, long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
+template class atl::detail::splay_sequence_impl<atl::splay_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>, atl::splay_engine, atl::detail::splay_layout_interleaved, long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
+template class atl::detail::splay_map_impl<atl::splay_map<int, int, std::ranges::less, std::plus<>>, atl::splay_engine, atl::detail::splay_layout_split, int, int, std::ranges::less, std::plus<>>;

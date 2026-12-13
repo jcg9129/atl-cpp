@@ -71,7 +71,7 @@ namespace atl {
 			};
 
 			struct tag_slot {
-				F tag{};
+				std::conditional_t<has_tags, F, no_slot> tag{};
 			};
 
 			struct reversed_slot {
@@ -338,25 +338,51 @@ namespace atl {
 				}
 			}
 
-			uint32 append_node() {
-				if constexpr (is_interleaved) {
-					store.nodes.emplace_back();
-					return uint32(store.nodes.size() - 1);
-				} else if constexpr (is_columnar) {
-					store.children[0].push_back(0);
-					store.children[1].push_back(0);
-					store.parents.push_back(0);
-					store.sizes.push_back(0);
-					store.values.emplace_back();
-					if constexpr (has_op) store.aggregates.emplace_back();
-					if constexpr (IsReversible && has_op) store.reversed_aggregates.emplace_back();
-					if constexpr (has_tags) store.tags.emplace_back();
-					if constexpr (IsReversible) store.reversed_flags.push_back(0);
-					return uint32(store.sizes.size() - 1);
+			void truncate(std::size_t count) noexcept {
+				if constexpr (is_interleaved)
+					store.nodes.resize(count);
+				else if constexpr (is_columnar) {
+					store.children[0].resize(count);
+					store.children[1].resize(count);
+					store.parents.resize(count);
+					store.sizes.resize(count);
+					store.values.resize(count);
+					if constexpr (has_op) store.aggregates.resize(count);
+					if constexpr (IsReversible && has_op) store.reversed_aggregates.resize(count);
+					if constexpr (has_tags) store.tags.resize(count);
+					if constexpr (IsReversible) store.reversed_flags.resize(count);
 				} else {
-					store.links.emplace_back();
-					store.payloads.emplace_back();
-					return uint32(store.links.size() - 1);
+					store.links.resize(count);
+					store.payloads.resize(count);
+				}
+			}
+
+			uint32 append_node() {
+				std::size_t const previous = slot_count();
+				atl_assert(previous < (std::numeric_limits<uint32>::max)());
+				try {
+					if constexpr (is_interleaved) {
+						store.nodes.emplace_back();
+						return uint32(store.nodes.size() - 1);
+					} else if constexpr (is_columnar) {
+						store.children[0].push_back(0);
+						store.children[1].push_back(0);
+						store.parents.push_back(0);
+						store.sizes.push_back(0);
+						store.values.emplace_back();
+						if constexpr (has_op) store.aggregates.emplace_back();
+						if constexpr (IsReversible && has_op) store.reversed_aggregates.emplace_back();
+						if constexpr (has_tags) store.tags.emplace_back();
+						if constexpr (IsReversible) store.reversed_flags.push_back(0);
+						return uint32(store.sizes.size() - 1);
+					} else {
+						store.links.emplace_back();
+						store.payloads.emplace_back();
+						return uint32(store.links.size() - 1);
+					}
+				} catch (...) {
+					truncate(previous);
+					throw;
 				}
 			}
 
@@ -379,24 +405,23 @@ namespace atl {
 				// built before the arrays may grow: an argument can alias an
 				// element of this very pool (a copy, `emplace_back(s.at(0))`)
 				T fresh(std::forward<Args>(args)...);
-				uint32 id;
-				if (!recycled.empty()) {
-					id = recycled.back();
-					recycled.pop_back();
-				} else {
-					// ids are 32-bit; id 0 is the null sentinel
-					atl_assert(slot_count() < (std::numeric_limits<uint32>::max)());
-					id = append_node();
+				bool const reused = !recycled.empty();
+				uint32 const id = reused ? recycled.back() : append_node();
+				try {
+					set_child(id, 0, 0);
+					set_child(id, 1, 0);
+					set_parent(id, 0);
+					set_size(id, 1);
+					value(id) = std::move(fresh);
+					if constexpr (has_op) aggregate(id) = value(id);
+					if constexpr (IsReversible && has_op) reversed_aggregate(id) = value(id);
+					if constexpr (IsReversible) set_reversed(id, false);
+					if constexpr (has_tags) tag(id) = tag_identity;
+				} catch (...) {
+					if (!reused) truncate(id);
+					throw;
 				}
-				set_child(id, 0, 0);
-				set_child(id, 1, 0);
-				set_parent(id, 0);
-				set_size(id, 1);
-				value(id) = std::move(fresh);
-				if constexpr (has_op) aggregate(id) = value(id);
-				if constexpr (IsReversible && has_op) reversed_aggregate(id) = value(id);
-				if constexpr (IsReversible) set_reversed(id, false);
-				if constexpr (has_tags) tag(id) = tag_identity;
+				if (reused) recycled.pop_back();
 				return id;
 			}
 
@@ -575,11 +600,27 @@ namespace atl {
 
 			/** @brief A balanced copy of @p o's tree in this pool, tags settled. @complexity O(n) */
 			uint32 clone_from(splay_sequence_impl const &o) {
+				// Snapshot logical values before allocating in the shared pool: visits
+				// can keep references into storage which make() may relocate.
+				std::vector<T> values;
+				values.reserve(o.size());
+				auto snapshot = [&](T const &v) { values.push_back(v); };
+				o.visit_values(o.root_, snapshot);
 				std::vector<uint32> ids;
-				ids.reserve(o.size());
-				auto copy = [&](T const &v) { ids.push_back(pool_->make(v)); };
-				o.visit_values(o.root_, copy);
-				return Engine::build_balanced(*pool_, ids);
+				ids.reserve(values.size());
+				pool_->recycled.reserve(pool_->recycled.size() + values.size());
+				try {
+					for (T &value : values) ids.push_back(pool_->make(std::move(value)));
+					return Engine::build_balanced(*pool_, ids);
+				} catch (...) {
+					for (uint32 id : ids) {
+						pool_->set_child(id, 0, 0);
+						pool_->set_child(id, 1, 0);
+						pool_->set_parent(id, 0);
+						pool_->recycle(id);
+					}
+					throw;
+				}
 			}
 
 		public:
@@ -666,12 +707,12 @@ namespace atl {
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl(splay_sequence_impl &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
 
-			/** @brief Recycle this tree, then clone the source into its pool. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl &operator=(splay_sequence_impl const &o) {
 				if (this != &o) {
-					if (pool_) pool_->recycle(root_);
-					pool_ = o.pool_;
-					root_ = pool_ ? clone_from(o) : 0;
+					splay_sequence_impl copy(o);
+					std::swap(pool_, copy.pool_);
+					std::swap(root_, copy.root_);
 				}
 				return *this;
 			}

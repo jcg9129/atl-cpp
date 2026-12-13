@@ -204,14 +204,30 @@ namespace atl {
 				}
 			}
 
+			void truncate(std::size_t count) noexcept {
+				if constexpr (is_interleaved)
+					store.nodes.resize(count);
+				else {
+					store.links.resize(count);
+					store.payloads.resize(count);
+				}
+			}
+
 			uint32 append_node() {
-				if constexpr (is_interleaved) {
-					store.nodes.emplace_back();
-					return uint32(store.nodes.size() - 1);
-				} else {
-					store.links.emplace_back();
-					store.payloads.emplace_back();
-					return uint32(store.links.size() - 1);
+				std::size_t const previous = slot_count();
+				atl_assert(previous < (std::numeric_limits<uint32>::max)());
+				try {
+					if constexpr (is_interleaved) {
+						store.nodes.emplace_back();
+						return uint32(store.nodes.size() - 1);
+					} else {
+						store.links.emplace_back();
+						store.payloads.emplace_back();
+						return uint32(store.links.size() - 1);
+					}
+				} catch (...) {
+					truncate(previous);
+					throw;
 				}
 			}
 
@@ -237,20 +253,19 @@ namespace atl {
 
 			/** @brief A fresh detached node holding @p k (and @p v on the map tier). */
 			uint32 make(Key k, slot<Value> v = {}) {
-				uint32 id;
-				if (!recycled.empty()) {
-					id = recycled.back();
-					recycled.pop_back();
-				} else {
-					// ids are 32-bit; id 0 is the null sentinel
-					atl_assert(slot_count() < (std::numeric_limits<uint32>::max)());
-					id = append_node();
+				bool const reused = !recycled.empty();
+				uint32 const id = reused ? recycled.back() : append_node();
+				try {
+					links(id) = {{0, 0}, 0, 1};
+					payload &pl = payloads(id);
+					pl.key = std::move(k);
+					if constexpr (has_value) pl.value = std::move(v);
+					if constexpr (has_op) pl.aggregate = fold_of(pl);
+				} catch (...) {
+					if (!reused) truncate(id);
+					throw;
 				}
-				links(id) = {{0, 0}, 0, 1};
-				payload &pl = payloads(id);
-				pl.key = std::move(k);
-				if constexpr (has_value) pl.value = std::move(v);
-				if constexpr (has_op) pl.aggregate = fold_of(pl);
+				if (reused) recycled.pop_back();
 				return id;
 			}
 
@@ -522,10 +537,20 @@ namespace atl {
 			uint32 clone_from(splay_map_impl const &o) {
 				std::vector<uint32> ids;
 				ids.reserve(o.size());
+				pool_->recycled.reserve(pool_->recycled.size() + o.size());
 				// collected first: copying allocates, and the two maps share the pool
 				Engine::for_each(*o.pool_, o.root_, [&ids](uint32 x) { ids.push_back(x); });
-				for (uint32 &x : ids) x = copy_node(x);
-				return Engine::build_balanced(*pool_, ids);
+				std::size_t copied = 0;
+				try {
+					for (uint32 &x : ids) {
+						x = copy_node(x);
+						++copied;
+					}
+					return Engine::build_balanced(*pool_, ids);
+				} catch (...) {
+					for (std::size_t i = 0; i < copied; ++i) pool_->free_node(ids[i]);
+					throw;
+				}
 			}
 
 			/**
@@ -622,12 +647,12 @@ namespace atl {
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl(splay_map_impl &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
 
-			/** @brief Recycle this tree, then clone the source into its pool. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl &operator=(splay_map_impl const &o) {
 				if (this != &o) {
-					if (pool_) pool_->recycle(root_);
-					pool_ = o.pool_;
-					root_ = pool_ ? clone_from(o) : 0;
+					splay_map_impl copy(o);
+					std::swap(pool_, copy.pool_);
+					std::swap(root_, copy.root_);
 				}
 				return *this;
 			}

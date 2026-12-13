@@ -6,6 +6,7 @@
 #include <atl/ds/persistent_dsu.hpp>
 #include <atl/ds/rollback_weighted_dsu.hpp>
 #include <atl/ds/time_divide_and_conquer.hpp>
+#include <atl/ds/treap_sequence.hpp>
 #include <atl/ds/weighted_dsu.hpp>
 #include <atl/experimental/ds/coordinate_compression_variants.hpp>
 #include <atl/experimental/ds/weighted_dsu_variants.hpp>
@@ -1106,4 +1107,47 @@ namespace aggregate_queue_deque_boundaries {
 
 TEST_CASE("aggregate queue and deque reject non-monoid callables and invalid emplaces", "[boundary_constraints][aggregate_queue]") {
 	REQUIRE(aggregate_queue_deque_boundaries::rejects_bad_algebra<atl::aggregate_queue>());
+}
+
+namespace treap_range_boundaries {
+	struct unreadable_iterator {
+		using difference_type = std::ptrdiff_t;
+		int *pointer = nullptr;
+
+		int &operator*() const { return *pointer; }
+
+		unreadable_iterator &operator++() {
+			++pointer;
+			return *this;
+		}
+
+		unreadable_iterator operator++(int) {
+			auto old = *this;
+			++*this;
+			return old;
+		}
+
+		bool operator==(unreadable_iterator const &) const = default;
+	};
+
+	struct sized_only_range {
+		int value = 7;
+
+		unreadable_iterator begin() { return {&value}; }
+
+		unreadable_iterator end() { return {&value + 1}; }
+
+		std::size_t size() const { return 1; }
+	};
+
+	struct multiply_mapping {
+		int operator()(int f, int value) const { return f * value; }
+	};
+
+	static_assert(std::ranges::sized_range<sized_only_range>);
+	static_assert(!std::ranges::input_range<sized_only_range>);
+	static_assert(!std::constructible_from<atl::treap_sequence<int>, sized_only_range &>);
+	static_assert(!std::constructible_from<atl::treap_sequence<int, std::plus<>>, sized_only_range &, int, std::plus<>>);
+	using tagged = atl::treap_sequence<int, std::plus<>, int, multiply_mapping, std::multiplies<>>;
+	static_assert(!std::constructible_from<tagged, sized_only_range &, int, int, std::plus<>, multiply_mapping, std::multiplies<>>);
 }

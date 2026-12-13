@@ -484,3 +484,90 @@ TEMPLATE_LIST_TEST_CASE("reversible sequence: tags and reversals interleaved", "
 		REQUIRE(t.fold(l, r).s == want);
 	}
 }
+
+namespace {
+	struct depth_compose {
+		static inline std::size_t calls = 0;
+
+		ll operator()(ll f, ll g) const {
+			++calls;
+			return f * g;
+		}
+	};
+
+	struct depth_mapping {
+		ll operator()(ll f, ll x) const { return f * x; }
+	};
+
+	struct retained_tag {
+		std::shared_ptr<int> resource;
+		bool operator==(retained_tag const &) const = default;
+	};
+
+	struct retained_mapping {
+		int operator()(retained_tag const &, int value) const { return value; }
+	};
+
+	struct retained_compose {
+		retained_tag operator()(retained_tag const &newer, retained_tag const &older) const { return newer.resource ? newer : older; }
+	};
+
+	struct lifetime_probe {
+		static inline std::size_t transfers = 0, destroyed = 0;
+		lifetime_probe() = default;
+
+		lifetime_probe(lifetime_probe const &) { ++transfers; }
+
+		lifetime_probe(lifetime_probe &&) noexcept { ++transfers; }
+
+		lifetime_probe &operator=(lifetime_probe const &) = default;
+		lifetime_probe &operator=(lifetime_probe &&) = default;
+
+		~lifetime_probe() { ++destroyed; }
+	};
+}
+
+TEST_CASE("treap_sequence: copies have independent Cartesian priorities", "[treap_sequence]") {
+	using sequence = atl::treap_sequence<ll, std::plus<>, ll, depth_mapping, depth_compose>;
+	for (atl::uint64 seed : {1ULL, 17ULL, 12345ULL}) {
+		atl::set_hash_seed(seed);
+		sequence atom(std::vector<ll>{1}, 0LL, 1LL, std::plus<>{}, depth_mapping{}, depth_compose{});
+		auto repeated = atom.sibling();
+		for (int i = 0; i < 4096; ++i) repeated.concat(sequence(atom));
+		auto doubled = atom;
+		for (int i = 0; i < 14; ++i) doubled.concat(sequence(doubled));
+		for (auto const *tree : {&repeated, &doubled}) {
+			std::size_t max_depth = 0;
+			for (std::size_t i = 0; i < tree->size(); ++i) {
+				depth_compose::calls = 0;
+				REQUIRE(tree->at(i) == 1);
+				max_depth = (std::max)(max_depth, depth_compose::calls);
+			}
+			REQUIRE(max_depth < 128);
+			REQUIRE(tree->fold() == ll(tree->size()));
+		}
+	}
+}
+
+TEST_CASE("treap_sequence: recycling releases values and resource owning tags", "[treap_sequence]") {
+	auto owner = std::make_shared<int>(42);
+	atl::treap_sequence<int, std::plus<>, retained_tag, retained_mapping, retained_compose> tagged(
+		std::vector{1, 2, 3}, 0, retained_tag{}, std::plus<>{}, retained_mapping{}, retained_compose{});
+	tagged.apply(0, 3, retained_tag{owner});
+	tagged.clear();
+	REQUIRE(owner.use_count() == 1);
+	tagged.push_back(7);
+	REQUIRE(tagged.at(0) == 7);
+}
+
+TEST_CASE("treap_sequence: allocation amortizes across retained pool slots", "[treap_sequence]") {
+	lifetime_probe::transfers = 0;
+	auto sequence = std::make_unique<atl::treap_sequence<lifetime_probe>>();
+	for (int i = 0; i < 4096; ++i) sequence->emplace_back();
+	REQUIRE(lifetime_probe::transfers < 8 * sequence->size());
+	sequence->clear();
+	lifetime_probe::destroyed = 0;
+	sequence.reset();
+	// Releasing the last owner destroys historical slots, including the sentinel.
+	REQUIRE(lifetime_probe::destroyed == 4097);
+}

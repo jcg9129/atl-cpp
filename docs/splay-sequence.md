@@ -77,8 +77,8 @@ reject narrowing from the range value type to that identity type. Deduction
 enables the non-reversible tier; spell the reversible alias explicitly.
 
 Copies deep-clone into the source pool; moves transfer the handle.
-Copy/move assignment recycles the destination first; destruction recycles its
-nodes. The containers are runtime-only because they use `std::shared_ptr`.
+Copy assignment builds a temporary before replacing the destination. Move
+assignment and destruction recycle the destination nodes. The containers are runtime-only because they use `std::shared_ptr`.
 
 ## Complexity
 

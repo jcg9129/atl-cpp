@@ -172,22 +172,24 @@ namespace atl {
 			}
 
 			uint32 make(Key key) {
-				uint32 nid;
-				if (!recycled.empty()) {
-					nid = recycled.back();
-					recycled.pop_back();
-				} else {
-					// ids are 32-bit; id 0 is the null sentinel
+				bool const reused = !recycled.empty();
+				uint32 const nid = reused ? recycled.back() : uint32(nodes.size());
+				if (!reused) {
 					atl_assert(nodes.size() < (std::numeric_limits<uint32>::max)());
 					nodes.emplace_back();
-					nid = uint32(nodes.size() - 1);
 				}
 				node &nd = nodes[nid];
-				nd.key = std::move(key);
+				try {
+					nd.key = std::move(key);
+					if constexpr (has_op && !has_value) nd.aggregate = nd.key;
+				} catch (...) {
+					if (!reused) nodes.pop_back();
+					throw;
+				}
+				if (reused) recycled.pop_back();
 				nd.left = nd.right = 0;
 				nd.size = 1;
 				nd.priority = uint32(detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL) >> 32);
-				if constexpr (has_op && !has_value) nd.aggregate = nd.key;
 				return nid;
 			}
 
@@ -200,15 +202,26 @@ namespace atl {
 
 			uint32 clone(uint32 t) {
 				if (t == 0) return 0;
-				uint32 const l = clone(nodes[t].left), r = clone(nodes[t].right);
-				uint32 const nid = make(nodes[t].key);
-				node &nd = nodes[nid];
-				nd.priority = nodes[t].priority;
-				if constexpr (has_value) nd.value = nodes[t].value;
-				nd.left = l;
-				nd.right = r;
-				pull(nid);
-				return nid;
+				uint32 l = 0, r = 0, nid = 0;
+				try {
+					l = clone(nodes[t].left);
+					r = clone(nodes[t].right);
+					nid = make(nodes[t].key);
+					node &nd = nodes[nid];
+					// Keys are unchanged and unions discard duplicate keys, so copies
+					// cannot concatenate correlated priorities at distinct positions.
+					nd.priority = nodes[t].priority;
+					if constexpr (has_value) nd.value = nodes[t].value;
+					nd.left = std::exchange(l, 0);
+					nd.right = std::exchange(r, 0);
+					pull(nid);
+					return nid;
+				} catch (...) {
+					recycle(l);
+					recycle(r);
+					recycle(nid);
+					throw;
+				}
 			}
 		};
 
@@ -409,17 +422,23 @@ namespace atl {
 		}
 
 		/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
-		treap_map(treap_map const &o) : pool_(o.pool_), root_(o.pool_ ? o.pool_->clone(o.root_) : 0) {}
+		treap_map(treap_map const &o) : pool_(o.pool_) {
+			if (pool_) {
+				// Reserve cleanup capacity before creating any shared-pool nodes.
+				pool_->recycled.reserve(pool_->recycled.size() + o.size());
+				root_ = pool_->clone(o.root_);
+			}
+		}
 
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map(treap_map &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
 
-		/** @brief Recycle this tree, then clone the source into its pool. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map &operator=(treap_map const &o) {
 			if (this != &o) {
-				if (pool_) pool_->recycle(root_);
-				pool_ = o.pool_;
-				root_ = pool_ ? pool_->clone(o.root_) : 0;
+				treap_map copy(o);
+				std::swap(pool_, copy.pool_);
+				std::swap(root_, copy.root_);
 			}
 			return *this;
 		}

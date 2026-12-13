@@ -102,10 +102,30 @@ namespace atl::detail {
 			if (a == 0 || b == 0) return a | b;
 			if (s.priority(a) < s.priority(b)) {
 				b = s.push(b);
-				return rebind_left(s, b, merge(s, a, s.left(b)));
+				uint32 const old_size = s.size(a);
+				uint32 const joined = merge(s, a, s.left(b));
+				try {
+					return rebind_left(s, b, joined);
+				} catch (...) {
+					if constexpr (requires { s.recover_split(joined, old_size); }) {
+						auto const restored = s.recover_split(joined, old_size);
+						s.recover_left(b, restored.second);
+					}
+					throw;
+				}
 			}
 			a = s.push(a);
-			return rebind_right(s, a, merge(s, s.right(a), b));
+			uint32 const old_size = s.size(s.right(a));
+			uint32 const joined = merge(s, s.right(a), b);
+			try {
+				return rebind_right(s, a, joined);
+			} catch (...) {
+				if constexpr (requires { s.recover_split(joined, old_size); }) {
+					auto const restored = s.recover_split(joined, old_size);
+					s.recover_right(a, restored.first);
+				}
+				throw;
+			}
 		}
 
 		/**
@@ -361,10 +381,22 @@ namespace atl::detail {
 			t = s.push(t);
 			if (std::invoke(goes_left, s, t)) {
 				uint64 const parts = split_packed(s, s.right(t), goes_left);
-				return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
+				try {
+					return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
+				} catch (...) {
+					if constexpr (requires { s.recover_merge(first_of(parts), second_of(parts)); })
+						s.recover_right(t, s.recover_merge(first_of(parts), second_of(parts)));
+					throw;
+				}
 			}
 			uint64 const parts = split_packed(s, s.left(t), goes_left);
-			return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
+			try {
+				return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
+			} catch (...) {
+				if constexpr (requires { s.recover_merge(first_of(parts), second_of(parts)); })
+					s.recover_left(t, s.recover_merge(first_of(parts), second_of(parts)));
+				throw;
+			}
 		}
 
 		template<treap_store S>
@@ -374,10 +406,22 @@ namespace atl::detail {
 			uint32 const left_size = s.size(s.left(t));
 			if (left_size < k) {
 				uint64 const parts = split_at_packed(s, s.right(t), k - left_size - 1);
-				return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
+				try {
+					return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
+				} catch (...) {
+					if constexpr (requires { s.recover_merge(first_of(parts), second_of(parts)); })
+						s.recover_right(t, s.recover_merge(first_of(parts), second_of(parts)));
+					throw;
+				}
 			}
 			uint64 const parts = split_at_packed(s, s.left(t), k);
-			return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
+			try {
+				return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
+			} catch (...) {
+				if constexpr (requires { s.recover_merge(first_of(parts), second_of(parts)); })
+					s.recover_left(t, s.recover_merge(first_of(parts), second_of(parts)));
+				throw;
+			}
 		}
 	};
 }

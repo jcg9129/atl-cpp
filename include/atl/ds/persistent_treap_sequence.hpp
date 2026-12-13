@@ -77,7 +77,7 @@ namespace atl {
 		};
 
 		struct tag_slot {
-			F tag;
+			std::conditional_t<has_tags, F, no_slot> tag;
 		};
 
 		// No priority field: the persistent tree joins with a size-weighted coin

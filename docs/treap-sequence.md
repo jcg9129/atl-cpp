@@ -1,6 +1,6 @@
 # `atl::treap_sequence`
 
-A sequence ordered by position with expected O(log n) insertion, splitting,
+A sequence ordered by position with expected amortized O(log n) insertion, splitting,
 concatenation, range folds and optional lazy tags and reversal. Use it when
 positions move; a fixed sequence can use a flat segment tree.
 
@@ -35,11 +35,11 @@ callable; reference wrappers can refer to non-const callables.
 |---|---|
 | `treap_sequence()` | empty plain tier |
 | `treap_sequence(std::size_t n, T fill)` | n copies, plain tier |
-| `explicit treap_sequence(R&& values)` | sized range, plain tier |
+| `explicit treap_sequence(R&& values)` | sized input range, plain tier |
 | `treap_sequence(std::size_t n, T s_identity, std::type_identity_t<OpArg> op)` | n identity elements, fold tier |
-| `treap_sequence(R&& values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op)` | sized range, fold tier |
+| `treap_sequence(R&& values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op)` | sized input range, fold tier |
 | `treap_sequence(std::size_t n, T s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)` | n element identities, tagged tier |
-| `treap_sequence(R&& values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)` | sized range, tagged tier |
+| `treap_sequence(R&& values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)` | sized input range, tagged tier |
 | `void insert(std::size_t i, T x)` / `void set(std::size_t i, T x)` | insert at a gap / replace an element |
 | `void erase(std::size_t i)` / `void erase(std::size_t l, std::size_t r)` | remove one element / `[l, r)` |
 | `void push_back(T x)` / `void push_front(T x)` | append / prepend |
@@ -48,7 +48,7 @@ callable; reference wrappers can refer to non-const callables.
 | `T const& at(std::size_t i) const` | untagged tier, reference to value |
 | `T at(std::size_t i) const` | tagged tier, current value |
 | `T fold(std::size_t l, std::size_t r) const` / `T fold() const` | ordered range / whole fold; identity for an empty range |
-| `void apply(std::size_t l, std::size_t r, FArg const& f)` | apply one tag to `[l, r)` |
+| `void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> const& f)` | apply one tag to `[l, r)` |
 | `void reverse(std::size_t l, std::size_t r)` | reversible tier; reverse `[l, r)` |
 | `std::size_t max_right(std::size_t l, Pred pred)` | largest r with `pred(fold(l, r))` |
 | `treap_sequence split(std::size_t i)` | retain `[0, i)`, return the suffix on the same pool |
@@ -62,7 +62,8 @@ Constructor `OpArg`, `FArg`, `MapArg`, `CompArg` default to the corresponding
 class parameters and must equal them. Constructor arguments use
 `std::type_identity_t` so those parameters are non-deduced and accept
 const-qualified callable types; `apply` uses `FArg = F` under the same
-rule. `Derived` denotes the concrete splay class in inherited signatures.
+rule.
+Ranges must satisfy both `std::ranges::sized_range` and `std::ranges::input_range`.
 Range constraints check the actual forwarded element's `static_cast<T>`;
 only owning rvalues and prvalues move. Views, borrowed ranges and lvalues
 copy. `emplace` requires `std::constructible_from<T, Args...>`. Searches require
@@ -74,20 +75,32 @@ count/identity/fold, and the two full tag forms. Range guides with an identity
 reject narrowing from the range value type to that identity type. Deduction
 enables the non-reversible tier; spell the reversible alias explicitly.
 
-Copies deep-clone into the source pool; moves transfer the handle.
-Copy/move assignment recycles the destination first; destruction recycles its
-nodes. The containers are runtime-only because they use `std::shared_ptr`.
+Copies rebuild logical values in the source pool with independent random priorities
+and a linear-time Cartesian build, using O(n) temporary storage; moves transfer the handle. Copy assignment
+builds a temporary before replacing the destination. Move assignment and
+destruction recycle the destination nodes. The containers are runtime-only because they use `std::shared_ptr`.
 
 ## Complexity
 
 Single-element changes, indexed reads, range operations, split, concat and
-prefix search take expected O(log n); range erasure additionally takes O(r-l)
-to recycle nodes. Construction, copies, full visitation, clear and destruction
-take O(n). Whole-tree fold, size, emptiness and sibling take O(1). Moves take
-O(1), with assignment additionally recycling the destination. Memory is
-O(allocated pool slots), including recycled slots and related handles' nodes.
-Costs assume constant-time payload operations. Reversal stores a flag and,
-with folds, one additional aggregate per node. Tags add one `F` per node.
+prefix search take expected amortized O(log n); range erasure additionally takes
+O(r-l) to recycle nodes. Construction and copies take amortized O(n); full
+visitation and clear take O(n). Whole-tree fold, size, emptiness and sibling take
+O(1). Moves take O(1), with assignment additionally recycling the destination.
+Destroying a handle takes O(n), plus O(P) when releasing the last owner of a pool,
+where P is the number of pool slots ever constructed (including recycled slots
+and the sentinel). Assignment that releases the last owner has the same extra
+cost. Memory is O(P), including related handles' nodes.
+
+Allocation bounds are amortized across the shared pool: growing its vector can
+relocate every constructed slot, even when the current handle is small. A single
+allocation can therefore cost O(P). Constructing the new element in `emplace*`
+uses one construction and one move into its slot; pool growth may additionally
+move or copy existing elements. Costs assume constant-time payload operations.
+Reversal stores a flag and, with folds, one additional aggregate per node. Tags
+add one `F` per node. Recycling releases resource-owning values, aggregates and
+tags, while retaining the slots for reuse. If an optional reset throws, its
+exception is suppressed and that object remains in its slot until reuse or pool destruction.
 
 Logarithmic bounds assume independent random priorities and inputs independent of the seed. Worst-case depth is linear; structural recursion can consume linear stack space.
 
@@ -106,10 +119,41 @@ needs segment length. A search predicate accepts a prefix of the growing
 folds. Callback arithmetic must remain representable; callbacks must not
 mutate related handles during traversal. Returned references are invalidated
 by erasing their node or reallocating their pool, including via a sibling.
+Node allocation includes `insert`, `push_front`, `push_back`, every `emplace*`,
+construction, copying and copy assignment into a handle using that pool.
 A moved-from handle supports destruction, assignment, clear and size/empty;
-other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations;
-recycling failures in destruction or noexcept move assignment terminate.
-Mutations provide no transactional rollback guarantee.
+other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations.
+Callbacks must not change a handle or its pool through another reference.
+
+## Exceptions
+
+The basic guarantee means all handles remain usable, node ownership and sizes
+are consistent, and destruction is safe. The strong guarantee additionally
+preserves the handle's contents. Some mutations provide only the restricted
+guarantee: the affected handle may only be destroyed, cleared or assigned;
+aggregates, pending tags and contents may be unspecified. All its nodes remain
+owned, and bystander handles sharing the pool are unaffected. Clear or assignment from an active, valid source
+restores ordinary use. Cleanup does not invoke algebra callables.
+
+| operation / failure | guarantee |
+|---|---|
+| constructors | failed construction releases its nodes; existing handles are unchanged |
+| copy construction, copy assignment | strong for the source and destination on copy/allocation/algebra failure while building the copy |
+| `at`, either `fold`, `for_each`, `max_right` | strong, including a throwing predicate or algebra callable; reads do not restructure |
+| `insert`, `push_*`, `emplace*`: constructing the new node | strong; construction precedes any split |
+| `insert`, `push_*`, `emplace*`: splitting or joining | restricted on algebra/payload/tag failure; the constructed node may be retained in the affected handle |
+| `set` | basic without aggregates/tags (the selected value may change); otherwise restricted on payload/aggregate/tag failure |
+| `erase`, `pop_*` | restricted on algebra/payload/tag failure during splitting or merging; recycling follows the final merge |
+| `apply`, `reverse`, `split` | restricted on algebra/payload/tag failure |
+| `concat` | restricted for the destination on algebra/payload/tag failure; the source is emptied even on failure, with all its nodes owned by the destination |
+| `clear` | nonthrowing; optional payload/tag resets cannot prevent recycling |
+| moves, destruction, `size`, `empty`, `sibling` | nonthrowing |
+
+Recycling attempts to reset nontrivial payloads and tags using default construction
+and assignment. Reset exceptions are suppressed; a failed reset may retain its
+resources until slot reuse or pool destruction. This cleanup never calls algebra
+and adds no throwing requirement to payload/tag construction or assignment.
+Callable side effects outside the containers are never rolled back.
 
 ## Measured performance
 
@@ -130,7 +174,7 @@ equality-comparable tag to skip identity pushes when possible. Non-commutative
 folds are supported through both forward and reverse aggregates. Split and
 copies share allocation capacity without sharing live tree nodes.
 
-Indexed and fold reads are const: they carry pending tags and reversal parity instead of settling nodes. Prefix search can settle tags and restructure.
+Indexed and fold reads are const: they carry pending tags and reversal parity instead of settling nodes. Prefix search also carries tags and reversal parity without restructuring.
 
 ## How it works
 
