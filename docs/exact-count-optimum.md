@@ -57,18 +57,22 @@ Let `f(c)` be the best value with exactly `c` items.
   ordering the values numerically works.
 - `solve` returns any pair-like value (`std::pair`, a two-element
   `std::tuple`) whose second element is an integer; it is called as an
-  lvalue, so it may reuse buffers. `Price` is any integer type (`int128`
-  included); `Value` must be constructible from `Price`, from the count type
+  lvalue, so it may reuse buffers, with each price passed as a prvalue.
+  `Price` is any integer type (`int128` included); `Value` must be default
+  initializable, movable, constructible from `Price`, from the count type
   and from `int`, and support `+`, `-` and `*` (the `penalty_arithmetic`
-  detail concept).
+  detail concept). Copy construction is not required.
 - The search finds the smallest integer price in `[lo, hi]` whose reported
   count is at most `count`, and returns `penalized - price * count`
   (`penalized + price * count` when maximizing), where `penalized` is the
   solver's value at that price. `price` is that price: `f`'s slope just
   right of `count` (`f(count + 1) - f(count)`) is `-price` when minimizing
   and `+price` when maximizing (maximizing `f(c) = 3c` over `0 .. 2`, count
-  1 in `[0, 4]`, returns price 3 and the slope is 3), unless `count` is the
-  largest count the range reaches, where the search stops at `lo`.
+  1 in `[0, 4]`, returns price 3 and the slope is 3), provided `count` is
+  not the largest feasible count and the search does not stop at the
+  original lower bound `lo`. For example, minimizing `f = (0, 0, 2)` at
+  count 1 in `[-1, 0]` returns `{value = 0, price = -1, count = 1}`:
+  the price is clamped to `lo`, so the right slope 2 differs from `-price`.
 - `count` in the result is what the solver reported at `price`: `count`
   itself when the asked count is a vertex of `f`, and smaller -- the
   fewest-items end of the tie -- when it lies inside a collinear stretch.

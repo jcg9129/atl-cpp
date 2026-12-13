@@ -53,7 +53,7 @@ slope and weight type, a signed integer (`int128` included). Aliases:
 | `function_id add_function()` | a new zero function, `id(function_count() - 1)` | O(1) amortized |
 | `function_reference operator[](function_id f)` | the function `f`, by reference | O(1) |
 | `const_function_reference operator[](function_id f) const` | the function `f` of a const forest, read-only | O(1) |
-| `void merge(function_id into, function_id from)` | `into += from`, `from := 0`; a no-op when equal | O(1) |
+| `void merge(function_id into, function_id from)` | `into += from`, `from := 0`; the ids must be distinct | O(1) |
 
 `function_id` is a strong id nested in the forest: `std::size_t index() const
 noexcept` gives the number back, ids compare and order as their numbers, and
@@ -69,9 +69,9 @@ of breakpoints removed or moved, `n` the pool's size, all bounds amortized:
 | member | effect | time |
 |---|---|---|
 | `function_id id() const noexcept` | the function's id | O(1) |
-| `void add_rising_hinge(Position const &a, Slope weight = 1)` | `f += weight max(0, x - a)` | O(1) |
-| `void add_falling_hinge(Position const &a, Slope weight = 1)` | `f += weight max(0, a - x)` | O(1) |
-| `void add_absolute(Position const &a, Slope weight = 1)` | `f += weight \|x - a\|`, one breakpoint of weight `2 weight` | O(1) |
+| `void add_rising_hinge(Position const &a, Slope weight = 1)` | `f += weight max(0, x - a)` | O(1) amortized |
+| `void add_falling_hinge(Position const &a, Slope weight = 1)` | `f += weight max(0, a - x)` | O(1) amortized |
+| `void add_absolute(Position const &a, Slope weight = 1)` | `f += weight \|x - a\|`, one breakpoint of weight `2 weight` | O(1) amortized |
 | `void translate(Position const &d)` | `f(x) := f(x - d)` | O(1) |
 | `slope_clip_interval<Position> clip_slopes(Slope min_slope, Slope max_slope)` | `f := min_y f(y) + k(x - y)`, `k(t) = max_slope t` for `t >= 0` and `min_slope t` for `t <= 0`; returns where the slopes were unchanged, whose `clamp(x)` is an optimal `y` | O((k + 1) log n) |
 | `slope_clip_interval<Position> take_prefix_minimum()` | `clip_slopes(leftmost_slope(), 0)`: `{none, upper}`, `upper` the largest minimizer | O((k + 1) log n) |
@@ -97,7 +97,13 @@ visited breakpoints inside the pool; the public vocabulary takes none.
 Ties. Where `f` has a piece of slope exactly `slope`, `insert_segment` (and
 so `take_window_minimum`) returns its right end when it moves the right side
 (`rightmost_slope() - slope <= slope - leftmost_slope()`) and its left end
-otherwise; both are optimal. A clip's range ends are the breakpoints where
+otherwise; both are optimal. The sentinel rule `slope <= leftmost_slope()`
+takes precedence, including when both end slopes equal `slope`: the return
+value is none. A prefix minimum removes `max(r, 0)` units of breakpoint
+weight from the right, including a partial boundary breakpoint, where `r`
+is the slope at plus infinity before the call. It removes nothing when
+`r <= 0`.
+A clip's range ends are the breakpoints where
 the slope first reaches `min_slope` from the left and `max_slope` from the
 right.
 
@@ -106,7 +112,8 @@ right.
 A breakpoint is pushed once per heap when added and again each time
 `insert_segment` moves it; clips pop it at most once per heap, and
 `minimizers` and `take_breakpoints` walk by popping and pushing back. Pops
-are O(log n) amortized (pairing heaps), everything else is O(1). Memory is one
+are O(log n) amortized (pairing heaps). Root linking is O(1); hinge
+insertion is O(1) amortized because the vectors can reallocate. Memory is one
 weight record and two heap nodes per push, so a run that moves breakpoints
 grows by the moves. Nothing recurses.
 
@@ -125,22 +132,46 @@ Asserted (under `ATL_ASSERT`):
   `leftmost_slope() <= max_slope` and `min_slope <= rightmost_slope()`
   (otherwise the infimum is minus infinity). So `take_prefix_minimum` needs
   `leftmost_slope() <= 0` and `take_suffix_minimum` `rightmost_slope() >= 0`.
+  The sum of absolute end slopes of all functions after a clip must fit `Slope`.
 - `insert_segment(slope, length)`: `length >= 0`, `slope <=
   rightmost_slope()`; `slope <= leftmost_slope()` is allowed (the whole graph
   moves; returns none). `take_window_minimum(lo, hi)`: `lo <= hi` and
   `rightmost_slope() >= 0`.
 - `minimizers()`: `leftmost_slope() <= 0 <= rightmost_slope()`.
 - Hinge weights `>= 0` (0 is a no-op), `add_absolute`'s at most
-  `max(Slope) / 2`.
+  `max(Slope) / 2`. After each operation, the sum of `|leftmost_slope()| +
+  |rightmost_slope()|` over **all functions** fits `Slope`, checked before
+  changing slopes or inserting records. This also bounds every combined
+  breakpoint weight; the single-function class instead permits each side's
+  total to fit separately and has an extra combined-weight precondition on
+  extraction. With `Slope = int8`, an isolated absolute hinge of weight 63
+  is valid, and one more rising hinge of weight 1 reaches the aggregate
+  bound 127. Weight 64 for an absolute hinge is invalid.
+- `merge(into, from)` requires distinct ids.
 - `forest.id(i)`, `forest[f]` and `merge` check that the index is in range;
   fewer than `2^32 - 1` functions and breakpoint records over the forest's
   life: every hinge is a record, and so is every piece `insert_segment`
   moves.
 
-Documented only: every position and translation fits `Position`, the sum of
-the absolute slopes of all functions fits `Slope`, and an id passed to a
-forest names one of its functions (an id of another forest passes the check
-when its index is in range).
+Numeric coordinates: **every live or stale stored coordinate, every
+intermediate coordinate, every translation and every accumulated lazy tag
+must fit `Position`**. A stored entry can outlive its weight: clipping from
+one end leaves a stale entry in the opposite heap until it reaches the top.
+Pending tags include translations since propagation, even when their sum
+is larger than any live coordinate. Integral additions check these bounds
+before evaluation under `ATL_ASSERT`; without assertions these remain
+preconditions. Thus starting at `INT64_MIN`, translating by `INT64_MAX`
+and then 1 is invalid because the accumulated tag does not fit, although
+the live position would be 0. Translating a stale entry at `INT64_MAX` by
+1 is likewise invalid even when the function is constant. Use a wider
+`Position` when those internal coordinates or tags may exceed its range.
+
+Windows shift the two parts directly by `lo` and `hi`: neither `hi - lo`
+nor a position shifted by the width is formed. The width therefore need
+not fit `Position`; the resulting stored coordinates and tags still must.
+
+Documented only: an id passed to a forest names one of its functions (an
+id of another forest passes the check when its index is in range).
 
 ## Worked examples (experimental)
 

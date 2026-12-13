@@ -809,3 +809,73 @@ TEST_CASE("convex_piecewise_linear asserts that combined breakpoint weights fit"
 	REQUIRE(breakpoints.size() == 1);
 	CHECK(breakpoints[0].weight == 126);
 }
+
+TEST_CASE("convex_piecewise_linear: breakpoint-form constant", "[convex_piecewise_linear]") {
+	auto const check = [](auto f) {
+		CHECK(f.constant_term() == 0);
+		f.add_absolute(2);
+		CHECK(f.minimum() == 0);
+		CHECK(f.constant_term() == 2);
+		f.add_constant(5);
+		f.translate(3);
+		CHECK(f.constant_term() == 10);
+		f.take_window_minimum(-1, 2);
+		CHECK(f.constant_term() == 9);
+		f.clip_slopes(-1, 0);
+		auto const &read_only = f;
+		int64 const c = int64(read_only.constant_term()), left = read_only.leftmost_slope();
+		std::vector<int64> values;
+		for (int64 x = -10; x <= 10; ++x) values.push_back(f(x));
+		auto const points = f.take_breakpoints();
+		for (int64 x = -10; x <= 10; ++x) {
+			int64 value = c + left * x;
+			for (auto const &p : points) value += p.weight * std::max(int64{}, x - p.position);
+			CHECK(value == values[std::size_t(x + 10)]);
+		}
+		CHECK(f.constant_term() == 0);
+		constexpr int64 high = std::numeric_limits<int64>::max();
+		f.add_falling_hinge(high);
+		f.add_falling_hinge(high);
+		CHECK(f.constant_term() == atl::int128(high) * 2);
+		f.add_falling_hinge(-high);
+		f.add_falling_hinge(-high);
+		CHECK(f.constant_term() == 0); // intermediate sums use the wide type
+	};
+	check(atl::convex_piecewise_linear<int64>{});
+	check(atl::convex_piecewise_linear<int64, int64>{});
+	atl::convex_piecewise_linear<double, int64> real;
+	real.add_absolute(2.5, 3);
+	CHECK(real.constant_term() == 7.5);
+}
+
+static_assert([] {
+	atl::convex_piecewise_linear<int64, int64> f;
+	f.add_absolute(2, 3);
+	f.add_constant(-1);
+	return f.constant_term() == 5;
+}());
+
+TEST_CASE("convex_piecewise_linear: side weights checked at insertion", "[convex_piecewise_linear]") {
+	atl::convex_piecewise_linear<int64, atl::int8> f;
+	f.add_rising_hinge(0, 127);
+	CHECK(atl_test::aborts([&] { f.add_rising_hinge(0, 1); }));
+	CHECK(atl_test::aborts([&] { f.add_absolute(0, 1); }));
+	auto points = f.take_breakpoints();
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].weight == 127);
+	f.add_falling_hinge(0, 127);
+	CHECK(atl_test::aborts([&] { f.add_falling_hinge(0, 1); }));
+	points = f.take_breakpoints();
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].weight == 127);
+	// Extraction can combine both sides exactly at the bound.
+	f.add_absolute(0, 63);
+	f.add_rising_hinge(0, 1);
+	points = f.take_breakpoints();
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].weight == 127);
+	// Large side totals at different positions do not constrain extraction.
+	f.add_falling_hinge(-1, 127);
+	f.add_rising_hinge(1, 127);
+	CHECK(f.take_breakpoints().size() == 2);
+}
