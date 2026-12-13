@@ -3,9 +3,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <functional>
 #include <limits>
-#include <queue>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -20,9 +18,12 @@ namespace atl::graph {
 	 * of incoming and outgoing negative-cost capacities fit F (asserted).
 	 * @pre Endpoints are below n, capacities and limit are nonnegative, and
 	 * fewer than UINT32_MAX/2 input arcs leave room for the closure (asserted).
-	 * Capacities are integer-valued; the cost computation type is integer. Conversions are exact; excesses fit F.
-	 * C holds n*max|cost|+1, distances, potentials, their sums/differences,
-	 * flow-times-cost products and partial objective sums. Arithmetic is checked
+	 * Capacities are integer-valued; the cost computation type is integer.
+	 * Conversions are exact; per-vertex saturation sums and excesses fit F.
+	 * The sufficient bound 16*(n+1)*(max|cost|+1) fits C (asserted without overflow).
+	 * For every input edge, capacity(e)*|cost(e)| and the sum of these
+	 * nonnegative products fit C, regardless of the returned optimal witness.
+	 * Arithmetic is checked
 	 * before addition, subtraction and multiplication with ATL_ASSERT enabled.
 	 * @tparam Flow Flow arithmetic, or void for the edge capacity type.
 	 * @tparam Cost Integer cost arithmetic, or void for the edge cost type.
@@ -69,14 +70,20 @@ namespace atl::graph {
 				out = arcs.back().capacity > limit - out ? limit : F(out + arcs.back().capacity);
 		}
 		if constexpr (std::numeric_limits<C>::is_integer && std::numeric_limits<C>::digits < std::numeric_limits<std::size_t>::digits)
-			atl_assert(n <= std::size_t((std::numeric_limits<C>::max)()));
-		// Strictly beats every simple source-to-sink path. Division checks
-		// the bound before multiplication; the objective excludes this arc.
-		atl_assert(largest <= ((std::numeric_limits<C>::max)() - 1) / C(n));
+			atl_assert(n < std::size_t((std::numeric_limits<C>::max)()));
+		// R=nL+1 beats every simple source-to-sink path. A simple residual
+		// path, including the closure, costs at most B=2R in magnitude.
+		// Searches start with prices in [-2B,0], offer distances <=3B and
+		// leave prices in [-5B,0]. The conditional normalization below and
+		// reduced-cost intermediates need at most 6B <=16(n+1)(L+1).
+		atl_assert(largest < (std::numeric_limits<C>::max)() / C(16) / C(n + 1));
 		C const reward = C(graph::detail::cost_product(C(n), largest) + 1);
+		C const path_bound = graph::detail::cost_product(C(2), reward);
+		C const price_floor = C(-graph::detail::cost_product(C(2), path_bound));
 		arcs.push_back({sink, source, out, C(-reward)});
 		graph::detail::cost_residual<F, C> net(n, arcs);
 		std::vector<C> pi(n, 0), dist(n);
+		C minimum_pi = 0;
 		std::vector<F> excess(n, 0);
 		// Start with the closure fully used, but hide its return residual
 		// until the unit phase. A coarse phase must retain unroutable excess
@@ -162,18 +169,22 @@ namespace atl::graph {
 					}
 				deficits.clear();
 				for (uint32 v = 0; v < n; ++v)
-					if (excess[v] <= -delta) deficits.push_back(v);
+					if (excess[v] <= F(-delta)) deficits.push_back(v);
 				std::size_t next_deficit = 0;
 				for (uint32 src = 0; src < n; ++src)
 					while (excess[src] >= delta) {
-						while (next_deficit < deficits.size() && excess[deficits[next_deficit]] > -delta) ++next_deficit;
+						while (next_deficit < deficits.size() && excess[deficits[next_deficit]] > F(-delta)) ++next_deficit;
 						if (next_deficit == deficits.size()) break;
+						if (minimum_pi < price_floor) {
+							graph::detail::normalize_cost_potentials(net, pi, delta, C(0));
+							minimum_pi = *std::ranges::min_element(pi);
+						}
 						offer(src, C(0));
 						uint32 dst = src;
 						C reach = 0;
 						while (!heap.empty()) {
 							auto const [d, v] = heap.front();
-							if (excess[v] <= -delta) {
+							if (excess[v] <= F(-delta)) {
 								dst = v;
 								reach = d;
 								break;
@@ -214,6 +225,7 @@ namespace atl::graph {
 						// only a common offset: unsettled potentials stay untouched.
 						for (uint32 v : settled) {
 							if (dst != src) graph::detail::add_flow(pi[v], graph::detail::flow_difference(dist[v], reach));
+							minimum_pi = (std::min)(minimum_pi, pi[v]);
 							position[v] = graph::none;
 						}
 						for (auto const &entry : heap) position[entry.vertex] = graph::none;

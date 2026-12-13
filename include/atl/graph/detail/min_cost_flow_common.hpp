@@ -113,13 +113,104 @@ namespace atl::graph {
 					head[b] = graph::source(e);
 					capacity[b] = 0;
 					atl_assert(cost[a] != std::numeric_limits<Cost>::lowest());
-					cost[b] = -cost[a];
+					cost[b] = Cost(-cost[a]);
 					mate[a] = b;
 					mate[b] = a;
 					input_arc[i++] = a;
 				}
 			}
 		};
+
+		// Rebase feasible, nonpositive prices using a virtual zero-cost source.
+		// Dijkstra starts with -price[v], so price[v]+distance[v] is the
+		// shortest original (cost+slack) path from that source. It lies in
+		// [-(n-1)*max|cost|, 0]; eligibility may further restrict the paths.
+		// Optional fixed vertices instead have virtual arcs of cost price[v],
+		// hence initial distance zero. Their feasible prices stay unchanged;
+		// the lower bound then also includes the minimum fixed price.
+		// Callers use this only when a cheap drift guard exhausts its budget.
+		template<signed_flow_value Flow, cost_arithmetic Cost>
+		void normalize_cost_potentials(cost_residual<Flow, Cost> const &net, std::vector<Cost> &price, Flow threshold, Cost slack,
+									   std::vector<uint8> const &fixed = {}) {
+			std::size_t const n = price.size();
+			atl_assert(fixed.empty() || fixed.size() == n);
+			std::vector<Cost> distance(n);
+			std::vector<uint32> heap(n), position(n);
+			for (uint32 v = 0; v < n; ++v) {
+				atl_assert(price[v] <= 0);
+				distance[v] = !fixed.empty() && fixed[v] ? Cost(0) : Cost(-price[v]);
+				heap[v] = v;
+			}
+			std::ranges::make_heap(heap, [&](uint32 v, uint32 w) { return distance[v] > distance[w]; });
+			for (uint32 i = 0; i < n; ++i) position[heap[i]] = i;
+			while (!heap.empty()) {
+				uint32 const v = heap.front(), last = heap.back();
+				heap.pop_back();
+				position[v] = graph::none;
+				if (!heap.empty()) {
+					uint32 at = 0;
+					while (std::size_t(at) * 2 + 1 < heap.size()) {
+						uint32 child = at * 2 + 1;
+						if (child + 1 < heap.size() && distance[heap[child + 1]] < distance[heap[child]]) ++child;
+						if (distance[last] <= distance[heap[child]]) break;
+						heap[at] = heap[child];
+						position[heap[at]] = at;
+						at = child;
+					}
+					heap[at] = last;
+					position[last] = at;
+				}
+				Cost const base = flow_difference(distance[v], Cost(-price[v]));
+				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
+					uint32 const w = net.head[a];
+					if (net.capacity[a] <= 0 || net.capacity[a] < threshold || position[w] == graph::none) continue;
+					Cost candidate = base;
+					add_flow(candidate, net.cost[a]);
+					add_flow(candidate, slack);
+					candidate = flow_difference(candidate, price[w]);
+					atl_assert(candidate >= distance[v]);
+					if (candidate >= distance[w]) continue;
+					distance[w] = candidate;
+					uint32 at = position[w];
+					while (at != 0) {
+						uint32 const parent = (at - 1) / 2;
+						if (distance[heap[parent]] <= candidate) break;
+						heap[at] = heap[parent];
+						position[heap[at]] = at;
+						at = parent;
+					}
+					heap[at] = w;
+					position[w] = at;
+				}
+			}
+			for (uint32 v = 0; v < n; ++v) add_flow(price[v], distance[v]);
+		}
+
+		// Preserve every price in the deficit-reachable region. Only vertices
+		// without a residual path to a deficit can be raised by this guard,
+		// so it does not reset the active vertices' local relabel progress.
+		template<signed_flow_value Flow, cost_arithmetic Cost>
+		void normalize_unreached_cost_potentials(cost_residual<Flow, Cost> const &net, std::vector<Cost> &price,
+												 std::vector<Flow> const &excess, Cost slack) {
+			std::vector<uint8> fixed(price.size(), 0);
+			std::vector<uint32> queue;
+			queue.reserve(price.size());
+			for (uint32 v = 0; v < price.size(); ++v)
+				if (excess[v] < 0) {
+					fixed[v] = 1;
+					queue.push_back(v);
+				}
+			for (std::size_t front = 0; front < queue.size(); ++front) {
+				uint32 const w = queue[front];
+				for (uint32 a = net.offset[w]; a < net.offset[w + 1]; ++a) {
+					uint32 const v = net.head[a];
+					if (fixed[v] || net.capacity[net.mate[a]] <= 0) continue;
+					fixed[v] = 1;
+					queue.push_back(v);
+				}
+			}
+			normalize_cost_potentials(net, price, Flow(0), slack, fixed);
+		}
 
 		template<signed_flow_value Flow, cost_arithmetic Cost>
 			requires(std::semiregular<Flow> && std::convertible_to<int, Flow>)

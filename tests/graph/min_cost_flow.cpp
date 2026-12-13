@@ -649,8 +649,8 @@ TEST_CASE("capacity scaling: checked arithmetic boundaries", "[graph][capacity_s
 	REQUIRE(full.value == flow_bound);
 	REQUIRE(full.cost == int64(flow_bound));
 	REQUIRE(full.edge_flow == std::vector<int32>{flow_bound, 0});
-	// n*D+1 is exactly max(C); use a wider library oracle for its stricter bound.
-	int32 constexpr cost_bound = (flow_bound - 1) / 2;
+	// Exercise the sufficient potential bound with a wider library oracle.
+	int32 constexpr cost_bound = flow_bound / 16 / 3 - 1;
 	std::vector<g::flow_arc<int64, int32>> const expensive{{0, 1, 1, cost_bound}};
 	auto const at_bound = g::min_cost_max_flow_by_capacity_scaling(2, expensive, 0, 1);
 	auto const oracle = g::min_cost_max_flow<int64, int64>(2, expensive, 0, 1);
@@ -662,11 +662,11 @@ TEST_CASE("capacity scaling: checked arithmetic boundaries", "[graph][capacity_s
 		(void)g::min_cost_max_flow_by_capacity_scaling(2, too_costly, 0, 1);
 	}));
 	REQUIRE(atl_test::aborts([&] {
-		std::vector<g::flow_arc<int64, int32>> const product{{0, 1, 3, cost_bound}};
+		std::vector<g::flow_arc<int64, int32>> const product{{0, 1, 60, cost_bound}};
 		(void)g::min_cost_max_flow_by_capacity_scaling(2, product, 0, 1);
 	}));
 	REQUIRE(atl_test::aborts([&] {
-		std::vector<g::flow_arc<int64, int32>> const sum{{0, 1, 2, cost_bound}, {0, 1, 2, cost_bound}};
+		std::vector<g::flow_arc<int64, int32>> const sum{{0, 1, 30, cost_bound}, {0, 1, 30, cost_bound}};
 		(void)g::min_cost_max_flow_by_capacity_scaling(2, sum, 0, 1);
 	}));
 }

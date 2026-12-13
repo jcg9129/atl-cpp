@@ -23,7 +23,7 @@ namespace {
 	}
 
 	// Widen the independent conservation/objective checks and dual certificate.
-	// The simplex oracle has stricter internal cost bounds than capacity scaling.
+	// The wider oracle also accepts costs at the scaling solvers' boundaries.
 	template<typename F, typename C>
 	void certify(std::size_t n, std::vector<g::flow_arc<F, C>> const &edges, g::vertex_id s, g::vertex_id t,
 				 g::min_cost_flow_result<F, C> const &got, F limit) {
@@ -118,8 +118,6 @@ TEMPLATE_TEST_CASE("public scaling solvers enforce numeric bounds", "[graph][min
 	for (auto const &overflow : {std::vector<g::flow_arc<F, C>>{{0, 1, 2000, C(cost_bound - 1)}},
 								 {{0, 1, 800, C(cost_bound - 1)}, {0, 1, 800, C(cost_bound - 1)}}})
 		REQUIRE(atl_test::aborts([&] { (void)solve<false>(2, overflow, 0, 1); }));
-	std::vector<g::flow_arc<F, C>> const source_sum{{0, 1, full, 1}, {0, 1, full, 1}};
-	REQUIRE(atl_test::aborts([&] { (void)solve<false>(2, source_sum, 0, 1); }));
 	// An infinite negative arc is forbidden even on a self-loop.
 	for (auto const &bad : {std::vector<g::flow_arc<F, C>>{{0, 1, full, -1}}, {{0, 0, full, -1}}, {{0, 1, F(full - 1), -1}, {0, 1, 2, -1}}, {{0, 1, F(full - 1), -1}, {2, 1, 2, -1}}})
 		REQUIRE(atl_test::aborts([&] { (void)solve<true>(3, bad, 0, 2); }));
@@ -132,16 +130,109 @@ TEMPLATE_TEST_CASE("public scaling solvers enforce numeric bounds", "[graph][min
 	std::vector<g::flow_arc<F, C>> const loop{{1, 1, full, -1}};
 	certify(2, loop, 0, 1, solve<false>(2, loop, 0, 1), full);
 
-	C const reward_bound = C(((std::numeric_limits<C>::max)() - 1) / 2);
+	C const reward_bound = C((std::numeric_limits<C>::max)() / C(16) / C(3) - 1);
 	std::vector<g::flow_arc<F, C>> const costly{{0, 1, 1, reward_bound}};
 	certify(2, costly, 0, 1, solve<true>(2, costly, 0, 1), full);
-	// A negative cost can put a reduced closure cost exactly at max(C).
-	C const negative_bound = C(((std::numeric_limits<C>::max)() - 1) / 3);
-	std::vector<g::flow_arc<F, C>> const negative{{0, 1, 1, C(-negative_bound)}};
+	std::vector<g::flow_arc<F, C>> const negative{{0, 1, 1, C(-reward_bound)}};
 	certify(2, negative, 0, 1, solve<true>(2, negative, 0, 1), full);
 	std::vector<g::flow_arc<F, C>> const too_costly{{0, 1, 1, C(reward_bound + 1)}};
 	REQUIRE(atl_test::aborts([&] { (void)solve<true>(2, too_costly, 0, 1); }));
-	for (auto const &overflow : {std::vector<g::flow_arc<F, C>>{{0, 1, 3, reward_bound}},
-								 {{0, 1, 2, reward_bound}, {0, 1, 2, reward_bound}}})
+	for (auto const &overflow : {std::vector<g::flow_arc<F, C>>{{0, 1, 60, reward_bound}},
+								 {{0, 1, 30, reward_bound}, {0, 1, 30, reward_bound}}})
 		REQUIRE(atl_test::aborts([&] { (void)solve<true>(2, overflow, 0, 1); }));
+}
+
+TEMPLATE_TEST_CASE("capacity scaling bounds negative initialization and closure prices", "[graph][min_cost_flow_scaling]", atl::int32, atl::int64) {
+	using C = TestType;
+	using E = g::flow_arc<C, C>;
+	C const full = (std::numeric_limits<C>::max)();
+	// The review reproducer passed the former reward-only entry check and
+	// overflowed a potential addition after the initial circulation solve.
+	C const old_bound = C((full - 1) / 3);
+	std::vector<E> const repro{{0, 1, 0, 0}, {1, 0, 0, old_bound}, {0, 2, 1, C(-old_bound)}};
+	REQUIRE(atl_test::aborts([&] { (void)solve<true>(3, repro, 0, 1, C(1)); }));
+	C const bound = C(full / C(16) / C(4) - 1);
+	for (C const sign : {C(-1), C(1)}) {
+		std::vector<E> const at_bound{{0, 1, 0, 0}, {1, 0, 0, bound}, {0, 2, 1, C(sign * bound)}};
+		certify(3, at_bound, 0, 1, solve<true>(3, at_bound, 0, 1, C(1)), C(1));
+		std::vector<E> const cyclic{{0, 2, 1, C(-bound)}, {2, 0, 1, 0}, {2, 1, 1, bound}, {1, 1, 1, C(-bound)}};
+		certify(3, cyclic, 0, 1, solve<true>(3, cyclic, 0, 1, C(1)), C(1));
+		std::vector<E> const beyond{{0, 1, 1, C(sign * (bound + 1))}};
+		REQUIRE(atl_test::aborts([&] { (void)solve<true>(3, beyond, 0, 1, C(1)); }));
+	}
+}
+
+TEMPLATE_TEST_CASE("cost scaling caps source injection before its value-only pass", "[graph][min_cost_flow_scaling]", atl::int32, atl::int64) {
+	using F = TestType;
+	F const full = (std::numeric_limits<F>::max)();
+	// Three vertices in the zero-cost source region, out of sixteen, select
+	// the value-only path. Its source-capacity sum exceeds max(F), while
+	// the bottleneck and the objective products fit even with Cost=Flow.
+	std::vector<g::flow_arc<F, F>> const edges{{0, 1, F(full - 2), 0}, {0, 2, F(full / 4 * 3), 0}, {1, 15, 1, 1}, {2, 15, 1, 1}};
+	for (F const limit : {F(0), F(1), F(2)})
+		certify(16, edges, 0, 15, solve<false>(16, edges, 0, 15, limit), limit);
+	// The original int32-capacity reproducer also works with wider costs.
+	std::vector<g::flow_arc<atl::int32, atl::int64>> const repro{{0, 1, 2147483645, 1}, {0, 2, 1606722641, 1}, {1, 3, 1, 0}, {2, 3, 1, 0}};
+	certify(4, repro, 0, 3, solve<false>(4, repro, 0, 3, atl::int32(1)), atl::int32(1));
+}
+
+TEST_CASE("cost scaling skips cost bounds for zero-cost networks", "[graph][min_cost_flow_scaling]") {
+	for (std::size_t const n : {std::size_t(4096), std::size_t(40000)}) {
+		// The larger case also exceeds what n+1 can represent in int16 Cost.
+		std::vector<g::flow_arc<atl::int32, atl::int16>> const edges{{0, g::vertex_id(n - 1), 7, 0}, {1, 2, 3, 0}, {2, 1, 3, 0}, {1, 1, 2, 0}};
+		for (atl::int32 const limit : {0, 4, 10})
+			certify(n, edges, 0, g::vertex_id(n - 1), solve<false>(n, edges, 0, g::vertex_id(n - 1), limit), limit);
+	}
+	std::vector<g::flow_arc<atl::int32, atl::int32>> const repro{{0, 4095, 1, 0}};
+	certify(4096, repro, 0, 4095, solve<false>(4096, repro, 0, 4095, atl::int32(1)), atl::int32(1));
+}
+
+TEST_CASE("scaling objectives allow saturated zero-cost cycles with wide arithmetic", "[graph][min_cost_flow_scaling]") {
+	using F = atl::int32;
+	using C = atl::int64;
+	std::vector<g::flow_arc<F, C>> const capacity_repro{{0, 1, 1814111227, 20}, {1, 0, 2147483645, 0}, {1, 0, 1390987679, -20}, {1, 1, 2, -20}, {0, 1, 0, 14}};
+	auto const capacity = solve<true>(2, capacity_repro, 1, 0, F(0));
+	certify(2, capacity_repro, 1, 0, capacity, F(0));
+	REQUIRE(capacity.cost == -40);
+	std::vector<g::flow_arc<F, C>> const cost_repro{{2, 1, 2147483646, -20}, {1, 2, 2147483645, 20}};
+	auto const cost = solve<false>(3, cost_repro, 0, 2, F(0));
+	certify(3, cost_repro, 0, 2, cost, F(0));
+	REQUIRE(cost.cost == 0);
+	// These witnesses may retain a zero-cost cycle. Their products require
+	// more than int32 even though the simplex's chosen objective is small.
+	REQUIRE(C(capacity.edge_flow[0]) * 20 > (std::numeric_limits<F>::max)());
+	REQUIRE(C(cost.edge_flow[0]) * 20 > (std::numeric_limits<F>::max)());
+}
+
+TEST_CASE("bounded potential normalization preserves eligible reduced costs", "[graph][min_cost_flow_scaling]") {
+	using F = atl::int32;
+	using C = atl::int32;
+	std::vector<g::flow_arc<F, C>> const edges{{0, 1, 2, -5}, {1, 2, 2, 2}, {2, 0, 2, 5}, {3, 0, 1, -100}};
+	g::detail::cost_residual<F, C> net(4, edges);
+	std::vector<C> price{-100, -105, -103, -1000000};
+	g::detail::normalize_cost_potentials(net, price, F(2), C(0));
+	REQUIRE(price == std::vector<C>{0, -5, -3, 0});
+	// A negative original cycle is permitted with integer slack. This is
+	// the relaxed strict epsilon invariant used by cost scaling's guard.
+	std::vector<g::flow_arc<F, C>> const cycle{{0, 1, 1, -3}, {1, 0, 1, -3}, {2, 2, 1, -3}};
+	g::detail::cost_residual<F, C> relaxed(3, cycle);
+	price = {-1000000, -1000000, -2000000};
+	g::detail::normalize_cost_potentials(relaxed, price, F(0), C(3));
+	REQUIRE(price == std::vector<C>{0, 0, 0});
+	for (g::vertex_id v = 0; v < 3; ++v)
+		for (atl::uint32 a = relaxed.offset[v]; a < relaxed.offset[v + 1]; ++a)
+			if (relaxed.capacity[a] > 0) REQUIRE(relaxed.cost[a] + price[v] - price[relaxed.head[a]] > -4);
+	price = {-1000000, -1000000, -2000000};
+	std::vector<F> const excess{1, -1, 0};
+	g::detail::normalize_unreached_cost_potentials(relaxed, price, excess, C(3));
+	// Preserve the deficit and its active predecessor, raising only the
+	// disconnected component. This retains local relabel progress.
+	REQUIRE(price == std::vector<C>{-1000000, -1000000, 0});
+}
+
+TEST_CASE("scaling solvers instantiate with sixteen-bit arithmetic", "[graph][min_cost_flow_scaling]") {
+	using F = atl::int16;
+	std::vector<g::flow_arc<F, F>> const edges{{0, 1, 2, -1}, {1, 2, 2, 2}, {2, 0, 1, 0}, {1, 1, 1, -2}};
+	certify(3, edges, 0, 2, solve<true>(3, edges, 0, 2, F(1)), F(1));
+	certify(3, edges, 0, 2, solve<false>(3, edges, 0, 2, F(1)), F(1));
 }

@@ -3,9 +3,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <functional>
 #include <limits>
-#include <queue>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -46,7 +44,7 @@ namespace atl::graph {
 				for (uint32 a = net.offset[v] + forward_count[v]; a-- > net.offset[v];) {
 					uint32 const b = backward[net.head[a]]++;
 					net.head[b] = v;
-					net.cost[b] = -net.cost[a];
+					net.cost[b] = C(-net.cost[a]);
 					net.capacity[b] = F(0);
 					net.mate[a] = b;
 					net.mate[b] = a;
@@ -72,11 +70,14 @@ namespace atl::graph {
 	 * @param limit Nonnegative maximum value.
 	 * @return Exact maximum value, minimum cost and per-input-edge flows.
 	 * @pre Endpoints are below n, capacities and limit are nonnegative, and
-	 * at most UINT32_MAX/2 input arcs are allowed (asserted).
-	 * Conversions are exact. Flow covers incident-capacity sums and
-	 * excesses, including max_flow_value's source-capacity sum. Cost covers
-	 * products and partial objective sums. The bound
-	 * 128*(n+1)^2*(max|cost|+1) must fit Cost (asserted without overflow).
+	 * fewer than UINT32_MAX/2 input arcs leave room for the extra source (asserted).
+	 * Conversions are exact. Flow covers per-vertex saturation sums and
+	 * excesses; the max-flow pass injects at most limit, even if source
+	 * capacities sum above max(Flow). For every input edge, capacity(e)*|cost(e)|
+	 * and the sum of these nonnegative products fit Cost, regardless of the
+	 * returned optimal witness. For nonzero costs, the sufficient bound
+	 * 128*(n+1)^2*(max|cost|+1) fits Cost (asserted without overflow).
+	 * All-zero costs return the max-flow witness without scaling or this bound.
 	 * All price arithmetic is additionally checked, like the library.
 	 * @complexity O(n^2 m log((n+1)(D+1))) time, where D=max|cost|,
 	 * O(n+m) heap storage and O(1) call stack.
@@ -93,13 +94,16 @@ namespace atl::graph {
 		using C = graph::detail::cost_type<Cost, EdgeList>;
 		static_assert(std::numeric_limits<C>::is_integer);
 		atl_assert(source < n && sink < n && source != sink && limit >= 0);
-		atl_assert(n < (std::size_t(1) << 31) - 1 && n < (std::numeric_limits<std::size_t>::max)() / 64);
-		if constexpr (std::numeric_limits<C>::digits < std::numeric_limits<std::size_t>::digits)
-			atl_assert(n + 1 <= std::size_t((std::numeric_limits<C>::max)()));
+		atl_assert(n < (std::size_t(1) << 31) - 1);
 		auto net = detail::partial_augment_residual<F, C>(n, edges);
 		C largest = 0;
 		for (auto const c : net.cost) largest = (std::max)(largest, c < C(0) ? C(-c) : c);
-		atl_assert(largest < (std::numeric_limits<C>::max)() / C(128) / C(n + 1) / C(n + 1));
+		if (largest > C(0)) {
+			atl_assert(n < (std::numeric_limits<std::size_t>::max)() / 64);
+			if constexpr (std::numeric_limits<C>::digits < std::numeric_limits<std::size_t>::digits)
+				atl_assert(n + 1 <= std::size_t((std::numeric_limits<C>::max)()));
+			atl_assert(largest < (std::numeric_limits<C>::max)() / C(128) / C(n + 1) / C(n + 1));
+		}
 
 		graph::min_cost_flow_result<F, C> result;
 		std::vector<C> price(n, 0);
@@ -128,26 +132,49 @@ namespace atl::graph {
 			plain.reserve(net.input_arc.size() + 1);
 			for (auto const &e : edges)
 				plain.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e))});
-			if (broad_supply) {
-				plain.push_back({uint32(n), source, limit});
+			plain.push_back({uint32(n), source, limit});
+			if (broad_supply || largest == C(0)) {
 				auto feasible = graph::max_flow(n + 1, plain, uint32(n), sink);
 				result.value = feasible.value;
+				if (largest == C(0)) {
+					result.edge_flow = std::move(feasible.edge_flow);
+					result.edge_flow.pop_back();
+					return result;
+				}
 				for (std::size_t i = 0; i < net.input_arc.size(); ++i) {
 					uint32 const arc = net.input_arc[i];
 					net.capacity[arc] -= feasible.edge_flow[i];
 					net.capacity[net.mate[arc]] = feasible.edge_flow[i];
 				}
 			} else {
-				result.value = (std::min)(limit, graph::max_flow_value(n, plain, source, sink));
+				result.value = graph::max_flow_value(n + 1, plain, uint32(n), sink);
 				excess[n - 1 - source] = result.value;
-				excess[n - 1 - sink] = -result.value;
+				excess[n - 1 - sink] = F(-result.value);
 			}
 		}
 		C const alpha = 16;
 		C const cost_scale = graph::detail::cost_product(C(16), C(n + 1));
+		C const scaled_largest = graph::detail::cost_product(largest, cost_scale);
+		// Write M=scaled_largest, H=(n+1)M. Epsilon<=M/32 and the entry
+		// bound covers 8H. Refinements stay above -2H. During flow repair,
+		// deficit prices stay fixed. A phase-end normalization bounds the
+		// next phase's starting prices above -(n-1)M when needed.
+		// A simple residual path to a deficit, including pending backwards
+		// arcs during relabel, bounds local prices below by
+		// -2H-(n-1)(M+2epsilon)>-49H/16. Every deficit-reachable vertex
+		// obeys that bound. Normalize unreached prices below -5H after
+		// global updates, preserving all deficit-reachable prices. The
+		// normalized minimum exceeds -65H/16, above the guard's floor.
+		// A global update shifts by <=2H, so even unreached prices stay
+		// above -7H before the guard, independently of the update count.
+		// Slack 2epsilon-1 preserves the strict integer c_p>-2epsilon
+		// invariant; all intermediate arithmetic remains below 8H.
+		C const price_budget = graph::detail::cost_product(C(n + 1), scaled_largest);
+		C const refine_floor = C(-graph::detail::cost_product(C(2), price_budget));
+		C const price_floor = C(-graph::detail::cost_product(C(5), price_budget));
 		// Start one binary digit below the usual largest/alpha estimate.
 		// Even with truncation the initial cost/epsilon ratio is below 4*alpha.
-		C epsilon = (std::max)(C(1), C(graph::detail::cost_product(largest, cost_scale) / C(32)));
+		C epsilon = (std::max)(C(1), C(scaled_largest / C(32)));
 		for (auto &c : net.cost) c = graph::detail::cost_product(c, cost_scale);
 
 		auto const reduced = [&](uint32 v, uint32 a) {
@@ -238,8 +265,14 @@ namespace atl::graph {
 						}
 					}
 				}
-				for (uint32 v = uint32(n); v-- > 0;)
-					graph::detail::add_flow(price[v], C(-graph::detail::cost_product(epsilon, C(rank[v]))));
+				for (uint32 v = uint32(n); v-- > 0;) {
+					C const shift = graph::detail::cost_product(epsilon, C(rank[v]));
+					if (shift > graph::detail::flow_difference(price[v], refine_floor)) {
+						price = saved;
+						return false;
+					}
+					graph::detail::add_flow(price[v], C(-shift));
+				}
 			}
 			price = saved;
 			return false;
@@ -269,9 +302,9 @@ namespace atl::graph {
 						if (rank[v] <= r || net.capacity[b] <= 0) continue;
 						// Reverse costs and endpoints are already available in
 						// this contiguous row; only capacity needs the mate arc.
-						C c = -net.cost[a];
+						C c = C(-net.cost[a]);
 						graph::detail::add_flow(c, graph::detail::flow_difference(price[v], price[w]));
-						C length = c < C(0) ? (c > -epsilon ? C(0) : C(-1)) : C(c / epsilon);
+						C length = c < C(0) ? (c > C(-epsilon) ? C(0) : C(-1)) : C(c / epsilon);
 						graph::detail::add_flow(length, C(1));
 						if (length >= C(rank_limit - r)) continue;
 						std::size_t const target_rank = r + std::size_t(length);
@@ -282,13 +315,20 @@ namespace atl::graph {
 				}
 			}
 			atl_assert(active == 0);
+			C minimum_price = 0;
 			for (uint32 v = uint32(n); v-- > 0;) {
+				minimum_price = (std::min)(minimum_price, price[v]);
 				std::size_t const distance = (std::min)(rank[v], last);
 				if (distance == 0) continue;
 				graph::detail::add_flow(price[v], C(-graph::detail::cost_product(epsilon, C(distance))));
+				minimum_price = (std::min)(minimum_price, price[v]);
 				// Unchanged prices only increase outgoing reduced costs, so
 				// their current-arc prefixes remain safely nonadmissible.
 				current[v] = net.offset[v];
+			}
+			if (minimum_price < price_floor) {
+				graph::detail::normalize_unreached_cost_potentials(net, price, excess, C(C(2) * epsilon - 1));
+				for (uint32 v = 0; v < n; ++v) current[v] = net.offset[v];
 			}
 		};
 		bool first = true;
@@ -377,6 +417,8 @@ namespace atl::graph {
 				}
 			}
 			first = false;
+			if (*std::ranges::min_element(price) < refine_floor)
+				graph::detail::normalize_cost_potentials(net, price, F(0), C(C(2) * epsilon - 1));
 			if (epsilon <= C(8)) break;
 			epsilon = (std::max)(C(1), C(epsilon / alpha));
 		}
