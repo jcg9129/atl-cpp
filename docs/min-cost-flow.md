@@ -14,6 +14,62 @@ For costless bounded flow, use the dedicated maximum-flow reductions.
 Expected stdout:
 \include min-cost-flow/quick.out
 
+## Choosing an algorithm
+
+`atl::graph::min_cost_max_flow` remains the general default. Its network simplex
+supports integer or exactly representable floating costs; the same header also
+provides prescribed b-flows and lower bounds through `min_cost_feasible_flow`.
+
+For integer costs, choose an explicit alternative when the network shape suits it:
+
+| Function | Useful network shapes | Contract |
+|---|---|---|
+| `min_cost_max_flow` | General networks | Signed flow and cost arithmetic, including exact floating arithmetic; the simplex header also supports b-flows and lower bounds |
+| `min_cost_max_flow_by_cost_scaling` | Dense random and GOTO-like networks | Integer costs; ordinary source-to-sink flow without lower bounds |
+| `min_cost_max_flow_by_capacity_scaling` | Long thin networks | Integer-valued capacities and integer costs; ordinary source-to-sink flow without lower bounds |
+
+Include the chosen implementation explicitly:
+
+```cpp
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
+#include <atl/graph/min_cost_flow_capacity_scaling.hpp>
+```
+
+Both alternatives use the same arguments, optional limit, Flow/Cost deduction
+and `min_cost_flow_result<F,C>` as `min_cost_max_flow`. They return exact value,
+cost and per-input-edge flows, including self-loops and parallel arcs, and
+support negative costs, negative cycles and disconnected components. The
+certificate remains a separate `min_cost_flow_potentials` call from
+`<atl/graph/min_cost_flow.hpp>`. There is no automatic selection or policy
+parameter; including the simplex header does not include either alternative.
+Each algorithm has its own checked arithmetic bounds, described below.
+
+The accepted inputs differ from `min_cost_max_flow` in these ways:
+
+- Both scaling functions require integer costs. Capacity scaling also requires
+  integer-valued capacities and every negative-cost arc's capacity strictly
+  below `max(Flow)`, including self-loops and unused arcs.
+- Per-vertex saturation sums and excess arithmetic must fit Flow. Capacity
+  scaling additionally checks each vertex's incoming and outgoing negative-cost
+  capacity sums separately. A conservative sufficient input bound for excesses
+  is that each vertex's total incident capacity plus the requested limit fits
+  Flow; larger inputs can work when their actual saturation sums and excesses
+  fit. The cost-scaling max-flow pass injects only the limit, so a larger total
+  source capacity alone does not reject a small-limit call.
+- Capacity scaling requires `16*(n+1)*(max|cost|+1)` to fit Cost. For nonzero
+  costs, cost scaling requires `128*(n+1)^2*(max|cost|+1)` to fit Cost.
+  All-zero costs skip scaling and its size bound.
+- For both functions, every `capacity(e)*|cost(e)|` and the sum of these
+  nonnegative products must fit Cost. An optimal witness can retain zero-cost
+  cycles with large individual products even when the simplex returns a witness
+  with small products. This sufficient bound covers every input-order partial
+  objective sum, independently of which optimal witness is returned.
+
+\include min-cost-flow/scaling.cpp
+
+Expected stdout:
+\include min-cost-flow/scaling.out
+
 ## API
 
 Every entry has template parameters
@@ -353,28 +409,23 @@ rankings.
 
 The experimental header `atl/experimental/graph/min_cost_flow_variants.hpp`
 provides `min_cost_max_flow_by_spfa`, `min_cost_max_flow_by_dijkstra`,
-`min_cost_max_flow_by_zkw`, `min_cost_max_flow_by_capacity_scaling`,
-`min_cost_max_flow_by_cost_scaling` and
+`min_cost_max_flow_by_zkw`, `min_cost_max_flow_by_cost_scaling` and
 `min_cost_max_flow_by_cost_scaling_price_update`. They share the maximum-flow
 entry's template defaults, arguments and witness. SPFA is the readable oracle;
-all contenders are cross-checked for value and cost. The oracle, capacity
-scaling and refined cost-scaling implementations also receive primal and dual
-checks in tests.
+all contenders are cross-checked for value and cost. The oracle and both public
+scaling implementations also receive primal and dual checks in tests.
 
-SSP and zkw require no negative-cost input cycles. Capacity scaling requires
-nonnegative input costs, including zero-capacity edges (asserted); use the
-library for arbitrary signed costs and negative cycles. Basic and price-update
-cost scaling retain their no-negative-cycle precondition. All experimental intermediate arithmetic must fit its types:
-F covers incident-capacity excesses and injected supply; C covers path sums,
-reduced costs, potentials, each objective product and sum. Capacity scaling
-also forms the checked closure reward `n*max(cost)+1`; cost scaling forms
-`abs((n+1)*cost)`, epsilon-scaled
-labels and price shifts. Exact epsilon scaling needs integer-valued costs.
-Cost scaling also inherits `max_flow_value`'s n < 2³¹ and source-capacity
-sum bounds. All experimental residuals have at most UINT32_MAX/2 edges,
-including capacity scaling's closure arc. These bounds can exceed those of
-the library solver. No contender recurses
-per vertex.
+SSP and zkw require no negative-cost input cycles. Basic and price-update
+experimental cost scaling retain their no-negative-cycle precondition. Both
+public scaling functions support arbitrary signed costs and negative cycles.
+All experimental intermediate arithmetic must fit its types: F covers
+incident-capacity excesses and injected supply; C covers path sums, reduced
+costs, potentials, each objective product and sum. Experimental cost scaling
+forms `abs((n+1)*cost)`, epsilon-scaled labels and price shifts. Exact epsilon
+scaling needs integer-valued costs. It also inherits `max_flow_value`'s
+n < 2³¹ and source-capacity sum bounds. All experimental residuals have at most
+UINT32_MAX/2 edges. These bounds can exceed those of the library solver.
+No contender recurses per vertex.
 
 Parallel arcs model convex piecewise costs; fixed divergence models flow repair.
 Bounded maximum flow can be expressed by a closure arc of cost -1, but the
@@ -411,14 +462,13 @@ nonnegative residual reduced costs give the LP duality certificate.
 Reference: Ahuja, Magnanti and Orlin, 1993, *Network Flows*, chapter 11;
 Goldberg, 1997, *An Efficient Implementation of a Scaling Minimum-Cost Flow Algorithm*.
 
-## Experimental partial-augment cost scaling
+## Cost scaling
 
-`atl::experimental::min_cost_max_flow_by_cost_scaling_partial_augment` has the
+`atl::graph::min_cost_max_flow_by_cost_scaling` has the
 same arguments and owned result as `min_cost_max_flow`. It fixes the value
 with a max-flow pass and then optimizes the residual cost. A broad zero-cost
 region around the source uses a feasible max-flow witness; otherwise a
-value-only preflow pass supplies the first refinement. The public library and
-its network simplex are unchanged.
+value-only preflow pass supplies the first refinement.
 
 The residual graph groups original outgoing arcs before incoming reverse
 arcs. Internal vertex numbering makes the FIFO scans traverse arrays forwards;
@@ -446,6 +496,14 @@ Parallel arcs, zero capacities, self-loops and zero limits are supported.
 Source and sink must be distinct. Certify the witness separately with
 `min_cost_flow_potentials`.
 
+Prices have a fixed drift budget. A refinement attempt that would exceed it
+falls back to flow repair. Global updates conditionally normalize only vertices without a residual
+path to a deficit, preserving every price in the deficit-reachable region.
+Phase endings can normalize all prices before the next refinement. Both use a
+multi-source Dijkstra on residual costs plus `2*epsilon-1`. This preserves the strict integer reduced-cost invariant and
+bounds even vertices without a residual path to a deficit. Normalization uses
+`O(n)` temporary storage and `O((n+m) log n)` time when the guard fires.
+
 These are independently implemented cost-scaling ideas studied in LEMON
 1.3.1's `CostScaling` (Boost Software License), whose default is four-edge
 `PARTIAL_AUGMENT` with alpha sixteen. The older push-relabel contenders and
@@ -453,33 +511,42 @@ their row names remain available.
 
 Costs require an integer computation type (a constraint and static assertion).
 Conversions must be exact. The extra source must meet `max_flow`'s vertex
-bound; incident-capacity sums, injected supply and excess arithmetic must fit
-Flow, including the source-capacity sum for the value-only pass. The bound
-`128*(n+1)^2*(max|cost|+1)` must fit Cost; its assertion uses division before
-multiplication. Scaled costs, price arithmetic, products and partial objective
-sums must also fit and are overflow-checked. The bucket allocation count must
+bound; per-vertex saturation sums, injected supply and excess arithmetic must
+fit Flow. Both max-flow paths use an extra source arc of capacity limit, so
+their initial preflow does not sum the original source's capacities.
+For nonzero costs the sufficient bound `128*(n+1)^2*(max|cost|+1)` must fit
+Cost; its assertion uses division before multiplication. When every cost is
+zero, the feasible max-flow witness is already optimal and is returned before
+the cost-scaling size checks. For every input edge, `capacity(e)*|cost(e)|`
+and the sum of these nonnegative products must fit Cost, covering all possible
+optimal witnesses and input-order objective sums. Arithmetic is checked before
+evaluation with `ATL_ASSERT`. The bucket allocation count must
 fit `size_t`. Storage is `O(n+m)` on the heap, with a constant call stack.
 Standard-family rows check exact value and cost against the library and retain
 contenders only under the documented one-solve pilot cutoff.
 
-## See also
+## Capacity scaling
 
-- [Graph vocabulary](graph.md)
-- [Maximum flow and lower bounds](max-flow.md)
-- [Dense assignment](assignment.md)
-- [128-bit integers](int128.md)
-
-## Experimental capacity scaling
-
-`atl::experimental::min_cost_max_flow_by_capacity_scaling` uses a capacity
+`atl::graph::min_cost_max_flow_by_capacity_scaling` uses a capacity
 threshold to route excesses to deficits in a residual circulation. A
 sink-to-source closure arc has capacity bounded by the requested limit and
-the source's outgoing capacity. Its reward `n*max(input cost)+1` exceeds the
+the source's outgoing capacity. Its reward `n*max|input cost|+1` exceeds the
 cost of any simple source-to-sink path, so minimizing circulation cost first
 maximizes flow value. The returned objective excludes the closure, and the
 owned per-edge witness follows input order, including parallel arcs and loops.
 
-The initial delta is the largest power of two no greater than both the
+Before the terminal phase, every negative-cost input arc is saturated.
+Its reverse residual has positive cost, leaving nonnegative residual costs.
+Checked incoming and outgoing saturation sums define vertex excesses and
+deficits. The same scaling phases route them to restore a feasible circulation;
+at the unit threshold all residual reduced costs are nonnegative, proving that
+this circulation is optimal. Negative cycles, including disconnected ones and
+self-loops, are therefore optimized even with a zero limit. The terminal phase
+reuses these potentials on a residual with no negative cycles. Nonnegative
+inputs skip this initialization, with negative-cost detection folded into the
+ordinary input scan.
+
+The terminal phase's initial delta is the largest power of two no greater than both the
 largest original capacity and the closure capacity. The closure starts fully
 used, creating source excess and sink deficit. Its return residual is hidden
 until the unit phase: a failed coarse search retains supply for the next
@@ -495,19 +562,36 @@ The indexed binary heap stores one entry per queued vertex and supports
 decrease-key. Only settled vertices receive potential updates, by their
 shortest distance minus the target distance. This differs from the usual
 clamped all-vertex update by a common offset and preserves the same reduced
-costs. Heap and search storage are reused. Residual arrays group arcs by tail
+costs. A fixed drift guard conditionally rebuilds feasible potentials with a
+multi-source Dijkstra before a search. With closure reward `R=n*max|cost|+1`
+and `B=2R`, searches start with potentials in `[-2B,0]`, use distances at most
+`3B`, and leave potentials in `[-5B,0]`. Normalization returns potentials to
+`[-B,0]`; all distance and reduced-cost intermediates fit within `6B`.
+Heap and search storage are reused. Residual arrays group arcs by tail
 and store reverse indices, giving O(n+m) heap storage and O(1) call stack.
-The worst-case bound is O(m log U (m+n log n)), where U bounds capacities.
+The worst-case bound is O(m log(U+1) (m+n log n)), where U bounds capacities.
 These ideas were studied in LEMON 1.3.1 CapacityScaling (Boost Software
 License 1.0); the implementation is independent.
 
-This contender requires nonnegative input costs and integer-valued capacities.
-Negative edges, including those on negative cycles, assert with `ATL_ASSERT`;
-without assertions they violate the preconditions. The closure reward must
-fit C, checked by division before multiplication. Every excess and its
-negation must fit F. Distances, potentials, reduced-cost arithmetic, each
-flow-times-cost product and partial objective sum must fit C. Additions,
+This function requires integer-valued capacities and an integer cost computation type. Every negative-cost
+arc must have capacity strictly below `max(F)` (including self-loops and unused
+arcs), and each vertex's incoming and outgoing saturated capacity sums must
+separately fit F. These preconditions are asserted before overflowing arithmetic.
+The sufficient bound `16*(n+1)*(max|cost|+1)` must fit C, checked by division
+before multiplication. It covers the closure reward, distances, potentials,
+and all reduced-cost arithmetic, including the initial negative-cost solve.
+Per-vertex saturation sums, every excess and its negation must fit F.
+For every input edge, `capacity(e)*|cost(e)|` and the sum of these nonnegative
+products must fit C. Zero-cost cycles can remain saturated in the returned
+optimal witness, so a small optimal objective alone is insufficient. Additions,
 subtractions and products are checked before evaluation with `ATL_ASSERT`,
 using the library's arithmetic helpers. Conversions must be exact, vector sizes
 must fit, n is below `none-1`, and at most `UINT32_MAX/2` residual edge pairs
 are admitted, including the closure. No template policy parameters are added.
+
+## See also
+
+- [Graph vocabulary](graph.md)
+- [Maximum flow and lower bounds](max-flow.md)
+- [Dense assignment](assignment.md)
+- [128-bit integers](int128.md)

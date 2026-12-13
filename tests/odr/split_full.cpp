@@ -1,6 +1,7 @@
 #include <atl/ds/flat_hash_map.hpp>
 #include <atl/geometry/convex_polygon_tangents.hpp>
 #include <atl/geometry/triangulation.hpp>
+#include <atl/graph/min_cost_flow.hpp>
 #include <atl/nt/online_convolution.hpp>
 #include <atl/nt/power_series.hpp>
 #include <concepts>
@@ -9,7 +10,7 @@
 template int split_route<std::string>();
 
 bool split_full() {
-	return split_route<std::string>() == 1 && split_geometry() && split_scalar_map() && split_series<atl::mod_int32<998244353>>();
+	return split_min_cost_flow() && split_route<std::string>() == 1 && split_geometry() && split_scalar_map() && split_series<atl::mod_int32<998244353>>();
 }
 
 static_assert(atl::static_prime_mod_int<atl::mod_int32<998244353>>);
