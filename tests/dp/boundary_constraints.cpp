@@ -215,8 +215,8 @@ static_assert(!can_count<triple_solver>);
 static_assert(!can_count<good_solver, int64, string_compare>);
 
 namespace {
-	template<typename Value, typename Slope = atl::unit_weight>
-	concept can_make_piecewise_linear = requires { typename atl::convex_piecewise_linear<Value, Slope>; };
+	template<typename Value>
+	concept can_make_piecewise_linear = requires { typename atl::convex_piecewise_linear<Value>; };
 
 	template<typename Value, typename Slope = int64>
 	concept can_make_breakpoint_pool_contender =
@@ -239,28 +239,21 @@ static_assert(atl::scalable_by<int64, atl::int8>);
 static_assert(!atl::scalable_by<additive_only, int64>);
 static_assert(!atl::scalable_by<int64, atl::uint32>);
 static_assert(!atl::scalable_by<int64, double>);
-static_assert(atl::piecewise_linear_slope<atl::unit_weight>);
-static_assert(atl::piecewise_linear_slope<atl::int128>);
-static_assert(!atl::piecewise_linear_slope<atl::uint64>);
-static_assert(!atl::piecewise_linear_slope<bool>);
-static_assert(!atl::piecewise_linear_slope<double>);
 
 static_assert(can_make_piecewise_linear<int64>);
-static_assert(can_make_piecewise_linear<atl::int16, atl::int16>);
-static_assert(can_make_piecewise_linear<double, int64>);
+static_assert(can_make_piecewise_linear<atl::int16>);
+static_assert(can_make_piecewise_linear<double>);
 static_assert(!can_make_piecewise_linear<atl::uint64>);
-static_assert(!can_make_piecewise_linear<atl::uint128, int64>);
-static_assert(!can_make_piecewise_linear<int64, atl::uint32>);
-static_assert(!can_make_piecewise_linear<int64, double>);
+static_assert(!can_make_piecewise_linear<atl::uint128>);
 static_assert(!can_make_piecewise_linear<additive_only>);
 static_assert(!can_make_piecewise_linear<std::string>);
 static_assert(can_make_breakpoint_pool_contender<int64>);
 static_assert(!can_make_breakpoint_pool_contender<atl::uint64>);
-static_assert(!can_make_breakpoint_pool_contender<int64, atl::unit_weight>);
+static_assert(!can_make_breakpoint_pool_contender<int64, atl::uint64>);
 
-// unit mode drops the weight argument; weighted mode takes it
+// Unit hinges take exactly one coordinate argument.
 static_assert(!takes_hinge_weight<atl::convex_piecewise_linear<int64>>);
-static_assert(takes_hinge_weight<atl::convex_piecewise_linear<int64, int64>>);
+static_assert(std::same_as<atl::convex_piecewise_linear<int64>::slope_type, int64>);
 static_assert(!takes_hinge_weight<atl::experimental::convex_piecewise_linear_by_floyd_replace_top<int64>>);
 
 namespace {
@@ -302,7 +295,7 @@ static_assert(!can_make_forest<std::string>);
 static_assert(!can_make_forest<ordered_only>);
 static_assert(!can_make_forest<int64, atl::uint32>);
 static_assert(!can_make_forest<int64, double>);
-static_assert(!can_make_forest<int64, atl::unit_weight>);
+static_assert(!can_make_forest<int64, atl::uint64>);
 static_assert(!can_make_forest<int64, bool>);
 
 static_assert(atl::breakpoint_sink<void (*)(int64, int64), int64, int64>);

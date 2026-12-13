@@ -173,9 +173,9 @@ namespace convex_piecewise_linear_checks {
 
 	// the queries and the rest of the vocabulary on int16 positions and weights: 3|x - 2| + 5
 	constexpr bool narrow_queries_proof() {
-		atl::convex_piecewise_linear<atl::int16, atl::int16> f;
+		atl::convex_piecewise_linear<atl::int16> f;
 		f.reserve(4);
-		f.add_absolute(2, 3);
+		for (int i = 0; i < 3; ++i) f.add_absolute(2);
 		f.add_constant(5);
 		if (f(0) != 11 || f(4) != 11 || f.leftmost_slope() != -3 || f.rightmost_slope() != 3) return false;
 		auto const lower = f.take_suffix_minimum(); // flat left of 2
@@ -203,9 +203,7 @@ namespace convex_piecewise_linear_checks {
 	static_assert(unit_slope_trick_proof<atl::convex_piecewise_linear<int64>>());
 	static_assert(unit_slope_trick_proof<ex::convex_piecewise_linear_by_floyd_replace_top<int64>>());
 	static_assert(unit_slope_trick_proof<ex::convex_piecewise_linear_by_whole_heap_scan<int64>>());
-	static_assert(weighted_slope_trick_proof<atl::convex_piecewise_linear<int64, int64>>());
-	static_assert(weighted_slope_trick_proof<ex::convex_piecewise_linear_by_floyd_replace_top<int64, int64>>());
-	static_assert(weighted_slope_trick_proof<ex::convex_piecewise_linear_by_whole_heap_scan<int64, int64>>());
+
 	static_assert(weighted_slope_trick_proof<ex::convex_piecewise_linear_by_breakpoint_pool<int64>>());
 	static_assert(unit_clip_and_segment_proof<atl::convex_piecewise_linear<int64>>());
 	static_assert(unit_clip_and_segment_proof<ex::convex_piecewise_linear_by_floyd_replace_top<int64>>());
@@ -374,7 +372,7 @@ TEST_CASE("dp optimization solvers constant-evaluate", "[dp][constexpr]") {
 TEST_CASE("convex_piecewise_linear constant-evaluates", "[dp][constexpr][convex_piecewise_linear]") {
 	using namespace convex_piecewise_linear_checks;
 	CHECK(unit_slope_trick_proof<atl::convex_piecewise_linear<int64>>());
-	CHECK(weighted_slope_trick_proof<atl::convex_piecewise_linear<int64, int64>>());
+
 	CHECK(weighted_slope_trick_proof<ex::convex_piecewise_linear_by_breakpoint_pool<int64>>());
 	CHECK(unit_clip_and_segment_proof<atl::convex_piecewise_linear<int64>>());
 	CHECK(narrow_queries_proof());

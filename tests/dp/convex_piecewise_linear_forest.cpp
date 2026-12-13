@@ -744,3 +744,245 @@ TEST_CASE("convex_piecewise_linear_forest: sentinel and nonincreasing prefix", "
 	CHECK(points[0].position == 3);
 	CHECK(points[0].weight == 1);
 }
+
+namespace {
+	/** @brief A wider value table for the long single-function random sequences. */
+	struct single_explicit_function {
+		static constexpr int64 width = 600;
+		std::vector<int64> values = std::vector<int64>(2 * width + 1, 0);
+
+		[[nodiscard]] int64 operator()(int64 x) const {
+			if (x < -width) return values[0] + (values[0] - values[1]) * (-width - x);
+			if (x > width) return values[2 * width] + (values[2 * width] - values[2 * width - 1]) * (x - width);
+			return values[std::size_t(x + width)];
+		}
+
+		/** @brief The slope on `[x, x + 1]`. */
+		[[nodiscard]] int64 slope(int64 x) const { return (*this)(x + 1) - (*this)(x); }
+
+		template<std::regular_invocable<int64> Map>
+		void rebuild(Map const &map) {
+			std::vector<int64> next(values.size());
+			for (int64 x = -width; x <= width; ++x) next[std::size_t(x + width)] = map(x);
+			values = std::move(next);
+		}
+	};
+
+	int64 clamp_crossing(std::optional<int64> const &p, int64 low, int64 high) { return p ? std::clamp(*p, low, high) : low; }
+
+	void check_single_weighted_against_oracle(unsigned seed) {
+		std::mt19937_64 rng(seed);
+		auto uniform = [&](int64 lo, int64 hi) { return std::uniform_int_distribution<int64>(lo, hi)(rng); };
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		single_explicit_function g;
+		int const steps = int(uniform(1, 40));
+		for (int step = 0; step < steps; ++step) {
+			single_explicit_function const input = g;
+			auto const input_minimizers = f.minimizers();
+			int64 const a = uniform(-20, 20);
+			// mostly unit weights, sometimes heavier or zero
+			int64 const w = uniform(0, 3) != 0 ? 1 : uniform(0, 4);
+			int64 const kind = uniform(0, 11);
+			INFO("seed=" << seed << " step=" << step << " kind=" << kind);
+			if (kind == 0) {
+				f.add_rising_hinge(a, w);
+				g.rebuild([&](int64 x) { return input(x) + w * std::max<int64>(0, x - a); });
+			} else if (kind == 1) {
+				f.add_falling_hinge(a, w);
+				g.rebuild([&](int64 x) { return input(x) + w * std::max<int64>(0, a - x); });
+			} else if (kind == 2) {
+				f.add_absolute(a, w);
+				g.rebuild([&](int64 x) { return input(x) + w * (x < a ? a - x : x - a); });
+			} else if (kind == 3) {
+				f.add_absolute(a); // the default weight
+				g.rebuild([&](int64 x) { return input(x) + (x < a ? a - x : x - a); });
+			} else if (kind == 4) {
+				g.rebuild([&](int64 x) { return input(x) + a; });
+			} else if (kind == 5) {
+				// the slope far left is <= 0, so no y left of the table beats it
+				auto const range = f.take_prefix_minimum();
+				for (std::size_t x = 1; x < g.values.size(); ++x) g.values[x] = std::min(g.values[x], g.values[x - 1]);
+				REQUIRE(!range.lower);
+				REQUIRE(range.upper == input_minimizers.upper);
+				for (int64 x = -100; x <= 100; x += 3) {
+					REQUIRE(range.clamp(x) <= x);
+					REQUIRE(input(range.clamp(x)) == g(x));
+				}
+			} else if (kind == 6) {
+				auto const range = f.take_suffix_minimum();
+				for (std::size_t x = g.values.size() - 1; x-- > 0;)
+					g.values[x] = std::min(g.values[x], g.values[x + 1]);
+				REQUIRE(!range.upper);
+				REQUIRE(range.lower == input_minimizers.lower);
+				for (int64 x = -100; x <= 100; x += 3) {
+					REQUIRE(range.clamp(x) >= x);
+					REQUIRE(input(range.clamp(x)) == g(x));
+				}
+			} else if (kind == 7) {
+				int64 const d = uniform(-3, 3);
+				f.translate(d);
+				g.rebuild([&](int64 x) { return input(x - d); });
+			} else if (kind == 8) {
+				int64 const lo = uniform(-4, 4), hi = lo + uniform(0, 5);
+				auto const crossing = f.take_window_minimum(lo, hi);
+				g.rebuild([&](int64 x) {
+					int64 best = input(x - lo);
+					for (int64 d = lo + 1; d <= hi; ++d) best = std::min(best, input(x - d));
+					return best;
+				});
+				// The forest may choose either optimal end when the minimum is flat.
+				if (crossing) {
+					REQUIRE(input.slope(*crossing - 1) <= 0);
+					REQUIRE(input.slope(*crossing) >= 0);
+				}
+				for (int64 x = -100; x <= 100; x += 3) REQUIRE(input(clamp_crossing(crossing, x - hi, x - lo)) == g(x));
+			} else if (kind == 9) {
+				int64 const leftmost = f.leftmost_slope(), rightmost = f.rightmost_slope();
+				int64 const low = uniform(leftmost - 2, 0), high = uniform(0, rightmost + 2);
+				auto const range = f.clip_slopes(low, high);
+				auto const kernel = [&](int64 t) { return t >= 0 ? high * t : low * t; };
+				g.rebuild([&](int64 x) {
+					int64 best = std::numeric_limits<int64>::max();
+					for (int64 y = -single_explicit_function::width; y <= single_explicit_function::width; ++y)
+						best = std::min(best, input(y) + kernel(x - y));
+					return best;
+				});
+				REQUIRE(range.lower.has_value() == (leftmost < low));
+				REQUIRE(range.upper.has_value() == (high < rightmost));
+				for (int64 x = -100; x <= 100; x += 3) {
+					int64 const y = range.clamp(x);
+					REQUIRE(input(y) + kernel(x - y) == g(x));
+				}
+			} else {
+				int64 const leftmost = f.leftmost_slope(), rightmost = f.rightmost_slope();
+				int64 const slope = uniform(leftmost - 1, rightmost), length = uniform(0, 4);
+				auto const crossing = f.insert_segment(slope, length);
+				g.rebuild([&](int64 x) {
+					int64 best = std::numeric_limits<int64>::max();
+					for (int64 t = 0; t <= length; ++t) best = std::min(best, input(x - t) + slope * t);
+					return best;
+				});
+				REQUIRE(crossing.has_value() == (leftmost < slope));
+				if (crossing) {
+					REQUIRE(input.slope(*crossing - 1) <= slope);
+					REQUIRE(input.slope(*crossing) >= slope);
+				}
+				for (int64 x = -100; x <= 100; x += 3) {
+					int64 const y = clamp_crossing(crossing, x - length, x);
+					REQUIRE(input(y) + slope * (x - y) == g(x));
+				}
+			}
+			int64 const width = single_explicit_function::width;
+			REQUIRE(f.leftmost_slope() == g.slope(-width));
+			REQUIRE(f.rightmost_slope() == g.slope(width - 1));
+			int64 const minimum = *std::ranges::min_element(g.values);
+			auto const range = f.minimizers();
+			if (range.lower) {
+				REQUIRE(g(*range.lower) == minimum);
+				REQUIRE(g(*range.lower - 1) > minimum);
+			} else {
+				REQUIRE(g(-width) == minimum);
+			}
+			if (range.upper) {
+				REQUIRE(g(*range.upper) == minimum);
+				REQUIRE(g(*range.upper + 1) > minimum);
+			} else {
+				REQUIRE(g(width) == minimum);
+			}
+		}
+		// the breakpoints describe the oracle's slopes; then f is the zero function
+		int64 const leftmost = f.leftmost_slope(), rightmost = f.rightmost_slope();
+		auto const breakpoints = f.take_breakpoints();
+		std::size_t next = 0;
+		int64 slope = leftmost, total_weight = 0;
+		for (std::size_t i = 0; i < breakpoints.size(); ++i) {
+			REQUIRE(breakpoints[i].weight > 0);
+			total_weight += breakpoints[i].weight;
+			if (i > 0) REQUIRE(breakpoints[i - 1].position < breakpoints[i].position);
+		}
+		REQUIRE(total_weight == rightmost - leftmost);
+		for (int64 x = -single_explicit_function::width + 5; x < single_explicit_function::width - 5; ++x) {
+			while (next < breakpoints.size() && breakpoints[next].position <= x) slope += breakpoints[next++].weight;
+			REQUIRE(slope == g.slope(x));
+		}
+		REQUIRE(f.leftmost_slope() == 0);
+		REQUIRE(f.rightmost_slope() == 0);
+		REQUIRE(f.take_breakpoints().empty());
+	}
+}
+
+TEST_CASE("convex_piecewise_linear_forest: single weighted function matches the value oracle", "[dp][convex_piecewise_linear_forest]") {
+	for (unsigned seed = 0; seed < 800; ++seed) check_single_weighted_against_oracle(seed);
+}
+
+TEST_CASE("convex_piecewise_linear_forest: alternating weighted hinges with windows and clips",
+		  "[dp][convex_piecewise_linear_forest]") {
+	for (int variant = 0; variant < 4; ++variant) {
+		for (int64 n : {4, 8, 16}) {
+			forest_type forest(1);
+			auto const f = forest[forest.id(0)];
+			explicit_function oracle;
+			for (int64 p = 1; p <= n; ++p) {
+				f.add_falling_hinge(p, 1);
+				auto const old = oracle;
+				oracle.rebuild([&](int64 x) { return old(x) + std::max(int64{}, p - x); });
+			}
+			for (int64 i = 0; i < n; ++i) {
+				INFO("variant=" << variant << " n=" << n << " step=" << i);
+				int64 const a = i % 2 == 0 ? 0 : n + 1;
+				f.add_absolute(a, n);
+				auto const old = oracle;
+				oracle.rebuild([&](int64 x) { return old(x) + n * std::abs(x - a); });
+				if (variant & 1) {
+					f.take_window_minimum(0, 1);
+					auto const before_window = oracle;
+					oracle.rebuild([&](int64 x) { return std::min(before_window(x), before_window(x - 1)); });
+				}
+				if (variant & 2) {
+					f.clip_slopes(-n, n);
+					auto const before_clip = oracle;
+					oracle.rebuild([&](int64 x) {
+						int64 best = std::numeric_limits<int64>::max();
+						for (int64 y = -explicit_function::width; y <= explicit_function::width; ++y)
+							best = std::min(best, before_clip(y) + n * std::abs(x - y));
+						return best;
+					});
+				}
+				auto snapshot = forest;
+				check_shape(snapshot[snapshot.id(0)], oracle);
+			}
+		}
+	}
+}
+
+TEST_CASE("convex_piecewise_linear_forest: weighted nondecreasing sequence against table DP",
+		  "[dp][convex_piecewise_linear_forest]") {
+	std::mt19937_64 rng(42);
+	for (int iter = 0; iter < 400; ++iter) {
+		std::size_t const n = 1 + std::size_t(rng() % 15);
+		bool const unit = iter % 2 == 0;
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		std::vector<int64> a(n), w(n), dp(12, 0);
+		std::vector<atl::slope_clip_interval<int64>> ranges;
+		for (std::size_t i = 0; i < n; ++i) {
+			a[i] = int64(rng() % 12);
+			w[i] = unit ? 1 : int64(rng() % 5);
+			ranges.push_back(f.take_prefix_minimum());
+			f.add_absolute(a[i], w[i]);
+			int64 running = dp[0];
+			for (int64 x = 0; x < 12; ++x) {
+				running = std::min(running, dp[std::size_t(x)]);
+				dp[std::size_t(x)] = running + w[i] * std::abs(x - a[i]);
+			}
+		}
+		auto const range = f.minimizers();
+		int64 x = range.lower.value_or(range.upper.value_or(0)), cost = 0;
+		for (std::size_t i = n; i-- > 0;) {
+			cost += w[i] * std::abs(x - a[i]);
+			x = ranges[i].clamp(x);
+		}
+		CHECK(cost == *std::ranges::min_element(dp));
+	}
+}

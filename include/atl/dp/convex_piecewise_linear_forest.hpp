@@ -320,8 +320,8 @@ namespace atl {
 	 * (the constructor's `n` functions are `id(0) .. id(n - 1)`, `add_function`
 	 * returns more); `forest[f]` is a
 	 * @ref atl::convex_piecewise_linear_forest::function_reference with the
-	 * slope-trick vocabulary of @ref atl::convex_piecewise_linear (same names,
-	 * arguments and return values), and `merge(into, from)` sums two functions.
+	 * slope-trick vocabulary of @ref atl::convex_piecewise_linear, with optional
+	 * hinge weights, and `merge(into, from)` sums two functions.
 	 *
 	 * A function is kept as its slope at minus infinity (`leftmost_slope`),
 	 * its slope at plus infinity (`rightmost_slope`) and the multiset of its
