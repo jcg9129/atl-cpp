@@ -19,8 +19,11 @@ namespace atl::detail {
 	 * @brief The type the family forms intermediates of a `T` in: an integer
 	 *        wide enough for a sum, difference or product of two values of
 	 *        the next narrower width (`int8`, `int16` -> `int32`, `int32` ->
-	 *        `int64`, `int64` -> `int128`, the unsigned types alike); `T`
-	 *        itself for a 128-bit integer (nothing wider: there the
+	 *        `int64`, `int64` -> `int128`, and the corresponding unsigned
+	 *        widths). Signedness is preserved: unsigned sums and products
+	 *        are exact, but unsigned differences are exact only when
+	 *        nonnegative; otherwise they wrap modulo the wide type's range.
+	 *        `T` itself for a 128-bit integer (nothing wider: there the
 	 *        intermediates must fit, a documented precondition), a floating
 	 *        type or any other value type.
 	 */
