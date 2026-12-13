@@ -19,12 +19,12 @@ int main() {
 		f.add_absolute(a[i], w[i]);
 	}
 	auto const best = f.minimizers();
-	atl::int64 x = *best.lower, cost = 0;
+	atl::int64 position = *best.lower, cost = 0;
 	for (std::size_t i = a.size(); i-- > 0;) {
-		cost += w[i] * std::abs(x - a[i]);
-		atl::int64 const previous = ranges[i].clamp(x);
-		cost += 2 * std::abs(x - previous);
-		x = previous;
+		cost += w[i] * std::abs(position - a[i]);
+		atl::int64 const previous = ranges[i].clamp(position);
+		cost += 2 * std::abs(position - previous);
+		position = previous;
 	}
 	std::cout << "least cost: " << cost << ", final positions [" << *best.lower << ", " << *best.upper << "]\n";
 
