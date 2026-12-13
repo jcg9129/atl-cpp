@@ -25,6 +25,8 @@
 #include <atl/graph/lca.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <atl/graph/min_cost_flow.hpp>
+#include <atl/graph/min_cost_flow_capacity_scaling.hpp>
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
 #include <atl/graph/partition.hpp>
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
@@ -689,16 +691,21 @@ TEST_CASE("costed flow accepts const views, nonsized edges and wide arithmetic",
 	REQUIRE(ex::min_cost_max_flow_by_spfa(3, proxies, 0, 2).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_dijkstra(3, proxies, 0, 2).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_zkw(3, proxies, 0, 2).cost == 3);
-	// Capacity scaling's nonnegative-cost contract also accepts proxy and nonsized ranges.
+	// Both scaling solvers accept negative costs, proxy and nonsized ranges.
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling<atl::int128, atl::int128>(3, proxies, 0, 2).cost == 3);
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(3, forward, 0, 2, 2).cost == 2);
 	std::array<g::flow_arc<int, int>, 2> const nonnegative{{{0, 1, 3, 2}, {1, 2, 3, 1}}};
 	auto const nonnegative_proxies = nonnegative | std::views::transform([](auto const &e) { return cost_edge_proxy{e.from, e.to, e.capacity, e.cost}; });
-	REQUIRE(ex::min_cost_max_flow_by_capacity_scaling<atl::int128, atl::int128>(3, nonnegative_proxies, 0, 2).cost == 9);
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling<atl::int128, atl::int128>(3, nonnegative_proxies, 0, 2).cost == 9);
 	std::forward_list<g::flow_arc<int, int>> const nonnegative_forward(nonnegative.begin(), nonnegative.end());
-	REQUIRE(ex::min_cost_max_flow_by_capacity_scaling(3, nonnegative_forward, 0, 2).cost == 9);
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(3, nonnegative_forward, 0, 2).cost == 9);
 	REQUIRE(ex::min_cost_max_flow_by_cost_scaling(3, proxies, 0, 2).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_cost_scaling_price_update(3, proxies, 0, 2).cost == 3);
-	REQUIRE(ex::min_cost_max_flow_by_cost_scaling_partial_augment<atl::int128, atl::int128>(3, proxies, 0, 2).cost == 3);
-	REQUIRE(ex::min_cost_max_flow_by_cost_scaling_partial_augment(3, forward, 0, 2, 2).cost == 2);
+	REQUIRE(g::min_cost_max_flow_by_cost_scaling<atl::int128, atl::int128>(3, proxies, 0, 2).cost == 3);
+	REQUIRE(g::min_cost_max_flow_by_cost_scaling(3, forward, 0, 2, 2).cost == 2);
+	std::array<g::flow_arc<double, int>, 1> const integral_capacities{{{0, 1, 3.0, -2}}};
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(2, integral_capacities, 0, 1).cost == -6);
+	REQUIRE(g::min_cost_max_flow_by_cost_scaling(2, integral_capacities, 0, 1).cost == -6);
 }
 
 TEST_CASE("assignment accepts proxy cells, spans and signed overrides", "[graph][accepted_calls]") {
@@ -815,8 +822,9 @@ TEST_CASE("flow and assignment accept int16 arithmetic in every contender family
 	REQUIRE(ex::min_cost_max_flow_by_spfa(2, costed, 0, 1).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_dijkstra(2, costed, 0, 1).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_zkw(2, costed, 0, 1).cost == 3);
-	REQUIRE(ex::min_cost_max_flow_by_capacity_scaling(2, costed, 0, 1).cost == 3);
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(2, costed, 0, 1).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_cost_scaling(2, costed, 0, 1).cost == 3);
+	REQUIRE(g::min_cost_max_flow_by_cost_scaling(2, costed, 0, 1).cost == 3);
 	REQUIRE(ex::min_cost_max_flow_by_cost_scaling_price_update(2, costed, 0, 1).cost == 3);
 	std::vector<g::flow_arc<narrow, narrow>> const arcs(costed.begin(), costed.end());
 	auto const adjacency = ex::detail::network_simplex_by_adjacency(2, arcs, std::vector<narrow>{2, -2});
@@ -891,8 +899,9 @@ TEST_CASE("flow counts beyond a signed iterator difference limit", "[graph][acce
 	REQUIRE(result.edge_flow.size() == 200);
 	REQUIRE(result.cost == 200);
 	REQUIRE(g::min_cost_flow_potentials(2, edges, result.edge_flow).size() == 2);
-	auto const partial = atl::experimental::min_cost_max_flow_by_cost_scaling_partial_augment(2, edges, 0, 1);
+	auto const partial = atl::graph::min_cost_max_flow_by_cost_scaling(2, edges, 0, 1);
 	REQUIRE(partial.edge_flow == result.edge_flow);
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1).edge_flow == result.edge_flow);
 	REQUIRE(partial.cost == result.cost);
 }
 
