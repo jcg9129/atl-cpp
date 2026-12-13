@@ -72,7 +72,8 @@ uses) is `Value`. The function starts as `f = 0`; `n` is the number of stored
 breakpoints, `m` the number on one side of the minimum.
 
 The shared vocabulary (identical names, arguments and return values on a
-forest function, `forest[f]`):
+forest function, `forest[f]`); insertion bounds are amortized because
+vector growth can relocate the stored entries:
 
 | member | effect | time |
 |---|---|---|
@@ -96,6 +97,7 @@ This class only (value tracking, and storage that differs from the forest):
 | `reserve(elements)` | room for `elements` stored breakpoints on each side (the forest's `reserve` counts records in its one shared pool) | O(elements) |
 | `add_constant(c)` | `f += c` | O(1) |
 | `minimum() const -> Value const &` | the minimum value | O(1) |
+| `constant_term() const -> detail::dp_wide_t<Value>` | `c` in `f(x) = c + leftmost_slope() * x + sum_i w_i max(0, x - a_i)` | O(n), scanning the left side |
 | `operator()(x) const -> Value` | `f(x)`, by summing every hinge | O(n) |
 
 ```cpp
@@ -127,7 +129,9 @@ tested: `take_window_minimum` returns the smallest minimizer, the prefix
 minimum the largest, the suffix minimum the smallest. When a stretch of
 slope exactly `s` lets several points qualify for `insert_segment(s, len)`,
 `p` is the one nearest the minimum: the smallest minimizer for `s == 0`,
-else the end of that stretch on the minimum's side.
+else the end of that stretch on the minimum's side. The sentinel rule
+`s <= leftmost_slope()` takes precedence, even when both end slopes equal
+`s`: the return value is none.
 
 ## Preconditions
 
@@ -136,16 +140,22 @@ Asserted (`atl_assert`, active under `-DATL_ASSERT`): hinge weights `>= 0`
 `clip_slopes`: `lo <= 0 <= hi` (the class tracks the minimum, so it keeps
 `leftmost_slope() <= 0 <= rightmost_slope()`, where a forest function may
 clip to `lo > 0`); `insert_segment`: `len >= 0`, `s <= rightmost_slope()`;
-in unit mode, a side's breakpoint count fits `int64`; `take_breakpoints`:
+each side's total weight fits `slope_type` (in unit mode, its breakpoint
+count fits `int64`), checked before hinge insertion; `take_breakpoints`:
 every combined weight fits `slope_type` (a position at the minimum can carry
 both sides' weight: `add_absolute(0, 127)` on `Slope = int8` makes 254).
+This extraction precondition is checked before either side is changed; it
+does not restrict hinges whose two side totals fit. For example, a single
+falling hinge of weight 127 can be extracted with `Slope = int8`, as can an
+absolute hinge of weight 63 (combined weight 126).
 
 Documented only: every breakpoint, offset, stored breakpoint (its position
 minus its side's offset, i.e. the translations since the side was last
 emptied) and the minimum fit `Value`, and so does `f(x)` for every evaluated
 `x` (positions up to the ends of `int64` work, as the tests check at
-`INT64_MAX - 10`); the sum of the weights on each side fits `slope_type`
-(tested at 127 for `int8`). Narrow types (`int16`, `int8`) are accepted.
+`INT64_MAX - 10`). Narrow types (`int16`, `int8`) are accepted.
+`constant_term()` returns the breakpoint-form constant in the same wide
+arithmetic type described below, so it need not fit `Value`.
 
 The intermediates need not fit: for an integral `Value` up to 64 bits the
 distance `p - a` and the product `weight * |p - a|` of a hinge crossing the
@@ -241,7 +251,7 @@ spread); its lead over Floyd (46.4 versus 58.8 ms) is larger than that.
 - Merging two functions is left out: a sum of two split-at-the-minimum
   heaps must move every misplaced breakpoint across the new minimum. Sum
   functions on the forest.
-- `take_breakpoints` empties the function; read `minimum()` and the slopes
+- `take_breakpoints` empties the function; read `constant_term()` and the slopes
   first.
 
 ## How it works

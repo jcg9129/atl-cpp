@@ -157,8 +157,8 @@ namespace atl {
 	 * bare positions, a breakpoint of multiplicity `m` stored `m` times, and
 	 * the hinges take no weight; a signed integer `Slope` keeps `(position,
 	 * weight)` entries and the hinges take a weight (default 1). Unit storage
-	 * is the faster of the two on unit hinges (half the entry size, no weight
-	 * bookkeeping).
+	 * removes the weight field and its padding; the size ratio depends on the
+	 * types and alignment, and unit hinges need no weight bookkeeping.
 	 *
 	 * The same vocabulary (names, arguments, return values) as a function of
 	 * @ref atl::convex_piecewise_linear_forest; this class also tracks the
@@ -197,7 +197,9 @@ namespace atl {
 	 *         as under Overflow.
 	 * @tparam Slope @ref atl::unit_weight, or the slope and weight type (a
 	 *         signed integer); slopes are reported as `slope_type` (`int64` in
-	 *         unit mode), and the sum of the weights must fit it.
+	 *         unit mode). Each side's total weight must fit it (asserted on insertion);
+	 *         extraction additionally requires each combined breakpoint weight
+	 *         to fit, even when both side totals fit.
 	 */
 	template<piecewise_linear_value Value, piecewise_linear_slope Slope = unit_weight>
 		requires scalable_by<Value, detail::slope_count_t<Slope>>
@@ -246,7 +248,7 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += max(0, x - a)` (unit mode): a hinge rising to the right of `a`.
-		 * @complexity O(log n) for `n` breakpoints
+		 * @complexity O(log n) amortized for `n` breakpoints
 		 */
 		constexpr void add_rising_hinge(Value const &a)
 			requires is_unit
@@ -256,8 +258,9 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += weight * max(0, x - a)` (weighted mode).
-		 * @pre `weight >= 0` (asserted); a zero weight changes nothing
-		 * @complexity O((k + 1) log n) for `n` breakpoints and the `k` the hinge
+		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
+		 *      (asserted); a zero weight changes nothing
+		 * @complexity O((k + 1) log n) amortized for `n` breakpoints and the `k` the hinge
 		 *      carries across the minimum (`k <= weight`; 1 for a unit hinge)
 		 */
 		constexpr void add_rising_hinge(Value const &a, slope_type weight = slope_type{1})
@@ -268,7 +271,7 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += max(0, a - x)` (unit mode): a hinge rising to the left of `a`.
-		 * @complexity O(log n)
+		 * @complexity O(log n) amortized
 		 */
 		constexpr void add_falling_hinge(Value const &a)
 			requires is_unit
@@ -278,7 +281,8 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += weight * max(0, a - x)` (weighted mode).
-		 * @pre `weight >= 0` (asserted); a zero weight changes nothing
+		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
+		 *      (asserted); a zero weight changes nothing
 		 * @complexity as the weighted @ref add_rising_hinge
 		 */
 		constexpr void add_falling_hinge(Value const &a, slope_type weight = slope_type{1})
@@ -289,7 +293,7 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += |x - a|` (unit mode).
-		 * @complexity O(log n)
+		 * @complexity O(log n) amortized
 		 */
 		constexpr void add_absolute(Value const &a)
 			requires is_unit
@@ -302,12 +306,17 @@ namespace atl {
 
 		/**
 		 * @brief `f(x) += weight * |x - a|` (weighted mode).
-		 * @pre `weight >= 0` (asserted); a zero weight changes nothing
+		 * @pre `weight >= 0` and the resulting side totals fit `slope_type`
+		 *      (asserted); a zero weight changes nothing
 		 * @complexity as the weighted @ref add_rising_hinge
 		 */
 		constexpr void add_absolute(Value const &a, slope_type weight = slope_type{1})
 			requires(!is_unit)
 		{
+			atl_assert(weight >= 0);
+			atl_assert(weight <= std::numeric_limits<slope_type>::max() - total(left_)
+					   && weight <= std::numeric_limits<slope_type>::max() - total(right_)
+					   && "add_absolute: each side total must fit slope_type");
 			Value const point = a;
 			add_weighted_hinge<true>(point, weight);
 			add_weighted_hinge<false>(point, weight);
@@ -416,7 +425,8 @@ namespace atl {
 		 * Returns a point `p` where the slope of `f` rises through `slope` (`f`
 		 * has slopes `<= slope` left of `p`, `>= slope` right of it), or none
 		 * when `slope <= leftmost_slope()` (then the whole graph moves; read
-		 * `p` as minus infinity): an optimal `t` for `x` is `x - clamp(p, x -
+		 * `p` as minus infinity), including when both end slopes equal `slope`:
+		 * an optimal `t` for `x` is `x - clamp(p, x -
 		 * length, x)`. When a stretch of slope exactly `slope` makes several
 		 * points qualify, `p` is the one nearest the minimum: the smallest
 		 * minimizer for `slope == 0`, else the end of the stretch on the
@@ -477,16 +487,17 @@ namespace atl {
 		/**
 		 * @brief The breakpoints of `f` by increasing position, equal positions
 		 *        combined (in unit mode too: the weight counts them), and `f`
-		 *        reset to the zero function (read the slopes and the minimum
-		 *        beforehand).
+		 *        reset to the zero function (read the slopes, `constant_term()` and
+		 *        the minimum beforehand if needed).
 		 * @pre the combined weight at every position fits `slope_type`
 		 *      (asserted). Each side's weight fits by the class contract, but
 		 *      a position at the minimum can carry weight from both sides:
 		 *      `add_absolute(0, 127)` on `Slope = int8` makes a breakpoint of
-		 *      weight 254. Unit mode counts in `int64` and always fits.
+		 *      weight 254. Unit mode counts combined weights in `int64`.
 		 * @complexity O(n log n)
 		 */
 		constexpr std::vector<weighted_breakpoint<Value, slope_type>> take_breakpoints() {
+			atl_assert(combined_weights_fit() && "take_breakpoints: each combined weight must fit slope_type");
 			std::vector<weighted_breakpoint<Value, slope_type>> breakpoints;
 			breakpoints.reserve(left_.heap.size() + right_.heap.size());
 			// every left breakpoint is at most every right one, so the sides concatenate
@@ -504,6 +515,20 @@ namespace atl {
 			}
 			minimum_ = Value{};
 			return breakpoints;
+		}
+
+		/**
+		 * @brief The constant `c` in `f(x) = c + leftmost_slope() * x +
+		 *        sum_i weight_i * max(0, x - position_i)`.
+		 * @return `c` in the wide arithmetic type (see Overflow); it need not fit
+		 *         `Value`. Intermediates must fit the wide type.
+		 * @complexity O(n) for the left side's entries
+		 */
+		[[nodiscard]] constexpr detail::dp_wide_t<Value> constant_term() const {
+			wide result = wide(minimum_);
+			for (entry const &e : left_.heap)
+				result = wide(result + scaled(e, wide(Value(position_of(e) + left_.offset))));
+			return result;
 		}
 
 		/** @brief The minimum value of `f`. O(1). */
@@ -539,6 +564,22 @@ namespace atl {
 		}
 
 	private:
+		/** @brief Check the only possible cross-side combined weight, before extraction mutates either side. */
+		[[nodiscard]] constexpr bool combined_weights_fit() const {
+			if (total(left_) <= std::numeric_limits<slope_type>::max() - total(right_)) return true;
+			if (left_.heap.empty() || right_.heap.empty()) return true;
+			Value const boundary = top_position(left_);
+			if (boundary < top_position(right_)) return true;
+			slope_type combined{};
+			for (side const *s : {&left_, &right_})
+				for (entry const &e : s->heap)
+					if (Value const at = Value(position_of(e) + s->offset); !(at < boundary) && !(boundary < at)) {
+						if (weight_of(e) > std::numeric_limits<slope_type>::max() - combined) return false;
+						combined = slope_type(combined + weight_of(e));
+					}
+			return true;
+		}
+
 		/** @brief The heap order of a side: the top is the breakpoint nearest the minimum. */
 		template<bool IsLeft>
 		using order = std::conditional_t<is_unit, std::conditional_t<IsLeft, std::less<>, std::greater<>>,
@@ -563,7 +604,7 @@ namespace atl {
 				return e.weight;
 		}
 
-		/** @brief The entry's hinge value at `distance > 0` past it, `weight * distance`, in the wide type. */
+		/** @brief The entry's weighted contribution `weight * distance`, in the wide type. */
 		[[nodiscard]] static constexpr wide scaled(entry const &e, wide const &distance) {
 			if constexpr (is_unit)
 				return distance;
@@ -688,6 +729,8 @@ namespace atl {
 		{
 			side &from = IsRising ? left_ : right_;
 			side &to = IsRising ? right_ : left_;
+			atl_assert(std::cmp_less(to.heap.size(), std::numeric_limits<slope_type>::max())
+					   && "hinge: the resulting side count must fit slope_type");
 			if (!from.heap.empty()) {
 				Value const top = Value(from.heap.front() + from.offset);
 				if (is_farther<IsRising>(a, top)) {
@@ -720,6 +763,8 @@ namespace atl {
 			atl_assert(weight >= 0);
 			side &from = IsRising ? left_ : right_;
 			side &to = IsRising ? right_ : left_;
+			atl_assert(weight <= std::numeric_limits<slope_type>::max() - to.weight
+					   && "hinge: the resulting side total must fit slope_type");
 			to.weight = slope_type(to.weight + weight);
 			slope_type rest = weight;
 			while (rest != 0 && !from.heap.empty()) {

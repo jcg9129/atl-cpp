@@ -109,7 +109,7 @@ TEST_CASE("convex_piecewise_linear_forest: random operations against explicit ta
 				now.rebuild([&](int64 x) { return old(x - d); });
 			} else if (kind == 4) {
 				std::size_t const other = std::size_t(uniform(0, functions - 1));
-				forest.merge(f.id(), forest.id(other));
+				if (other != index) forest.merge(f.id(), forest.id(other));
 				if (other != index) {
 					explicit_function const melded = oracle[other];
 					now.rebuild([&](int64 x) { return old(x) + melded(x); });
@@ -311,7 +311,7 @@ TEST_CASE("convex_piecewise_linear_forest: one breakpoint eaten from both ends",
 	REQUIRE(range.upper == 10);
 	g.add_absolute(-4);
 	forest.merge(g.id(), f.id());
-	forest.merge(g.id(), g.id()); // self-merge: no-op
+	CHECK(atl_test::aborts([&] { forest.merge(g.id(), g.id()); }));
 	g.translate(6);
 	REQUIRE(g.leftmost_slope() == -3);
 	REQUIRE(g.rightmost_slope() == 4);
@@ -371,6 +371,7 @@ TEST_CASE("convex_piecewise_linear_forest: preconditions", "[dp][convex_piecewis
 	forest_type forest(1);
 	auto const f = forest[forest.id(0)];
 	f.add_rising_hinge(0, 3); // slopes 0 .. 3
+	CHECK(atl_test::aborts([&] { forest.merge(f.id(), f.id()); }));
 	CHECK(atl_test::aborts([&] { f.clip_slopes(2, 1); }));
 	CHECK(atl_test::aborts([&] { f.clip_slopes(-5, -1); }));
 	CHECK(atl_test::aborts([&] { f.clip_slopes(4, 5); }));
@@ -630,4 +631,116 @@ TEST_CASE("insert_segment_by_fewer_entries matches explicit tables", "[dp][conve
 	pool.push(0, 0, 2);
 	CHECK(atl_test::aborts([&] { (void)atl::experimental::insert_segment_by_fewer_entries(pool, 0, -1, 1, 0, -1, scratch); }));
 	CHECK(atl_test::aborts([&] { (void)atl::experimental::insert_segment_by_fewer_entries(pool, 0, -1, 1, 2, 1, scratch); }));
+}
+
+TEST_CASE("convex_piecewise_linear_forest: coordinate and lazy-tag bounds", "[dp][convex_piecewise_linear_forest]") {
+	constexpr int64 low = std::numeric_limits<int64>::min(), high = std::numeric_limits<int64>::max();
+	SECTION("accumulated tags are checked even when live positions fit") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_absolute(low);
+		f.translate(high);
+		CHECK(f.leftmost_slope() == -1);
+		CHECK(atl_test::aborts([&] { f.translate(1); }));
+	}
+	SECTION("a window width need not fit Position") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_absolute(0);
+		CHECK(f.take_window_minimum(low, high) == 0);
+		auto const points = f.take_breakpoints();
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position == low);
+		CHECK(points[1].position == high);
+		CHECK(points[0].weight == 1);
+		CHECK(points[1].weight == 1);
+	}
+	SECTION("a window never forms an out-of-range temporary breakpoint") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_absolute(high - 1);
+		CHECK(f.take_window_minimum(-1, 1) == high - 1);
+		auto const points = f.take_breakpoints();
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position == high - 2);
+		CHECK(points[1].position == high);
+		CHECK(points[0].weight == 1);
+		CHECK(points[1].weight == 1);
+	}
+	SECTION("the lighter left side is shifted directly too") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_falling_hinge(low + 1);
+		f.add_rising_hinge(low + 1, 2);
+		CHECK(f.take_window_minimum(-1, 1) == low + 1);
+		auto const points = f.take_breakpoints();
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position == low);
+		CHECK(points[1].position == low + 2);
+		CHECK(points[0].weight == 1);
+		CHECK(points[1].weight == 2);
+	}
+	SECTION("stale coordinates are checked before addition") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_rising_hinge(high);
+		f.clip_slopes(0, 0);
+		CHECK(atl_test::aborts([&] { f.translate(1); }));
+	}
+	SECTION("direct segment shifts are checked before addition") {
+		forest_type forest(1);
+		auto const f = forest[forest.id(0)];
+		f.add_absolute(high);
+		CHECK(atl_test::aborts([&] { f.insert_segment(0, 1); }));
+	}
+}
+
+TEST_CASE("convex_piecewise_linear_forest: narrow aggregate weight bound", "[dp][convex_piecewise_linear_forest]") {
+	using narrow_forest = atl::convex_piecewise_linear_forest<int64, atl::int8>;
+	narrow_forest forest(2);
+	auto const f = forest[forest.id(0)], g = forest[forest.id(1)];
+	f.add_absolute(0, 63);
+	g.add_rising_hinge(0, 1); // aggregate |l| + |r| = 127
+	CHECK(atl_test::aborts([&] { g.add_falling_hinge(0, 1); }));
+	CHECK(atl_test::aborts([&] { g.add_absolute(0, 64); }));
+	forest.merge(f.id(), g.id());
+	auto const points = f.take_breakpoints();
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].weight == 127);
+	// Extraction returned the whole aggregate budget.
+	g.add_falling_hinge(1, 127);
+	CHECK(g.leftmost_slope() == -127);
+	CHECK(atl_test::aborts([&] { g.add_falling_hinge(1, 1); }));
+	g.clip_slopes(-100, 0);
+	f.add_rising_hinge(2, 27);
+	CHECK(atl_test::aborts([&] { f.add_rising_hinge(2, 1); }));
+	forest.merge(g.id(), f.id());
+	CHECK(g.leftmost_slope() == -100);
+	CHECK(g.rightmost_slope() == 27);
+}
+
+TEST_CASE("convex_piecewise_linear_forest: sentinel and nonincreasing prefix", "[dp][convex_piecewise_linear_forest]") {
+	forest_type forest(1);
+	auto const f = forest[forest.id(0)];
+	CHECK(!f.insert_segment(0, 5)); // s == l == r: sentinel takes precedence
+	f.add_absolute(0);
+	CHECK(!f.insert_segment(-1, 2));
+	f.clip_slopes(-1, -1); // no breakpoints, final slope negative
+	auto const range = f.take_prefix_minimum();
+	CHECK(!range.lower);
+	CHECK(!range.upper);
+	CHECK(f.leftmost_slope() == -1);
+	CHECK(f.rightmost_slope() == -1);
+	CHECK(f.take_breakpoints().empty());
+	f.add_absolute(3, 2);
+	f.clip_slopes(-2, -1); // a nonincreasing function with one live breakpoint
+	auto const unchanged = f.take_prefix_minimum();
+	CHECK(!unchanged.lower);
+	CHECK(!unchanged.upper);
+	CHECK(f.leftmost_slope() == -2);
+	CHECK(f.rightmost_slope() == -1);
+	auto const points = f.take_breakpoints();
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].position == 3);
+	CHECK(points[0].weight == 1);
 }

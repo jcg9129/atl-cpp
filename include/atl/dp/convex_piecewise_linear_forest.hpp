@@ -33,6 +33,24 @@ namespace atl {
 	concept breakpoint_sink = std::invocable<Sink &, Position const &, Slope const &>;
 
 	namespace detail {
+		/** @brief Add coordinates or pending tags after checking their documented representability bound. */
+		template<piecewise_linear_value Position>
+		[[nodiscard]] constexpr Position add_forest_positions(Position const &a, Position const &b) {
+			if constexpr (signed_integral<Position>)
+				atl_assert((b >= 0 ? a <= std::numeric_limits<Position>::max() - b
+								   : a >= std::numeric_limits<Position>::min() - b)
+						   && "forest: every live or stale coordinate, intermediate and accumulated tag must fit Position");
+			return Position(a + b);
+		}
+
+		/** @brief Compose lazy translations under the forest's accumulated-tag bound. */
+		struct compose_forest_translation {
+			template<piecewise_linear_value Position>
+			[[nodiscard]] constexpr Position operator()(Position const &a, Position const &b) const {
+				return add_forest_positions(a, b);
+			}
+		};
+
 		/** @brief A heap entry of `breakpoint_pool`: a position and the record holding its weight. */
 		template<piecewise_linear_value Position>
 		struct forest_breakpoint {
@@ -44,7 +62,7 @@ namespace atl {
 		struct translate_breakpoint {
 			template<piecewise_linear_value Position>
 			constexpr forest_breakpoint<Position> operator()(Position const &shift, forest_breakpoint<Position> b) const {
-				b.position += shift;
+				b.position = add_forest_positions(b.position, shift);
 				return b;
 			}
 		};
@@ -69,7 +87,7 @@ namespace atl {
 			template<typename Compare>
 				requires std::strict_weak_order<Compare &, entry const &, entry const &>
 			using heap_pool =
-				meldable_heap_forest<entry, Compare, Position, translate_breakpoint, compose_by_addition>;
+				meldable_heap_forest<entry, Compare, Position, translate_breakpoint, compose_forest_translation>;
 
 			/** @brief Per set, a min-heap of its entries by position (top = leftmost). */
 			heap_pool<breakpoint_right_of> leftmost_first_;
@@ -330,11 +348,13 @@ namespace atl {
 	 * docs/convex-piecewise-linear-forest.md and experimental/atl/experimental/dp/leaf_path_balance.hpp).
 	 *
 	 * @tparam Position The coordinate type (`int64`, `int128`, `double`, a
-	 *         narrow `int16`); every breakpoint position and translation must
-	 *         fit (documented).
+	 *         narrow `int16`); every live or stale stored coordinate, intermediate
+	 *         coordinate, translation and accumulated lazy tag must fit. Integer
+	 *         additions are asserted before evaluation. Window widths need not fit
+	 *         (the two sides are shifted directly by the endpoints).
 	 * @tparam Slope The slope and weight type, a signed integer (`int128`
-	 *         included); the sum of the absolute slopes of all functions must
-	 *         fit (documented).
+	 *         included); the sum of the absolute end slopes of all functions must
+	 *         fit (asserted at operations that change them).
 	 */
 	template<piecewise_linear_value Position = int64, signed_integral Slope = int64>
 	class convex_piecewise_linear_forest {
@@ -347,6 +367,27 @@ namespace atl {
 		detail::breakpoint_pool<Position, Slope> pool_;
 		/** @brief Per function, its end slopes. */
 		std::vector<end_slopes> slopes_;
+		/** @brief Sum of absolute end slopes, maintained for assertion checks only. */
+		[[maybe_unused]] Slope absolute_slopes_{};
+
+		/** @brief Replace a function's slopes, checking the forest-wide budget before changing it. */
+		constexpr void set_slopes(uint32 index, Slope leftmost, Slope rightmost) {
+#ifdef ATL_ASSERT
+			Slope const bound = std::numeric_limits<Slope>::max();
+			atl_assert(leftmost >= -bound && rightmost >= -bound && "forest: absolute end slopes must fit Slope");
+			Slope const left = leftmost < 0 ? Slope(-leftmost) : leftmost;
+			Slope const right = rightmost < 0 ? Slope(-rightmost) : rightmost;
+			atl_assert(left <= bound - right && "forest: sum of absolute end slopes must fit Slope");
+			end_slopes const old = slopes_[index];
+			Slope const old_left = old.leftmost < 0 ? Slope(-old.leftmost) : old.leftmost;
+			Slope const old_right = old.rightmost < 0 ? Slope(-old.rightmost) : old.rightmost;
+			Slope const rest = Slope(absolute_slopes_ - old_left - old_right);
+			atl_assert(left + right <= bound - rest && "forest: aggregate absolute end slopes must fit Slope");
+			absolute_slopes_ = Slope(rest + left + right);
+#endif
+			slopes_[index] = {leftmost, rightmost};
+		}
+
 		/** @brief Scratch for the pieces `insert_segment` moves. */
 		std::vector<weighted_breakpoint<Position, Slope>> moved_;
 
@@ -435,36 +476,47 @@ namespace atl {
 
 			/**
 			 * @brief `f(x) += weight * max(0, x - a)`.
-			 * @pre `weight >= 0` (asserted); a zero weight changes nothing
+			 * @pre `weight >= 0` and the forest-wide sum of absolute end slopes
+			 *      after the call fits `Slope` (asserted); a zero weight changes nothing
 			 * @complexity O(1) amortized
 			 */
 			constexpr void add_rising_hinge(Position const &a, Slope weight = Slope{1}) const {
 				atl_assert(weight >= 0);
-				slopes().rightmost += weight;
+				atl_assert(slopes().rightmost <= std::numeric_limits<Slope>::max() - weight
+						   && "add_rising_hinge: resulting slope must fit Slope");
+				forest_->set_slopes(index_, slopes().leftmost, Slope(slopes().rightmost + weight));
 				push(a, weight);
 			}
 
 			/**
 			 * @brief `f(x) += weight * max(0, a - x)`.
-			 * @pre `weight >= 0` (asserted); a zero weight changes nothing
+			 * @pre `weight >= 0` and the forest-wide sum of absolute end slopes
+			 *      after the call fits `Slope` (asserted); a zero weight changes nothing
 			 * @complexity O(1) amortized
 			 */
 			constexpr void add_falling_hinge(Position const &a, Slope weight = Slope{1}) const {
 				atl_assert(weight >= 0);
-				slopes().leftmost -= weight;
+				atl_assert(slopes().leftmost >= -std::numeric_limits<Slope>::max() + weight
+						   && "add_falling_hinge: absolute resulting slope must fit Slope");
+				forest_->set_slopes(index_, Slope(slopes().leftmost - weight), slopes().rightmost);
 				push(a, weight);
 			}
 
 			/**
 			 * @brief `f(x) += weight * |x - a|`, one breakpoint of weight `2 * weight`.
-			 * @pre `0 <= weight <= max(Slope) / 2` (asserted); a zero weight changes nothing
+			 * @pre `0 <= weight <= max(Slope) / 2` and the forest-wide sum of
+			 *      absolute end slopes after the call fits `Slope` (asserted);
+			 *      a zero weight changes nothing
 			 * @complexity O(1) amortized
 			 */
 			constexpr void add_absolute(Position const &a, Slope weight = Slope{1}) const {
-				atl_assert(weight >= 0 && weight <= std::numeric_limits<Slope>::max() / 2);
+				atl_assert(weight >= 0 && weight <= std::numeric_limits<Slope>::max() / 2
+						   && "add_absolute: weight must be nonnegative and twice the weight must fit Slope");
 				end_slopes &s = slopes();
-				s.leftmost -= weight;
-				s.rightmost += weight;
+				atl_assert(s.leftmost >= -std::numeric_limits<Slope>::max() + weight
+						   && s.rightmost <= std::numeric_limits<Slope>::max() - weight
+						   && "add_absolute: absolute resulting slopes must fit Slope");
+				forest_->set_slopes(index_, Slope(s.leftmost - weight), Slope(s.rightmost + weight));
 				push(a, Slope(weight + weight));
 			}
 
@@ -488,22 +540,22 @@ namespace atl {
 			 *
 			 * @pre `min_slope <= max_slope`, `leftmost_slope() <= max_slope` and
 			 *      `min_slope <= rightmost_slope()` (else the infimum is minus
-			 *      infinity) (asserted)
+			 *      infinity); the resulting forest-wide sum of absolute end slopes
+			 *      fits `Slope` (asserted)
 			 * @complexity O((k + 1) log n) amortized for `k` breakpoints removed
 			 */
 			constexpr slope_clip_interval<Position> clip_slopes(Slope min_slope, Slope max_slope) const {
-				end_slopes &s = slopes();
+				end_slopes const s = slopes();
 				atl_assert(min_slope <= max_slope);
 				atl_assert(s.leftmost <= max_slope && min_slope <= s.rightmost);
+				forest_->set_slopes(index_, std::max(s.leftmost, min_slope), std::min(s.rightmost, max_slope));
 				auto const ignore = [](Position const &, Slope const &) {};
 				slope_clip_interval<Position> range;
 				if (s.leftmost < min_slope) {
 					range.lower = pool().template eat<true>(index_, Slope(min_slope - s.leftmost), ignore);
-					s.leftmost = min_slope;
 				}
 				if (max_slope < s.rightmost) {
 					range.upper = pool().template eat<false>(index_, Slope(s.rightmost - max_slope), ignore);
-					s.rightmost = max_slope;
 				}
 				return range;
 			}
@@ -511,7 +563,9 @@ namespace atl {
 			/**
 			 * @brief `f(x) := min over y <= x of f(y)`: `clip_slopes(leftmost_slope(), 0)`.
 			 * @return `{none, upper}`, `upper` the largest minimizer before the
-			 *         call (none if `f` was nonincreasing)
+			 *         call (none if `f` was nonincreasing). Removes
+			 *         `max(r, 0)` weight, including a partial boundary breakpoint,
+			 *         where `r` is the pre-call slope at plus infinity; nothing for `r <= 0`
 			 * @pre `leftmost_slope() <= 0` (asserted)
 			 * @complexity O((k + 1) log n) amortized for `k` breakpoints removed
 			 */
@@ -532,7 +586,9 @@ namespace atl {
 
 			/**
 			 * @brief `f(x) := min over lo <= d <= hi of f(x - d)`:
-			 *        `insert_segment(0, hi - lo)`, then `translate(lo)`.
+			 *        equivalently `insert_segment(0, hi - lo)`, then `translate(lo)`,
+			 *        but shifts each part directly, so the width and temporary shifted
+			 *        coordinates need not fit `Position`.
 			 * @return A point `p` where `f`'s slope rose through 0 before the
 			 *         call, or none when `leftmost_slope() >= 0` (read minus
 			 *         infinity): an optimal `y` for `x` is `clamp(p, x - hi, x - lo)`.
@@ -543,9 +599,7 @@ namespace atl {
 			 */
 			constexpr std::optional<Position> take_window_minimum(Position const &lo, Position const &hi) const {
 				atl_assert(!(hi < lo));
-				std::optional<Position> const crossing = insert_segment(Slope{}, Position(hi - lo));
-				translate(lo);
-				return crossing;
+				return insert_segment_shifted(Slope{}, lo, hi);
 			}
 
 			/**
@@ -559,7 +613,8 @@ namespace atl {
 			 * Returns a point `p` where the slope of `f` rises through `slope` (`f`
 			 * has slopes `<= slope` left of `p`, `>= slope` right of it), or none
 			 * when `slope <= leftmost_slope()` (then the whole graph moves; read
-			 * minus infinity): an optimal `t` for `x` is `x - clamp(p, x - length,
+			 * minus infinity). This takes precedence even when both end slopes
+			 * equal `slope`. An optimal `t` for `x` is `x - clamp(p, x - length,
 			 * x)`. Moves whichever side carries less weight (the other is moved by
 			 * a lazy translation), so the cost is in the smaller of
 			 * `rightmost_slope() - slope` and `slope - leftmost_slope()`. Where
@@ -576,18 +631,27 @@ namespace atl {
 			 *      side moved, at most that side's weight; each is pushed again
 			 */
 			constexpr std::optional<Position> insert_segment(Slope slope, Position const &length) const {
-				end_slopes const &s = slopes();
 				atl_assert(!(length < Position{}));
+				return insert_segment_shifted(slope, Position{}, length);
+			}
+
+		private:
+			/** @brief Shift the parts below/above `slope` directly, without forming a window width or temporary position. */
+			constexpr std::optional<Position> insert_segment_shifted(Slope slope, Position const &left_shift,
+																	 Position const &right_shift) const {
+				end_slopes const &s = slopes();
 				atl_assert(slope <= s.rightmost);
 				if (slope <= s.leftmost) {
-					translate(length);
+					translate(right_shift);
 					return std::nullopt;
 				}
 				auto &records = pool();
 				if (slope == s.rightmost) {
 					[[maybe_unused]] bool const is_live = records.template has_live<false>(index_);
 					atl_assert(is_live);
-					return records.template top<false>(index_).position;
+					Position const crossing = records.template top<false>(index_).position;
+					translate(left_shift);
+					return crossing;
 				}
 				auto &moved = forest_->moved_;
 				moved.clear();
@@ -595,20 +659,22 @@ namespace atl {
 				if (s.rightmost - slope <= slope - s.leftmost) {
 					crossing = records.template eat<false>(index_, Slope(s.rightmost - slope),
 														   [&](Position const &at, Slope const &weight) {
-															   moved.push_back({Position(at + length), weight});
+															   moved.push_back({detail::add_forest_positions(at, right_shift), weight});
 														   });
+					if (left_shift != Position{}) translate(left_shift);
 				} else {
-					// the light left part stays: take it out, move the rest, put it back
+					// Take the light left part out, shift both parts directly, then put it back.
 					crossing = records.template eat<true>(index_, Slope(slope - s.leftmost),
 														  [&](Position const &at, Slope const &weight) {
-															  moved.push_back({at, weight});
+															  moved.push_back({detail::add_forest_positions(at, left_shift), weight});
 														  });
-					translate(length);
+					translate(right_shift);
 				}
 				for (auto const &[position, weight] : moved) records.push(index_, position, weight);
 				return crossing;
 			}
 
+		public:
 			/** @brief The slope of `f` at minus infinity (left of every breakpoint). */
 			[[nodiscard]] constexpr Slope leftmost_slope() const { return slopes().leftmost; }
 
@@ -635,7 +701,7 @@ namespace atl {
 			constexpr std::vector<weighted_breakpoint<Position, Slope>> take_breakpoints() const {
 				std::vector<weighted_breakpoint<Position, Slope>> breakpoints;
 				pool().take_all(index_, breakpoints);
-				slopes() = {};
+				forest_->set_slopes(index_, Slope{}, Slope{});
 				return breakpoints;
 			}
 		};
@@ -725,18 +791,17 @@ namespace atl {
 		}
 
 		/**
-		 * @brief `into := into + from` and `from := 0`; a no-op when `into == from`.
-		 * @pre both name functions of this forest (asserted)
+		 * @brief `into := into + from` and `from := 0`.
+		 * @pre both name distinct functions of this forest (asserted)
 		 * @complexity O(1)
 		 */
 		constexpr void merge(function_id into, function_id from) {
 			atl_assert(into.index_ < slopes_.size() && from.index_ < slopes_.size());
-			if (into == from) return;
+			atl_assert(into != from && "merge: function ids must be distinct");
 			end_slopes &target = slopes_[into.index_];
-			end_slopes &source = slopes_[from.index_];
-			target.leftmost += source.leftmost;
-			target.rightmost += source.rightmost;
-			source = {};
+			end_slopes const source = slopes_[from.index_];
+			set_slopes(from.index_, Slope{}, Slope{});
+			set_slopes(into.index_, Slope(target.leftmost + source.leftmost), Slope(target.rightmost + source.rightmost));
 			pool_.meld(into.index_, from.index_);
 		}
 	};
