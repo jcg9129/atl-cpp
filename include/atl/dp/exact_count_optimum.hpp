@@ -38,7 +38,7 @@ namespace atl {
 	 *        an integer.
 	 *
 	 * Checked on `Solve &`, so a solver that reuses buffers across calls is
-	 * accepted.
+	 * accepted. Each price argument is a prvalue.
 	 */
 	template<typename Solve, typename Price>
 	concept penalized_solver =
@@ -61,7 +61,8 @@ namespace atl {
 		 * @brief What @ref atl::exact_count_optimum computes on the solver's
 		 *        values: a default (overwritten) value, `Value(price)`,
 		 *        `Value(count)`, `Value(0)` and `Value(1)` (to read the
-		 *        direction off the comparator), and `+ - *`.
+		 *        direction off the comparator), and `+ - *`. `Value` must be
+		 *        movable; copy construction is not required.
 		 */
 		template<typename Value, typename Price, typename Count>
 		concept penalty_arithmetic =
@@ -85,8 +86,9 @@ namespace atl {
 		 * @brief The smallest price in the searched range at which the asked
 		 *        count is optimal for the penalized problem. The slope of the
 		 *        optimum curve `f` just right of the count (when the count is
-		 *        not the range's last) is `-price` when minimizing and `+price`
-		 *        when maximizing. Re-running the solver at this price
+		 *        not the largest feasible count) is `-price` when minimizing
+		 *        and `+price` when maximizing, provided the search does not
+		 *        stop at the original lower bound `lo`. Re-running the solver at this price
 		 *        reproduces an optimal solution's penalized value.
 		 */
 		Price price;
@@ -123,8 +125,10 @@ namespace atl {
 	 *
 	 * The returned value is computed from the penalized optimum, not from the
 	 * solution the solver found, and that is what makes the answer exact on a
-	 * collinear stretch of `f`: there several counts tie at every price, no
-	 * price makes the solver report `count` itself, but at the found price
+	 * collinear stretch of `f`: there several counts tie at the price that
+	 * cancels the stretch's slope (its negation when minimizing, the slope
+	 * itself when maximizing). No price makes the solver report an interior
+	 * `count` itself, but at the found price
 	 * `count` ties for the penalized optimum, so `penalized = f(count) + price
 	 * * count` (minimizing).
 	 *
@@ -193,7 +197,7 @@ namespace atl {
 		bool has_answer = false;
 		while (lo < hi) {
 			Price const middle = detail::floor_midpoint(lo, hi);
-			auto [value, found] = solve(middle);
+			auto [value, found] = std::invoke(solve, Price(middle));
 			if (found <= count) {
 				hi = middle;
 				penalized = std::move(value);
@@ -204,7 +208,7 @@ namespace atl {
 			}
 		}
 		if (!has_answer) {
-			auto [value, found] = solve(hi);
+			auto [value, found] = std::invoke(solve, Price(hi));
 			atl_assert(found <= count);
 			penalized = std::move(value);
 			reached = found;
@@ -217,7 +221,7 @@ namespace atl {
 		// the product and the sum are wide: only the answer has to fit `Value`
 		using wide = detail::dp_wide_t<value_type>;
 		auto const total = wide(wide(hi) * wide(count));
-		auto const answer = is_maximizing ? wide(wide(penalized) + total) : wide(wide(penalized) - total);
-		return {value_type(answer), hi, reached};
+		auto answer = is_maximizing ? wide(wide(std::move(penalized)) + total) : wide(wide(std::move(penalized)) - total);
+		return {value_type(std::move(answer)), hi, reached};
 	}
 }

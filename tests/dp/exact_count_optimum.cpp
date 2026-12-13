@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <random>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -50,6 +51,64 @@ namespace {
 
 		friend constexpr auto operator<=>(counted const &, counted const &) = default;
 	};
+
+	struct move_only_value {
+		int x = 0;
+
+		move_only_value() = default;
+
+		explicit move_only_value(int value) : x(value) {}
+
+		move_only_value(move_only_value &&) = default;
+		move_only_value &operator=(move_only_value &&) = default;
+		move_only_value(move_only_value const &) = delete;
+		move_only_value &operator=(move_only_value const &) = delete;
+
+		friend move_only_value operator+(move_only_value const &a, move_only_value const &b) {
+			return move_only_value(a.x + b.x);
+		}
+
+		friend move_only_value operator-(move_only_value const &a, move_only_value const &b) {
+			return move_only_value(a.x - b.x);
+		}
+
+		friend move_only_value operator*(move_only_value const &a, move_only_value const &b) {
+			return move_only_value(a.x * b.x);
+		}
+
+		friend bool operator<(move_only_value const &a, move_only_value const &b) {
+			return a.x < b.x;
+		}
+	};
+}
+
+TEST_CASE("exact_count_optimum accepts a solver taking an rvalue price", "[exact_count_optimum]") {
+	auto solve = [](int &&p) { return std::pair<int, int>{p, 1}; };
+	// The only feasible count is 1, with unpenalized value 0.
+	for (int const lo : {0, -2}) {
+		auto const r = atl::exact_count_optimum(1, lo, 0, solve);
+		CHECK(r.value == 0);
+		CHECK(r.price == lo);
+		CHECK(r.count == 1);
+	}
+}
+
+TEST_CASE("exact_count_optimum accepts move-only values", "[exact_count_optimum]") {
+	auto solve = [](int p) { return std::pair{move_only_value(p), 1}; };
+	for (int const lo : {0, -2}) {
+		// Both the solver's pair and the returned result can be decomposed without copying.
+		auto [value, price, count] = atl::exact_count_optimum(1, lo, 0, solve);
+		CHECK(value.x == 0);
+		CHECK(price == lo);
+		CHECK(count == 1);
+	}
+	// The maximizing branch also consumes the value; a tuple is pair-like too.
+	auto solve_max = [](int p) { return std::tuple{move_only_value(-p), 1}; };
+	auto const greater = [](move_only_value const &a, move_only_value const &b) { return b < a; };
+	auto [value, price, count] = atl::exact_count_optimum(1, -2, 2, solve_max, greater);
+	CHECK(value.x == 0);
+	CHECK(price == -2);
+	CHECK(count == 1);
 }
 
 TEST_CASE("exact_count_optimum matches optimal_partition on random Monge costs", "[exact_count_optimum]") {
@@ -211,6 +270,29 @@ TEST_CASE("exact_count_optimum's price is the slope with the direction's sign", 
 	// maximizing, the slope just right of the count is +price: f(2) - f(1) = 3
 	CHECK(r.price == 3);
 	CHECK(r.count == 0); // c = 0, 1, 2 all tie at price 3: the fewest is reported
+}
+
+TEST_CASE("exact_count_optimum's price can be clamped to the original lower bound", "[exact_count_optimum]") {
+	// f = (0, 0, 2) is convex; at price -1 the unique optimum has count 1.
+	auto solve = [](int price) {
+		int const f[] = {0, 0, 2};
+		std::pair<int, int> best{f[0], 0};
+		for (int c = 1; c <= 2; ++c) {
+			std::pair<int, int> const candidate{f[c] + price * c, c};
+			if (candidate < best) best = candidate;
+		}
+		return best;
+	};
+	auto const r = atl::exact_count_optimum(1, -1, 0, solve);
+	CHECK(r.value == 0);
+	CHECK(r.price == -1);
+	CHECK(r.count == 1);
+	CHECK(-r.price != 2); // f(2) - f(1) differs from -price when clamped.
+	// Extending the range reaches the price given by the right slope.
+	auto const unclamped = atl::exact_count_optimum(1, -3, 0, solve);
+	CHECK(unclamped.value == 0);
+	CHECK(unclamped.price == -2);
+	CHECK(unclamped.count == 1);
 }
 
 TEST_CASE("exact_count_optimum rejects a price range that misses the count", "[exact_count_optimum]") {
