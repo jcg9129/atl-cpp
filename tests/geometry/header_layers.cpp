@@ -1,4 +1,5 @@
 #include <atl/geometry/halfplane_intersection_core.hpp>
+#include <atl/geometry/monotone_hull_core.hpp>
 #include <atl/geometry/point_location_integral.hpp>
 #include <atl/geometry/polygon_overlay_integral.hpp>
 
@@ -7,7 +8,16 @@ static_assert(atl::geometry::orientation(atl::geometry::point{0, 0}, atl::geomet
 
 static_assert(atl::geometry::halfplane<int>::at_most(1, 0, 3).contains({2, 0}) == atl::geometry::containment::inside);
 
+static_assert([] {
+	atl::geometry::monotone_hull<int> h;
+	h.push({0, 2});
+	h.push({0, 0});
+	h.push({1, 1});
+	return h.extreme({1, 0}) == 1 && h.contains({0, 1}) == atl::geometry::containment::boundary;
+}());
+
 #include <atl/geometry/halfplane_intersection.hpp>
+#include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point_location.hpp>
 #include <atl/geometry/polygon_overlay.hpp>
 #include <atl/geometry/predicates_floating.hpp>
@@ -20,4 +30,11 @@ TEST_CASE("geometry headers: integral surfaces and later floating extension", "[
 	auto const overlay = geo::overlay_of(square, square);
 	REQUIRE(geo::intersection_area(overlay) == 16);
 	REQUIRE(geo::orientation(geo::point{0.0, 0.0}, geo::point{2.0, 0.0}, geo::point{0.0, 3.0}) == 1);
+}
+
+TEST_CASE("monotone hull core supports a later floating extension", "[geometry]") {
+	atl::geometry::monotone_hull<double> h;
+	h.push({0, 0});
+	h.push({1, 1});
+	REQUIRE(h.extreme({1, 0}) == 1);
 }

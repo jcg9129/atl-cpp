@@ -17,6 +17,7 @@
 #include <atl/geometry/halfplane_intersection.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/manhattan_mst.hpp>
+#include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/point_location.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -567,4 +568,22 @@ namespace geometry_subdivision_boundaries {
 	template<typename T>
 	concept trapezoid_coordinate = requires { typename atl::experimental::point_location_by_trapezoid_map<T>; };
 	static_assert(!trapezoid_coordinate<double> && !trapezoid_coordinate<char> && !trapezoid_coordinate<unsigned>);
+}
+
+namespace monotone_hull_boundary_checks {
+	template<typename T, typename Policy = atl::geometry::exact>
+	concept can_form = requires { typename atl::geometry::monotone_hull<T, Policy>; };
+	static_assert(can_form<int>);
+	static_assert(can_form<atl::int64>);
+	static_assert(can_form<double>);
+	static_assert(!can_form<unsigned>);
+	static_assert(!can_form<char>);
+	static_assert(!can_form<long double>);
+	static_assert(!can_form<int, geometry_boundary_values::mutable_policy>);
+	static_assert(!can_form<int, geometry_boundary_values::pinned_policy>);
+	using hull = atl::geometry::monotone_hull<int>;
+	static_assert(!std::constructible_from<hull, std::vector<atl::geometry::point<double>>>);
+	static_assert(!std::constructible_from<hull, std::list<atl::geometry::point<int>>>);
+	static_assert(std::constructible_from<hull, std::vector<atl::geometry::point<int>>>);
+	static_assert(!std::ranges::contiguous_range<decltype(std::declval<hull const &>().polygon())>);
 }

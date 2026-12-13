@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/ds/flat_hash_map_core.hpp>
 #include <atl/geometry/convex_polygon_tangents_core.hpp>
+#include <atl/geometry/monotone_hull_core.hpp>
 #include <atl/geometry/triangulation_integral.hpp>
 #include <atl/graph/min_cost_flow_capacity_scaling.hpp>
 #include <atl/graph/min_cost_flow_cost_scaling.hpp>
@@ -37,6 +38,11 @@ inline bool split_scalar_map() {
 }
 
 inline bool split_geometry() {
+	atl::geometry::monotone_hull<int> h;
+	h.push({0, 0});
+	h.push({4, 0});
+	h.push({4, 4});
+	if (h.size() != 3 || h.extreme({1, 0}) != 1) return false;
 	std::array const points{atl::geometry::point{0, 0}, atl::geometry::point{4, 0}, atl::geometry::point{0, 4}};
 	return atl::geometry::triangulation_of(points).triangles.size() == 1
 		&& atl::geometry::contains_convex(points, {1, 1}) == atl::geometry::containment::inside

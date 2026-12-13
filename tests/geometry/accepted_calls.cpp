@@ -17,6 +17,7 @@
 #include <atl/geometry/halfplane_intersection.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/manhattan_mst.hpp>
+#include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/point_location.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -608,4 +609,35 @@ namespace geometry_subdivision_accepted {
 
 TEST_CASE("subdivision APIs accept coordinate tiers and borrowed ranges", "[geometry]") {
 	geometry_subdivision_accepted::check<atl::int16>();
+}
+
+TEST_CASE("monotone hull accepts coordinate ranges and sign policies", "[geometry]") {
+	using namespace atl::geometry;
+	auto const exercise = []<coordinate T, sign_policy<T> Policy>(Policy p) {
+		std::array const input{point<T>{0, 2}, point<T>{0, 0}, point<T>{2, 2}, point<T>{2, 0}};
+		monotone_hull<T, Policy> h(input, p);
+		static_assert(vertex_range<decltype(h.polygon())>);
+		static_assert(std::ranges::view<decltype(h.polygon())>);
+		static_assert(std::ranges::random_access_range<decltype(h.polygon_ids())>);
+		static_assert(std::ranges::sized_range<decltype(h.polygon_ids())>);
+		static_assert(std::same_as<std::ranges::range_reference_t<decltype(h.polygon())>, point<T>>);
+		static_assert(std::same_as<std::ranges::range_reference_t<decltype(h.polygon_ids())>, vertex_index>);
+		CHECK(h.size() == 4);
+		CHECK(h.extreme({1, 0}) == 1);
+		CHECK(h.contains({1, 1}) == containment::inside);
+		CHECK(h.tangents({3, 0}).first == 1);
+		CHECK(contains_convex(h.polygon(), {1, 1}, p) == containment::inside);
+		std::size_t count = 0;
+		for ([[maybe_unused]] auto e : antipodal_view(h.polygon(), p)) ++count;
+		CHECK(count >= h.size());
+	};
+	exercise.template operator()<atl::int16>(geometry_accepted_values::counting_policy{});
+	exercise.template operator()<int>(fast{});
+	exercise.template operator()<atl::int64>(approx{0.0});
+	exercise.template operator()<float>(exact{});
+	exercise.template operator()<double>(geometry_accepted_values::derived_policy{});
+	std::vector<point<int>> input{{0, 0}, {1, 1}};
+	auto values = input | std::views::transform([](auto p) { return p; });
+	monotone_hull<int> h(values);
+	CHECK(h.size() == 2);
 }

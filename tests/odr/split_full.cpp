@@ -1,5 +1,6 @@
 #include <atl/ds/flat_hash_map.hpp>
 #include <atl/geometry/convex_polygon_tangents.hpp>
+#include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/triangulation.hpp>
 #include <atl/graph/min_cost_flow.hpp>
 #include <atl/nt/online_convolution.hpp>
