@@ -45,6 +45,11 @@ function(atl_ds_external target benchmark)
             if(NOT lib STREQUAL "PBDS" AND NOT lib STREQUAL "ROPE")
                 target_include_directories(${adapter} SYSTEM PRIVATE "${ATL_BENCH_${lib}_INCLUDE}")
             endif()
+            if(lib STREQUAL "INTRUSIVE" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+                # GCC 15 falsely diagnoses Boost.Intrusive's treap insert_commit_data
+                # after inlining at -O3.
+                target_compile_options(${adapter} PRIVATE -Wno-maybe-uninitialized)
+            endif()
         endif()
         target_compile_definitions(${target} PRIVATE "ATL_BENCH_HAS_${lib}")
         target_link_libraries(${target} PRIVATE ${adapter})
