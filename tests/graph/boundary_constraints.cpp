@@ -608,6 +608,16 @@ namespace graph_cost_constraints {
 	static_assert(min_cost_max_flow_by_cost_scaling_price_update_accepts<int, int> && min_cost_max_flow_by_cost_scaling_price_update_accepts<atl::int128, atl::int128>);
 	static_assert(!min_cost_max_flow_by_cost_scaling_price_update_accepts<unsigned, int> && !min_cost_max_flow_by_cost_scaling_price_update_accepts<int, unsigned>);
 	static_assert(!min_cost_max_flow_by_cost_scaling_price_update_accepts<bool, int> && !min_cost_max_flow_by_cost_scaling_price_update_accepts<int, std::string>);
+
+	template<typename Flow, typename Cost>
+	concept partial_augment_accepts = requires(std::vector<atl::graph::flow_arc<int, int>> const &edges) {
+		atl::experimental::min_cost_max_flow_by_cost_scaling_partial_augment<Flow, Cost>(2, edges, 0, 1);
+	};
+	static_assert(partial_augment_accepts<int, int> && partial_augment_accepts<atl::int128, atl::int128>);
+	static_assert(!partial_augment_accepts<int, double> && !partial_augment_accepts<int, unsigned>);
+	static_assert(!partial_augment_accepts<unsigned, int> && !partial_augment_accepts<bool, int>);
+	static_assert(!partial_augment_accepts<int, std::string>);
+
 }
 
 namespace graph_matching_constraints {
