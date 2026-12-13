@@ -270,9 +270,20 @@ namespace atl {
 			}
 
 			/** @brief Return the single node @p x to the free list (its links are dead). */
+			/**
+			 * @brief Reset a retained payload to release its resources; a failed reset is
+			 *        ignored (the object stays in the free slot) so cleanup never throws.
+			 */
+			static void reset(payload &v) noexcept {
+				try {
+					v = payload{};
+				} catch (...) {
+				}
+			}
+
 			void free_node(uint32 x) {
 				// a heap-owning key or value is released now, not when the id is reused
-				if constexpr (!std::is_trivially_destructible_v<payload>) payloads(x) = payload{};
+				if constexpr (!std::is_trivially_destructible_v<payload>) reset(payloads(x));
 				recycled.push_back(x);
 			}
 
@@ -282,7 +293,7 @@ namespace atl {
 			 */
 			void recycle(uint32 root) {
 				for (uint32 x = root; x != 0;) {
-					if constexpr (!std::is_trivially_destructible_v<payload>) payloads(x) = payload{};
+					if constexpr (!std::is_trivially_destructible_v<payload>) reset(payloads(x));
 					recycled.push_back(x);
 					if (uint32 const l = child(x, 0); l != 0) {
 						x = l;

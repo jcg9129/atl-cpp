@@ -429,13 +429,24 @@ namespace atl {
 			 * @brief Return every node of subtree @p root to the free list: a stackless
 			 *        preorder walk by parent pointers, links left intact until reuse.
 			 */
-			void recycle(uint32 root) {
+			/**
+			 * @brief Reset a retained element to release its resources; a failed reset is
+			 *        ignored (the object stays in the free slot) so cleanup never throws.
+			 */
+			static void reset(T &v) noexcept {
+				try {
+					v = T{};
+				} catch (...) {
+				}
+			}
+
+			void recycle(uint32 root) noexcept {
 				for (uint32 x = root; x != 0;) {
 					// a heap-owning element is released now, not when the id is reused
 					if constexpr (!std::is_trivially_destructible_v<T>) {
-						value(x) = T{};
-						if constexpr (has_op) aggregate(x) = T{};
-						if constexpr (IsReversible && has_op) reversed_aggregate(x) = T{};
+						reset(value(x));
+						if constexpr (has_op) reset(aggregate(x));
+						if constexpr (IsReversible && has_op) reset(reversed_aggregate(x));
 					}
 					recycled.push_back(x);
 					if (uint32 const l = child(x, 0); l != 0) {
