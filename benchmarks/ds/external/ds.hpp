@@ -9,6 +9,9 @@
 #include "workloads.hpp"
 
 namespace ds_bench {
+	checksum absl_run(std::vector<operation> const &);
+	std::string absl_version();
+
 	checksum pbds_run(std::vector<operation> const &, map_workload, bool splay);
 	std::string pbds_version();
 	enum class intrusive_kind { treap,

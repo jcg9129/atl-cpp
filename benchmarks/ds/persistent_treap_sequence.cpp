@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "external/persistent_compare.hpp"
+
 namespace {
 	/** @brief Time a complete workload through a direct, constrained callable. */
 	template<typename Run>
@@ -66,4 +68,8 @@ TEST_CASE("persistent_treap_sequence benchmarks", "[persistent_treap_sequence]")
 	REQUIRE(run_library() == sequence_by_mutable_treap());
 	measure("library persistent -- 2e5 mixed ops", run_library);
 	measure("by mutable treap -- 2e5 mixed ops", sequence_by_mutable_treap);
+}
+
+TEST_CASE("persistent_treap_sequence external common operations", "[persistent_treap_sequence][external]") {
+	ds_bench::persistent_sequence_rows<atl::persistent_treap_sequence<ds_bench::value>>();
 }

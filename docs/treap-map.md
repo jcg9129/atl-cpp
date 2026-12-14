@@ -149,7 +149,9 @@ is timed. Sum queries subtract two prefix sums. This comparison applies to
 addition, not arbitrary ordered monoids. Boost.Intrusive `treap_set`,
 `splay_set` and `avl_set` compare only insert-or-assign/erase/find. Their adapters
 own and individually allocate/free the nodes, including treap priorities.
-Rows explicitly identify missing aggregates.
+Rows explicitly identify missing aggregates. Abseil `absl::btree_map` adds
+only insert-or-assign/erase/find, with no rank/select or range sum. Its row
+uses the same basic operation stream and checksum as atl.
 
 The [treap sequence](treap-sequence.md) and [splay sequence](splay-sequence.md)
 benchmarks compare GNU rope with separate positional insert/erase/read and
@@ -161,7 +163,7 @@ construction, queries, mutations, a final ordered hash and destruction.
 Checksums include query results and the final keys/values or sequence contents,
 and every external row is checked against its atl counterpart before timing.
 
-All five executables use the graph benchmarks' allocation census: one untimed
+These comparison rows use the graph benchmarks' allocation census: one untimed
 replay emits `ATL_BENCH_MEMORY` with peak live bytes and allocation count for
 each row. The benchmark recorder converts bytes to peak MB. This measures
 allocations during replay, excluding prebuilt input streams; it is not process
@@ -177,3 +179,23 @@ external rows. Missing dependencies produce configure status messages.
 GNU pb_ds and rope require GCC's libstdc++, including when using Clang; they
 are omitted with libc++ or MSVC. Boost header detection reuses the graph
 external include prefix. No dependency is downloaded or vendored by this setup.
+
+Abseil is distributed under Apache-2.0. Row names read its LTS release and
+patch macros (validated version: 20250814.1). Header detection looks for
+`absl/container/btree_map.h` under `ATL_BENCH_ORTOOLS_PREFIX/include`
+(default `/opt/or-tools/include`) and `ATL_BENCH_EXTERNAL_PREFIX/include`.
+Only `absl_raw_logging_internal` and `absl_throw_delegate` are linked from
+`lib`, `lib64` or the architecture library directory next to the headers;
+a configure-time btree link check omits the rows if this minimal set fails.
+The adapter uses C++17 when `absl/base/options.h` disables standard ordering,
+or C++20 when it enables it, to match the compiled comparison-helper ABI.
+`ATL_BENCH_ABSL_CXX_STANDARD` can override this for other installations.
+To use a standalone prefix exclusively, set `ATL_BENCH_ORTOOLS_PREFIX` to an
+absent directory and `ATL_BENCH_EXTERNAL_PREFIX` to that prefix.
+
+Persistent [vector](persistent-vector.md#external-benchmark-comparisons),
+[array](persistent-array.md#external-benchmark-comparisons) and
+[treap sequence](persistent-treap-sequence.md#external-benchmark-comparisons)
+benchmarks also compare retained versions with immer 0.8.1
+(Boost Software License 1.0), found as private headers under the external
+prefix or the system include directories.

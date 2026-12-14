@@ -98,6 +98,9 @@ namespace ds_bench {
 #ifdef ATL_BENCH_HAS_PBDS
 		for (bool splay : {false, true}) REQUIRE(pbds_run(ops, Work, splay) == expected);
 #endif
+#ifdef ATL_BENCH_HAS_ABSL
+		if constexpr (Work == map_workload::basic) REQUIRE(absl_run(ops) == expected);
+#endif
 #ifdef ATL_BENCH_HAS_INTRUSIVE
 		if constexpr (Work == map_workload::basic)
 			for (auto kind : {intrusive_kind::treap, intrusive_kind::splay, intrusive_kind::avl}) REQUIRE(intrusive_run(ops, kind) == expected);
@@ -138,6 +141,13 @@ namespace ds_bench {
 																											: "avl_set";
 					atl_bench::measure("Boost.Intrusive " + std::string(name) + " (no aggregate) -- " + shape + intrusive_version(), run, true);
 				}
+			}
+#endif
+#ifdef ATL_BENCH_HAS_ABSL
+			if constexpr (Work == map_workload::basic) {
+				auto run = [&] { return absl_run(ops); };
+				REQUIRE(run() == expected);
+				atl_bench::measure("absl::btree_map (no rank/select/range sum) -- " + shape + absl_version(), run, true);
 			}
 #endif
 			// Also consume the reference when every external library is disabled.
