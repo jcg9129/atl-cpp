@@ -19,10 +19,10 @@
 
 namespace atl {
 	/**
-	 * @brief Implicit treap: a sequence with expected O(log n) surgery anywhere.
+	 * @brief Implicit treap: a sequence with expected amortized O(log n) surgery anywhere.
 	 *
 	 * A randomized balanced tree ordered by *position* (no keys): insert or erase
-	 * at any index, split off a suffix, concatenate — all expected O(log n) —
+	 * at any index, split off a suffix, concatenate — all expected amortized O(log n) —
 	 * with the segment-tree algebra available on top. Capability is opt-in
 	 * through the template arguments, in the `lazy_segment_tree` vocabulary:
 	 *
@@ -35,13 +35,13 @@ namespace atl {
 	 *
 	 * Sequences derived from one origin (via `split` / copies) share a node
 	 * pool; each handle owns its nodes (destruction recycles them). `concat`
-	 * requires the shared pool. Copying is a deep O(n) clone — use `split` /
-	 * moves for the cheap paths. A moved-from handle is empty and only good for
-	 * destruction or assignment. Priorities are seeded per process (see `atl::set_hash_seed`), expected bounds assume inputs independent of the seed; worst-case depth is linear.
+	 * requires the shared pool. Copying is a deep amortized O(n) rebuild — use `split` /
+	 * moves for the cheap paths. A moved-from handle is empty and supports
+	 * destruction, assignment, clear, size and empty. Priorities are seeded per process (see `atl::set_hash_seed`), expected bounds assume inputs independent of the seed; worst-case depth is linear.
 	 *
 	 * @note References returned by `at` point into the shared pool's node
 	 *       storage: any call that allocates a node (`insert`, `push_back`,
-	 *       `push_front`, copying, building) on this handle **or any handle
+	 *       `push_front`, every `emplace*`, copying, copy assignment, building) on this handle **or any handle
 	 *       sharing its pool** may reallocate it and dangle them. Copy the
 	 *       value out before mutating.
 	 *
@@ -83,7 +83,7 @@ namespace atl {
 		};
 
 		struct tag_slot {
-			F tag;
+			std::conditional_t<has_tags, F, no_slot> tag;
 		};
 
 		struct reversed_slot {
@@ -111,7 +111,7 @@ namespace atl {
 		 */
 		struct pool {
 			std::vector<node> nodes;
-			std::vector<uint32> recycled;
+			uint32 recycled = 0;
 			uint64 rng;
 			[[no_unique_address]] slot<Op> op;
 			[[no_unique_address]] slot<Mapping> mapping;
@@ -148,6 +148,41 @@ namespace atl {
 			uint32 size(uint32 t) const { return nodes[t].size; }
 
 			uint32 priority(uint32 t) const { return nodes[t].priority; }
+
+			// Recovery preserves ownership even when algebra cannot be called again.
+			// Aggregates and lazy state may be unspecified after a callable throws.
+			void recover_left(uint32 t, uint32 l) noexcept {
+				nodes[t].left = l;
+				nodes[t].size = 1 + size(l) + size(nodes[t].right);
+			}
+
+			void recover_right(uint32 t, uint32 r) noexcept {
+				nodes[t].right = r;
+				nodes[t].size = 1 + size(nodes[t].left) + size(r);
+			}
+
+			uint32 recover_merge(uint32 a, uint32 b) noexcept {
+				if (a == 0 || b == 0) return a | b;
+				if (priority(a) < priority(b)) {
+					recover_left(b, recover_merge(a, nodes[b].left));
+					return b;
+				}
+				recover_right(a, recover_merge(nodes[a].right, b));
+				return a;
+			}
+
+			std::pair<uint32, uint32> recover_split(uint32 t, uint32 k) noexcept {
+				if (t == 0) return {0, 0};
+				uint32 const ls = size(nodes[t].left);
+				if (ls < k) {
+					auto const parts = recover_split(nodes[t].right, k - ls - 1);
+					recover_right(t, parts.first);
+					return {t, parts.second};
+				}
+				auto const parts = recover_split(nodes[t].left, k);
+				recover_left(t, parts.second);
+				return {parts.first, t};
+			}
 
 			// Branchless in-order aggregate: the null sentinel's aggregate holds
 			// s_identity (established at construction, never rebound), so folding
@@ -230,7 +265,7 @@ namespace atl {
 
 			/**
 			 * @brief A fresh detached node holding `T(args...)`: one construction
-			 *        plus one move into the slot.
+			 *        plus one move into the slot; growth can relocate existing nodes.
 			 */
 			template<typename... Args>
 				requires std::constructible_from<T, Args...>
@@ -238,61 +273,60 @@ namespace atl {
 				// built before the node array may grow: an argument can alias an
 				// element of this very pool (clone, `emplace_back(s.at(0))`)
 				T value(std::forward<Args>(args)...);
-				uint32 id;
-				if (!recycled.empty()) {
-					id = recycled.back();
-					recycled.pop_back();
-				} else {
-					// ids are 32-bit; id 0 is the null sentinel
+				bool const reused = recycled != 0;
+				uint32 const id = reused ? recycled : uint32(nodes.size());
+				if (!reused) {
 					atl_assert(nodes.size() < (std::numeric_limits<uint32>::max)());
 					nodes.emplace_back();
-					id = uint32(nodes.size() - 1);
 				}
 				node &nd = nodes[id];
-				nd.value = std::move(value);
+				try {
+					nd.value = std::move(value);
+					if constexpr (has_op) nd.aggregate = nd.value;
+					if constexpr (IsReversible && has_op) nd.reversed_aggregate = nd.value;
+					if constexpr (has_tags) nd.tag = tag_identity;
+				} catch (...) {
+					if (!reused)
+						nodes.pop_back();
+					else
+						release_payload(id);
+					throw;
+				}
+				if (reused) recycled = nd.right;
 				nd.left = nd.right = 0;
 				nd.size = 1;
 				nd.priority = uint32(detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL) >> 32);
-				if constexpr (has_op) nd.aggregate = nd.value;
-				if constexpr (IsReversible && has_op) nd.reversed_aggregate = nd.value;
 				if constexpr (IsReversible) nd.is_reversed = false;
-				if constexpr (has_tags) nd.tag = tag_identity;
 				return id;
 			}
 
-			void recycle(uint32 t) {
+			void release_payload(uint32 t) noexcept {
+				// Releasing retained resources must not add a throwing requirement to
+				// destruction. A failed reset leaves a live object in the free slot.
+				[[maybe_unused]] auto const reset = []<typename Value>(Value &value) noexcept {
+					try {
+						value = Value{};
+					} catch (...) {
+					}
+				};
+				node &nd = nodes[t];
+				if constexpr (!std::is_trivially_destructible_v<T>) {
+					reset(nd.value);
+					if constexpr (has_op) reset(nd.aggregate);
+					if constexpr (IsReversible && has_op) reset(nd.reversed_aggregate);
+				}
+				if constexpr (has_tags && !std::is_trivially_destructible_v<F>) reset(nd.tag);
+			}
+
+			void recycle(uint32 &t) noexcept {
 				if (t == 0) return;
+				// Reset resources before putting this slot on the intrusive free list.
+				release_payload(t);
 				recycle(nodes[t].left);
 				recycle(nodes[t].right);
-				// a heap-owning element is released now, not when the id is reused
-				if constexpr (!std::is_trivially_destructible_v<T>) {
-					node &nd = nodes[t];
-					nd.value = T{};
-					if constexpr (has_op) nd.aggregate = T{};
-					if constexpr (IsReversible && has_op) nd.reversed_aggregate = T{};
-				}
-				recycled.push_back(t);
-			}
-
-			/**
-			 * @brief Deep structural copy of a subtree (priorities kept: the copy is an
-			 * independent tree, so sharing them is harmless).
-			 */
-			uint32 clone(uint32 t) {
-				if (t == 0) return 0;
-				uint32 const l = clone(nodes[t].left), r = clone(nodes[t].right);
-				uint32 const id = make(nodes[t].value);
-				node &nd = nodes[id];
-				node const &src = nodes[t];
-				nd.priority = src.priority;
-				if constexpr (has_tags) nd.tag = src.tag;
-				if constexpr (IsReversible) nd.is_reversed = src.is_reversed;
-				nd.left = l;
-				nd.right = r;
-				pull(id);
-				if constexpr (has_op) nd.aggregate = src.aggregate; // pull is tag-blind; the source aggregate is authoritative
-				if constexpr (IsReversible && has_op) nd.reversed_aggregate = src.reversed_aggregate;
-				return id;
+				uint32 const id = std::exchange(t, 0);
+				nodes[id].right = recycled;
+				recycled = id;
 			}
 		};
 
@@ -307,20 +341,39 @@ namespace atl {
 			return base::split_at(*pool_, t, uint32(k));
 		}
 
-		// (prefix [0, l), middle [l, r), suffix [r, n))
+		// Detached roots remain owned until the operation commits. Recovery does
+		// not invoke user algebra: a second exception must not escape unwinding.
 		struct parts {
-			uint32 prefix, middle, suffix;
+			treap_sequence &owner;
+			uint32 prefix, middle = 0, suffix = 0;
+			bool active = true;
+
+			explicit parts(treap_sequence &sequence) : owner(sequence), prefix(sequence.root_) {}
+
+			parts(parts const &) = delete;
+
+			~parts() {
+				if (active) owner.root_ = owner.pool_->recover_merge(owner.pool_->recover_merge(prefix, middle), suffix);
+			}
+
+			void split(std::size_t l, std::size_t r) {
+				auto const first = owner.split_prefix(prefix, r);
+				prefix = first.first;
+				suffix = first.second;
+				auto const second = owner.split_prefix(prefix, l);
+				prefix = second.first;
+				middle = second.second;
+			}
+
+			void join() {
+				prefix = base::merge(*owner.pool_, prefix, middle);
+				middle = 0;
+				prefix = base::merge(*owner.pool_, prefix, suffix);
+				suffix = 0;
+				owner.root_ = prefix;
+				active = false;
+			}
 		};
-
-		parts split_range(std::size_t l, std::size_t r) {
-			auto [ab, c] = split_prefix(root_, r);
-			auto [a, b] = split_prefix(ab, l);
-			return {a, b, c};
-		}
-
-		void rejoin(uint32 a, uint32 b, uint32 c) {
-			root_ = base::merge(*pool_, base::merge(*pool_, a, b), c);
-		}
 
 		// Fold of the non-empty [l, r) inside subtree t (subtree-local indices),
 		// accumulating pending path tags instead of settling them, and — on the
@@ -363,11 +416,11 @@ namespace atl {
 			};
 			if (l == ls) { // value, maybe right part
 				T v = value_of();
-				return r > ls + 1 ? pool_->fold_values(std::move(v), fold(rc, 0, r - ls - 1)) : v;
+				return r > ls + 1 ? T(pool_->fold_values(std::move(v), fold(rc, 0, r - ls - 1))) : v;
 			}
 			T left_part = fold(lc, l, ls);
 			T v = pool_->fold_values(std::move(left_part), value_of());
-			return r > ls + 1 ? pool_->fold_values(std::move(v), fold(rc, 0, r - ls - 1)) : v;
+			return r > ls + 1 ? T(pool_->fold_values(std::move(v), fold(rc, 0, r - ls - 1))) : v;
 		}
 
 		/**
@@ -383,9 +436,29 @@ namespace atl {
 		template<std::ranges::range Source, std::input_iterator It, std::sentinel_for<It> Se>
 			requires requires(It it) { static_cast<T>(detail::forward_element<Source>(*it)); }
 		uint32 build_tree(It it, Se last) {
-			std::vector<uint32> spine;
+			std::vector<uint32> ids, spine;
+
+			struct cleanup {
+				pool &storage;
+				std::vector<uint32> &allocated;
+				bool active = true;
+
+				~cleanup() {
+					if (active)
+						for (uint32 id : allocated) {
+							storage.nodes[id].left = storage.nodes[id].right = 0;
+							storage.recycle(id);
+						}
+				}
+			} guard{*pool_, ids};
+
 			for (; it != last; ++it) {
-				uint32 const id = pool_->make(static_cast<T>(detail::forward_element<Source>(*it)));
+				// Reserve before allocating the next node, so tracking cannot throw.
+				if (ids.size() == ids.capacity()) ids.reserve(ids.empty() ? 1 : 2 * ids.size());
+				ids.push_back(pool_->make(static_cast<T>(detail::forward_element<Source>(*it))));
+			}
+			spine.reserve(ids.size());
+			for (uint32 id : ids) {
 				uint32 evicted = 0;
 				while (!spine.empty() && pool_->nodes[spine.back()].priority < pool_->nodes[id].priority) {
 					evicted = spine.back();
@@ -397,7 +470,56 @@ namespace atl {
 				spine.push_back(id);
 			}
 			for (std::size_t i = spine.size(); i-- > 0;) pool_->pull(spine[i]);
+			guard.active = false;
 			return spine.empty() ? 0 : spine.front();
+		}
+
+		template<typename Pred>
+		bool search_prefix(uint32 t, std::size_t offset, std::size_t l, bool is_flipped,
+						   slot<F> const &tag, T &acc, std::size_t &boundary, Pred &pred) const {
+			if (t == 0 || offset + pool_->nodes[t].size <= l) return true;
+			node const &nd = pool_->nodes[t];
+			if (offset >= l) {
+				T const &whole = [&]() -> T const & {
+					if constexpr (IsReversible)
+						return is_flipped ? nd.reversed_aggregate : nd.aggregate;
+					else
+						return nd.aggregate;
+				}();
+				T candidate = [&]() -> T {
+					if constexpr (has_tags)
+						return pool_->fold_values(acc, pool_->map_value(tag, whole));
+					else
+						return pool_->fold_values(acc, whole);
+				}();
+				if (std::invoke(pred, std::as_const(candidate))) {
+					acc = std::move(candidate);
+					boundary = offset + nd.size;
+					return true;
+				}
+			}
+			if constexpr (IsReversible) is_flipped = is_flipped != nd.is_reversed;
+			uint32 const lc = is_flipped ? nd.right : nd.left, rc = is_flipped ? nd.left : nd.right;
+			std::size_t const position = offset + pool_->nodes[lc].size;
+			slot<F> const below = [&] {
+				if constexpr (has_tags)
+					return pool_->compose_tags(tag, nd.tag);
+				else
+					return slot<F>{};
+			}();
+			if (!search_prefix(lc, offset, l, is_flipped, below, acc, boundary, pred)) return false;
+			if (position >= l) {
+				T candidate = [&]() -> T {
+					if constexpr (has_tags)
+						return pool_->fold_values(acc, pool_->map_value(tag, nd.value));
+					else
+						return pool_->fold_values(acc, nd.value);
+				}();
+				if (!std::invoke(pred, std::as_const(candidate))) return false;
+				acc = std::move(candidate);
+				boundary = position + 1;
+			}
+			return search_prefix(rc, position + 1, l, is_flipped, below, acc, boundary, pred);
 		}
 
 		template<typename Visit>
@@ -433,7 +555,7 @@ namespace atl {
 			requires(!has_op)
 			: pool_(std::make_shared<pool>()) {}
 
-		/** @brief @p n copies of @p fill (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief @p n copies of @p fill (plain tier). @complexity amortized O(n) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence(std::size_t n, T fill)
 			requires(!has_op)
 			: pool_(std::make_shared<pool>()) {
@@ -443,7 +565,7 @@ namespace atl {
 
 		/** @brief From initial values (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
 		template<std::ranges::sized_range R>
-			requires(!has_op && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
+			requires(!has_op && std::ranges::input_range<R> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		explicit treap_sequence(R &&values) : pool_(std::make_shared<pool>()) {
 			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
 		}
@@ -463,7 +585,7 @@ namespace atl {
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<std::ranges::sized_range R, typename OpArg = Op>
-			requires(has_op && !has_tags && std::same_as<OpArg, Op>
+			requires(has_op && !has_tags && std::ranges::input_range<R> && std::same_as<OpArg, Op>
 					 && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op) : pool_(std::make_shared<pool>(detail::move_or_copy(op), slot<Mapping>{}, slot<Compose>{}, std::move(s_identity))) {
 			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
@@ -491,25 +613,33 @@ namespace atl {
 		template<std::ranges::sized_range R, typename OpArg = Op, typename FArg = F, typename MapArg = Mapping,
 				 typename CompArg = Compose>
 			requires(has_tags && std::same_as<OpArg, Op> && std::same_as<FArg, F> && std::same_as<MapArg, Mapping>
-					 && std::same_as<CompArg, Compose> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
+					 && std::same_as<CompArg, Compose> && std::ranges::input_range<R> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping,
 					   std::type_identity_t<CompArg> compose)
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose), std::move(s_identity), std::move(f_identity))) {
 			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
 		}
 
-		/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
-		treap_sequence(treap_sequence const &o) : pool_(o.pool_), root_(o.pool_ ? o.pool_->clone(o.root_) : 0) {}
+		/** @brief Rebuild a copy with independent priorities in the source pool. @param o Source handle. @complexity amortized O(source size) @note Not constexpr (uses a shared_ptr node pool). */
+		treap_sequence(treap_sequence const &o) : pool_(o.pool_) {
+			if (!pool_) return;
+			// Copies can be concatenated with their source: independent priorities
+			// and a fresh Cartesian build are required to retain expected balance.
+			std::vector<T> values;
+			values.reserve(o.size());
+			o.for_each([&](T const &value) { values.push_back(value); });
+			root_ = build_tree<std::vector<T>>(values.begin(), values.end());
+		}
 
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence(treap_sequence &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
 
-		/** @brief Recycle this tree, then clone the source into its pool. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity amortized O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence &operator=(treap_sequence const &o) {
 			if (this != &o) {
-				if (pool_) pool_->recycle(root_);
-				pool_ = o.pool_;
-				root_ = pool_ ? pool_->clone(o.root_) : 0;
+				treap_sequence copy(o);
+				std::swap(pool_, copy.pool_);
+				std::swap(root_, copy.root_);
 			}
 			return *this;
 		}
@@ -525,7 +655,7 @@ namespace atl {
 			return *this;
 		}
 
-		/** @brief Recycle this handle's nodes into its shared pool. @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Recycle this handle's nodes into its shared pool. @complexity O(n), plus O(pool slots ever constructed) for the last pool owner @note Not constexpr (uses a shared_ptr node pool). */
 		~treap_sequence() {
 			if (pool_) pool_->recycle(root_);
 		}
@@ -538,77 +668,91 @@ namespace atl {
 
 		/**
 		 * @brief Insert @p x before position @p i. @pre `i <= size()`
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void insert(std::size_t i, T x) {
 			atl_assert(pool_ && i <= size());
-			auto [l, r] = split_prefix(root_, i);
-			root_ = base::merge(*pool_, base::merge(*pool_, l, pool_->make(std::move(x))), r);
+			emplace(i, std::move(x));
 		}
 
-		/** @brief Remove the element at @p i. @pre `i < size()` @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Remove the element at @p i. @pre `i < size()` @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void erase(std::size_t i) { erase(i, i + 1); }
 
 		/** @brief Remove `[l, r)`. @pre `l <= r <= size()` @complexity expected O(log n + r - l) @note Not constexpr (uses a shared_ptr node pool). */
 		void erase(std::size_t l, std::size_t r) {
 			atl_assert(pool_ && l <= r && r <= size());
-			auto [a, b, c] = split_range(l, r);
-			pool_->recycle(b);
-			root_ = base::merge(*pool_, a, c);
+			parts pieces(*this);
+			pieces.split(l, r);
+			pieces.prefix = base::merge(*pool_, pieces.prefix, pieces.suffix);
+			pieces.suffix = 0;
+			// Recycle only after the throwing merge has completed.
+			pool_->recycle(pieces.middle);
+			root_ = pieces.prefix;
+			pieces.active = false;
 		}
 
-		/** @brief Append @p x. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Append @p x. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void push_back(T x) {
-			atl_assert(pool_);
-			root_ = base::merge(*pool_, root_, pool_->make(std::move(x)));
+			emplace_back(std::move(x));
 		}
 
-		/** @brief Prepend @p x. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Prepend @p x. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void push_front(T x) {
-			atl_assert(pool_);
-			root_ = base::merge(*pool_, pool_->make(std::move(x)), root_);
+			emplace_front(std::move(x));
 		}
 
 		/**
 		 * @brief Insert `T(args...)` before position @p i: built once from
-		 *        @p args and moved into the pool's node (no copy, one move).
-		 * @pre `i <= size()` @complexity expected O(log n)
+		 *        @p args and moved into the pool's node (growth may relocate existing values).
+		 * @pre `i <= size()` @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		void emplace(std::size_t i, Args &&...args) {
 			atl_assert(pool_ && i <= size());
-			auto [l, r] = split_prefix(root_, i);
-			root_ = base::merge(*pool_, base::merge(*pool_, l, pool_->make(std::forward<Args>(args)...)), r);
+			uint32 const fresh = pool_->make(std::forward<Args>(args)...);
+			parts pieces(*this);
+			pieces.middle = fresh;
+			auto const divided = split_prefix(pieces.prefix, i);
+			pieces.prefix = divided.first;
+			pieces.suffix = divided.second;
+			pieces.join();
 		}
 
-		/** @brief Append `T(args...)`. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Append `T(args...)`. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		void emplace_back(Args &&...args) {
 			atl_assert(pool_);
-			root_ = base::merge(*pool_, root_, pool_->make(std::forward<Args>(args)...));
+			uint32 const fresh = pool_->make(std::forward<Args>(args)...);
+			parts pieces(*this);
+			pieces.middle = fresh;
+			pieces.join();
 		}
 
-		/** @brief Prepend `T(args...)`. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Prepend `T(args...)`. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		void emplace_front(Args &&...args) {
 			atl_assert(pool_);
-			root_ = base::merge(*pool_, pool_->make(std::forward<Args>(args)...), root_);
+			uint32 const fresh = pool_->make(std::forward<Args>(args)...);
+			parts pieces(*this);
+			pieces.middle = pieces.prefix;
+			pieces.prefix = fresh;
+			pieces.join();
 		}
 
-		/** @brief Remove the last element. @pre `!empty()`. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Remove the last element. @pre `!empty()`. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void pop_back() { erase(size() - 1); }
 
-		/** @brief Remove the first element. @pre `!empty()`. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Remove the first element. @pre `!empty()`. @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void pop_front() { erase(0); }
 
 		/**
 		 * @brief The value at @p i (plain reference — no tags exist to settle).
-		 * @pre `i < size()` @complexity expected O(log n)
+		 * @pre `i < size()` @complexity expected amortized O(log n)
 		 * @note The reference is invalidated by any node allocation on a
 		 *       handle sharing this pool (see the class note).
 		 */
@@ -635,7 +779,7 @@ namespace atl {
 
 		/**
 		 * @brief The value at @p i, with pending path tags folded in on the fly —
-		 * read-only. @pre `i < size()` @complexity expected O(log n)
+		 * read-only. @pre `i < size()` @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		[[nodiscard]] T at(std::size_t i) const
@@ -660,21 +804,22 @@ namespace atl {
 			}
 		}
 
-		/** @brief Assign @p x to position @p i. @pre `i < size()` @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Assign @p x to position @p i. @pre `i < size()` @complexity expected amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
 		void set(std::size_t i, T x) {
 			atl_assert(pool_ && i < size());
-			auto [a, b, c] = split_range(i, i + 1); // b: a single, settled node
-			node &nd = pool_->nodes[b];
+			parts pieces(*this);
+			pieces.split(i, i + 1);
+			node &nd = pool_->nodes[pieces.middle];
 			nd.value = std::move(x);
 			if constexpr (has_op) nd.aggregate = nd.value;
 			if constexpr (IsReversible && has_op) nd.reversed_aggregate = nd.value;
-			rejoin(a, b, c);
+			pieces.join();
 		}
 
 		/**
 		 * @brief Fold of `[l, r)`, or `s_identity` if empty. A read-only two-boundary
 		 * descent (pending tags accumulated, never settled) — const, no
-		 * restructuring. @pre `l <= r <= size()` @complexity expected O(log n)
+		 * restructuring. @pre `l <= r <= size()` @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		[[nodiscard]] T fold(std::size_t l, std::size_t r) const
@@ -698,22 +843,23 @@ namespace atl {
 
 		/**
 		 * @brief Apply tag @p f to every element of `[l, r)`. @pre `l <= r <= size()`
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
-		void apply(std::size_t l, std::size_t r, FArg const &f) {
+		void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> const &f) {
 			atl_assert(pool_ && l <= r && r <= size());
 			if (l == r) return;
-			auto [a, b, c] = split_range(l, r);
-			pool_->apply_tag(b, f);
-			rejoin(a, b, c);
+			parts pieces(*this);
+			pieces.split(l, r);
+			pool_->apply_tag(pieces.middle, f);
+			pieces.join();
 		}
 
 		/**
 		 * @brief Reverse the order of `[l, r)`. @pre `l <= r <= size()`
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void reverse(std::size_t l, std::size_t r)
@@ -721,15 +867,16 @@ namespace atl {
 		{
 			atl_assert(pool_ && l <= r && r <= size());
 			if (r - l < 2) return;
-			auto [a, b, c] = split_range(l, r);
-			pool_->flip(b);
-			rejoin(a, b, c);
+			parts pieces(*this);
+			pieces.split(l, r);
+			pool_->flip(pieces.middle);
+			pieces.join();
 		}
 
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires
 		 * `pred` monotone and `pred(s_identity)`. @pre `l <= size()`
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<typename Pred>
@@ -738,37 +885,16 @@ namespace atl {
 			requires(has_op)
 		{
 			atl_assert(pool_ && l <= size() && std::invoke(pred, std::as_const(pool_->element_identity)));
-			auto [a, b] = split_prefix(root_, l);
-			std::size_t count = 0;
 			T acc = pool_->element_identity;
-			for (uint32 t = b; t != 0;) {
-				t = pool_->push(t);
-				node const &nd = pool_->nodes[t];
-				if (nd.left != 0) {
-					if (T cand = pool_->fold_values(acc, pool_->nodes[nd.left].aggregate); std::invoke(pred, std::as_const(cand))) {
-						acc = std::move(cand);
-						count += pool_->nodes[nd.left].size;
-					} else {
-						t = nd.left;
-						continue;
-					}
-				}
-				if (T cand = pool_->fold_values(acc, nd.value); std::invoke(pred, std::as_const(cand))) {
-					acc = std::move(cand);
-					++count;
-					t = nd.right;
-				} else {
-					break;
-				}
-			}
-			root_ = base::merge(*pool_, a, b);
-			return l + count;
+			std::size_t boundary = l;
+			search_prefix(root_, 0, l, false, pool_->tag_identity, acc, boundary, pred);
+			return boundary;
 		}
 
 		/**
 		 * @brief Detach and return `[i, size())`; this sequence keeps `[0, i)`. The two
 		 * share the pool (so `concat` between them stays O(log n)).
-		 * @pre `i <= size()` @complexity expected O(log n)
+		 * @pre `i <= size()` @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		[[nodiscard]] treap_sequence split(std::size_t i) {
@@ -790,13 +916,14 @@ namespace atl {
 
 		/**
 		 * @brief Append @p other (emptied by the call). @pre Distinct source on the same pool (a sequence
-		 * derived from this one via split/copy). @complexity expected O(log n)
+		 * derived from this one via split/copy). @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void concat(treap_sequence &&other) {
 			atl_assert(this != &other && pool_ && other.pool_ == pool_);
-			root_ = base::merge(*pool_, root_, other.root_);
-			other.root_ = 0;
+			parts pieces(*this);
+			pieces.middle = std::exchange(other.root_, 0);
+			pieces.join();
 		}
 
 		/** @brief In-order visit of every element's current value. @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */

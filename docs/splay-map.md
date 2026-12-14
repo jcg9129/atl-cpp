@@ -67,7 +67,8 @@ whose tuple components construct the key and mapped type. Owning rvalues move;
 views and borrowed/lvalue ranges copy; prvalues move. Update and visit
 constraints check lvalue invocation and the update's convertible result.
 
-Copy construction/assignment deep-clones nodes into the source pool. Moves
+Copy construction/assignment deep-clones nodes into the source pool. Assignment
+builds a temporary before replacing the destination. Moves
 transfer the handle. Destruction recycles the owned nodes. A moved-from handle
 may be destroyed, assigned, cleared or queried for emptiness; operations that
 need its pool require an active handle. These containers are runtime-only
