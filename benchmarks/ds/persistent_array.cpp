@@ -85,6 +85,8 @@ TEST_CASE("persistent array benchmarks", "[persistent_array]") {
 	};
 }
 
+#include "external/persistent_compare.hpp"
+
 namespace {
 	/** @brief A node-arena model of reserve_extra: exact or geometric. */
 	template<bool IsGeometric>
@@ -204,4 +206,8 @@ TEST_CASE("persistent_array arena growth and build reservation", "[persistent_ar
 	BENCHMARK("arena model, 2000 ops x 7 nodes, by exact growth") { return reserve_extra_by_growth_policy<false>(2000, 7); };
 	BENCHMARK("arena model, 2000 ops x 7 nodes, by geometric growth") { return reserve_extra_by_growth_policy<true>(2000, 7); };
 	BENCHMARK("arena model, 2e5 ops x 7 nodes, by geometric growth") { return reserve_extra_by_growth_policy<true>(200000, 7); };
+}
+
+TEST_CASE("persistent_array external common operations", "[persistent_array][external]") {
+	ds_bench::indexed_rows<ds_bench::indexed_workload::set, atl::persistent_array<ds_bench::value>>(1u << 20, 200'000);
 }

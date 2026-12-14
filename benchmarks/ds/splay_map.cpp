@@ -25,6 +25,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include "external/compare.hpp"
 
 using atl::uint32;
 using atl::uint64;
@@ -210,7 +211,7 @@ TEST_CASE("splay_map benchmarks: uniform random insert/find/erase", "[splay_map]
 		auto const expected = compute_checksum(map_by_std_map{});
 		for_each_kind([&]<map_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "uniform insert/find/erase", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "uniform insert/find/erase", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -230,7 +231,7 @@ TEST_CASE("splay_map benchmarks: Zipf finds", "[splay_map]") {
 			auto const expected = compute_checksum(map_by_std_map{});
 			for_each_kind([&]<map_workload_kind Kind>(Kind) {
 				REQUIRE(compute_checksum(Kind{}) == expected);
-				BENCHMARK(label(Kind::name, shape, n)) { return compute_checksum(Kind{}); };
+				atl_bench::measure(label(Kind::name, shape, n), [&] { return compute_checksum(Kind{}); });
 			});
 		}
 	}
@@ -259,7 +260,7 @@ TEST_CASE("splay_map benchmarks: sequential next chains", "[splay_map]") {
 		auto const expected = compute_checksum(map_by_std_map{});
 		for_each_kind([&]<map_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "sequential next chains (1e3 long)", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "sequential next chains (1e3 long)", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -281,7 +282,7 @@ TEST_CASE("splay_map benchmarks: sliding working set", "[splay_map]") {
 		auto const expected = compute_checksum(map_by_std_map{});
 		for_each_kind([&]<map_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "working set (window 1e3) finds", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "working set (window 1e3) finds", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
 }
@@ -297,7 +298,11 @@ TEST_CASE("splay_map benchmarks: sorted-order inserts", "[splay_map]") {
 		auto const expected = compute_checksum(map_by_std_map{});
 		for_each_kind([&]<map_workload_kind Kind>(Kind) {
 			REQUIRE(compute_checksum(Kind{}) == expected);
-			BENCHMARK(label(Kind::name, "sorted-order inserts", n)) { return compute_checksum(Kind{}); };
+			atl_bench::measure(label(Kind::name, "sorted-order inserts", n), [&] { return compute_checksum(Kind{}); });
 		});
 	}
+}
+
+TEST_CASE("splay_map external common operations", "[splay_map][external]") {
+	ds_bench::map_rows<atl::splay_map<int, ll>, atl::splay_map<int, ll, std::ranges::less, std::plus<>>>();
 }

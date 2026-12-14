@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "external/persistent_compare.hpp"
+
 namespace {
 	/** @brief Time a complete workload through a direct, constrained callable. */
 	template<typename Run>
@@ -126,4 +128,9 @@ TEST_CASE("persistent_list push_front copy vs move of the version", "[persistent
 		for (int64 x : values) v = std::move(v).push_front(x);
 		return v[0];
 	});
+}
+
+TEST_CASE("persistent_vector external common operations", "[persistent_vector][external]") {
+	ds_bench::indexed_rows<ds_bench::indexed_workload::push, atl::persistent_vector<ds_bench::value>>(0, 1'000'000);
+	ds_bench::indexed_rows<ds_bench::indexed_workload::set, atl::persistent_vector<ds_bench::value>>(1'000'000, 200'000);
 }

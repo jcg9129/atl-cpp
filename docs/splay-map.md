@@ -175,3 +175,6 @@ identity. Sorted construction and copies use the engine's balanced build.
  [Treap sequence](treap-sequence.md), [Splay engine](splay-engine.md),
 [Treap map](treap-map.md),
 [Hierarchical bitset](hierarchical-bitset.md).
+
+Optional external benchmark rows, common-operation fairness notes and dependency
+setup are described in [external benchmark comparisons](treap-map.md#external-benchmark-comparisons).

@@ -210,3 +210,6 @@ carries pending tags and reversal parity in an explicit stack.
  [Splay engine](splay-engine.md),
 [Treap sequence](treap-sequence.md),
 [Lazy segment tree](lazy-segment-tree.md).
+
+Optional external benchmark rows, common-operation fairness notes and dependency
+setup are described in [external benchmark comparisons](treap-map.md#external-benchmark-comparisons).

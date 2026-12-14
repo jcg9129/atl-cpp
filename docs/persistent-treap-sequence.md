@@ -84,6 +84,30 @@ give 247/259 ms for the library versus 104/106 ms for the mutable
 treap on 2e5 mixed operations. The persistent library loses this comparison;
 the mutable contender does not retain versions.
 
+## External benchmark comparisons
+
+The benchmark includes a separate common workload against immer 0.8.1 (Boost
+Software License 1.0). It compares positional insert/erase, split (immer
+take/drop), concat and at with `immer::flex_vector`, without aggregates, tags or
+reversal. Every produced version stays alive until the replay ends on both
+sides; reads address the same old versions. Edits advance the latest version;
+both split halves and the concatenated rotation stay alive. Construction,
+mutations, old-version reads, checksums and destruction are included. Small
+independent oracles scan every retained version, and each external row is
+checked against the atl checksum before timing. Peak allocation MB uses the same
+census as the [map comparisons](treap-map.md#external-benchmark-comparisons).
+immer runs with its default memory policy; its free lists keep a bounded number of
+nodes, so they barely change the census; all calls use persistent const handles.
+
+Install `libimmer-dev` (0.8.1), or put its headers under
+`<prefix>/include/immer` and configure with `-DATL_BENCH_EXTERNAL=ON
+-DATL_BENCH_EXTERNAL_PREFIX=<prefix>`. The headers stay private to the adapter;
+missing headers omit the external rows with a configure status message. immer
+0.8.1 has no public version macros, so the adapter labels the supported version
+explicitly. `ATL_BENCH_EXTERNAL=OFF` disables external rows. `--skip-benchmarks`
+checks checksums without timing; `ATL_BENCH_ROW` filters row names for timing
+and memory probes. No dependency is downloaded.
+
 ## Pitfalls and notes
 
 A saturated size represents any logical length at or above 2^32-1. Only

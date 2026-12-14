@@ -1,5 +1,5 @@
 # External graph dependencies are private to benchmarks and never reach atl consumers.
-set(ATL_BENCH_EXTERNAL_PREFIX "" CACHE PATH "Prefix for optional graph libraries")
+set(ATL_BENCH_EXTERNAL_PREFIX "" CACHE PATH "Prefix for optional benchmark libraries")
 set(ATL_BENCH_ORTOOLS_PREFIX "/opt/or-tools" CACHE PATH "OR-Tools prebuilt prefix")
 find_path(ATL_BENCH_LEMON_INCLUDE lemon/dijkstra.h
     HINTS "${ATL_BENCH_EXTERNAL_PREFIX}/include")
@@ -19,7 +19,6 @@ if((ATL_BENCH_LEMON_INCLUDE AND ATL_BENCH_LEMON_LIBRARY) OR ATL_BENCH_BGL_INCLUD
    OR (ATL_BENCH_ORTOOLS_INCLUDE AND ATL_BENCH_ORTOOLS_LIBRARY))
     set(_atl_external_default ON)
 endif()
-option(ATL_BENCH_EXTERNAL "Add available external graph comparison rows" ${_atl_external_default})
 
 function(atl_graph_external target benchmark)
     if(NOT ATL_BENCH_EXTERNAL)

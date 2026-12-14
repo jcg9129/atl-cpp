@@ -19,6 +19,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "../memory.hpp"
 
 using ll = long long;
 
@@ -87,7 +88,7 @@ TEST_CASE("lazy_segment_tree benchmarks", "[lazy_segment_tree]") {
 
 	using node = std::pair<ll, ll>; // (sum, width)
 
-	BENCHMARK("library -- 1e6 mixed apply/query") {
+	auto library = [&] {
 		atl::lazy_segment_tree st(
 			std::vector<node>(n, node{0, 1}), node{0, 0}, ll(0),
 			[](node const &x, node const &y) { return node{x.first + y.first, x.second + y.second}; },
@@ -101,7 +102,7 @@ TEST_CASE("lazy_segment_tree benchmarks", "[lazy_segment_tree]") {
 				acc += static_cast<std::uint64_t>(st.fold(std::size_t(lo[i]), std::size_t(hi[i])).first);
 		return acc;
 	};
-	BENCHMARK("by recursion -- 1e6 mixed apply/query") {
+	auto recursion = [&] {
 		lazy_segment_tree_by_recursion st(n);
 		std::uint64_t acc = 0;
 		for (int i = 0; i < m; ++i)
@@ -111,6 +112,9 @@ TEST_CASE("lazy_segment_tree benchmarks", "[lazy_segment_tree]") {
 				acc += static_cast<std::uint64_t>(st.fold(lo[i], hi[i]));
 		return acc;
 	};
+	REQUIRE(library() == recursion());
+	atl_bench::measure("library -- 1e6 mixed apply/query", library);
+	atl_bench::measure("by recursion -- 1e6 mixed apply/query", recursion);
 }
 
 namespace {
@@ -343,21 +347,21 @@ TEST_CASE("lazy_segment_tree identity-tag push comparison", "[lazy_segment_tree]
 		auto library = [&] { return atl::lazy_segment_tree(init_add, add_node{}, ll(0), add_op{}, add_map{}, add_compose{}); };
 		auto by_unconditional_push = [&] { return lazy_segment_tree_by_push_policy<false, add_node, ll, add_op, add_map, add_compose>(init_add, add_node{}, ll(0)); };
 		REQUIRE((replay_lazy<add_node, ll>(ops, library, add_tag, add_leaf) == replay_lazy<add_node, ll>(ops, by_unconditional_push, add_tag, add_leaf)));
-		BENCHMARK("add/sum " + sh.name + " (library)") {
+		atl_bench::measure("add/sum " + sh.name + " (library)", [&] {
 			return replay_lazy<add_node, ll>(ops, library, add_tag, add_leaf);
-		};
-		BENCHMARK("add/sum " + sh.name + " (by unconditional push)") {
+		});
+		atl_bench::measure("add/sum " + sh.name + " (by unconditional push)", [&] {
 			return replay_lazy<add_node, ll>(ops, by_unconditional_push, add_tag, add_leaf);
-		};
+		});
 		if (sh.n < 1'000'000 || sh.mix.size() > 2) continue;
 		auto affine_library = [&] { return atl::lazy_segment_tree(init_aff, aff_node{}, affine{}, aff_op{}, aff_map{}, aff_compose{}); };
 		auto affine_by_unconditional_push = [&] { return lazy_segment_tree_by_push_policy<false, aff_node, affine, aff_op, aff_map, aff_compose>(init_aff, aff_node{}, affine{}); };
 		REQUIRE((replay_lazy<aff_node, affine>(ops, affine_library, aff_tag, aff_leaf) == replay_lazy<aff_node, affine>(ops, affine_by_unconditional_push, aff_tag, aff_leaf)));
-		BENCHMARK("affine mod p " + sh.name + " (library)") {
+		atl_bench::measure("affine mod p " + sh.name + " (library)", [&] {
 			return replay_lazy<aff_node, affine>(ops, affine_library, aff_tag, aff_leaf);
-		};
-		BENCHMARK("affine mod p " + sh.name + " (by unconditional push)") {
+		});
+		atl_bench::measure("affine mod p " + sh.name + " (by unconditional push)", [&] {
 			return replay_lazy<aff_node, affine>(ops, affine_by_unconditional_push, aff_tag, aff_leaf);
-		};
+		});
 	}
 }

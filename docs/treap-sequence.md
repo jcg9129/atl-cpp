@@ -197,3 +197,6 @@ allow identity updates to skip otherwise necessary child copies.
 [Lazy segment tree](lazy-segment-tree.md).
 
 - [Persistent treap sequence](persistent-treap-sequence.md) — branching versions and cross-version surgery.
+
+Optional external benchmark rows, common-operation fairness notes and dependency
+setup are described in [external benchmark comparisons](treap-map.md#external-benchmark-comparisons).
