@@ -81,6 +81,8 @@ namespace {
 
 	static u64 rnd(u64 n) { return n ? rng() % n : 0; }
 
+	static std::size_t index(std::size_t n) { return static_cast<std::size_t>(rnd(n)); }
+
 	template<typename Seq, typename T, typename Fold, typename GenT, typename GenF, typename Map>
 	static void run(Seq proto, T identity, Fold fold_fn, GenT gen_t, GenF gen_f, Map map_fn, int iters, bool tags) {
 		Seq s = proto;
@@ -97,28 +99,28 @@ namespace {
 			switch (op) {
 			case 0:
 			case 1: {
-				std::size_t i = rnd(n + 1);
+				std::size_t i = index(n + 1);
 				T x = gen_t();
 				s.insert(i, x);
 				model.insert(model.begin() + long(i), x);
 				break;
 			}
 			case 2: {
-				std::size_t i = rnd(n + 1);
+				std::size_t i = index(n + 1);
 				T x = gen_t();
 				s.emplace(i, x);
 				model.insert(model.begin() + long(i), x);
 				break;
 			}
 			case 3: {
-				std::size_t l = rnd(n + 1), r = l + rnd(std::min<std::size_t>(n - l, 5) + 1);
+				std::size_t l = index(n + 1), r = l + index(std::min<std::size_t>(n - l, 5) + 1);
 				s.erase(l, r);
 				model.erase(model.begin() + long(l), model.begin() + long(r));
 				break;
 			}
 			case 4:
 				if (n) {
-					std::size_t i = rnd(n);
+					std::size_t i = index(n);
 					T x = gen_t();
 					s.set(i, x);
 					model[i] = x;
@@ -126,33 +128,33 @@ namespace {
 				break;
 			case 5:
 				if (tags) {
-					std::size_t l = rnd(n + 1), r = l + rnd(n - l + 1);
+					std::size_t l = index(n + 1), r = l + index(n - l + 1);
 					auto f = gen_f();
 					if constexpr (requires { s.apply(l, r, f); }) s.apply(l, r, f);
 					for (std::size_t i = l; i < r; ++i) model[i] = map_fn(f, model[i]);
 				}
 				break;
 			case 6: {
-				std::size_t l = rnd(n + 1), r = l + rnd(n - l + 1);
+				std::size_t l = index(n + 1), r = l + index(n - l + 1);
 				s.reverse(l, r);
 				std::reverse(model.begin() + long(l), model.begin() + long(r));
 				break;
 			}
 			case 7:
 			case 8: {
-				std::size_t l = rnd(n + 1), r = l + rnd(n - l + 1);
+				std::size_t l = index(n + 1), r = l + index(n - l + 1);
 				REQUIRE(s.fold(l, r) == model_fold(l, r));
 				REQUIRE(s.fold() == model_fold(0, n));
 				break;
 			}
 			case 9:
 				if (n) {
-					std::size_t i = rnd(n);
+					std::size_t i = index(n);
 					REQUIRE(s.at(i) == model[i]);
 				}
 				break;
 			case 10: { // rotation through split / sibling / concat
-				std::size_t i = rnd(n + 1);
+				std::size_t i = index(n + 1);
 				auto tail = s.split(i);
 				auto c = s.sibling();
 				c.concat(std::move(tail));
@@ -162,7 +164,7 @@ namespace {
 				break;
 			}
 			case 11: { // split in three, reassemble out of order
-				std::size_t i = rnd(n + 1), j = i + rnd(n - i + 1);
+				std::size_t i = index(n + 1), j = i + index(n - i + 1);
 				auto c = s.split(j);
 				auto b = s.split(i);
 				c.concat(std::move(b)); // a | c b
@@ -200,8 +202,8 @@ namespace {
 			}
 			case 15:
 				if constexpr (std::is_same_v<T, sw>) {
-					std::size_t l = rnd(n + 1);
-					std::size_t w = rnd(n - l + 1);
+					std::size_t l = index(n + 1);
+					std::size_t w = index(n - l + 1);
 					std::size_t r2 = s.max_right(l, [&](sw const &x) {
 						// every candidate handed to pred must be the fold of a prefix starting at l
 						REQUIRE((std::size_t(x.width) <= n - l && x == model_fold(l, l + std::size_t(x.width))));
@@ -210,8 +212,8 @@ namespace {
 					REQUIRE(r2 == l + w);
 					REQUIRE(s.fold(l, r2) == model_fold(l, r2));
 				} else if constexpr (std::is_same_v<T, std::string>) {
-					std::size_t l = rnd(n + 1);
-					std::size_t w = rnd(n - l + 1);
+					std::size_t l = index(n + 1);
+					std::size_t w = index(n - l + 1);
 					std::size_t r2 = s.max_right(l, [&](std::string const &x) {
 						REQUIRE((x.size() <= n - l && x == model_fold(l, l + x.size()))); // order-sensitive
 						return x.size() <= w;
