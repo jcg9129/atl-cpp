@@ -16,6 +16,7 @@
 #include <random>
 #include <utility>
 #include <vector>
+#include "external/compare.hpp"
 
 using ll = long long;
 
@@ -62,8 +63,8 @@ TEST_CASE("treap_map benchmarks", "[treap_map]") {
 	// Membership permits an equivalent untimed check without adding linear rank walks to the measured loop.
 	REQUIRE(compute_checksum(make_library, assign_library, erase_library, [](tree &t, int k) { return std::size_t(t.contains(k)); })
 			== compute_checksum(make_std_map, assign_std_map, erase_std_map, query_by_std_map));
-	BENCHMARK("library -- 4e5 insert/erase/rank") { return compute_checksum(make_library, assign_library, erase_library, rank_library); };
-	BENCHMARK("by std map -- 4e5 insert/erase/membership (rank unsupported)") { return compute_checksum(make_std_map, assign_std_map, erase_std_map, query_by_std_map); };
+	atl_bench::measure("library -- 4e5 insert/erase/rank", [&] { return compute_checksum(make_library, assign_library, erase_library, rank_library); });
+	atl_bench::measure("by std map -- 4e5 insert/erase/membership (rank unsupported)", [&] { return compute_checksum(make_std_map, assign_std_map, erase_std_map, query_by_std_map); });
 	// union vs element-wise: both start from a deep copy of the same prebuilt
 	// 1e6-key set (the copy cost is identical, so the difference is the merge).
 	atl::treap_set<int> big;
@@ -89,6 +90,10 @@ TEST_CASE("treap_map benchmarks", "[treap_map]") {
 		return a.size();
 	};
 	REQUIRE(merge_checksum(merge_library) == merge_checksum(merge_union_by_element_insertion));
-	BENCHMARK("library -- 1e4-key union into a copy of 1e6") { return merge_checksum(merge_library); };
-	BENCHMARK("by element insertion -- 1e4-key union into a copy of 1e6") { return merge_checksum(merge_union_by_element_insertion); };
+	atl_bench::measure("library -- 1e4-key union into a copy of 1e6", [&] { return merge_checksum(merge_library); });
+	atl_bench::measure("by element insertion -- 1e4-key union into a copy of 1e6", [&] { return merge_checksum(merge_union_by_element_insertion); });
+}
+
+TEST_CASE("treap_map external common operations", "[treap_map][external]") {
+	ds_bench::map_rows<atl::treap_map<int, ll>, atl::treap_map<int, ll, std::ranges::less, std::plus<>>>();
 }
