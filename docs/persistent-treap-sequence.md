@@ -43,8 +43,32 @@ move; lvalues and views copy.
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
 overloads: the latter consumes the handle; the moved-from object may only be
-destroyed or assigned to. Allocation failure propagates an exception; mutations
-are not transactional if allocation, element operations or callables throw.
+destroyed or assigned to. Allocation, element and callable exceptions propagate; see the guarantees below.
+
+## Exceptions
+
+Published versions keep their contents when allocation, payload, tag or algebra
+operations throw. This includes the source of a consuming (`&&`) edit: ownership
+transfers only after its new root has been built successfully.
+
+| operation / failure | guarantee |
+|---|---|
+| constructors | failed construction releases its arena; existing versions are unchanged |
+| `insert`, either `erase`, `set`, `push_*`, `apply`, `split`, `split_first`, `split_last`, `concat` | strong for every existing version's contents; shared arena usage and random state may advance |
+| `at`, either `fold`, `for_each` | strong, including visitor or algebra failure; no arena nodes are allocated |
+| `compacted` | strong for the source; failed construction releases the new arena |
+| `reserve` | strong for version contents; capacity and reference validity may change |
+| copy/move handle operations, destruction, `size`, `empty`, `arena_size` | nonthrowing |
+
+A failed edit may leave newly allocated nodes unreachable from any version.
+This is intentional for the append-only arena: it already retains paths from
+discarded versions and releases all nodes when its last owner is destroyed.
+Consequently the arena as a resource has the basic guarantee, not the strong
+guarantee: `arena_size()` can grow on failure and retained payload resources
+remain until arena destruction. Repeated failures can keep consuming memory;
+`compacted()` copies the live version into a fresh arena. Rolling back arena
+appends would add bookkeeping to every edit for storage that otherwise never
+frees individual nodes. Callable side effects are not rolled back.
 
 ## Complexity
 

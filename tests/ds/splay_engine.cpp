@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <random>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -455,4 +456,90 @@ TEST_CASE("splay_engine: insertion checks a detached parent and reserve checks i
 		atl::splay_links store;
 		store.reserve((std::numeric_limits<std::size_t>::max)());
 	}));
+}
+
+namespace {
+	/** @brief A sized store whose pull throws once a countdown runs out; recovery restores sizes only. */
+	struct throwing_store : test_rope {
+		int pulls_left = -1;
+
+		void pull(uint32 x) {
+			if (pulls_left == 0) throw std::runtime_error("pull");
+			if (pulls_left > 0) --pulls_left;
+			test_rope::pull(x);
+		}
+
+		void recover_pull(uint32 x) noexcept { nodes[x].size = nodes[nodes[x].child[0]].size + 1 + nodes[nodes[x].child[1]].size; }
+	};
+
+	/** @brief Parent links and sizes agree below @p x; appends the in-order ids. */
+	bool structure_holds(throwing_store const &s, uint32 x, uint32 expected_parent, std::vector<uint32> &order) {
+		if (x == 0) return true;
+		auto const &n = s.nodes[x];
+		bool const is_ok = n.parent == expected_parent && structure_holds(s, n.child[0], x, order);
+		order.push_back(x);
+		return is_ok && structure_holds(s, n.child[1], x, order)
+			&& n.size == s.nodes[n.child[0]].size + 1 + s.nodes[n.child[1]].size;
+	}
+
+	uint32 top_of(throwing_store const &s, uint32 x) {
+		while (s.nodes[x].parent != 0) x = s.nodes[x].parent;
+		return x;
+	}
+}
+
+TEST_CASE("splay_engine: a throwing pull in erase or insert_at keeps every node in the tree", "[splay_engine][exceptions]") {
+	using engine = atl::splay_engine;
+	constexpr uint32 n = 7;
+	for (uint32 target = 0; target < n; ++target) {
+		for (int budget = 0;; ++budget) {
+			throwing_store s;
+			std::vector<uint32> ids;
+			for (uint32 i = 0; i < n; ++i) ids.push_back(s.make({1, ll(i)}));
+			uint32 const root = engine::build_balanced(s, ids);
+			s.pulls_left = budget;
+			uint32 const x = ids[target];
+			try {
+				uint32 const rest = engine::erase(s, x);
+				s.pulls_left = -1;
+				std::vector<uint32> order;
+				REQUIRE(structure_holds(s, rest, 0, order));
+				REQUIRE(order.size() == n - 1);
+				REQUIRE((s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0 && s.size(x) == 1));
+				break;
+			} catch (std::runtime_error const &) {
+				s.pulls_left = -1;
+				std::vector<uint32> order;
+				REQUIRE(top_of(s, root) == top_of(s, x));
+				REQUIRE(structure_holds(s, top_of(s, x), 0, order));
+				REQUIRE(order == ids);
+			}
+		}
+	}
+	for (uint32 rank = 0; rank <= n; ++rank) {
+		for (int budget = 0;; ++budget) {
+			throwing_store s;
+			std::vector<uint32> ids;
+			for (uint32 i = 0; i < n; ++i) ids.push_back(s.make({1, ll(i)}));
+			uint32 const root = engine::build_balanced(s, ids), x = s.make({1, -1});
+			s.pulls_left = budget;
+			try {
+				uint32 const top = engine::insert_at(s, root, rank, x);
+				s.pulls_left = -1;
+				std::vector<uint32> order;
+				REQUIRE(structure_holds(s, top, 0, order));
+				auto expected = ids;
+				expected.insert(expected.begin() + rank, x);
+				REQUIRE(order == expected);
+				break;
+			} catch (std::runtime_error const &) {
+				s.pulls_left = -1;
+				std::vector<uint32> order;
+				REQUIRE(s.parent(root) == 0);
+				REQUIRE(structure_holds(s, root, 0, order));
+				REQUIRE(order == ids);
+				REQUIRE((s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0 && s.size(x) == 1));
+			}
+		}
+	}
 }

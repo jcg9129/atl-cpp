@@ -125,19 +125,77 @@ namespace atl {
 			splay_pull(s, p);
 		}
 
+		// Recovery hooks are supplied only by owning containers. They never invoke
+		// user algebra, even if the original exception left lazy state unspecified.
+		template<splay_store Store>
+		constexpr void splay_recover_tree(Store &s, uint32 root) noexcept {
+			if (root == 0) return;
+			uint32 x = root, previous = s.parent(root);
+			for (;;) {
+				uint32 const above = s.parent(x), left = s.child(x, 0), right = s.child(x, 1);
+				uint32 next = above;
+				if (previous == above && left != 0)
+					next = left;
+				else if ((previous == above || previous == left) && right != 0)
+					next = right;
+				else {
+					s.recover_pull(x);
+					if (x == root) return;
+				}
+				previous = x;
+				x = next;
+			}
+		}
+
+		template<splay_store Store>
+		constexpr void splay_recover_root(Store &s, uint32 original) noexcept {
+			uint32 top = original;
+			while (!splay_is_root(s, top)) top = s.parent(top);
+			splay_recover_tree(s, top);
+			while (!splay_is_root(s, original)) {
+				uint32 const p = s.parent(original), g = s.parent(p);
+				bool const side = s.child(p, 1) == original;
+				uint32 const inner = s.child(original, !side);
+				if (!splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, original);
+				s.set_parent(original, g);
+				s.set_child(p, side, inner);
+				if (inner != 0) s.set_parent(inner, p);
+				s.set_child(original, !side, p);
+				s.set_parent(p, original);
+				s.recover_pull(p);
+			}
+			s.recover_pull(original);
+		}
+
 		/** @brief Bottom-up splay of x, whose whole ancestor path is already pushed. */
 		template<splay_store Store>
 		constexpr void splay_pushed(Store &s, uint32 x) {
-			while (!splay_is_root(s, x)) {
-				uint32 const p = s.parent(x);
-				if (!splay_is_root(s, p)) {
-					uint32 const g = s.parent(p);
-					bool const is_zig_zig = (s.child(g, 1) == p) == (s.child(p, 1) == x);
-					splay_rotate_up(s, is_zig_zig ? p : x);
+			uint32 original = 0;
+			try {
+				while (!splay_is_root(s, x)) {
+					uint32 const p = s.parent(x);
+					if (!splay_is_root(s, p)) {
+						uint32 const g = s.parent(p);
+						if constexpr (requires { s.recover_pull(x); })
+							if (splay_is_root(s, g)) original = g;
+						bool const is_zig_zig = (s.child(g, 1) == p) == (s.child(p, 1) == x);
+						splay_rotate_up(s, is_zig_zig ? p : x);
+					} else {
+						if constexpr (requires { s.recover_pull(x); }) original = p;
+					}
+					splay_rotate_up(s, x);
 				}
-				splay_rotate_up(s, x);
+				splay_pull(s, x);
+			} catch (...) {
+				if constexpr (requires { s.recover_pull(x); }) {
+					if (original == 0) {
+						original = x;
+						while (!splay_is_root(s, original)) original = s.parent(original);
+					}
+					splay_recover_root(s, original);
+				}
+				throw;
 			}
-			splay_pull(s, x);
 		}
 
 		/**
@@ -221,7 +279,16 @@ namespace atl {
 				uint32 const last = Engine::descend(s, a, [](uint32) { return splay_step::right; });
 				s.set_child(last, 1, b);
 				s.set_parent(b, last);
-				splay_pull(s, last);
+				try {
+					splay_pull(s, last);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(a); }) {
+						s.set_child(last, 1, 0);
+						s.set_parent(b, 0);
+						splay_recover_root(s, a);
+					}
+					throw;
+				}
 				return last;
 			}
 
@@ -236,7 +303,12 @@ namespace atl {
 				if (k == 0) return {0, root};
 				if (k == s.size(root)) return {root, 0};
 				uint32 const first = Engine::splay_at(s, root, k);
-				return {detach(s, first, 0), first};
+				try {
+					return {detach(s, first, 0), first};
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(root); }) splay_recover_root(s, root);
+					throw;
+				}
 			}
 
 			/**
@@ -272,12 +344,33 @@ namespace atl {
 			template<sized_splay_store Store>
 			static constexpr uint32 insert_at(Store &s, uint32 root, uint32 k, uint32 x) {
 				atl_assert(x != 0 && s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0);
+				uint32 const above = root != 0 ? s.parent(root) : 0;
 				auto const [before, after] = split_at(s, root, k);
 				s.set_child(x, 0, before);
 				if (before != 0) s.set_parent(before, x);
 				s.set_child(x, 1, after);
 				if (after != 0) s.set_parent(after, x);
-				splay_pull(s, x);
+				try {
+					splay_pull(s, x);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(x); }) {
+						// x leaves detached; the halves rejoin without algebra (after's
+						// first node is its root, with an empty left side) and root
+						// rotates back to the top
+						s.set_child(x, 0, 0);
+						s.set_child(x, 1, 0);
+						s.recover_pull(x);
+						if (before != 0 && after != 0) {
+							s.set_child(after, 0, before);
+							s.set_parent(before, after);
+						}
+						if (uint32 const top = after != 0 ? after : before; top != 0) {
+							s.set_parent(top, above);
+							splay_recover_root(s, root);
+						}
+					}
+					throw;
+				}
 				return x;
 			}
 
@@ -290,12 +383,27 @@ namespace atl {
 			template<splay_store Store>
 			static constexpr uint32 erase(Store &s, uint32 x) {
 				Engine::splay(s, x);
-				uint32 const above = s.parent(x);
-				uint32 const before = detach(s, x, 0), after = detach(s, x, 1);
+				uint32 const above = s.parent(x), before = s.child(x, 0), after = s.child(x, 1);
+				// each detach pulls x, and splay pulled it too: x ends as a pulled leaf
+				uint32 rest = 0;
+				try {
+					detach(s, x, 0);
+					detach(s, x, 1);
+					rest = join(s, before, after);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(x); }) {
+						// a failed detach or join restores its own links, and join
+						// returns `before` to the top of its tree: hang both back on x
+						s.set_child(x, 0, before);
+						if (before != 0) s.set_parent(before, x);
+						s.set_child(x, 1, after);
+						if (after != 0) s.set_parent(after, x);
+						s.recover_pull(x);
+					}
+					throw;
+				}
 				s.set_parent(x, 0);
-				uint32 const rest = join(s, before, after);
 				if (rest != 0) s.set_parent(rest, above);
-				splay_pull(s, x);
 				return rest;
 			}
 
@@ -397,7 +505,16 @@ namespace atl {
 				if (c == 0) return 0;
 				s.set_child(x, side, 0);
 				s.set_parent(c, 0);
-				splay_pull(s, x);
+				try {
+					splay_pull(s, x);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(x); }) {
+						s.set_child(x, side, c);
+						s.set_parent(c, x);
+						s.recover_pull(x);
+					}
+					throw;
+				}
 				return c;
 			}
 		};
@@ -621,49 +738,66 @@ namespace atl {
 				tree_tail[after] = x;
 			};
 			uint32 t = root;
-			detail::splay_push(s, t);
-			splay_step step = probe(t);
-			while (step != splay_step::stop) {
-				bool const side = step == splay_step::right;
-				uint32 const c = s.child(t, side);
-				if (c == 0) break;
-				detail::splay_push(s, c);
-				splay_step const next = probe(c);
-				if (next == step) {
-					if (uint32 const grandchild = s.child(c, side); grandchild != 0) {
-						// zig-zig: rotate c over t, hang c, continue below it
-						uint32 const inner = s.child(c, !side);
-						s.set_child(t, side, inner);
-						if (inner != 0) s.set_parent(inner, t);
-						s.set_child(c, !side, t);
-						s.set_parent(t, c);
-						detail::splay_pull(s, t);
-						hang(c, !side);
-						t = grandchild;
-						detail::splay_push(s, t);
-						step = probe(t);
-						continue;
-					}
-				}
-				hang(t, !side);
-				t = c;
-				step = next;
-			}
-			for (bool const after : {false, true}) {
-				if (tree_root[after] == 0) continue;
+			auto const assemble = [&](bool after) {
+				if (tree_root[after] == 0) return;
 				uint32 const inner = s.child(t, after);
 				s.set_child(tree_tail[after], !after, inner);
 				if (inner != 0) s.set_parent(inner, tree_tail[after]);
 				s.set_child(t, after, tree_root[after]);
 				s.set_parent(tree_root[after], t);
-				for (uint32 y = tree_tail[after];; y = s.parent(y)) {
-					detail::splay_pull(s, y);
-					if (y == tree_root[after]) break;
+				tree_root[after] = 0;
+			};
+			try {
+				detail::splay_push(s, t);
+				splay_step step = probe(t);
+				while (step != splay_step::stop) {
+					bool const side = step == splay_step::right;
+					uint32 const c = s.child(t, side);
+					if (c == 0) break;
+					detail::splay_push(s, c);
+					splay_step const next = probe(c);
+					if (next == step) {
+						if (uint32 const grandchild = s.child(c, side); grandchild != 0) {
+							// zig-zig: rotate c over t, hang c, continue below it
+							uint32 const inner = s.child(c, !side);
+							s.set_child(t, side, inner);
+							if (inner != 0) s.set_parent(inner, t);
+							s.set_child(c, !side, t);
+							s.set_parent(t, c);
+							uint32 const rotated = t;
+							hang(c, !side);
+							t = grandchild;
+							detail::splay_pull(s, rotated);
+							detail::splay_push(s, t);
+							step = probe(t);
+							continue;
+						}
+					}
+					hang(t, !side);
+					t = c;
+					step = next;
 				}
+				for (bool const after : {false, true}) {
+					if (tree_root[after] == 0) continue;
+					uint32 const head = tree_root[after];
+					assemble(after);
+					for (uint32 y = tree_tail[after];; y = s.parent(y)) {
+						detail::splay_pull(s, y);
+						if (y == head) break;
+					}
+				}
+				s.set_parent(t, above);
+				detail::splay_pull(s, t);
+				return t;
+			} catch (...) {
+				if constexpr (requires { s.recover_pull(root); }) {
+					assemble(false);
+					assemble(true);
+					s.set_parent(t, above);
+					detail::splay_recover_root(s, root);
+				}
+				throw;
 			}
-			s.set_parent(t, above);
-			detail::splay_pull(s, t);
-			return t;
 		}
 
 		/**

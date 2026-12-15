@@ -119,7 +119,7 @@ namespace atl {
 											   std::conditional_t<is_columnar, columns, split_storage>>;
 
 			storage store;
-			std::vector<uint32> recycled;
+			uint32 recycled = 0;
 			[[no_unique_address]] slot<Op> op;
 			[[no_unique_address]] slot<Mapping> mapping;
 			[[no_unique_address]] slot<Compose> compose;
@@ -272,6 +272,10 @@ namespace atl {
 			}
 
 			/** @brief Size and aggregates from the children; branchless through null sides. */
+			void recover_pull(uint32 x) noexcept {
+				set_size(x, 1 + size(child(x, 0)) + size(child(x, 1)));
+			}
+
 			void pull(uint32 x) {
 				uint32 const l = child(x, 0), r = child(x, 1);
 				set_size(x, size(l) + 1 + size(r));
@@ -405,8 +409,9 @@ namespace atl {
 				// built before the arrays may grow: an argument can alias an
 				// element of this very pool (a copy, `emplace_back(s.at(0))`)
 				T fresh(std::forward<Args>(args)...);
-				bool const reused = !recycled.empty();
-				uint32 const id = reused ? recycled.back() : append_node();
+				bool const reused = recycled != 0;
+				uint32 const id = reused ? recycled : append_node();
+				uint32 const next_free = reused ? child(id, 0) : 0;
 				try {
 					set_child(id, 0, 0);
 					set_child(id, 1, 0);
@@ -418,10 +423,15 @@ namespace atl {
 					if constexpr (IsReversible) set_reversed(id, false);
 					if constexpr (has_tags) tag(id) = tag_identity;
 				} catch (...) {
-					if (!reused) truncate(id);
+					if (!reused)
+						truncate(id);
+					else
+						set_child(id, 0, next_free);
 					throw;
 				}
-				if (reused) recycled.pop_back();
+				if (reused) {
+					recycled = next_free;
+				}
 				return id;
 			}
 
@@ -440,31 +450,43 @@ namespace atl {
 				}
 			}
 
+			void free_node(uint32 x) noexcept {
+				if constexpr (!std::is_trivially_destructible_v<T>) {
+					reset(value(x));
+					if constexpr (has_op) reset(aggregate(x));
+					if constexpr (IsReversible && has_op) reset(reversed_aggregate(x));
+				}
+				if constexpr (has_tags && !std::is_trivially_destructible_v<F>) {
+					try {
+						tag(x) = F{};
+					} catch (...) {
+					}
+				}
+				set_child(x, 0, recycled);
+				recycled = x;
+			}
+
 			void recycle(uint32 root) noexcept {
 				for (uint32 x = root; x != 0;) {
-					// a heap-owning element is released now, not when the id is reused
-					if constexpr (!std::is_trivially_destructible_v<T>) {
-						reset(value(x));
-						if constexpr (has_op) reset(aggregate(x));
-						if constexpr (IsReversible && has_op) reset(reversed_aggregate(x));
-					}
-					recycled.push_back(x);
-					if (uint32 const l = child(x, 0); l != 0) {
-						x = l;
+					// Only right links and parents are needed on the climb back up.
+					uint32 const left = child(x, 0);
+					free_node(x);
+					if (left != 0) {
+						x = left;
 						continue;
 					}
-					if (uint32 const r = child(x, 1); r != 0) {
-						x = r;
+					if (uint32 const right = child(x, 1); right != 0) {
+						x = right;
 						continue;
 					}
-					for (;;) { // climb to the next unvisited right subtree
+					for (;;) {
 						if (x == root) return;
-						uint32 const p = parent(x), r = child(p, 1);
-						if (r != 0 && r != x) {
-							x = r;
+						uint32 const above = parent(x), right = child(above, 1);
+						if (right != 0 && right != x) {
+							x = right;
 							break;
 						}
-						x = p;
+						x = above;
 					}
 				}
 			}
@@ -530,13 +552,18 @@ namespace atl {
 				pool &p = *pool_;
 				uint32 lower = 0, rest = root_;
 				if (l > 0) {
-					lower = Engine::splay_at(p, root_, l - 1);
+					root_ = lower = Engine::splay_at(p, root_, l - 1);
 					rest = p.child(lower, 1);
 					p.set_parent(rest, 0); // the splay below must stop at rest's root
 				}
 				uint32 upper = 0, middle = rest;
 				if (r - l < p.size(rest)) {
-					upper = Engine::splay_at(p, rest, r - l);
+					try {
+						upper = Engine::splay_at(p, rest, r - l);
+					} catch (...) {
+						if (lower != 0) p.set_parent(rest, lower);
+						throw;
+					}
 					middle = p.child(upper, 0);
 					rest = upper;
 				}
@@ -548,6 +575,33 @@ namespace atl {
 					root_ = rest;
 				}
 				return {lower, upper, middle};
+			}
+
+			void insert_fresh(uint32 i, uint32 x) {
+				uint32 before, after;
+				try {
+					auto const parts = Engine::split_at(*pool_, root_, i);
+					before = parts.first;
+					after = parts.second;
+				} catch (...) {
+					pool_->free_node(x);
+					throw;
+				}
+				pool_->set_child(x, 0, before);
+				pool_->set_child(x, 1, after);
+				if (before != 0) pool_->set_parent(before, x);
+				if (after != 0) pool_->set_parent(after, x);
+				root_ = x;
+				pool_->pull(x);
+			}
+
+			void join_fresh(uint32 x, bool front) {
+				try {
+					root_ = front ? Engine::join(*pool_, x, root_) : Engine::join(*pool_, root_, x);
+				} catch (...) {
+					pool_->free_node(x);
+					throw;
+				}
 			}
 
 			/** @brief Re-pull the two nodes `isolate` splayed, after the range below them changed. */
@@ -619,7 +673,6 @@ namespace atl {
 				o.visit_values(o.root_, snapshot);
 				std::vector<uint32> ids;
 				ids.reserve(values.size());
-				pool_->recycled.reserve(pool_->recycled.size() + values.size());
 				try {
 					for (T &value : values) ids.push_back(pool_->make(std::move(value)));
 					return Engine::build_balanced(*pool_, ids);
@@ -757,7 +810,7 @@ namespace atl {
 			 */
 			void insert(std::size_t i, T x) {
 				atl_assert(pool_ && i <= size());
-				root_ = Engine::insert_at(*pool_, root_, uint32(i), pool_->make(std::move(x)));
+				insert_fresh(uint32(i), pool_->make(std::move(x)));
 			}
 
 			/**
@@ -782,20 +835,32 @@ namespace atl {
 					pool_->set_child(h.lower, 1, 0);
 				else
 					root_ = 0;
-				settle(h);
+				try {
+					settle(h);
+				} catch (...) {
+					if (h.upper != 0)
+						pool_->set_child(h.upper, 0, h.middle);
+					else if (h.lower != 0)
+						pool_->set_child(h.lower, 1, h.middle);
+					else
+						root_ = h.middle;
+					if (h.upper != 0) pool_->recover_pull(h.upper);
+					if (h.lower != 0) pool_->recover_pull(h.lower);
+					throw;
+				}
 				pool_->recycle(h.middle);
 			}
 
 			/** @brief Append @p x. @complexity amortized O(log n), O(1) for a run of appends @note Not constexpr (uses a shared_ptr node pool). */
 			void push_back(T x) {
 				atl_assert(pool_);
-				root_ = Engine::join(*pool_, root_, pool_->make(std::move(x)));
+				join_fresh(pool_->make(std::move(x)), false);
 			}
 
 			/** @brief Prepend @p x. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 			void push_front(T x) {
 				atl_assert(pool_);
-				root_ = Engine::join(*pool_, pool_->make(std::move(x)), root_);
+				join_fresh(pool_->make(std::move(x)), true);
 			}
 
 			/**
@@ -808,7 +873,7 @@ namespace atl {
 				requires std::constructible_from<T, Args...>
 			void emplace(std::size_t i, Args &&...args) {
 				atl_assert(pool_ && i <= size());
-				root_ = Engine::insert_at(*pool_, root_, uint32(i), pool_->make(std::forward<Args>(args)...));
+				insert_fresh(uint32(i), pool_->make(std::forward<Args>(args)...));
 			}
 
 			/** @brief Append `T(args...)`. @complexity amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
@@ -816,7 +881,7 @@ namespace atl {
 				requires std::constructible_from<T, Args...>
 			void emplace_back(Args &&...args) {
 				atl_assert(pool_);
-				root_ = Engine::join(*pool_, root_, pool_->make(std::forward<Args>(args)...));
+				join_fresh(pool_->make(std::forward<Args>(args)...), false);
 			}
 
 			/** @brief Prepend `T(args...)`. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
@@ -824,7 +889,7 @@ namespace atl {
 				requires std::constructible_from<T, Args...>
 			void emplace_front(Args &&...args) {
 				atl_assert(pool_);
-				root_ = Engine::join(*pool_, pool_->make(std::forward<Args>(args)...), root_);
+				join_fresh(pool_->make(std::forward<Args>(args)...), true);
 			}
 
 			/** @brief Remove the last element. @pre `!empty()`. @complexity amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */
@@ -941,7 +1006,14 @@ namespace atl {
 					rest = p.child(lower, 1);
 					p.set_parent(rest, 0);
 				}
-				auto const [top, length] = Engine::max_right(p, rest, p.element_identity, std::as_const(p.op), pred);
+				splay_prefix result;
+				try {
+					result = Engine::max_right(p, rest, p.element_identity, std::as_const(p.op), pred);
+				} catch (...) {
+					if (lower != 0) p.set_parent(rest, lower);
+					throw;
+				}
+				auto const [top, length] = result;
 				if (lower != 0) {
 					p.set_child(lower, 1, top);
 					p.set_parent(top, lower);

@@ -98,9 +98,41 @@ identity; arithmetic results within the payload type's bounds. Callbacks must
 not mutate any tree sharing this pool while it is traversed or searched.
 Returned references and entries are invalidated by pool reallocation, erasure
 of their node, or destruction/assignment of the owning tree. A sibling's
-allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations;
-recycling failures in destruction or noexcept move assignment terminate.
+allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations.
 Mutation has no transactional rollback guarantee.
+
+## Exceptions
+
+The basic guarantee means every handle remains usable, with consistent node
+ownership and sizes. The strong guarantee also preserves its contents. The
+restricted guarantee permits only destruction, clear or assignment of the
+affected handle: contents, aggregates and pending tags may be unspecified.
+Every live node remains reachable exactly once from one owning handle; sizes
+remain consistent, and bystander handles on the same pool are unaffected.
+Clear or assignment from a valid active source restores ordinary use.
+
+| operation / failure | guarantee |
+|---|---|
+| constructors, sorted construction | failed construction releases its nodes; existing handles are unchanged |
+| copy construction, copy assignment | strong for source and destination on allocation, payload or algebra failure while cloning |
+| `reserve` | strong for contents; pool capacity and reference validity may change |
+| `insert`, `insert_or_assign`, `update`: search | basic without a fold, otherwise restricted on comparator or aggregate failure during splaying |
+| `insert`, `insert_or_assign`, `update`: constructing a new node after search | strong for contents; construction precedes linking |
+| `insert`, `insert_or_assign`, `update`: linking and pulling | restricted on payload or algebra failure; a new node may be retained |
+| `insert_or_assign`, `update`: replacing an existing value | basic without a fold, otherwise restricted on value or aggregate failure; a throwing update callback preserves contents |
+| either `erase`, `split` | restricted on comparator, payload or algebra failure; every detached part is retained or recycled safely |
+| `contains`, `at`, `find`, `rank`, `kth`, `next`, `prev`, range `fold`, range `for_each` | basic without a fold, otherwise restricted on comparator, payload or algebra failure while restructuring |
+| whole `fold`, whole `for_each` | strong, including a throwing visitor; neither restructures |
+| range `for_each`: visitor failure after isolation succeeds | basic; contents and aggregates remain valid |
+| `clear` | nonthrowing; optional reset failures cannot prevent recycling |
+| moves, destruction, `size`, `empty`, `sibling` | nonthrowing |
+
+Cleanup never invokes algebra and needs no free-list allocation. Recycling attempts to reset
+nontrivial payloads and tags; reset exceptions are suppressed, leaving that
+object in its slot until reuse or pool destruction. Callable side effects
+outside the containers are not rolled back. Recovery after an exception may
+visit the affected tree to repair sizes; this does not change successful-call
+complexities.
 
 ## Measured performance
 
