@@ -209,6 +209,96 @@ namespace atl {
 				}
 			}
 
+			/**
+			 * @brief Plain-map descent: chain nodes temporarily hold prefix sizes.
+			 *        Assembly subtracts each prefix from its side's final size,
+			 *        avoiding child-size loads during the spine repair pass.
+			 */
+			template<splay_probe Probe>
+			uint32 descend(uint32 root, Probe &&probe)
+				requires(!has_op)
+			{
+				if (root == 0) return 0;
+				uint32 const total = size(root);
+				uint32 heads[2]{}, tails[2]{}, counts[2]{};
+				uint32 t = root;
+				auto const hang = [&]<bool After>(uint32 x, uint32 weight) {
+					links(x).size = counts[After];
+					counts[After] += weight;
+					if (heads[After] == 0)
+						heads[After] = x;
+					else {
+						set_child(tails[After], !After, x);
+						set_parent(x, tails[After]);
+					}
+					tails[After] = x;
+				};
+				auto const assemble = [&]<bool After>() {
+					if (heads[After] == 0) return;
+					uint32 const inner = child(t, After);
+					set_child(tails[After], !After, inner);
+					if (inner != 0) set_parent(inner, tails[After]);
+					set_child(t, After, heads[After]);
+					set_parent(heads[After], t);
+				};
+				splay_step step;
+				auto const advance = [&]<bool Side>() {
+					uint32 const c = child(t, Side);
+					if (c == 0) return false;
+					splay_step const next = probe(c);
+					if (next == (Side ? splay_step::right : splay_step::left)) {
+						if (uint32 const grandchild = child(c, Side); grandchild != 0) {
+							uint32 const inner = child(c, !Side);
+							uint32 const rotated_size = 1 + size(child(t, !Side)) + size(inner);
+							links(t).size = rotated_size;
+							set_child(t, Side, inner);
+							if (inner != 0) set_parent(inner, t);
+							set_child(c, !Side, t);
+							set_parent(t, c);
+							hang.template operator()<!Side>(c, 1 + rotated_size);
+							t = grandchild;
+							step = probe(t);
+							return true;
+						}
+					}
+					hang.template operator()<!Side>(t, 1 + size(child(t, !Side)));
+					t = c;
+					step = next;
+					return true;
+				};
+				try {
+					step = probe(t);
+					while (step != splay_step::stop) {
+						if (step == splay_step::left) {
+							if (!advance.template operator()<false>()) break;
+						} else {
+							if (!advance.template operator()<true>()) break;
+						}
+					}
+				} catch (...) {
+					assemble.template operator()<false>();
+					assemble.template operator()<true>();
+					set_parent(t, 0);
+					detail::splay_recover_root(*this, root);
+					throw;
+				}
+				auto const finish = [&]<bool After>() {
+					uint32 const side_size = counts[After] + size(child(t, After));
+					if (heads[After] != 0) {
+						for (uint32 x = heads[After];; x = child(x, !After)) {
+							links(x).size = side_size - size(x);
+							if (x == tails[After]) break;
+						}
+					}
+					assemble.template operator()<After>();
+				};
+				finish.template operator()<false>();
+				finish.template operator()<true>();
+				set_parent(t, 0);
+				links(t).size = total;
+				return t;
+			}
+
 			void truncate(std::size_t count) noexcept {
 				if constexpr (is_interleaved)
 					store.nodes.resize(count);
@@ -428,6 +518,15 @@ namespace atl {
 					return {pool_->key(x)};
 			}
 
+			/** @brief Keep aggregate and experimental engines on their own descent. */
+			template<splay_probe Probe>
+			static uint32 descend(pool &p, uint32 root, Probe &&probe) {
+				if constexpr (!has_op && std::same_as<Engine, splay_engine>)
+					return p.descend(root, std::forward<Probe>(probe));
+				else
+					return Engine::descend(p, root, std::forward<Probe>(probe));
+			}
+
 			/**
 			 * @brief Search for @p k and splay the last node visited: the node
 			 *        holding @p k if present (returned), otherwise its in-order
@@ -437,7 +536,7 @@ namespace atl {
 			uint32 splay_exact(Lookup const &k) {
 				pool &p = *pool_;
 				uint32 hit = 0;
-				root_ = Engine::descend(p, root_, [&p, &k, &hit](uint32 x) {
+				root_ = descend(p, root_, [&p, &k, &hit](uint32 x) {
 					Key const &key = p.key(x);
 					if (p.compare_keys(k, key)) return splay_step::left;
 					if (p.compare_keys(key, k)) return splay_step::right;
@@ -455,7 +554,7 @@ namespace atl {
 			template<ordered_lookup_key<Key, Compare> Lookup>
 			uint32 splay_bound(uint32 root, Lookup const &k) {
 				pool &p = *pool_;
-				return Engine::descend(p, root, [&p, &k](uint32 x) {
+				return descend(p, root, [&p, &k](uint32 x) {
 					Key const &key = p.key(x);
 					if (p.compare_keys(key, k)) return splay_step::right;
 					return p.compare_keys(k, key) ? splay_step::left : splay_step::stop;
@@ -949,7 +1048,7 @@ namespace atl {
 				pool &p = *pool_;
 				auto const &key = as_lookup(k);
 				uint32 best = 0;
-				root_ = Engine::descend(p, root_, [&p, &key, &best](uint32 x) {
+				root_ = descend(p, root_, [&p, &key, &best](uint32 x) {
 					if (p.compare_keys(p.key(x), key)) return splay_step::right;
 					best = x;
 					return p.compare_keys(key, p.key(x)) ? splay_step::left : splay_step::stop;
@@ -969,7 +1068,7 @@ namespace atl {
 				pool &p = *pool_;
 				auto const &key = as_lookup(k);
 				uint32 best = 0;
-				root_ = Engine::descend(p, root_, [&p, &key, &best](uint32 x) {
+				root_ = descend(p, root_, [&p, &key, &best](uint32 x) {
 					if (p.compare_keys(key, p.key(x))) return splay_step::left;
 					best = x;
 					return p.compare_keys(p.key(x), key) ? splay_step::right : splay_step::stop;
