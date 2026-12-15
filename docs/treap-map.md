@@ -125,7 +125,10 @@ remain allocated until the pool is released.
 ## How it works
 
 Pool id zero is the empty subtree. Each node stores a random priority,
-size and optional ordered aggregate. Merge follows priority order and split
+size and optional ordered aggregate. Single-key insertion searches once and
+rotates a new leaf up to restore priority order; erasure joins the removed
+node's children and repairs its search path. Assignments repair aggregates
+without changing sizes. Merge follows priority order and split
 follows a monotone key boundary, pulling sizes and aggregates on the return
 walk. Range folds descend along two boundaries without changing links.
 Sorted construction maintains a Cartesian tree's right spine, pulling each

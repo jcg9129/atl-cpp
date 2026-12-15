@@ -552,3 +552,35 @@ TEST_CASE("treap_sequence: throwing optional resets cannot break cleanup", "[tre
 	reset_bomb::fail_assignment = false;
 	REQUIRE(owner.use_count() == 1);
 }
+
+TEST_CASE("treap_map: throwing Op while erasing leaves no node reachable twice", "[treap_map][exceptions]") {
+	using map_type = atl::treap_map<int, int, std::less<>, throwing_sum>;
+	for (int budget = 0; budget < 48; ++budget) {
+		for (int victim = 0; victim < 64; victim += 7) {
+			throwing_sum::remaining = -1;
+			map_type map(0, throwing_sum{});
+			for (int k = 0; k < 64; ++k) map.insert_or_assign(k, k);
+			auto other = map.sibling();
+			throwing_sum::remaining = budget;
+			try {
+				map.erase(victim);
+			} catch (int) {
+			}
+			throwing_sum::remaining = -1;
+			// After a failed erase the handle may only be cleared; the pool must still hand out distinct slots.
+			map.clear();
+			for (int k = 0; k < 96; ++k) {
+				map.insert_or_assign(k, k);
+				other.insert_or_assign(k, 1000 + k);
+			}
+			REQUIRE(map.size() == 96);
+			REQUIRE(other.size() == 96);
+			for (int k = 0; k < 96; ++k) {
+				REQUIRE(map.find(k) != nullptr);
+				REQUIRE(*map.find(k) == k);
+				REQUIRE(*other.find(k) == 1000 + k);
+			}
+			REQUIRE(map.fold(0, 96) == 95 * 96 / 2);
+		}
+	}
+}
