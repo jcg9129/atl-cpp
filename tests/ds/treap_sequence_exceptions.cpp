@@ -8,6 +8,7 @@
 #include <catch2/catch.hpp>
 #include <compare>
 #include <functional>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <tuple>
@@ -581,6 +582,619 @@ TEST_CASE("treap_map: throwing Op while erasing leaves no node reachable twice",
 				REQUIRE(*other.find(k) == 1000 + k);
 			}
 			REQUIRE(map.fold(0, 96) == 95 * 96 / 2);
+		}
+	}
+}
+
+namespace {
+	struct throwing_less {
+		static inline int remaining = -1;
+
+		bool operator()(int a, int b) const {
+			if (remaining == 0) throw 10;
+			if (remaining > 0) --remaining;
+			return a < b;
+		}
+	};
+
+	void disable_failures() {
+		throwing_sum::remaining = throwing_mapping::remaining = throwing_compose::remaining = throwing_less::remaining = -1;
+	}
+
+	template<typename Tree>
+	std::vector<int> bounded_values(Tree const &tree, std::size_t limit) {
+		std::vector<int> result;
+		tree.for_each([&](int value) {
+			REQUIRE(result.size() < limit);
+			result.push_back(value);
+		});
+		REQUIRE(result.size() == tree.size());
+		return result;
+	}
+
+	using exception_sets = std::tuple<atl::treap_map<int, void, throwing_less, throwing_sum>,
+									  atl::splay_map<int, void, throwing_less, throwing_sum>>;
+}
+
+TEMPLATE_LIST_TEST_CASE("maps: every throwing comparison and fold preserves ownership", "[treap_map][splay_map][exceptions]", exception_sets) {
+	atl::set_hash_seed(1);
+	for (int const n : {0, 1, 2, 3, 8, 17, 32}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int operation = 0; operation < 11; ++operation) {
+				for (int callable = 0; callable < 2; ++callable) {
+					for (int budget = 0;; ++budget) {
+						disable_failures();
+						TestType tree(0, throwing_sum{}, throwing_less{});
+						std::vector<int> model;
+						for (int k = 0; k < n; ++k) {
+							tree.insert(2 * k);
+							model.push_back(2 * k);
+						}
+						auto sibling = tree.sibling();
+						sibling.insert(101);
+						auto tail = tree.sibling();
+						tail.insert(103);
+						if (callable == 0)
+							throwing_sum::remaining = budget;
+						else
+							throwing_less::remaining = budget;
+						bool threw = false;
+						try {
+							switch (operation) {
+							case 0:
+								tree.insert(2 * position - 1);
+								model.insert(model.begin() + position, 2 * position - 1);
+								break;
+							case 1:
+								tree.erase(2 * position);
+								if (position < n) model.erase(model.begin() + position);
+								break;
+							case 2:
+								tree.erase(2 * position, 2 * n);
+								model.erase(model.begin() + position, model.end());
+								break;
+							case 3:
+								tail = tree.split(2 * position);
+								model.resize(std::size_t(position));
+								break;
+							case 4:
+								(void)tree.contains(2 * position);
+								break;
+							case 5:
+								(void)tree.rank(2 * position);
+								break;
+							case 6:
+								if (position < n) (void)tree.kth(std::size_t(position));
+								break;
+							case 7:
+								(void)tree.next(2 * position);
+								break;
+							case 8:
+								(void)tree.fold(2 * position, 2 * n);
+								break;
+							case 9:
+								(void)tree.prev(2 * position);
+								break;
+							case 10:
+								tree.for_each(2 * position, 2 * n, [](int) {});
+								break;
+							}
+						} catch (int) {
+							threw = true;
+						}
+						disable_failures();
+						CAPTURE(n, position, operation, callable, budget, threw);
+						REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+						auto const actual = bounded_values(tree, std::size_t(n + 2));
+						(void)bounded_values(tail, std::size_t(n + 2));
+						if (!threw) REQUIRE(actual == model);
+						tree.clear();
+						tail.clear();
+						model.clear();
+						for (int k = 0; k < n + 4; ++k) {
+							tree.insert(k);
+							tail.insert(200 + k);
+							model.push_back(k);
+						}
+						REQUIRE(bounded_values(tree, model.size() + 1) == model);
+						REQUIRE(tail.size() == model.size());
+						REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+						if (!threw) break; // budgets cover every call, including the first successful execution
+						REQUIRE(budget < 1000);
+					}
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("splay_sequence: every throwing algebra call preserves ownership", "[splay_sequence][exceptions]") {
+	using sequence_type = atl::reversible_splay_sequence<int, throwing_sum, int, throwing_mapping, throwing_compose>;
+	for (int const n : {0, 1, 2, 3, 8, 17, 32}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int operation = 0; operation < 13; ++operation) {
+				for (int callable = 0; callable < 4; ++callable) {
+					for (int budget = 0;; ++budget) {
+						disable_failures();
+						std::vector<int> model(std::size_t(n), 2);
+						sequence_type sequence(std::vector<int>(std::size_t(n), 1), 0, 1, throwing_sum{}, throwing_mapping{}, throwing_compose{});
+						auto sibling = sequence.sibling();
+						sibling.push_back(101);
+						auto tail = sequence.sibling();
+						tail.push_back(103);
+						sequence.apply(0, sequence.size(), 2);
+						sequence.reverse(0, sequence.size());
+						if (callable == 0) throwing_sum::remaining = budget;
+						if (callable == 1) throwing_mapping::remaining = budget;
+						if (callable == 2) throwing_compose::remaining = budget;
+						if (callable == 3) throwing_less::remaining = budget;
+						std::size_t const index = std::size_t(position), count = std::size_t(n);
+						bool threw = false;
+						try {
+							switch (operation) {
+							case 0:
+								sequence.insert(index, 7);
+								model.insert(model.begin() + position, 7);
+								break;
+							case 1:
+								sequence.erase(index, count);
+								model.resize(index);
+								break;
+							case 2:
+								if (position < n) {
+									sequence.erase(index);
+									model.erase(model.begin() + position);
+								}
+								break;
+							case 3:
+								if (position < n) {
+									sequence.set(index, 7);
+									model[index] = 7;
+								}
+								break;
+							case 4:
+								sequence.apply(index, count, 3);
+								for (std::size_t k = index; k < count; ++k) model[k] *= 3;
+								break;
+							case 5:
+								sequence.reverse(index, count);
+								std::reverse(model.begin() + position, model.end());
+								break;
+							case 6:
+								tail = sequence.split(index);
+								model.resize(index);
+								break;
+							case 7:
+								sequence.concat(std::move(tail));
+								model.push_back(103);
+								break;
+							case 8:
+								(void)sequence.max_right(index, [](int x) { return throwing_less{}(x, 25); });
+								break;
+							case 9:
+								(void)sequence.fold(index, count);
+								break;
+							case 10:
+								if (position < n) (void)sequence.at(index);
+								break;
+							case 11:
+								sequence.emplace_back(7);
+								model.push_back(7);
+								break;
+							case 12:
+								sequence.emplace_front(7);
+								model.insert(model.begin(), 7);
+								break;
+							}
+						} catch (int) {
+							threw = true;
+						}
+						disable_failures();
+						CAPTURE(n, position, operation, callable, budget, threw);
+						REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+						auto const actual = bounded_values(sequence, std::size_t(n + 2));
+						(void)bounded_values(tail, std::size_t(n + 2));
+						if (!threw) REQUIRE(actual == model);
+						sequence.clear();
+						tail.clear();
+						model.clear();
+						for (int k = 0; k < n + 4; ++k) {
+							sequence.push_back(k);
+							tail.push_back(200 + k);
+							model.push_back(k);
+						}
+						REQUIRE(bounded_values(sequence, model.size() + 1) == model);
+						REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+						if (!threw) break;
+						REQUIRE(budget < 1000);
+					}
+				}
+			}
+		}
+	}
+}
+
+namespace {
+	struct mutation_bomb {
+		static inline int remaining = -1;
+		int value = 0;
+
+		static void tick() {
+			if (remaining == 0) throw 11;
+			if (remaining > 0) --remaining;
+		}
+
+		mutation_bomb() { tick(); }
+
+		explicit mutation_bomb(int v) : value(v) { tick(); }
+
+		mutation_bomb(mutation_bomb const &other) : value(other.value) { tick(); }
+
+		mutation_bomb(mutation_bomb &&other) : value(other.value) { tick(); }
+
+		mutation_bomb &operator=(mutation_bomb const &other) {
+			value = other.value;
+			tick();
+			return *this;
+		}
+
+		mutation_bomb &operator=(mutation_bomb &&other) {
+			value = other.value;
+			tick();
+			return *this;
+		}
+
+		bool operator==(mutation_bomb const &) const = default;
+	};
+
+	struct bomb_sum {
+		mutation_bomb operator()(mutation_bomb const &a, mutation_bomb const &b) const { return mutation_bomb(a.value + b.value); }
+	};
+
+	struct bomb_mapping {
+		int operator()(mutation_bomb const &f, int value) const { return f.value * value; }
+	};
+
+	struct bomb_compose {
+		mutation_bomb operator()(mutation_bomb const &a, mutation_bomb const &b) const { return mutation_bomb(a.value * b.value); }
+	};
+
+	using mutation_maps = std::tuple<atl::treap_map<int, mutation_bomb, std::less<>, bomb_sum>,
+									 atl::splay_map<int, mutation_bomb, std::less<>, bomb_sum>,
+									 atl::treap_map<int, mutation_bomb>, atl::splay_map<int, mutation_bomb>>;
+
+	template<typename Map>
+	std::vector<int> bounded_keys(Map const &tree, std::size_t limit) {
+		std::vector<int> result;
+		tree.for_each([&](int key, mutation_bomb const &) { REQUIRE(result.size() < limit); result.push_back(key); });
+		REQUIRE(result.size() == tree.size());
+		return result;
+	}
+}
+
+TEMPLATE_LIST_TEST_CASE("maps: throwing payload mutations preserve shared-pool ownership", "[treap_map][splay_map][exceptions]", mutation_maps) {
+	for (int const n : {1, 3, 9}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int operation = 0; operation < 8; ++operation) {
+				for (int budget = 0;; ++budget) {
+					mutation_bomb::remaining = -1;
+					auto tree = [] {
+						if constexpr (std::constructible_from<TestType, mutation_bomb, bomb_sum>)
+							return TestType(mutation_bomb(0), bomb_sum{});
+						else
+							return TestType{};
+					}();
+					for (int k = 0; k < n; ++k) tree.insert(2 * k, mutation_bomb(k));
+					auto sibling = tree.sibling();
+					sibling.insert(101, mutation_bomb(101));
+					auto tail = tree.sibling();
+					for (int k = 0; k < n; ++k) tail.insert(3 * k, mutation_bomb(k));
+					mutation_bomb::remaining = budget;
+					bool threw = false;
+					try {
+						switch (operation) {
+						case 0:
+							tree.insert(2 * position - 1, mutation_bomb(7));
+							break;
+						case 1:
+							tree.insert_or_assign(2 * position, mutation_bomb(7));
+							break;
+						case 2:
+							tree.update(2 * position, [](mutation_bomb const &v) { return mutation_bomb(v.value + 1); });
+							break;
+						case 3:
+							tree.erase(2 * position);
+							break;
+						case 4:
+							tree.erase(2 * position, 2 * n);
+							break;
+						case 5:
+							tail = tree.split(2 * position);
+							break;
+						case 6:
+							if constexpr (requires { tree.merge_union(std::move(tail)); }) tree.merge_union(std::move(tail));
+							break;
+						case 7:
+							tail = tree;
+							break;
+						}
+					} catch (int) {
+						threw = true;
+					}
+					mutation_bomb::remaining = -1;
+					CAPTURE(n, position, operation, budget, threw);
+					if (!threw) {
+						std::map<int, int> expected;
+						for (int k = 0; k < n; ++k) expected.emplace(2 * k, k);
+						if (operation == 0) expected.emplace(2 * position - 1, 7);
+						if (operation == 1) expected[2 * position] = 7;
+						if (operation == 2) ++expected[2 * position];
+						if (operation == 3) expected.erase(2 * position);
+						if (operation == 4 || operation == 5) expected.erase(expected.lower_bound(2 * position), expected.end());
+						if (operation == 6) {
+							if constexpr (requires { tree.merge_union(std::move(tail)); })
+								for (int k = 0; k < n; ++k) expected.emplace(3 * k, k);
+						}
+						std::vector<std::pair<int, int>> actual;
+						tree.for_each([&](int key, mutation_bomb const &value) { actual.emplace_back(key, value.value); });
+						REQUIRE(actual == std::vector<std::pair<int, int>>(expected.begin(), expected.end()));
+					}
+					(void)bounded_keys(tree, std::size_t(2 * n + 2));
+					(void)bounded_keys(tail, std::size_t(2 * n + 2));
+					REQUIRE(bounded_keys(sibling, 2) == std::vector<int>{101});
+					tree.clear();
+					tail.clear();
+					std::vector<int> model;
+					for (int k = 0; k < n + 4; ++k) {
+						tree.insert(k, mutation_bomb(k));
+						tail.insert(200 + k, mutation_bomb(200 + k));
+						model.push_back(k);
+					}
+					REQUIRE(bounded_keys(tree, model.size() + 1) == model);
+					REQUIRE(bounded_keys(sibling, 2) == std::vector<int>{101});
+					if (!threw) break;
+					REQUIRE(budget < 2000);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("splay_sequence: throwing payload and tag operations retain all nodes", "[splay_sequence][exceptions]") {
+	for (int const n : {1, 3, 9}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int operation = 0; operation < 7; ++operation) {
+				for (int budget = 0;; ++budget) {
+					mutation_bomb::remaining = -1;
+					atl::reversible_splay_sequence<mutation_bomb, bomb_sum> sequence(std::vector<mutation_bomb>(std::size_t(n), mutation_bomb(1)), mutation_bomb(0), bomb_sum{});
+					auto sibling = sequence.sibling();
+					sibling.emplace_back(101);
+					auto tail = sequence.sibling();
+					tail.emplace_back(103);
+					mutation_bomb::remaining = budget;
+					bool threw = false;
+					try {
+						switch (operation) {
+						case 0:
+							sequence.emplace(std::size_t(position), 7);
+							break;
+						case 1:
+							sequence.erase(std::size_t(position), sequence.size());
+							break;
+						case 2:
+							if (position < n) sequence.set(std::size_t(position), mutation_bomb(7));
+							break;
+						case 3:
+							sequence.reverse(std::size_t(position), sequence.size());
+							break;
+						case 4:
+							tail = sequence.split(std::size_t(position));
+							break;
+						case 5:
+							sequence.concat(std::move(tail));
+							break;
+						case 6:
+							tail = sequence;
+							break;
+						}
+					} catch (int) {
+						threw = true;
+					}
+					mutation_bomb::remaining = -1;
+					CAPTURE(n, position, operation, budget, threw);
+					std::size_t count = 0;
+					sequence.for_each([&](mutation_bomb const &) { REQUIRE(++count <= std::size_t(n + 1)); });
+					REQUIRE(count == sequence.size());
+					REQUIRE(sibling.at(0).value == 101);
+					sequence.clear();
+					tail.clear();
+					for (int k = 0; k < n + 4; ++k) {
+						sequence.emplace_back(k);
+						tail.emplace_back(200 + k);
+					}
+					for (int k = 0; k < n + 4; ++k) {
+						REQUIRE(sequence.at(std::size_t(k)).value == k);
+						REQUIRE(tail.at(std::size_t(k)).value == 200 + k);
+					}
+					if (!threw) break;
+					REQUIRE(budget < 2000);
+				}
+			}
+		}
+	}
+	for (int budget = 0; budget < 100; ++budget) {
+		mutation_bomb::remaining = -1;
+		atl::reversible_splay_sequence<int, throwing_sum, mutation_bomb, bomb_mapping, bomb_compose> sequence(std::vector<int>(17, 1), 0, mutation_bomb(1), throwing_sum{}, bomb_mapping{}, bomb_compose{});
+		sequence.apply(0, 17, mutation_bomb(2));
+		auto sibling = sequence.sibling();
+		sibling.push_back(101);
+		mutation_bomb::remaining = budget;
+		try {
+			sequence.erase(4, 13);
+		} catch (int) {
+		}
+		mutation_bomb::remaining = -1;
+		(void)bounded_values(sequence, 18);
+		sequence.clear();
+		for (int k = 0; k < 32; ++k) sequence.push_back(k);
+		REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+	}
+}
+
+TEST_CASE("persistent_treap_sequence: failed edits preserve published versions", "[persistent_treap_sequence][exceptions]") {
+	for (int const n : {1, 3, 9, 32}) {
+		for (int position = 0; position < n; ++position) {
+			for (int operation = 0; operation < 4; ++operation) {
+				for (int budget = 0;; ++budget) {
+					throwing_sum::remaining = -1;
+					std::vector<int> model(std::size_t(n), 1);
+					atl::persistent_treap_sequence<int, throwing_sum> sequence(model, 0, throwing_sum{});
+					auto version = sequence;
+					throwing_sum::remaining = budget;
+					bool threw = false;
+					try {
+						if (operation == 0) (void)sequence.insert(std::size_t(position), 7);
+						if (operation == 1) (void)sequence.erase(std::size_t(position));
+						if (operation == 2) (void)sequence.set(std::size_t(position), 7);
+						if (operation == 3) (void)sequence.split(std::size_t(position));
+					} catch (int) {
+						threw = true;
+					}
+					throwing_sum::remaining = -1;
+					REQUIRE(values(sequence) == model);
+					REQUIRE(values(version) == model);
+					REQUIRE(sequence.fold() == n);
+					if (!threw) break;
+					REQUIRE(budget < 1000);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("splay_sequence: tag construction and assignment budgets cover every edit", "[splay_sequence][exceptions]") {
+	using sequence_type = atl::reversible_splay_sequence<int, throwing_sum, mutation_bomb, bomb_mapping, bomb_compose>;
+	for (int const n : {1, 3, 9}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int operation = 0; operation < 10; ++operation) {
+				for (int budget = 0;; ++budget) {
+					mutation_bomb::remaining = -1;
+					sequence_type sequence(std::vector<int>(std::size_t(n), 1), 0, mutation_bomb(1), throwing_sum{}, bomb_mapping{}, bomb_compose{});
+					sequence.apply(0, sequence.size(), mutation_bomb(2));
+					sequence.reverse(0, sequence.size());
+					auto sibling = sequence.sibling();
+					sibling.push_back(101);
+					auto tail = sequence.sibling();
+					tail.push_back(103);
+					mutation_bomb::remaining = budget;
+					bool threw = false;
+					try {
+						switch (operation) {
+						case 0:
+							sequence.insert(std::size_t(position), 7);
+							break;
+						case 1:
+							sequence.erase(std::size_t(position), sequence.size());
+							break;
+						case 2:
+							if (position < n) sequence.set(std::size_t(position), 7);
+							break;
+						case 3:
+							sequence.reverse(std::size_t(position), sequence.size());
+							break;
+						case 4:
+							tail = sequence.split(std::size_t(position));
+							break;
+						case 5:
+							sequence.concat(std::move(tail));
+							break;
+						case 6:
+							sequence.apply(std::size_t(position), sequence.size(), mutation_bomb(3));
+							break;
+						case 7:
+							sequence.emplace_back(7);
+							break;
+						case 8:
+							sequence.emplace_front(7);
+							break;
+						case 9:
+							(void)sequence.max_right(std::size_t(position), [](int x) { return x < 10; });
+							break;
+						}
+					} catch (int) {
+						threw = true;
+					}
+					mutation_bomb::remaining = -1;
+					CAPTURE(n, position, operation, budget, threw);
+					(void)bounded_values(sequence, std::size_t(n + 2));
+					(void)bounded_values(tail, std::size_t(n + 2));
+					REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+					sequence.clear();
+					tail.clear();
+					std::vector<int> model;
+					for (int k = 0; k < n + 4; ++k) {
+						sequence.push_back(k);
+						tail.push_back(k + 200);
+						model.push_back(k);
+					}
+					REQUIRE(bounded_values(sequence, model.size() + 1) == model);
+					REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+					if (!threw) break;
+					REQUIRE(budget < 2000);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("treap_map: union recovers all split and recursion frontiers", "[treap_map][exceptions]") {
+	using map_type = atl::treap_map<int, void, throwing_less, throwing_sum>;
+	for (int const n : {1, 3, 9, 32}) {
+		for (int position = 0; position <= n; ++position) {
+			for (int callable = 0; callable < 2; ++callable) {
+				for (int budget = 0;; ++budget) {
+					disable_failures();
+					map_type tree(0, throwing_sum{}, throwing_less{});
+					auto tail = tree.sibling();
+					std::vector<int> model;
+					for (int k = 0; k < n; ++k) {
+						tree.insert(2 * k);
+						model.push_back(2 * k);
+					}
+					for (int k = position; k < n + position; ++k) {
+						tail.insert(3 * k);
+						model.push_back(3 * k);
+					}
+					std::ranges::sort(model);
+					model.erase(std::unique(model.begin(), model.end()), model.end());
+					auto sibling = tree.sibling();
+					sibling.insert(101);
+					if (callable == 0)
+						throwing_sum::remaining = budget;
+					else
+						throwing_less::remaining = budget;
+					bool threw = false;
+					try {
+						tree.merge_union(std::move(tail));
+					} catch (int) {
+						threw = true;
+					}
+					disable_failures();
+					CAPTURE(n, position, callable, budget, threw);
+					auto const actual = bounded_values(tree, std::size_t(2 * n + 1));
+					REQUIRE(tail.empty());
+					if (!threw) REQUIRE(actual == model);
+					tree.clear();
+					for (int k = 0; k < 2 * n + 4; ++k) {
+						tree.insert(k);
+						tail.insert(200 + k);
+					}
+					REQUIRE(bounded_values(sibling, 2) == std::vector<int>{101});
+					REQUIRE(tree.size() == std::size_t(2 * n + 4));
+					if (!threw) break;
+					REQUIRE(budget < 2000);
+				}
+			}
 		}
 	}
 }
