@@ -89,8 +89,7 @@ namespace atl {
 
 		struct pool {
 			std::vector<node> nodes;
-			uint32 recycled = 0;
-			std::size_t recycled_size = 0;
+			std::vector<uint32> recycled;
 			uint64 rng;
 			[[no_unique_address]] Compare comp;
 			[[no_unique_address]] slot<Op> op;
@@ -136,41 +135,6 @@ namespace atl {
 
 			uint32 priority(uint32 t) const { return nodes[t].priority; }
 
-			// Recovery preserves ownership even when algebra cannot be called again.
-			// Aggregates and lazy state may be unspecified after a callable throws.
-			void recover_left(uint32 t, uint32 l) noexcept {
-				nodes[t].left = l;
-				nodes[t].size = 1 + size(l) + size(nodes[t].right);
-			}
-
-			void recover_right(uint32 t, uint32 r) noexcept {
-				nodes[t].right = r;
-				nodes[t].size = 1 + size(nodes[t].left) + size(r);
-			}
-
-			uint32 recover_merge(uint32 a, uint32 b) noexcept {
-				if (a == 0 || b == 0) return a | b;
-				if (priority(a) < priority(b)) {
-					recover_left(b, recover_merge(a, nodes[b].left));
-					return b;
-				}
-				recover_right(a, recover_merge(nodes[a].right, b));
-				return a;
-			}
-
-			std::pair<uint32, uint32> recover_split(uint32 t, uint32 k) noexcept {
-				if (t == 0) return {0, 0};
-				uint32 const ls = size(nodes[t].left);
-				if (ls < k) {
-					auto const parts = recover_split(nodes[t].right, k - ls - 1);
-					recover_right(t, parts.first);
-					return {t, parts.second};
-				}
-				auto const parts = recover_split(nodes[t].left, k);
-				recover_left(t, parts.second);
-				return {parts.first, t};
-			}
-
 			void pull(uint32 t) {
 				node &nd = nodes[t];
 				nd.size = 1 + nodes[nd.left].size + nodes[nd.right].size;
@@ -201,15 +165,15 @@ namespace atl {
 
 			/** @brief Room for @p extra more nodes beyond the live ones and the recycled ids. */
 			void reserve(std::size_t extra) {
-				if (extra > recycled_size) {
-					atl_assert(extra - recycled_size <= (std::numeric_limits<uint32>::max)() - nodes.size());
-					nodes.reserve(nodes.size() + (extra - recycled_size));
+				if (extra > recycled.size()) {
+					atl_assert(extra - recycled.size() <= (std::numeric_limits<uint32>::max)() - nodes.size());
+					nodes.reserve(nodes.size() + (extra - recycled.size()));
 				}
 			}
 
 			uint32 make(Key key) {
-				bool const reused = recycled != 0;
-				uint32 const nid = reused ? recycled : uint32(nodes.size());
+				bool const reused = !recycled.empty();
+				uint32 const nid = reused ? recycled.back() : uint32(nodes.size());
 				if (!reused) {
 					atl_assert(nodes.size() < (std::numeric_limits<uint32>::max)());
 					nodes.emplace_back();
@@ -222,39 +186,18 @@ namespace atl {
 					if (!reused) nodes.pop_back();
 					throw;
 				}
-				if (reused) {
-					recycled = nd.right;
-					--recycled_size;
-				}
+				if (reused) recycled.pop_back();
 				nd.left = nd.right = 0;
 				nd.size = 1;
 				nd.priority = uint32(detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL) >> 32);
 				return nid;
 			}
 
-			template<typename T>
-			static void reset(T &value) noexcept {
-				try {
-					value = T{};
-				} catch (...) {
-				}
-			}
-
-			void free_node(uint32 t) noexcept {
-				node &nd = nodes[t];
-				if constexpr (!std::is_trivially_destructible_v<Key>) reset(nd.key);
-				if constexpr (has_value && !std::is_trivially_destructible_v<Value>) reset(nd.value);
-				if constexpr (has_op && !std::is_trivially_destructible_v<fold_type>) reset(nd.aggregate);
-				nd.right = recycled;
-				recycled = t;
-				++recycled_size;
-			}
-
-			void recycle(uint32 t) noexcept {
+			void recycle(uint32 t) {
 				if (t == 0) return;
 				recycle(nodes[t].left);
 				recycle(nodes[t].right);
-				free_node(t);
+				recycled.push_back(t);
 			}
 
 			uint32 clone(uint32 t) {
@@ -481,6 +424,8 @@ namespace atl {
 		/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map(treap_map const &o) : pool_(o.pool_) {
 			if (pool_) {
+				// Reserve cleanup capacity before creating any shared-pool nodes.
+				pool_->recycled.reserve(pool_->recycled.size() + o.size());
 				root_ = pool_->clone(o.root_);
 			}
 		}
@@ -625,15 +570,9 @@ namespace atl {
 		template<detail::ordered_lookup_key<Key, Compare> Lookup = Key>
 		bool erase(Lookup const &k) {
 			atl_assert(pool_ != nullptr);
-			uint32 removed = 0;
-			try {
-				root_ = erase_node(root_, as_lookup(k), removed);
-			} catch (...) {
-				if (removed != 0) pool_->free_node(removed);
-				throw;
-			}
-			if (removed != 0) pool_->free_node(removed);
-			return removed != 0;
+			bool removed = false;
+			root_ = erase_node(root_, as_lookup(k), removed);
+			return removed;
 		}
 
 		/**
@@ -650,21 +589,11 @@ namespace atl {
 			// no lo < hi test: lo and hi may be two different heterogeneous types
 			// the comparator cannot order against each other, and an empty range
 			// already yields an empty middle part
-			uint32 l = root_, mid = 0, r = 0;
-			try {
-				auto const first = split_key(l, low);
-				l = first.first;
-				mid = first.second;
-				auto const second = split_key(mid, high);
-				mid = second.first;
-				r = second.second;
-				root_ = base::merge(*pool_, l, r);
-			} catch (...) {
-				root_ = pool_->recover_merge(pool_->recover_merge(l, mid), r);
-				throw;
-			}
+			auto [l, rest] = split_key(root_, low);
+			auto [mid, r] = split_key(rest, high);
 			std::size_t const removed = pool_->size(mid);
 			pool_->recycle(mid);
+			root_ = base::merge(*pool_, l, r);
 			return removed;
 		}
 
@@ -849,14 +778,8 @@ namespace atl {
 		 */
 		void merge_union(treap_map &&other) {
 			atl_assert(this != &other && pool_ && other.pool_ == pool_);
-			if constexpr (!has_op && std::is_nothrow_copy_constructible_v<Key>
-						  && std::is_nothrow_invocable_r_v<bool, Compare const &, Key const &, Key const &>
-						  && (!has_value || std::is_nothrow_move_assignable_v<Value>)) {
-				root_ = merge_trees_nothrow(root_, other.root_, true);
-				other.root_ = 0;
-			} else {
-				merge_trees(root_, other.root_, true);
-			}
+			root_ = merge_trees(root_, other.root_, true);
+			other.root_ = 0;
 		}
 
 	private:
@@ -888,33 +811,9 @@ namespace atl {
 			visit_range(nd.right, lo, hi, visit);
 		}
 
-		uint32 rotate_right(uint32 t, uint32 l) {
-			uint32 const inner = pool_->nodes[l].right;
-			try {
-				pool_->rebind_left(t, inner);
-				return pool_->rebind_right(l, t);
-			} catch (...) {
-				pool_->recover_right(l, inner);
-				pool_->recover_left(t, l);
-				throw;
-			}
-		}
-
-		uint32 rotate_left(uint32 t, uint32 r) {
-			uint32 const inner = pool_->nodes[r].left;
-			try {
-				pool_->rebind_right(t, inner);
-				return pool_->rebind_left(r, t);
-			} catch (...) {
-				pool_->recover_left(r, inner);
-				pool_->recover_right(t, r);
-				throw;
-			}
-		}
-
 		/** @brief Search once, then rotate a new leaf up and repair only the affected path. */
 		template<bool Assign>
-		uint32 insert_node(uint32 t, Key &key, slot<Value> &value, bool &inserted) try {
+		uint32 insert_node(uint32 t, Key &key, slot<Value> &value, bool &inserted) {
 			if (t == 0) {
 				uint32 const nid = pool_->make(std::move(key));
 				if constexpr (has_value) {
@@ -922,11 +821,12 @@ namespace atl {
 						pool_->nodes[nid].value = std::move(value);
 						if constexpr (has_op) pool_->pull(nid);
 					} catch (...) {
-						// Return the unlinked slot without allocating.
+						// Return the unlinked slot without allocating: a fresh slot is the last node,
+						// a reused one left the recycled list, which therefore has room for it.
 						if (nid + 1 == pool_->nodes.size())
 							pool_->nodes.pop_back();
 						else
-							pool_->free_node(nid);
+							pool_->recycled.push_back(nid);
 						throw;
 					}
 				}
@@ -937,7 +837,8 @@ namespace atl {
 				uint32 const l = insert_node<Assign>(pool_->nodes[t].left, key, value, inserted);
 				if (inserted) {
 					if (pool_->priority(l) > pool_->priority(t)) {
-						return rotate_right(t, l);
+						pool_->rebind_left(t, pool_->nodes[l].right);
+						return pool_->rebind_right(l, t);
 					}
 					pool_->nodes[t].left = l;
 					if constexpr (has_op)
@@ -950,7 +851,8 @@ namespace atl {
 				uint32 const r = insert_node<Assign>(pool_->nodes[t].right, key, value, inserted);
 				if (inserted) {
 					if (pool_->priority(r) > pool_->priority(t)) {
-						return rotate_left(t, r);
+						pool_->rebind_right(t, pool_->nodes[r].left);
+						return pool_->rebind_left(r, t);
 					}
 					pool_->nodes[t].right = r;
 					if constexpr (has_op)
@@ -964,14 +866,11 @@ namespace atl {
 			}
 			if constexpr (has_op && Assign) pool_->pull(t);
 			return t;
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
 		}
 
 		/** @brief Erase on one search path; only the removed node's children need joining. */
 		template<detail::ordered_lookup_key<Key, Compare> Lookup>
-		uint32 erase_node(uint32 t, Lookup const &key, uint32 &removed) try {
+		uint32 erase_node(uint32 t, Lookup const &key, bool &removed) {
 			if (t == 0) return 0;
 			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
 				uint32 const l = erase_node(pool_->nodes[t].left, key, removed);
@@ -995,21 +894,15 @@ namespace atl {
 				}
 				return t;
 			}
+			// Reserve first: a failed allocation must leave the tree untouched.
+			if (auto &ids = pool_->recycled; ids.size() == ids.capacity()) ids.reserve(ids.capacity() < 8 ? 8 : ids.capacity() * 2);
+			// Detach the children first: if a throwing Op stops the merge, no node is reachable twice.
 			uint32 const l = pool_->nodes[t].left, r = pool_->nodes[t].right;
 			pool_->nodes[t].left = pool_->nodes[t].right = 0;
-			uint32 joined;
-			try {
-				joined = base::merge(*pool_, l, r);
-			} catch (...) {
-				pool_->nodes[t].right = r;
-				pool_->recover_left(t, l);
-				throw;
-			}
-			removed = t;
+			uint32 const joined = base::merge(*pool_, l, r);
+			pool_->recycled.push_back(t);
+			removed = true;
 			return joined;
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
 		}
 
 		/**
@@ -1021,24 +914,20 @@ namespace atl {
 		 */
 		template<typename Update>
 			requires update_function<Update, Value>
-		std::pair<uint32, uint32> upsert(uint32 t, Key &key, Update &f) try {
+		std::pair<uint32, uint32> upsert(uint32 t, Key &key, Update &f) {
 			if (t == 0) {
 				uint32 const nid = pool_->make(std::move(key));
-				try {
-					Value const fresh{};
-					pool_->nodes[nid].value = std::invoke(f, fresh);
-					pool_->pull(nid);
-				} catch (...) {
-					pool_->free_node(nid);
-					throw;
-				}
+				Value const fresh{};
+				pool_->nodes[nid].value = std::invoke(f, fresh);
+				pool_->pull(nid);
 				return {nid, nid};
 			}
 			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
 				auto const result = upsert(pool_->nodes[t].left, key, f);
 				uint32 const l = result.first;
 				if (pool_->priority(l) > pool_->priority(t)) { // l was just placed: rotate right
-					return {rotate_right(t, l), result.second};
+					pool_->rebind_left(t, pool_->nodes[l].right);
+					return {pool_->rebind_right(l, t), result.second};
 				}
 				return {pool_->rebind_left(t, l), result.second};
 			}
@@ -1046,21 +935,19 @@ namespace atl {
 				auto const result = upsert(pool_->nodes[t].right, key, f);
 				uint32 const r = result.first;
 				if (pool_->priority(r) > pool_->priority(t)) { // mirror: rotate left
-					return {rotate_left(t, r), result.second};
+					pool_->rebind_right(t, pool_->nodes[r].left);
+					return {pool_->rebind_left(r, t), result.second};
 				}
 				return {pool_->rebind_right(t, r), result.second};
 			}
 			pool_->nodes[t].value = std::invoke(f, std::as_const(pool_->nodes[t].value));
 			if constexpr (has_op) pool_->pull(t);
 			return {t, t};
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
 		}
 
-		// With no fold and nonthrowing key/comparator/value operations, union needs
-		// no recovery state. Keep its ordinary value-returning recursion in that case.
-		uint32 merge_trees_nothrow(uint32 a, uint32 b, bool a_wins) noexcept {
+		// Union of two subtrees; `a_wins` says whose value survives a duplicate
+		// key (tracked across the priority swap, so semantics stay deterministic).
+		uint32 merge_trees(uint32 a, uint32 b, bool a_wins) {
 			if (a == 0 || b == 0) return a | b;
 			if (pool_->priority(a) < pool_->priority(b)) {
 				std::swap(a, b);
@@ -1073,51 +960,11 @@ namespace atl {
 				if constexpr (has_value) {
 					if (!a_wins) pool_->nodes[a].value = std::move(pool_->nodes[dup].value);
 				}
-				pool_->free_node(dup); // a single node: no subtree walk needed
+				pool_->recycled.push_back(dup); // a single node: no subtree walk needed
 			}
-			uint32 const l = merge_trees_nothrow(pool_->left(a), bl, a_wins);
-			uint32 const r = merge_trees_nothrow(pool_->right(a), br, a_wins);
+			uint32 const l = merge_trees(pool_->left(a), bl, a_wins);
+			uint32 const r = merge_trees(pool_->right(a), br, a_wins);
 			return pool_->rebind(a, l, r);
-		}
-
-		// Union of two subtrees; `a_wins` says whose value survives a duplicate
-		// key (tracked across the priority swap, so semantics stay deterministic).
-		void merge_trees(uint32 &a, uint32 &b, bool a_wins) {
-			if (a == 0 || b == 0) {
-				a |= std::exchange(b, 0);
-				return;
-			}
-			if (pool_->priority(a) < pool_->priority(b)) {
-				std::swap(a, b);
-				a_wins = !a_wins;
-			}
-			uint32 bl = 0, dup = 0, br = 0;
-			try {
-				Key const k = pool_->nodes[a].key;
-				auto const first = split_key(b, k);
-				bl = first.first;
-				b = first.second;
-				auto const second = split_key_inclusive(b, k);
-				dup = second.first;
-				br = second.second;
-				b = 0;
-				if (dup != 0) {
-					if constexpr (has_value) {
-						if (!a_wins) pool_->nodes[a].value = std::move(pool_->nodes[dup].value);
-					}
-					pool_->free_node(std::exchange(dup, 0));
-				}
-				merge_trees(pool_->nodes[a].left, bl, a_wins);
-				merge_trees(pool_->nodes[a].right, br, a_wins);
-				pool_->pull(a);
-			} catch (...) {
-				// Ordering and aggregates may be lost, but every detached node is owned.
-				pool_->recover_left(a, pool_->nodes[a].left);
-				b = pool_->recover_merge(pool_->recover_merge(bl, dup), pool_->recover_merge(b, br));
-				a = pool_->recover_merge(a, b);
-				b = 0;
-				throw;
-			}
 		}
 	};
 
