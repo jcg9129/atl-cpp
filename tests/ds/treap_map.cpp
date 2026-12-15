@@ -594,3 +594,51 @@ TEMPLATE_LIST_TEST_CASE("ordered map: reserve rejects unrepresentable capacity",
 		values.reserve((std::numeric_limits<std::size_t>::max)());
 	}));
 }
+
+namespace {
+	struct decade_order {
+		bool operator()(int a, int b) const { return a / 10 < b / 10; }
+	};
+}
+
+TEMPLATE_LIST_TEST_CASE("ordered map: equivalent keys preserve entries and ranks through node reuse", "[treap_map][splay_map]", map_kinds) {
+	auto check = []<typename Tree>(Tree tree) {
+		std::map<int, ll, decade_order> reference;
+		std::mt19937 rng(71);
+		for (int step = 0; step < 4000; ++step) {
+			int const key = int(rng() % 640);
+			ll const value = ll(rng() % 1000);
+			switch (rng() % 3) {
+			case 0:
+				REQUIRE(tree.insert(key, value) == reference.emplace(key, value).second);
+				break;
+			case 1:
+				REQUIRE(tree.insert_or_assign(key, value) == reference.insert_or_assign(key, value).second);
+				break;
+			default:
+				REQUIRE(tree.erase(key) == (reference.erase(key) != 0));
+			}
+			REQUIRE(tree.size() == reference.size());
+			int const query = int(rng() % 660);
+			auto const found = reference.find(query);
+			auto const actual = tree.find(query);
+			REQUIRE((actual != nullptr) == (found != reference.end()));
+			if (actual) REQUIRE(*actual == found->second);
+			REQUIRE(tree.rank(query) == std::size_t(std::distance(reference.begin(), reference.lower_bound(query))));
+			if (!reference.empty()) {
+				auto const index = std::size_t(rng() % reference.size());
+				auto const expected = std::next(reference.begin(), std::ptrdiff_t(index));
+				auto const entry = tree.kth(index);
+				REQUIRE(entry.key == expected->first);
+				REQUIRE(entry.value == expected->second);
+			}
+			if constexpr (requires { tree.fold(); }) {
+				ll total = 0;
+				for (auto const &[k, v] : reference) total += v;
+				REQUIRE(tree.fold() == total);
+			}
+		}
+	};
+	check(typename TestType::template map<int, ll, decade_order>{});
+	check(typename TestType::template map<int, ll, decade_order, std::plus<>>(0LL, std::plus<>{}));
+}

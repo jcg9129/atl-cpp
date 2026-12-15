@@ -260,17 +260,17 @@ namespace atl {
 		template<detail::ordered_lookup_key<Key, Compare> Lookup>
 		uint32 find_node(Lookup const &k) const {
 			if (!pool_) return 0;
-			uint32 t = root_;
+			uint32 t = root_, candidate = 0;
 			while (t != 0) {
 				node const &nd = pool_->nodes[t];
-				if (pool_->compare_keys(k, nd.key))
-					t = nd.left;
-				else if (pool_->compare_keys(nd.key, k))
+				if (pool_->compare_keys(nd.key, k)) {
 					t = nd.right;
-				else
-					return t;
+				} else {
+					candidate = t;
+					t = nd.left;
+				}
 			}
-			return 0;
+			return candidate != 0 && !pool_->compare_keys(k, pool_->nodes[candidate].key) ? candidate : 0;
 		}
 
 		/** @brief Fold of values with keys >= lo inside subtree t (whole right subtrees read their aggregate). */
@@ -491,10 +491,10 @@ namespace atl {
 			requires(!has_value)
 		{
 			atl_assert(pool_ != nullptr);
-			if (find_node(key) != 0) return false;
-			auto [l, r] = split_key(root_, key);
-			root_ = base::merge(*pool_, base::merge(*pool_, l, pool_->make(std::move(key))), r);
-			return true;
+			no_slot value;
+			bool inserted = false;
+			root_ = insert_node<false>(root_, key, value, inserted);
+			return inserted;
 		}
 
 		/**
@@ -506,13 +506,9 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			if (find_node(key) != 0) return false;
-			auto [l, r] = split_key(root_, key);
-			uint32 const nid = pool_->make(std::move(key));
-			pool_->nodes[nid].value = std::move(value);
-			pool_->pull(nid);
-			root_ = base::merge(*pool_, base::merge(*pool_, l, nid), r);
-			return true;
+			bool inserted = false;
+			root_ = insert_node<false>(root_, key, value, inserted);
+			return inserted;
 		}
 
 		/**
@@ -524,12 +520,9 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert_or_assign(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			if (uint32 const t = find_node(key); t != 0) {
-				pool_->nodes[t].value = std::move(value);
-				if constexpr (has_op) refresh_path(key);
-				return false;
-			}
-			return insert(std::move(key), std::move(value));
+			bool inserted = false;
+			root_ = insert_node<true>(root_, key, value, inserted);
+			return inserted;
 		}
 
 		/**
@@ -577,13 +570,9 @@ namespace atl {
 		template<detail::ordered_lookup_key<Key, Compare> Lookup = Key>
 		bool erase(Lookup const &k) {
 			atl_assert(pool_ != nullptr);
-			auto const &key = as_lookup(k);
-			if (find_node(key) == 0) return false;
-			auto [l, rest] = split_key(root_, key);
-			auto [mid, r] = split_key_inclusive(rest, key);
-			pool_->recycle(mid);
-			root_ = base::merge(*pool_, l, r);
-			return true;
+			bool removed = false;
+			root_ = erase_node(root_, as_lookup(k), removed);
+			return removed;
 		}
 
 		/**
@@ -822,16 +811,98 @@ namespace atl {
 			visit_range(nd.right, lo, hi, visit);
 		}
 
-		void refresh_path_from(uint32 t, Key const &k)
-			requires has_op
-		{
-			if (t == 0) return;
-			node const &nd = pool_->nodes[t];
-			if (pool_->compare_keys(k, nd.key))
-				refresh_path_from(nd.left, k);
-			else if (pool_->compare_keys(nd.key, k))
-				refresh_path_from(nd.right, k);
-			pool_->pull(t);
+		/** @brief Search once, then rotate a new leaf up and repair only the affected path. */
+		template<bool Assign>
+		uint32 insert_node(uint32 t, Key &key, slot<Value> &value, bool &inserted) {
+			if (t == 0) {
+				uint32 const nid = pool_->make(std::move(key));
+				if constexpr (has_value) {
+					try {
+						pool_->nodes[nid].value = std::move(value);
+						if constexpr (has_op) pool_->pull(nid);
+					} catch (...) {
+						// Return the unlinked slot without allocating: a fresh slot is the last node,
+						// a reused one left the recycled list, which therefore has room for it.
+						if (nid + 1 == pool_->nodes.size())
+							pool_->nodes.pop_back();
+						else
+							pool_->recycled.push_back(nid);
+						throw;
+					}
+				}
+				inserted = true;
+				return nid;
+			}
+			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
+				uint32 const l = insert_node<Assign>(pool_->nodes[t].left, key, value, inserted);
+				if (inserted) {
+					if (pool_->priority(l) > pool_->priority(t)) {
+						pool_->rebind_left(t, pool_->nodes[l].right);
+						return pool_->rebind_right(l, t);
+					}
+					pool_->nodes[t].left = l;
+					if constexpr (has_op)
+						pool_->pull(t);
+					else
+						++pool_->nodes[t].size; // insertion changes cardinality by exactly one
+					return t;
+				}
+			} else if (pool_->compare_keys(pool_->nodes[t].key, key)) {
+				uint32 const r = insert_node<Assign>(pool_->nodes[t].right, key, value, inserted);
+				if (inserted) {
+					if (pool_->priority(r) > pool_->priority(t)) {
+						pool_->rebind_right(t, pool_->nodes[r].left);
+						return pool_->rebind_left(r, t);
+					}
+					pool_->nodes[t].right = r;
+					if constexpr (has_op)
+						pool_->pull(t);
+					else
+						++pool_->nodes[t].size; // insertion changes cardinality by exactly one
+					return t;
+				}
+			} else {
+				if constexpr (has_value && Assign) pool_->nodes[t].value = std::move(value);
+			}
+			if constexpr (has_op && Assign) pool_->pull(t);
+			return t;
+		}
+
+		/** @brief Erase on one search path; only the removed node's children need joining. */
+		template<detail::ordered_lookup_key<Key, Compare> Lookup>
+		uint32 erase_node(uint32 t, Lookup const &key, bool &removed) {
+			if (t == 0) return 0;
+			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
+				uint32 const l = erase_node(pool_->nodes[t].left, key, removed);
+				if (removed) {
+					pool_->nodes[t].left = l;
+					if constexpr (has_op)
+						pool_->pull(t);
+					else
+						--pool_->nodes[t].size; // no sibling metadata loads without a fold
+				}
+				return t;
+			}
+			if (pool_->compare_keys(pool_->nodes[t].key, key)) {
+				uint32 const r = erase_node(pool_->nodes[t].right, key, removed);
+				if (removed) {
+					pool_->nodes[t].right = r;
+					if constexpr (has_op)
+						pool_->pull(t);
+					else
+						--pool_->nodes[t].size; // no sibling metadata loads without a fold
+				}
+				return t;
+			}
+			// Reserve first: a failed allocation must leave the tree untouched.
+			if (auto &ids = pool_->recycled; ids.size() == ids.capacity()) ids.reserve(ids.capacity() < 8 ? 8 : ids.capacity() * 2);
+			// Detach the children first: if a throwing Op stops the merge, no node is reachable twice.
+			uint32 const l = pool_->nodes[t].left, r = pool_->nodes[t].right;
+			pool_->nodes[t].left = pool_->nodes[t].right = 0;
+			uint32 const joined = base::merge(*pool_, l, r);
+			pool_->recycled.push_back(t);
+			removed = true;
+			return joined;
 		}
 
 		/**
@@ -894,13 +965,6 @@ namespace atl {
 			uint32 const l = merge_trees(pool_->left(a), bl, a_wins);
 			uint32 const r = merge_trees(pool_->right(a), br, a_wins);
 			return pool_->rebind(a, l, r);
-		}
-
-		// Recompute the aggregates on k's root path after an in-place value write.
-		void refresh_path(Key const &k)
-			requires(has_op)
-		{
-			refresh_path_from(root_, k);
 		}
 	};
 
