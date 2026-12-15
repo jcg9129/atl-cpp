@@ -109,9 +109,40 @@ folds. Callback arithmetic must remain representable; callbacks must not
 mutate related handles during traversal. Returned references are invalidated
 by erasing their node or reallocating their pool, including via a sibling.
 A moved-from handle supports destruction, assignment, clear and size/empty;
-other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations;
-recycling failures in destruction or noexcept move assignment terminate.
+other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations.
 Mutations provide no transactional rollback guarantee.
+
+## Exceptions
+
+The basic guarantee means every handle remains usable, with consistent node
+ownership and sizes. The strong guarantee also preserves its contents. The
+restricted guarantee permits only destruction, clear or assignment of the
+affected handle: contents, aggregates and pending tags may be unspecified.
+Every live node remains reachable exactly once from one owning handle; sizes
+remain consistent, and bystander handles on the same pool are unaffected.
+Clear or assignment from a valid active source restores ordinary use.
+
+| operation / failure | guarantee |
+|---|---|
+| constructors | failed construction releases its nodes; existing handles are unchanged |
+| copy construction, copy assignment | strong for source and destination on allocation, payload, tag or algebra failure while building the copy |
+| `insert`, `push_*`, `emplace*`: constructing the new node | strong; construction precedes splitting or joining |
+| `insert`, `push_*`, `emplace*`: splitting, joining or pulling | restricted on payload, tag or algebra failure; a new node may be retained |
+| `set` | basic without aggregates or tags, otherwise restricted on payload, tag or algebra failure |
+| `erase`, `pop_*` | restricted on payload, tag or algebra failure; removed nodes are recycled only after the surviving tree is settled |
+| `apply`, `reverse`, `split` | restricted on payload, tag or algebra failure |
+| `concat` | restricted for both participating handles on payload, tag or algebra failure; failure retains each handle's nodes, success empties the source |
+| `at`, range `fold`, `max_right` | restricted on payload, tag, algebra or predicate failure while restructuring; basic on the plain tier |
+| whole `fold`, `for_each` | strong, including visitor, payload, tag or algebra failure; neither restructures |
+| `clear` | nonthrowing; optional reset failures cannot prevent recycling |
+| moves, destruction, `size`, `empty`, `sibling` | nonthrowing |
+
+Cleanup never invokes algebra and needs no free-list allocation. Recycling attempts to reset
+nontrivial payloads and tags; reset exceptions are suppressed, leaving that
+object in its slot until reuse or pool destruction. Callable side effects
+outside the containers are not rolled back. Recovery after an exception may
+visit the affected tree to repair sizes; this does not change successful-call
+complexities.
 
 ## Measured performance
 

@@ -97,9 +97,46 @@ identity; arithmetic results within the payload type's bounds. Callbacks must
 not mutate any tree sharing this pool while it is traversed or searched.
 Returned references and entries are invalidated by pool reallocation, erasure
 of their node, or destruction/assignment of the owning tree. A sibling's
-allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations;
-recycling failures in destruction or noexcept move assignment terminate.
+allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations.
 Mutation has no transactional rollback guarantee.
+
+## Exceptions
+
+The basic guarantee means every handle remains usable, with consistent node
+ownership and sizes. The strong guarantee also preserves its contents. The
+restricted guarantee permits only destruction, clear or assignment of the
+affected handle: contents, aggregates and pending tags may be unspecified.
+Every live node remains reachable exactly once from one owning handle; sizes
+remain consistent, and bystander handles on the same pool are unaffected.
+Clear or assignment from a valid active source restores ordinary use.
+
+| operation / failure | guarantee |
+|---|---|
+| constructors, sorted construction | failed construction releases its nodes; existing handles are unchanged |
+| copy construction, copy assignment | strong for source and destination on allocation, payload or algebra failure while cloning |
+| `contains`, `at`, `find`, `rank`, `kth`, `next`, `prev`, either `fold`, either `for_each` | strong, including comparator, visitor and algebra exceptions; reads do not restructure |
+| `reserve` | strong for contents; pool capacity and reference validity may change |
+| single-key `insert`, `insert_or_assign`, `update`, `erase`: comparator or lookup conversion failure | strong; comparisons precede structural changes |
+| `insert`, `insert_or_assign`: constructing a new node | strong; construction precedes restructuring |
+| `insert`, `insert_or_assign`: relinking and pulling | restricted on payload or algebra failure; a new node may be retained |
+| `insert_or_assign`: replacing an existing value | basic without a fold, otherwise restricted on value or aggregate failure |
+| `update`: callback or constructing the new node | strong when the callback or construction fails before changing a node |
+| `update`: assigning, rotating or pulling | basic without a fold for an existing value assignment; otherwise restricted |
+| either `erase` | restricted on comparator, payload or algebra failure; nodes are detached before joining and recycled after a successful join |
+| `split` | restricted on comparator, payload or algebra failure; failure retains all nodes in the original handle |
+| `merge_union` | restricted for the destination on comparator, payload or algebra failure; source is emptied even on failure, with surviving nodes owned by the destination; duplicate keys may already have been discarded |
+| `clear` | nonthrowing; optional reset failures cannot prevent recycling |
+| moves, destruction, `size`, `empty`, `sibling` | nonthrowing |
+
+Fold-free union is nonthrowing when key copying, comparison (including its
+conversion to bool), and mapped-value move assignment are nonthrowing.
+
+Cleanup never invokes algebra and needs no free-list allocation. Recycling attempts to reset
+nontrivial payloads and tags; reset exceptions are suppressed, leaving that
+object in its slot until reuse or pool destruction. Callable side effects
+outside the containers are not rolled back. Recovery after an exception may
+visit the affected tree to repair sizes; this does not change successful-call
+complexities.
 
 ## Measured performance
 

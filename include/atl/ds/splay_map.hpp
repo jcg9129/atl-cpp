@@ -98,7 +98,8 @@ namespace atl {
 			/** @brief Node storage; id 0 is the null sentinel. */
 			std::conditional_t<is_interleaved, interleaved_storage, split_storage> store;
 			/** @brief Free ids, reused before the storage grows. */
-			std::vector<uint32> recycled;
+			uint32 recycled = 0;
+			std::size_t recycled_size = 0;
 			[[no_unique_address]] Compare comp;
 			[[no_unique_address]] slot<Op> op;
 			/** @brief The fold's identity, also node 0's aggregate (fold tier). */
@@ -194,6 +195,10 @@ namespace atl {
 			}
 
 			/** @brief Size and aggregate from the children; branchless through null sides. */
+			void recover_pull(uint32 x) noexcept {
+				links(x).size = 1 + size(child(x, 0)) + size(child(x, 1));
+			}
+
 			void pull(uint32 x) {
 				link &l = links(x);
 				uint32 const left = l.child[0], right = l.child[1];
@@ -240,9 +245,9 @@ namespace atl {
 
 			/** @brief Room for @p elements more nodes beyond the live ones and the recycled ids. */
 			void reserve(std::size_t elements) {
-				if (elements <= recycled.size()) return;
-				atl_assert(elements - recycled.size() <= (std::numeric_limits<uint32>::max)() - slot_count());
-				std::size_t const total = slot_count() + (elements - recycled.size());
+				if (elements <= recycled_size) return;
+				atl_assert(elements - recycled_size <= (std::numeric_limits<uint32>::max)() - slot_count());
+				std::size_t const total = slot_count() + (elements - recycled_size);
 				if constexpr (is_interleaved) {
 					store.nodes.reserve(total);
 				} else {
@@ -253,8 +258,9 @@ namespace atl {
 
 			/** @brief A fresh detached node holding @p k (and @p v on the map tier). */
 			uint32 make(Key k, slot<Value> v = {}) {
-				bool const reused = !recycled.empty();
-				uint32 const id = reused ? recycled.back() : append_node();
+				bool const reused = recycled != 0;
+				uint32 const id = reused ? recycled : append_node();
+				uint32 const next_free = reused ? child(id, 0) : 0;
 				try {
 					links(id) = {{0, 0}, 0, 1};
 					payload &pl = payloads(id);
@@ -262,10 +268,16 @@ namespace atl {
 					if constexpr (has_value) pl.value = std::move(v);
 					if constexpr (has_op) pl.aggregate = fold_of(pl);
 				} catch (...) {
-					if (!reused) truncate(id);
+					if (!reused)
+						truncate(id);
+					else
+						set_child(id, 0, next_free);
 					throw;
 				}
-				if (reused) recycled.pop_back();
+				if (reused) {
+					recycled = next_free;
+					--recycled_size;
+				}
 				return id;
 			}
 
@@ -281,36 +293,38 @@ namespace atl {
 				}
 			}
 
-			void free_node(uint32 x) {
-				// a heap-owning key or value is released now, not when the id is reused
-				if constexpr (!std::is_trivially_destructible_v<payload>) reset(payloads(x));
-				recycled.push_back(x);
-			}
-
 			/**
 			 * @brief Return every node of subtree @p root to the free list: a stackless
 			 * preorder walk by parent pointers, links left intact until reuse.
 			 */
-			void recycle(uint32 root) {
+			void free_node(uint32 x) noexcept {
+				if constexpr (!std::is_trivially_destructible_v<payload>) reset(payloads(x));
+				set_child(x, 0, recycled);
+				recycled = x;
+				++recycled_size;
+			}
+
+			void recycle(uint32 root) noexcept {
 				for (uint32 x = root; x != 0;) {
-					if constexpr (!std::is_trivially_destructible_v<payload>) reset(payloads(x));
-					recycled.push_back(x);
-					if (uint32 const l = child(x, 0); l != 0) {
-						x = l;
+					// Only right links and parents are needed on the climb back up.
+					uint32 const left = child(x, 0);
+					free_node(x);
+					if (left != 0) {
+						x = left;
 						continue;
 					}
-					if (uint32 const r = child(x, 1); r != 0) {
-						x = r;
+					if (uint32 const right = child(x, 1); right != 0) {
+						x = right;
 						continue;
 					}
-					for (;;) { // climb to the next unvisited right subtree
+					for (;;) {
 						if (x == root) return;
-						uint32 const p = parent(x), r = child(p, 1);
-						if (r != 0 && r != x) {
-							x = r;
+						uint32 const above = parent(x), right = child(above, 1);
+						if (right != 0 && right != x) {
+							x = right;
 							break;
 						}
-						x = p;
+						x = above;
 					}
 				}
 			}
@@ -455,7 +469,14 @@ namespace atl {
 				if (c == 0) return 0;
 				p.set_child(x, side, 0);
 				p.set_parent(c, 0);
-				p.pull(x);
+				try {
+					p.pull(x);
+				} catch (...) {
+					p.set_child(x, side, c);
+					p.set_parent(c, x);
+					p.recover_pull(x);
+					throw;
+				}
 				return c;
 			}
 
@@ -467,18 +488,29 @@ namespace atl {
 			 */
 			void link_root(uint32 x) {
 				pool &p = *pool_;
-				if (uint32 const r = root_; r != 0) {
-					bool const side = p.compare_keys(p.key(r), p.key(x)); // r before x: r goes left
-					uint32 const beyond = p.child(r, side);
-					p.set_child(r, side, 0);
-					p.set_child(x, !side, r);
-					p.set_parent(r, x);
-					p.set_child(x, side, beyond);
-					if (beyond != 0) p.set_parent(beyond, x);
-					p.pull(r);
+				uint32 const old = root_;
+				try {
+					if (old != 0) {
+						bool const side = p.compare_keys(p.key(old), p.key(x));
+						uint32 const beyond = p.child(old, side);
+						p.set_child(old, side, 0);
+						p.set_child(x, !side, old);
+						p.set_parent(old, x);
+						p.set_child(x, side, beyond);
+						if (beyond != 0) p.set_parent(beyond, x);
+						root_ = x;
+						p.pull(old);
+					}
+					root_ = x;
+					p.pull(x);
+				} catch (...) {
+					if (root_ == x) {
+						if (old != 0) p.recover_pull(old);
+						p.recover_pull(x);
+					} else
+						p.free_node(x);
+					throw;
 				}
-				p.pull(x);
-				root_ = x;
 			}
 
 			/** @brief Remove the root node, joining its two subtrees. */
@@ -487,7 +519,14 @@ namespace atl {
 				uint32 const x = root_, l = p.child(x, 0), r = p.child(x, 1);
 				if (l != 0) p.set_parent(l, 0);
 				if (r != 0) p.set_parent(r, 0);
-				root_ = Engine::join(p, l, r);
+				try {
+					root_ = Engine::join(p, l, r);
+				} catch (...) {
+					if (l != 0) p.set_parent(l, x);
+					if (r != 0) p.set_parent(r, x);
+					p.recover_pull(x);
+					throw;
+				}
 				p.free_node(x);
 			}
 
@@ -513,7 +552,13 @@ namespace atl {
 				uint32 const rest = p.child(root_, 1);
 				if (rest == 0) return range;
 				p.set_parent(rest, 0); // the splay below must stop at rest's root
-				uint32 const high = splay_bound(rest, hi);
+				uint32 high;
+				try {
+					high = splay_bound(rest, hi);
+				} catch (...) {
+					p.set_parent(rest, root_);
+					throw;
+				}
 				p.set_child(root_, 1, high);
 				p.set_parent(high, root_);
 				range.high = high;
@@ -548,7 +593,6 @@ namespace atl {
 			uint32 clone_from(splay_map_impl const &o) {
 				std::vector<uint32> ids;
 				ids.reserve(o.size());
-				pool_->recycled.reserve(pool_->recycled.size() + o.size());
 				// collected first: copying allocates, and the two maps share the pool
 				Engine::for_each(*o.pool_, o.root_, [&ids](uint32 x) { ids.push_back(x); });
 				std::size_t copied = 0;
@@ -818,7 +862,7 @@ namespace atl {
 			 * @note Not constexpr (uses a shared_ptr node pool).
 			 */
 			template<ordered_lookup_key<Key, Compare> Lo = Key, ordered_lookup_key<Key, Compare> Hi = Key>
-			std::size_t erase(Lo const &lo, Hi const &hi) {
+			std::size_t erase(Lo const &lo, Hi const &hi) try {
 				atl_assert(pool_ != nullptr);
 				pool &p = *pool_;
 				// no lo < hi test: lo and hi may be two different heterogeneous types
@@ -849,6 +893,9 @@ namespace atl {
 					p.pull(range.low);
 				}
 				return removed;
+			} catch (...) {
+				detail::splay_recover_tree(*pool_, root_);
+				throw;
 			}
 
 			/**
