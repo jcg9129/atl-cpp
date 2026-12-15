@@ -344,12 +344,33 @@ namespace atl {
 			template<sized_splay_store Store>
 			static constexpr uint32 insert_at(Store &s, uint32 root, uint32 k, uint32 x) {
 				atl_assert(x != 0 && s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0);
+				uint32 const above = root != 0 ? s.parent(root) : 0;
 				auto const [before, after] = split_at(s, root, k);
 				s.set_child(x, 0, before);
 				if (before != 0) s.set_parent(before, x);
 				s.set_child(x, 1, after);
 				if (after != 0) s.set_parent(after, x);
-				splay_pull(s, x);
+				try {
+					splay_pull(s, x);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(x); }) {
+						// x leaves detached; the halves rejoin without algebra (after's
+						// first node is its root, with an empty left side) and root
+						// rotates back to the top
+						s.set_child(x, 0, 0);
+						s.set_child(x, 1, 0);
+						s.recover_pull(x);
+						if (before != 0 && after != 0) {
+							s.set_child(after, 0, before);
+							s.set_parent(before, after);
+						}
+						if (uint32 const top = after != 0 ? after : before; top != 0) {
+							s.set_parent(top, above);
+							splay_recover_root(s, root);
+						}
+					}
+					throw;
+				}
 				return x;
 			}
 
@@ -362,12 +383,27 @@ namespace atl {
 			template<splay_store Store>
 			static constexpr uint32 erase(Store &s, uint32 x) {
 				Engine::splay(s, x);
-				uint32 const above = s.parent(x);
-				uint32 const before = detach(s, x, 0), after = detach(s, x, 1);
+				uint32 const above = s.parent(x), before = s.child(x, 0), after = s.child(x, 1);
+				// each detach pulls x, and splay pulled it too: x ends as a pulled leaf
+				uint32 rest = 0;
+				try {
+					detach(s, x, 0);
+					detach(s, x, 1);
+					rest = join(s, before, after);
+				} catch (...) {
+					if constexpr (requires { s.recover_pull(x); }) {
+						// a failed detach or join restores its own links, and join
+						// returns `before` to the top of its tree: hang both back on x
+						s.set_child(x, 0, before);
+						if (before != 0) s.set_parent(before, x);
+						s.set_child(x, 1, after);
+						if (after != 0) s.set_parent(after, x);
+						s.recover_pull(x);
+					}
+					throw;
+				}
 				s.set_parent(x, 0);
-				uint32 const rest = join(s, before, after);
 				if (rest != 0) s.set_parent(rest, above);
-				splay_pull(s, x);
 				return rest;
 			}
 
