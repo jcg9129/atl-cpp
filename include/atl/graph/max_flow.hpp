@@ -71,6 +71,7 @@ namespace atl::graph {
 
 			/** @brief Converting constructor, as required of rebindable allocators. */
 			template<typename U>
+			// NOLINTNEXTLINE(google-explicit-constructor): allocators convert implicitly, like std::allocator
 			constexpr default_init_allocator(default_init_allocator<U> const &) noexcept {}
 
 			/** @brief Default-initializes at @p p (value-initializes during constant evaluation). */
@@ -90,7 +91,7 @@ namespace atl::graph {
 			}
 		};
 
-		/** @brief A vector whose resize leaves new trivial elements uninitialized. */
+		/** @brief A vector whose sized construction leaves trivial elements uninitialized. */
 		template<typename T>
 		using raw_vector = std::vector<T, default_init_allocator<T>>;
 
@@ -134,10 +135,11 @@ namespace atl::graph {
 					++offset[graph::target(e) + 1];
 				}
 				for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
-				head.resize(2 * m);
-				capacity.resize(2 * m);
-				mate.resize(2 * m);
-				input_arc.resize(m);
+				// sized by construction, not resize: GCC misreads resize's relocation loop (stringop-overflow)
+				head = raw_vector<uint32>(2 * m);
+				capacity = raw_vector<Flow>(2 * m);
+				mate = raw_vector<uint32>(2 * m);
+				input_arc = raw_vector<uint32>(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
 				for (auto const &e : edges) {
@@ -415,9 +417,9 @@ namespace atl::graph {
 			for (uint32 i = 0; i < r; ++i)
 				sub.offset[i + 1] = sub.offset[i] + (net.offset[region[i] + 1] - net.offset[region[i]]);
 			sub.offset[r + 1] = sub.offset[r];
-			sub.head.resize(sub.offset[r]);
-			sub.mate.resize(sub.offset[r]);
-			sub.capacity.resize(sub.offset[r]);
+			sub.head = raw_vector<uint32>(sub.offset[r]);
+			sub.mate = raw_vector<uint32>(sub.offset[r]);
+			sub.capacity = raw_vector<F>(sub.offset[r]);
 			for (uint32 i = 0; i < r; ++i) {
 				for (uint32 a = net.offset[region[i]], b = sub.offset[i]; b < sub.offset[i + 1]; ++a, ++b) {
 					uint32 const w = local[net.head[a]];
