@@ -142,14 +142,14 @@ complexities.
 ## Measured performance
 
 Measurements from `benchmarks/ds/treap_map.cpp`
-(2026-12-15, Intel Xeon Platinum 8280, 4 vCPU, GCC 15.2.0,
+(2026-12-16, Intel Xeon Platinum, 4 vCPU, GCC 15.2.0,
 RelWithDebInfo, assertions off, plain `-O2`, five samples). It compares mixed
 insert/erase/rank with a `std::map` membership stand-in (the query costs are
 not equivalent), and tree union with inserting every incoming key separately.
 Both union loops include the same deep-copy setup. The 1e4-key union
-into a copy of 1e6 takes 98.4 ms for the library versus 102 ms
-by element insertion. The mixed library stream takes 147 ms versus
-107 ms for the standard-map stand-in, which omits rank queries;
+into a copy of 1e6 takes 83.6 ms for the library versus 91.8 ms
+by element insertion. The mixed library stream takes 113 ms versus
+124 ms for the standard-map stand-in, which omits rank queries;
 that is not an equivalent-operation speed comparison. For equivalent operations
 against other libraries, see [External benchmark comparisons](#external-benchmark-comparisons).
 
