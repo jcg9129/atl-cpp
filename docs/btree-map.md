@@ -108,6 +108,21 @@ before replacing the destination. A failed reserve can retain additional
 unused pool blocks while preserving entries. Visiting propagates callback and
 comparison exceptions without changing the map.
 
+## Measured performance
+
+Measurements from `benchmarks/ds/btree_map.cpp`
+(2026-12-16, Intel Xeon Platinum 8280, 4 vCPU, GCC 15.2.0,
+RelWithDebInfo, assertions off, plain `-O2`, five samples). On the common
+stream of 400k insert-or-assign/erase/find operations with keys below 1e5,
+the library takes 44.6 ms against 36.3 ms for `absl::btree_map`, 79.4 ms for
+the GNU pb_ds red-black tree and 81.6 ms for Boost.Intrusive `avl_set`. With
+rank and select queries in place of finds it takes 48.6 ms against 86.0 ms for
+the pb_ds red-black tree with order statistics (Abseil has no rank queries).
+Peak tracked memory on the common stream is 0.94 MB (Abseil 0.98 MB). In-node
+linear search takes 42.9 ms against 58.2 ms for binary search on `int`/`int`.
+Row details and fairness notes are in
+[External benchmark comparisons](treap-map.md#external-benchmark-comparisons).
+
 ## Pitfalls
 
 Every mutation may invalidate all returned references and pointers. References
