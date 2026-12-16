@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include "../../memory.hpp"
 #include "ds.hpp"
@@ -107,11 +108,11 @@ namespace ds_bench {
 #endif
 	}
 
-	template<typename Basic, typename Fold>
+	template<typename Basic, typename Fold = void>
 	void map_rows() {
 		check_map_edges<map_workload::basic, Basic, Fold>();
 		check_map_edges<map_workload::order, Basic, Fold>();
-		check_map_edges<map_workload::sum, Basic, Fold>();
+		if constexpr (!std::is_void_v<Fold>) check_map_edges<map_workload::sum, Basic, Fold>();
 		auto const ops = make_operations(400'000, 71);
 		auto compare = [&]<map_workload Work>(std::string const &shape) {
 			auto library = [&] {
@@ -155,7 +156,7 @@ namespace ds_bench {
 		};
 		compare.template operator()<map_workload::basic>("insert/erase/find");
 		compare.template operator()<map_workload::order>("insert/erase/rank/select");
-		compare.template operator()<map_workload::sum>("insert/erase/range sum");
+		if constexpr (!std::is_void_v<Fold>) compare.template operator()<map_workload::sum>("insert/erase/range sum");
 	}
 
 	template<typename Tree>

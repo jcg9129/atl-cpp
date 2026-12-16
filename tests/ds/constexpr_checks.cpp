@@ -1912,3 +1912,9 @@ TEST_CASE("Public heaps constant-evaluate", "[ds][constexpr][heap]") {
 	CHECK(heap_constexpr_checks::indexed());
 	CHECK(heap_constexpr_checks::floating_radix());
 }
+
+#include <atl/ds/btree_map.hpp>
+// btree_map is runtime-only: raw slots require reinterpret_cast and explicit
+// object lifetimes. Check noexcept contracts here; there is no constexpr tier.
+static_assert(noexcept(std::declval<atl::btree_map<int, int> &>().clear()));
+static_assert(std::is_nothrow_destructible_v<atl::btree_set<int>>);

@@ -206,6 +206,8 @@ Sorted construction and copies use the engine's balanced build.
 
 ## See also
 
+[B-tree map](btree-map.md),
+
  [Treap sequence](treap-sequence.md), [Splay engine](splay-engine.md),
 [Treap map](treap-map.md),
 [Hierarchical bitset](hierarchical-bitset.md).
