@@ -10,7 +10,6 @@
 #include <atl/types/alias.hpp>
 #include <atl/types/tags.hpp>
 #include <atl/utils/assert.hpp>
-#include <atl/utils/prefetch.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -247,17 +246,9 @@ namespace atl {
 					// A throwing pull must not assemble the same chain twice.
 					heads[After] = 0;
 				};
-				auto const inspect = [&](uint32 x) {
-					uint32 const left = child(x, 0), right = child(x, 1);
-					atl::prefetch(&links(left));
-					atl::prefetch(&links(right));
-					if constexpr (has_op && !is_interleaved) {
-						// Pulling an aggregate also reads the off-path payload.
-						atl::prefetch(&payloads(left));
-						atl::prefetch(&payloads(right));
-					}
-					return probe(x);
-				};
+				// No child prefetch: splaying keeps hot paths cached, and the
+				// extra requests slowed locality-heavy and uniform streams alike.
+				auto const inspect = [&](uint32 x) { return probe(x); };
 				splay_step step;
 				auto const advance = [&]<bool Side>() {
 					uint32 const c = child(t, Side);
