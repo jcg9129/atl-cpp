@@ -330,8 +330,8 @@ namespace {
 		{
 			g::detail::residual<int64> const a(n, edges);
 			residual_by_bucket_grouping const b(n, edges);
-			REQUIRE((a.offset == b.offset && a.head == b.head && a.mate == b.mate && a.input_arc == b.input_arc
-					 && a.capacity == b.capacity));
+			REQUIRE((a.offset == b.offset && std::ranges::equal(a.head, b.head) && std::ranges::equal(a.mate, b.mate)
+					 && std::ranges::equal(a.input_arc, b.input_arc) && std::ranges::equal(a.capacity, b.capacity)));
 		}
 		auto build = [&]<typename Build>(char const *label, Build construct)
 			requires std::is_invocable_r_v<std::size_t, Build &>
