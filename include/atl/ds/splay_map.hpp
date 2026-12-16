@@ -222,7 +222,7 @@ namespace atl {
 				uint32 heads[2]{}, tails[2]{}, counts[2]{};
 				uint32 *ends[2]{&heads[0], &heads[1]};
 				uint32 t = root;
-				auto const hang = [&]<bool After>(uint32 x, uint32 next) {
+				auto const hang = [&]<bool After>(uint32 x, [[maybe_unused]] uint32 next) {
 					if constexpr (!has_op) {
 						// The only nodes left outside both chains are under next.
 						uint32 const next_size = size(next);
