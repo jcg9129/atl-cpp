@@ -148,6 +148,9 @@ rank and select queries in place of finds it takes 48.6 ms against 86.0 ms for
 the pb_ds red-black tree with order statistics (Abseil has no rank queries).
 Peak tracked memory on the common stream is 0.94 MB (Abseil 0.98 MB). In-node
 linear search takes 42.9 ms against 58.2 ms for binary search on `int`/`int`.
+With a `std::plus<>` fold and range sums in place of finds it takes 99.5 ms
+against 124 ms for the pb_ds red-black tree with a custom sum update (a later
+run on the same server type; maps without a fold were unchanged in that run).
 Row details and fairness notes are in
 [External benchmark comparisons](treap-map.md#external-benchmark-comparisons).
 
