@@ -174,6 +174,8 @@ recurses into matching sides, preserving this map's duplicate value.
 
 ## See also
 
+[B-tree map](btree-map.md),
+
  [Treap sequence](treap-sequence.md), [Splay engine](splay-engine.md),
 [Splay map](splay-map.md),
 [Hierarchical bitset](hierarchical-bitset.md).

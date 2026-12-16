@@ -1151,3 +1151,30 @@ namespace treap_range_boundaries {
 	using tagged = atl::treap_sequence<int, std::plus<>, int, multiply_mapping, std::multiplies<>>;
 	static_assert(!std::constructible_from<tagged, sized_only_range &, int, int, std::plus<>, multiply_mapping, std::multiplies<>>);
 }
+
+#include <atl/ds/btree_map.hpp>
+#include <memory>
+
+namespace btree_boundaries {
+	struct bad_update {
+		void operator()(int) const;
+	};
+
+	struct supplied_order {
+		supplied_order() = delete;
+		bool operator()(int, int) const;
+	};
+
+	template<typename Tree, typename Update>
+	concept can_update = requires(Tree &tree, Update update) { tree.update(0, update); };
+	template<typename Tree>
+	concept can_find = requires(Tree const &tree) { tree.find(0); };
+	static_assert(!can_update<atl::btree_map<int, int>, bad_update>);
+	static_assert(!can_update<atl::btree_set<int>, std::identity>);
+	static_assert(!can_find<atl::btree_set<int>>);
+	static_assert(!std::default_initializable<atl::btree_map<int, int, supplied_order>>);
+	static_assert(!std::constructible_from<atl::btree_map<int, int>, atl::sorted_unique_t, std::vector<std::string>>);
+	static_assert(!std::copy_constructible<atl::btree_map<int, std::unique_ptr<int>>>);
+	static_assert(std::is_nothrow_move_constructible_v<atl::btree_map<int, int>>);
+	static_assert(std::is_nothrow_move_assignable_v<atl::btree_map<int, int>>);
+}

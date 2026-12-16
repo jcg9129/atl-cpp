@@ -1281,3 +1281,27 @@ template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_colum
 template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_interleaved, long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
 template class atl::detail::splay_sequence_impl<atl::splay_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>, atl::splay_engine, atl::detail::splay_layout_interleaved, long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
 template class atl::detail::splay_map_impl<atl::splay_map<int, int, std::ranges::less, std::plus<>>, atl::splay_engine, atl::detail::splay_layout_split, int, int, std::ranges::less, std::plus<>>;
+
+#include <atl/ds/btree_map.hpp>
+#include <memory>
+
+TEST_CASE("btree_map: accepted callable and range forms", "[accepted_calls][btree_map]") {
+	auto order = [offset = 1](int a, int b) { return a + offset < b + offset; };
+	std::array entries{std::pair{1, 3}, std::pair{2, 5}};
+	atl::btree_map<int, int, decltype(order)> values(atl::sorted_unique, entries, order);
+	auto update = [increment = 2](int value) mutable { return value + increment; };
+	REQUIRE(values.update(1, std::ref(update)) == 5);
+	REQUIRE_FALSE(values.insert_or_assign(1, 7));
+	int total = 0;
+	values.for_each([&](int, int value) { total += value; });
+	REQUIRE(total == 12);
+	atl::btree_map<long long, long long> converted;
+	REQUIRE(converted.insert(1, 5));
+	atl::btree_map<int, std::unique_ptr<int>> moved;
+	moved.insert(1, std::make_unique<int>(7));
+	REQUIRE(*moved.at(1) == 7);
+	atl::btree_set<int> set(atl::sorted_unique, std::views::iota(0, 50));
+	REQUIRE(set.size() == 50);
+}
+template class atl::btree_map<int>;
+template class atl::btree_map<int, int>;
