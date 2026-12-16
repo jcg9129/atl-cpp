@@ -55,8 +55,8 @@ namespace atl::graph {
 		 *        with `mate[a]` (the paired reverse arc) the only scattered
 		 *        access: on pushes, and in the global-relabel BFS, which
 		 *        tests the reverse arc's capacity. The reverse arc's residual
-		 *        *is* the flow pushed through an edge; `input_arc[i]` locates
-		 *        input edge i for readout.
+		 *        *is* the flow pushed through an edge; `input_arc[i]` is the
+		 *        reverse arc of input edge i, read out as its flow.
 		 */
 		template<flow_value Flow>
 		struct residual {
@@ -99,7 +99,7 @@ namespace atl::graph {
 					capacity[b] = 0;
 					mate[a] = b;
 					mate[b] = a;
-					input_arc[i++] = a;
+					input_arc[i++] = b;
 				}
 			}
 
@@ -110,6 +110,30 @@ namespace atl::graph {
 		};
 
 		/**
+		 * @brief Marks everything reachable in the residual from the vertices
+		 *        already in @p queue, giving up once more than @p budget arcs
+		 *        would be scanned.
+		 * @return Whether the search completed within the budget.
+		 */
+		template<flow_value Flow>
+		constexpr bool residual_reach(residual<Flow> const &net, std::vector<uint8> &seen, std::vector<uint32> &queue,
+									  std::size_t budget = (std::numeric_limits<std::size_t>::max)()) {
+			for (std::size_t at = 0; at < queue.size(); ++at) {
+				uint32 const v = queue[at];
+				std::size_t const degree = net.offset[v + 1] - net.offset[v];
+				if (degree > budget) return false;
+				budget -= degree;
+				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
+					if (net.capacity[a] > 0 && !seen[net.head[a]]) {
+						seen[net.head[a]] = 1;
+						queue.push_back(net.head[a]);
+					}
+				}
+			}
+			return true;
+		}
+
+		/**
 		 * @brief Residual reachability from @p source — the source side of a
 		 *        minimum cut once no augmenting path is left.
 		 */
@@ -118,22 +142,40 @@ namespace atl::graph {
 			std::vector<uint8> seen(net.offset.size() - 1, 0);
 			std::vector<uint32> queue{source};
 			seen[source] = 1;
-			for (std::size_t at = 0; at < queue.size(); ++at) {
-				uint32 const v = queue[at];
-				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
-					if (net.capacity[a] > 0 && !seen[net.head[a]]) {
-						seen[net.head[a]] = 1;
-						queue.push_back(net.head[a]);
-					}
+			residual_reach(net, seen, queue);
+			return seen;
+		}
+
+		/**
+		 * @brief Residual reachability from @p source and from every vertex
+		 *        other than @p sink still holding excess. The region is closed
+		 *        under residual reachability, and pushes inside it only add
+		 *        arcs inside it, so every path along which excess can return
+		 *        to the source stays within it.
+		 * @return The region, or an empty vector when finding it would scan more
+		 *         than an eighth of the arcs: the region is then a large part of
+		 *         the network and phase 2 runs unrestricted.
+		 */
+		template<flow_value Flow>
+		[[nodiscard]] constexpr std::vector<uint8> drain_region(residual<Flow> const &net, std::vector<Flow> const &excess,
+																vertex_id source, vertex_id sink) {
+			std::vector<uint8> seen(net.offset.size() - 1, 0);
+			std::vector<uint32> queue{source};
+			seen[source] = 1;
+			for (uint32 v = 0; v < seen.size(); ++v) {
+				if (excess[v] > 0 && v != sink && !seen[v]) {
+					seen[v] = 1;
+					queue.push_back(v);
 				}
 			}
+			if (!residual_reach(net, seen, queue, net.head.size() / 8)) seen.clear();
 			return seen;
 		}
 
 		template<flow_value Flow>
 		[[nodiscard]] constexpr std::vector<Flow> edge_flows(residual<Flow> const &net) {
 			std::vector<Flow> flow(net.input_arc.size());
-			for (std::size_t i = 0; i < flow.size(); ++i) flow[i] = net.capacity[net.mate[net.input_arc[i]]];
+			for (std::size_t i = 0; i < flow.size(); ++i) flow[i] = net.capacity[net.input_arc[i]];
 			return flow;
 		}
 
@@ -155,16 +197,18 @@ namespace atl::graph {
 		 * maximum value. Phase 2 roots at the source: every vertex still
 		 * holding excess can reach it through the reverse arcs of the flow
 		 * that filled it, so no live vertex dies and the drain-back leaves a
-		 * valid maximum flow.
+		 * valid maximum flow. That path stays inside drain_region, so phase 2
+		 * labels only the region and leaves the rest of the network unread.
 		 * @param net Residual network, updated in place.
 		 * @param excess Nonnegative vertex excesses, updated in place.
 		 * @param root Vertex toward which excess is drained.
 		 * @param still_a First vertex that never activates.
 		 * @param still_b Second vertex that never activates; excess reaching either stays there.
+		 * @param region Null, or a residual-closed set holding @p root; vertices outside it stay dead.
 		 */
 		template<flow_value F>
 		constexpr void push_relabel_drain(residual<F> &net, std::vector<F> &excess, vertex_id root, vertex_id still_a,
-										  vertex_id still_b) {
+										  vertex_id still_b, std::vector<uint8> const *region = nullptr) {
 			auto const n = uint32(net.offset.size() - 1);
 			std::vector<uint32> height(n, n), it(net.offset.begin(), net.offset.end() - 1);
 			std::vector<uint32> bucket_head(n, none), bucket_next(n);
@@ -207,7 +251,7 @@ namespace atl::graph {
 					uint32 const w = queue[at];
 					for (uint32 a = net.offset[w]; a < net.offset[w + 1]; ++a) {
 						uint32 const x = net.head[a]; // mate[a] is the arc x -> w
-						if (net.capacity[net.mate[a]] > 0 && height[x] == n && x != root) {
+						if (net.capacity[net.mate[a]] > 0 && height[x] == n && x != root && (region == nullptr || (*region)[x])) {
 							height[x] = height[w] + 1;
 							queue.push_back(x);
 						}
@@ -363,7 +407,8 @@ namespace atl::graph {
 			net.capacity[a] = 0;
 		}
 		detail::push_relabel_drain(net, excess, sink, source, sink);
-		detail::push_relabel_drain(net, excess, source, source, sink);
+		auto const region = detail::drain_region(net, excess, source, sink);
+		detail::push_relabel_drain(net, excess, source, source, sink, region.empty() ? nullptr : &region);
 
 		r.value = excess[sink];
 		r.source_side = detail::source_side(net, source);
