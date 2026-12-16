@@ -9,6 +9,7 @@
 #include <atl/types/tags.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash.hpp>
+#include <atl/utils/prefetch.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -171,11 +172,16 @@ namespace atl {
 				return {parts.first, t};
 			}
 
+			void pull_aggregate(node &nd)
+				requires(has_op)
+			{
+				nd.aggregate = fold_values(fold_values(nodes[nd.left].aggregate, fold_type_of(nd)), nodes[nd.right].aggregate);
+			}
+
 			void pull(uint32 t) {
 				node &nd = nodes[t];
 				nd.size = 1 + nodes[nd.left].size + nodes[nd.right].size;
-				if constexpr (has_op)
-					nd.aggregate = fold_values(fold_values(nodes[nd.left].aggregate, fold_type_of(nd)), nodes[nd.right].aggregate);
+				if constexpr (has_op) pull_aggregate(nd);
 			}
 
 			uint32 rebind(uint32 t, uint32 l, uint32 r) {
@@ -199,6 +205,13 @@ namespace atl {
 
 			uint32 push(uint32 t) { return t; } // no tags in the keyed treap
 
+			// Request both children before resolving the direction of descent.
+			// Index zero is a valid sentinel.
+			void prefetch_children(node const &nd) const {
+				atl::prefetch(&nodes[nd.left]);
+				atl::prefetch(&nodes[nd.right]);
+			}
+
 			/** @brief Room for @p extra more nodes beyond the live ones and the recycled ids. */
 			void reserve(std::size_t extra) {
 				if (extra > recycled_size) {
@@ -207,7 +220,7 @@ namespace atl {
 				}
 			}
 
-			uint32 make(Key key) {
+			uint32 make(Key key, uint32 source = 0) {
 				bool const reused = recycled != 0;
 				uint32 const nid = reused ? recycled : uint32(nodes.size());
 				if (!reused) {
@@ -228,7 +241,9 @@ namespace atl {
 				}
 				nd.left = nd.right = 0;
 				nd.size = 1;
-				nd.priority = uint32(detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL) >> 32);
+				// A clone keeps its priority. Unions discard duplicate keys, so
+				// copies cannot concatenate equal priorities at distinct keys.
+				nd.priority = source == 0 ? uint32(detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL) >> 32) : nodes[source].priority;
 				return nid;
 			}
 
@@ -261,17 +276,16 @@ namespace atl {
 				if (t == 0) return 0;
 				uint32 l = 0, r = 0, nid = 0;
 				try {
+					prefetch_children(nodes[t]);
 					l = clone(nodes[t].left);
 					r = clone(nodes[t].right);
-					nid = make(nodes[t].key);
+					nid = make(nodes[t].key, t);
 					node &nd = nodes[nid];
-					// Keys are unchanged and unions discard duplicate keys, so copies
-					// cannot concatenate correlated priorities at distinct positions.
-					nd.priority = nodes[t].priority;
-					if constexpr (has_value) nd.value = nodes[t].value;
+					if constexpr (has_value) nd.value = std::as_const(nodes[t]).value;
 					nd.left = std::exchange(l, 0);
 					nd.right = std::exchange(r, 0);
-					pull(nid);
+					nd.size = nodes[t].size;
+					if constexpr (has_op) nd.aggregate = std::as_const(nodes[t]).aggregate;
 					return nid;
 				} catch (...) {
 					recycle(l);
@@ -511,7 +525,8 @@ namespace atl {
 
 		/** @brief Recycle this handle's nodes into its shared pool. @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
 		~treap_map() {
-			if (pool_) pool_->recycle(root_);
+			// The last handle releases the entire pool, including recycled slots.
+			if (pool_.use_count() > 1) pool_->recycle(root_);
 		}
 
 		/** @brief Number of elements in this handle; zero for a moved-from handle. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
@@ -546,10 +561,7 @@ namespace atl {
 			requires(!has_value)
 		{
 			atl_assert(pool_ != nullptr);
-			no_slot value;
-			bool inserted = false;
-			root_ = insert_node<false>(root_, key, value, inserted);
-			return inserted;
+			return upsert<false>(key, no_slot{}).second;
 		}
 
 		/**
@@ -561,9 +573,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			bool inserted = false;
-			root_ = insert_node<false>(root_, key, value, inserted);
-			return inserted;
+			return upsert<false>(key, [&](V &stored, bool) { stored = std::move(value); }).second;
 		}
 
 		/**
@@ -575,9 +585,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert_or_assign(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			bool inserted = false;
-			root_ = insert_node<true>(root_, key, value, inserted);
-			return inserted;
+			return upsert<true>(key, [&](V &stored, bool) { stored = std::move(value); }).second;
 		}
 
 		/**
@@ -592,9 +600,15 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value> && update_function<Update, V>)
 		V const &update(Key key, Update &&f) {
 			atl_assert(pool_ != nullptr);
-			auto const result = upsert(root_, key, f);
-			root_ = result.first;
-			return pool_->nodes[result.second].value;
+			auto const result = upsert<true>(key, [&](V &stored, bool inserted) {
+				if (inserted) {
+					V const fresh{};
+					stored = std::invoke(f, fresh);
+				} else {
+					stored = std::invoke(f, std::as_const(stored));
+				}
+			});
+			return pool_->nodes[result.first].value;
 		}
 
 		/**
@@ -625,15 +639,16 @@ namespace atl {
 		template<detail::ordered_lookup_key<Key, Compare> Lookup = Key>
 		bool erase(Lookup const &k) {
 			atl_assert(pool_ != nullptr);
-			uint32 removed = 0;
-			try {
-				root_ = erase_node(root_, as_lookup(k), removed);
-			} catch (...) {
-				if (removed != 0) pool_->free_node(removed);
-				throw;
-			}
-			if (removed != 0) pool_->free_node(removed);
-			return removed != 0;
+			pool &p = *pool_;
+			search_path path;
+			uint32 const hit = path.trace(p, root_, as_lookup(k));
+			if (hit == 0) return false;
+			// merge restores its inputs on failure. Commit only after it succeeds.
+			path.link(p, root_) = base::merge(p, p.left(hit), p.right(hit));
+			p.free_node(hit);
+			for (std::size_t i = 0; i < path.depth; ++i) --p.nodes[path[i].id].size;
+			path.pull_path(p);
+			return true;
 		}
 
 		/**
@@ -888,174 +903,119 @@ namespace atl {
 			visit_range(nd.right, lo, hi, visit);
 		}
 
-		uint32 rotate_right(uint32 t, uint32 l) {
-			uint32 const inner = pool_->nodes[l].right;
-			try {
-				pool_->rebind_left(t, inner);
-				return pool_->rebind_right(l, t);
-			} catch (...) {
-				pool_->recover_right(l, inner);
-				pool_->recover_left(t, l);
-				throw;
-			}
-		}
-
-		uint32 rotate_left(uint32 t, uint32 r) {
-			uint32 const inner = pool_->nodes[r].left;
-			try {
-				pool_->rebind_right(t, inner);
-				return pool_->rebind_left(r, t);
-			} catch (...) {
-				pool_->recover_left(r, inner);
-				pool_->recover_right(t, r);
-				throw;
-			}
-		}
-
-		/** @brief Search once, then rotate a new leaf up and repair only the affected path. */
-		template<bool Assign>
-		uint32 insert_node(uint32 t, Key &key, slot<Value> &value, bool &inserted) try {
-			if (t == 0) {
-				uint32 const nid = pool_->make(std::move(key));
-				if constexpr (has_value) {
-					try {
-						pool_->nodes[nid].value = std::move(value);
-						if constexpr (has_op) pool_->pull(nid);
-					} catch (...) {
-						// Return the unlinked slot without allocating.
-						if (nid + 1 == pool_->nodes.size())
-							pool_->nodes.pop_back();
-						else
-							pool_->free_node(nid);
-						throw;
-					}
-				}
-				inserted = true;
-				return nid;
-			}
-			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
-				uint32 const l = insert_node<Assign>(pool_->nodes[t].left, key, value, inserted);
-				if (inserted) {
-					if (pool_->priority(l) > pool_->priority(t)) {
-						return rotate_right(t, l);
-					}
-					pool_->nodes[t].left = l;
-					if constexpr (has_op)
-						pool_->pull(t);
-					else
-						++pool_->nodes[t].size; // insertion changes cardinality by exactly one
-					return t;
-				}
-			} else if (pool_->compare_keys(pool_->nodes[t].key, key)) {
-				uint32 const r = insert_node<Assign>(pool_->nodes[t].right, key, value, inserted);
-				if (inserted) {
-					if (pool_->priority(r) > pool_->priority(t)) {
-						return rotate_left(t, r);
-					}
-					pool_->nodes[t].right = r;
-					if constexpr (has_op)
-						pool_->pull(t);
-					else
-						++pool_->nodes[t].size; // insertion changes cardinality by exactly one
-					return t;
-				}
-			} else {
-				if constexpr (has_value && Assign) pool_->nodes[t].value = std::move(value);
-			}
-			if constexpr (has_op && Assign) pool_->pull(t);
-			return t;
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
-		}
-
-		/** @brief Erase on one search path; only the removed node's children need joining. */
-		template<detail::ordered_lookup_key<Key, Compare> Lookup>
-		uint32 erase_node(uint32 t, Lookup const &key, uint32 &removed) try {
-			if (t == 0) return 0;
-			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
-				uint32 const l = erase_node(pool_->nodes[t].left, key, removed);
-				if (removed) {
-					pool_->nodes[t].left = l;
-					if constexpr (has_op)
-						pool_->pull(t);
-					else
-						--pool_->nodes[t].size; // no sibling metadata loads without a fold
-				}
-				return t;
-			}
-			if (pool_->compare_keys(pool_->nodes[t].key, key)) {
-				uint32 const r = erase_node(pool_->nodes[t].right, key, removed);
-				if (removed) {
-					pool_->nodes[t].right = r;
-					if constexpr (has_op)
-						pool_->pull(t);
-					else
-						--pool_->nodes[t].size; // no sibling metadata loads without a fold
-				}
-				return t;
-			}
-			uint32 const l = pool_->nodes[t].left, r = pool_->nodes[t].right;
-			pool_->nodes[t].left = pool_->nodes[t].right = 0;
-			uint32 joined;
-			try {
-				joined = base::merge(*pool_, l, r);
-			} catch (...) {
-				pool_->nodes[t].right = r;
-				pool_->recover_left(t, l);
-				throw;
-			}
-			removed = t;
-			return joined;
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
-		}
-
 		/**
-		 * @brief The `update` descent: find @p key under @p t and replace its
-		 *        value, or insert it at the leaf and rotate it up past every
-		 *        lower-priority ancestor (the rotate-insert form of the treap,
-		 *        so finding and placing share one root-to-leaf walk). Returns
-		 *        the subtree's new root and the touched node by value.
+		 * @brief The ancestors of one search, recorded before any link changes.
+		 *        Node ids survive pool relocation during leaf construction.
 		 */
-		template<typename Update>
-			requires update_function<Update, Value>
-		std::pair<uint32, uint32> upsert(uint32 t, Key &key, Update &f) try {
-			if (t == 0) {
-				uint32 const nid = pool_->make(std::move(key));
+		struct search_path {
+			/** @brief One step of the search. */
+			struct edge {
+				uint32 id;	///< The node passed.
+				bool right; ///< Whether the search continued into its right child.
+			};
+
+			// Only the suffix of an unusually long path needs allocation.
+			static constexpr std::size_t local_capacity = 64;
+			edge local[local_capacity];
+			std::vector<edge> extra;
+			std::size_t depth = 0;
+
+			edge const &operator[](std::size_t i) const {
+				return i < local_capacity ? local[i] : extra[i - local_capacity];
+			}
+
+			template<detail::ordered_lookup_key<Key, Compare> Lookup>
+			uint32 trace(pool const &p, uint32 t, Lookup const &key) {
+				// Track the last left turn, just as in find_node. On a hit
+				// only its strict ancestors need repair.
+				std::size_t count = 0, bound = 0;
+				node const *const nodes = p.nodes.data();
+				while (t != 0) {
+					node const &nd = nodes[t];
+					p.prefetch_children(nd);
+					bool const right = p.compare_keys(nd.key, key);
+					if (count < local_capacity) [[likely]] {
+						local[count].id = t;
+						local[count].right = right;
+					} else
+						extra.push_back({t, right});
+					++count;
+					if (!right) bound = count;
+					t = right ? nd.right : nd.left;
+				}
+				depth = count;
+				if (bound == 0) return 0;
+				uint32 const hit = (*this)[bound - 1].id;
+				if (p.compare_keys(key, p.nodes[hit].key)) return 0;
+				depth = bound - 1;
+				return hit;
+			}
+
+			// Link from the last ancestor, or the owning handle for an empty path.
+			uint32 &link(pool &p, uint32 &root) const {
+				if (depth == 0) return root;
+				auto const [t, right] = (*this)[depth - 1];
+				node &nd = p.nodes[t];
+				return right ? nd.right : nd.left;
+			}
+
+			void pull_path(pool &p) const {
+				if constexpr (has_op)
+					for (std::size_t i = depth; i != 0; --i) p.pull_aggregate(p.nodes[(*this)[i - 1].id]);
+			}
+		};
+
+		// Every link and size is valid before calling user algebra. A rotation
+		// moves the entire old subtree under x, so only its former root needs
+		// a pull. The aggregate at x can wait until the last rotation.
+		template<bool Assign, typename Write>
+		std::pair<uint32, bool> upsert(Key &key, Write write) {
+			pool &p = *pool_;
+			search_path path;
+			if (uint32 const hit = path.trace(p, root_, key); hit != 0) {
+				if constexpr (Assign) {
+					write(p.nodes[hit].value, false);
+					if constexpr (has_op) {
+						p.pull_aggregate(p.nodes[hit]);
+						path.pull_path(p);
+					}
+				}
+				return {hit, false};
+			}
+			uint32 const x = p.make(std::move(key));
+			node &fresh = p.nodes[x];
+			if constexpr (has_value) {
 				try {
-					Value const fresh{};
-					pool_->nodes[nid].value = std::invoke(f, fresh);
-					pool_->pull(nid);
+					write(fresh.value, true);
+					if constexpr (has_op) p.pull_aggregate(fresh);
 				} catch (...) {
-					pool_->free_node(nid);
+					p.free_node(x);
 					throw;
 				}
-				return {nid, nid};
 			}
-			if (pool_->compare_keys(key, pool_->nodes[t].key)) {
-				auto const result = upsert(pool_->nodes[t].left, key, f);
-				uint32 const l = result.first;
-				if (pool_->priority(l) > pool_->priority(t)) { // l was just placed: rotate right
-					return {rotate_right(t, l), result.second};
+			path.link(p, root_) = x;
+			for (std::size_t i = 0; i < path.depth; ++i) ++p.nodes[path[i].id].size;
+			while (path.depth != 0) {
+				auto const [t, right] = path[path.depth - 1];
+				node &nd = p.nodes[t];
+				if (nd.priority >= fresh.priority) break;
+				--path.depth;
+				if (right) {
+					nd.right = fresh.left;
+					fresh.left = t;
+				} else {
+					nd.left = fresh.right;
+					fresh.right = t;
 				}
-				return {pool_->rebind_left(t, l), result.second};
+				path.link(p, root_) = x;
+				fresh.size = nd.size;
+				p.pull(t);
 			}
-			if (pool_->compare_keys(pool_->nodes[t].key, key)) {
-				auto const result = upsert(pool_->nodes[t].right, key, f);
-				uint32 const r = result.first;
-				if (pool_->priority(r) > pool_->priority(t)) { // mirror: rotate left
-					return {rotate_left(t, r), result.second};
-				}
-				return {pool_->rebind_right(t, r), result.second};
+			if constexpr (has_op) {
+				if (fresh.size != 1) p.pull_aggregate(fresh);
+				path.pull_path(p);
 			}
-			pool_->nodes[t].value = std::invoke(f, std::as_const(pool_->nodes[t].value));
-			if constexpr (has_op) pool_->pull(t);
-			return {t, t};
-		} catch (...) {
-			if (t != 0) pool_->recover_left(t, pool_->nodes[t].left);
-			throw;
+			return {x, true};
 		}
 
 		// With no fold and nonthrowing key/comparator/value operations, union needs

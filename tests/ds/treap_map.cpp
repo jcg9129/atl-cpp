@@ -3,6 +3,7 @@
 #include <atl/ds/treap_map.hpp>
 #include <atl/experimental/ds/splay_map_variants.hpp>
 #include <atl/types/alias.hpp>
+#include <atl/utils/hash_seed.hpp>
 #include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
@@ -127,6 +128,31 @@ TEMPLATE_LIST_TEST_CASE("ordered map: values, folds over key ranges", "[treap_ma
 	ll total = 0;
 	for (auto const &[k, v] : ref) total += v;
 	REQUIRE(t.fold() == total);
+}
+
+TEST_CASE("treap_map: mutations beyond the inline search path", "[treap_map]") {
+	// Matching keys to priorities makes a left spine for any pool seed.
+	// For equal priorities the earlier insertion stays above the later one.
+	constexpr uint64 step = 0x9e3779b97f4a7c15ULL;
+	uint64 state = atl::detail::hash_seed() ^ step;
+	atl::treap_map<uint64, int, std::ranges::less, std::plus<>> tree(0, std::plus<>{});
+	constexpr int count = 192;
+	for (int i = 0; i < count; ++i) {
+		uint64 const priority = atl::detail::splitmix64(state += step) >> 32;
+		uint64 const key = (priority << 32) | uint64(count - i);
+		REQUIRE(tree.insert(key, 1));
+	}
+	auto const first = tree.kth(0).key;
+	REQUIRE_FALSE(tree.insert_or_assign(first, 3));
+	REQUIRE(tree.update(first, [](int x) { return x + 1; }) == 4);
+	REQUIRE(tree.fold() == count + 3);
+	REQUIRE(tree.erase(first));
+	REQUIRE_FALSE(tree.erase(first));
+	REQUIRE(tree.insert(first, 7));
+	REQUIRE(tree.size() == count);
+	REQUIRE(tree.rank(first) == 0);
+	REQUIRE(tree.kth(0).value == 7);
+	REQUIRE(tree.fold() == count + 6);
 }
 
 TEST_CASE("treap_map: merge_union keeps this map's values on duplicates", "[treap_map]") {

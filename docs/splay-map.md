@@ -69,7 +69,8 @@ constraints check lvalue invocation and the update's convertible result.
 
 Copy construction/assignment deep-clones nodes into the source pool. Assignment
 builds a temporary before replacing the destination. Moves
-transfer the handle. Destruction recycles the owned nodes. A moved-from handle
+transfer the handle. Destruction recycles the owned nodes if another handle
+shares the pool. The last handle releases the pool directly. A moved-from handle
 may be destroyed, assigned, cleared or queried for emptiness; operations that
 need its pool require an active handle. These containers are runtime-only
 because their ownership uses `std::shared_ptr`.
@@ -196,12 +197,14 @@ Keyed reads other than whole-tree folds and traversal restructure the tree and a
 
 ## How it works
 
-The engine splays during key descent. A successful search moves its key to
+The map splays during key descent. A successful search moves its key to
 the root; a miss moves its final neighbour. Insertion reuses that neighbour;
 erasure joins the root's children. Two splays expose a key range for folds,
-visits and erasure. Pulls restore ordered aggregates; node zero holds the
-identity. Without an aggregate, descent records prefix sizes on the temporary
-chains and restores their subtree sizes in a forward pass during assembly.
+visits and erasure. Descent builds two temporary chains. With an aggregate,
+assembly walks each chain from its tail to restore the ordered folds. Node
+zero holds the identity. Without an aggregate, the decrease in the remaining
+subtree size gives the number of nodes added to a chain. Descent records
+prefix sizes and restores subtree sizes in a forward pass during assembly.
 Sorted construction and copies use the engine's balanced build.
 
 ## See also
