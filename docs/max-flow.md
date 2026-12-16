@@ -359,9 +359,16 @@ chain one unit at a time when the chain sits above the vertices still feeding
 it, which is quadratic on AK networks. So after every 16n highest-first
 discharges, n discharges sweep the heights downward instead. A vertex relabeled
 during a sweep waits for the next round, letting excess merge at the head of
-such a chain. Runs that finish within 16n discharges never sweep. The second phase roots the same engine at the source
-to drain stranded excess, leaving a feasible witness. Heights cap at n in both
-phases. `max_flow_value` ends with the first phase.
+such a chain. Runs that finish within 16n discharges never sweep.
+
+The second phase roots the same engine at the source to drain stranded excess,
+leaving a feasible witness. It first collects the vertices reachable in the
+residual from the source or from any vertex holding excess. That region is
+closed under residual reachability, so every path back to the source stays
+inside it. The region is copied into a compact network, drained there and
+copied back, so the second phase costs work in proportion to the region rather
+than to the whole network. When collecting it would scan more than an eighth of
+the arcs, the second phase runs over the whole network instead. Heights cap at n in both phases. `max_flow_value` ends with the first phase.
 
 Lower bounds shift supplies by their forced divergence. A super-source and
 super-sink reduce feasibility to saturating all positive adjusted supply.

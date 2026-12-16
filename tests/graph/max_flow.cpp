@@ -310,6 +310,30 @@ TEST_CASE("max_flow: AK networks are certified after the downward sweep rounds",
 	}
 }
 
+TEST_CASE("max_flow: excess behind a small cut drains back through its own region", "[graph]") {
+	// The source floods a few vertices whose exits are narrow; the large random
+	// remainder carries the flow on to the sink, so phase 2 works only near the source.
+	std::mt19937 rng(20261216);
+	for (int round = 0; round < 20; ++round) {
+		g::vertex_id const front = 2 + rng() % 6, rest = 2000;
+		std::size_t const n = 2 + front + rest;
+		g::vertex_id const s = 0, t = g::vertex_id(n - 1);
+		std::vector<g::flow_arc<int64>> arcs;
+		for (g::vertex_id v = 1; v <= front; ++v) {
+			arcs.push_back({s, v, 1'000'000});
+			for (int k = 0; k < 3; ++k) arcs.push_back({v, g::vertex_id(1 + front + rng() % rest), int64(1 + rng() % 50)});
+			if (v > 1) arcs.push_back({v, v - 1, int64(rng() % 1000)});
+		}
+		for (g::vertex_id v = 1 + front; v < t; ++v) {
+			for (int k = 0; k < 6; ++k) arcs.push_back({v, g::vertex_id(1 + front + rng() % rest), int64(1 + rng() % 1000)});
+			if (rng() % 4 == 0) arcs.push_back({v, t, int64(1 + rng() % 1000)});
+		}
+		auto const result = g::max_flow(n, arcs, s, t);
+		certify(n, arcs, s, t, result);
+		REQUIRE(result.value == ex::max_flow_by_dinic(n, arcs, s, t).value);
+	}
+}
+
 TEST_CASE("max_flow: exact dyadic arithmetic at the double significand bound", "[graph]") {
 	// Every capacity and the source sum, in eighths, is at most 2^53.
 	double const half = 0x1p49;

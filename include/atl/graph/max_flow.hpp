@@ -55,13 +55,16 @@ namespace atl::graph {
 		 *        with `mate[a]` (the paired reverse arc) the only scattered
 		 *        access: on pushes, and in the global-relabel BFS, which
 		 *        tests the reverse arc's capacity. The reverse arc's residual
-		 *        *is* the flow pushed through an edge; `input_arc[i]` locates
-		 *        input edge i for readout.
+		 *        *is* the flow pushed through an edge; `input_arc[i]` is the
+		 *        reverse arc of input edge i, read out as its flow.
 		 */
 		template<flow_value Flow>
 		struct residual {
 			std::vector<uint32> offset, head, mate, input_arc;
 			std::vector<Flow> capacity;
+
+			/** @brief An empty network, filled in by hand. */
+			constexpr residual() = default;
 
 			/**
 			 * @brief The residual network of @p edges on @p n vertices: one
@@ -99,7 +102,7 @@ namespace atl::graph {
 					capacity[b] = 0;
 					mate[a] = b;
 					mate[b] = a;
-					input_arc[i++] = a;
+					input_arc[i++] = b;
 				}
 			}
 
@@ -133,7 +136,7 @@ namespace atl::graph {
 		template<flow_value Flow>
 		[[nodiscard]] constexpr std::vector<Flow> edge_flows(residual<Flow> const &net) {
 			std::vector<Flow> flow(net.input_arc.size());
-			for (std::size_t i = 0; i < flow.size(); ++i) flow[i] = net.capacity[net.mate[net.input_arc[i]]];
+			for (std::size_t i = 0; i < flow.size(); ++i) flow[i] = net.capacity[net.input_arc[i]];
 			return flow;
 		}
 
@@ -314,6 +317,83 @@ namespace atl::graph {
 		}
 	}
 
+	namespace detail {
+		/**
+		 * @brief Phase 2 confined to the drain region: the vertices reachable
+		 *        in the residual from @p source and from every vertex other
+		 *        than @p sink still holding excess. The region is closed under
+		 *        residual reachability, and pushes inside it only add arcs
+		 *        inside it, so every path along which excess returns to the
+		 *        source stays within it. The region is copied into a compact
+		 *        network, drained there and copied back, so the drain costs
+		 *        work in proportion to the region rather than to the network.
+		 *        Each region vertex keeps its whole arc list; arcs leaving the
+		 *        region have no residual and point at one extra dead vertex.
+		 * @return False, with nothing changed, when collecting the region would
+		 *         scan more than an eighth of the arcs; phase 2 then runs on the
+		 *         whole network.
+		 */
+		template<flow_value F>
+		constexpr bool drain_in_region(residual<F> &net, std::vector<F> &excess, vertex_id source, vertex_id sink) {
+			auto const n = net.offset.size() - 1;
+			std::vector<uint32> local(n, none), region{source};
+			local[source] = 0;
+			for (uint32 v = 0; v < n; ++v) {
+				if (excess[v] > 0 && v != sink && local[v] == none) {
+					local[v] = uint32(region.size());
+					region.push_back(v);
+				}
+			}
+			std::size_t budget = net.head.size() / 8;
+			for (std::size_t at = 0; at < region.size(); ++at) {
+				uint32 const v = region[at];
+				std::size_t const degree = net.offset[v + 1] - net.offset[v];
+				if (degree > budget) return false;
+				budget -= degree;
+				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
+					uint32 const w = net.head[a];
+					if (net.capacity[a] > 0 && local[w] == none) {
+						local[w] = uint32(region.size());
+						region.push_back(w);
+					}
+				}
+			}
+			if (local[sink] != none) return false; // impossible after a maximum preflow
+
+			auto const r = uint32(region.size()); // the dead vertex
+			residual<F> sub;
+			sub.offset.assign(std::size_t(r) + 2, 0);
+			for (uint32 i = 0; i < r; ++i)
+				sub.offset[i + 1] = sub.offset[i] + (net.offset[region[i] + 1] - net.offset[region[i]]);
+			sub.offset[r + 1] = sub.offset[r];
+			sub.head.resize(sub.offset[r]);
+			sub.mate.resize(sub.offset[r]);
+			sub.capacity.resize(sub.offset[r]);
+			for (uint32 i = 0; i < r; ++i) {
+				for (uint32 a = net.offset[region[i]], b = sub.offset[i]; b < sub.offset[i + 1]; ++a, ++b) {
+					uint32 const w = local[net.head[a]];
+					sub.capacity[b] = net.capacity[a];
+					if (w == none) { // no residual leaves the region
+						sub.head[b] = r;
+						sub.mate[b] = b;
+					} else {
+						sub.head[b] = w;
+						sub.mate[b] = sub.offset[w] + (net.mate[a] - net.offset[net.head[a]]);
+					}
+				}
+			}
+			std::vector<F> sub_excess(std::size_t(r) + 1, 0);
+			for (uint32 i = 0; i < r; ++i) sub_excess[i] = excess[region[i]];
+			push_relabel_drain(sub, sub_excess, 0, 0, 0);
+			for (uint32 i = 0; i < r; ++i) {
+				excess[region[i]] = sub_excess[i];
+				std::copy(sub.capacity.begin() + sub.offset[i], sub.capacity.begin() + sub.offset[i + 1],
+						  net.capacity.begin() + net.offset[region[i]]);
+			}
+			return true;
+		}
+	}
+
 	/**
 	 * @brief Maximum source-to-sink flow with per-edge flows and a minimum cut.
 	 * @tparam Flow Computation type; void selects the edge capacity type. It must
@@ -363,7 +443,8 @@ namespace atl::graph {
 			net.capacity[a] = 0;
 		}
 		detail::push_relabel_drain(net, excess, sink, source, sink);
-		detail::push_relabel_drain(net, excess, source, source, sink);
+		if (!detail::drain_in_region(net, excess, source, sink))
+			detail::push_relabel_drain(net, excess, source, source, sink);
 
 		r.value = excess[sink];
 		r.source_side = detail::source_side(net, source);
