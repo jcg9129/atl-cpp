@@ -365,9 +365,10 @@ The second phase roots the same engine at the source to drain stranded excess,
 leaving a feasible witness. It first collects the vertices reachable in the
 residual from the source or from any vertex holding excess. That region is
 closed under residual reachability, so every path back to the source stays
-inside it, and the second phase labels only the region. When collecting it
-would scan more than an eighth of the arcs, the second phase runs over the whole
-network instead. Heights cap at n in both phases. `max_flow_value` ends with the first phase.
+inside it. The region is copied into a compact network, drained there and
+copied back, so the second phase costs work in proportion to the region rather
+than to the whole network. When collecting it would scan more than an eighth of
+the arcs, the second phase runs over the whole network instead. Heights cap at n in both phases. `max_flow_value` ends with the first phase.
 
 Lower bounds shift supplies by their forced divergence. A super-source and
 super-sink reduce feasibility to saturating all positive adjusted supply.
