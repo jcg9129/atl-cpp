@@ -200,7 +200,9 @@ The engine splays during key descent. A successful search moves its key to
 the root; a miss moves its final neighbour. Insertion reuses that neighbour;
 erasure joins the root's children. Two splays expose a key range for folds,
 visits and erasure. Pulls restore ordered aggregates; node zero holds the
-identity. Sorted construction and copies use the engine's balanced build.
+identity. Without an aggregate, descent records prefix sizes on the temporary
+chains and restores their subtree sizes in a forward pass during assembly.
+Sorted construction and copies use the engine's balanced build.
 
 ## See also
 

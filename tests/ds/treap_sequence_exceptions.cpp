@@ -616,6 +616,67 @@ namespace {
 									  atl::splay_map<int, void, throwing_less, throwing_sum>>;
 }
 
+namespace {
+	using plain_splay_maps = std::tuple<atl::splay_map<int, int, throwing_less>,
+										atl::splay_map<int, int, throwing_less, void, atl::splay_layout_interleaved>>;
+}
+
+TEMPLATE_LIST_TEST_CASE("splay_map: plain descent repairs every interrupted search", "[splay_map][exceptions]", plain_splay_maps) {
+	std::vector<std::pair<int, int>> entries;
+	for (int i = 0; i < 32; ++i) entries.emplace_back(2 * i, 100 + i);
+	for (bool const balanced : {false, true}) {
+		for (int const key : {-1, 1, 17, 32, 63, 65}) {
+			for (int operation = 0; operation < 5; ++operation) {
+				for (int budget = 0;; ++budget) {
+					throwing_less::remaining = -1;
+					TestType tree = balanced ? TestType(atl::sorted_unique, entries, throwing_less{}) : TestType{};
+					if (!balanced)
+						for (auto const &[stored, value] : entries) tree.insert(stored, value);
+					auto sibling = tree.sibling();
+					sibling.insert(101, 999);
+					throwing_less::remaining = budget;
+					bool threw = false;
+					try {
+						switch (operation) {
+						case 0:
+							(void)tree.find(key);
+							break;
+						case 1:
+							(void)tree.contains(key);
+							break;
+						case 2:
+							(void)tree.rank(key);
+							break;
+						case 3:
+							(void)tree.next(key);
+							break;
+						case 4:
+							(void)tree.prev(key);
+							break;
+						}
+					} catch (int) {
+						threw = true;
+					}
+					throwing_less::remaining = -1;
+					CAPTURE(balanced, key, operation, budget);
+					std::vector<std::pair<int, int>> actual;
+					tree.for_each([&](int stored, int value) { actual.emplace_back(stored, value); });
+					REQUIRE(actual == entries);
+					REQUIRE(tree.size() == entries.size());
+					for (std::size_t i = 0; i < entries.size(); ++i) {
+						REQUIRE(tree.rank(entries[i].first) == i);
+						REQUIRE(tree.kth(i).key == entries[i].first);
+					}
+					REQUIRE(sibling.size() == 1);
+					REQUIRE(*sibling.find(101) == 999);
+					if (!threw) break;
+					REQUIRE(budget < 128);
+				}
+			}
+		}
+	}
+}
+
 TEMPLATE_LIST_TEST_CASE("maps: every throwing comparison and fold preserves ownership", "[treap_map][splay_map][exceptions]", exception_sets) {
 	atl::set_hash_seed(1);
 	for (int const n : {0, 1, 2, 3, 8, 17, 32}) {
