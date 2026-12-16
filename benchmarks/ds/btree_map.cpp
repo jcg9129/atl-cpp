@@ -2,10 +2,11 @@
  * @file
  * @brief B-tree throughput with equivalent external common-operation streams.
  * Includes construction, final checksum and destruction in measured replays.
- * The phase-1 API has no aggregate or native union rows.
+ * Includes ordered range sums for the fold tier.
  */
 #include <atl/ds/btree_map.hpp>
 #include <catch2/catch.hpp>
+#include <functional>
 #include <map>
 #include <random>
 #include <vector>
@@ -48,7 +49,7 @@ TEST_CASE("btree_map benchmarks", "[btree_map]") {
 }
 
 TEST_CASE("btree_map external common operations", "[btree_map][external]") {
-	ds_bench::map_rows<atl::btree_map<int, long long>>();
+	ds_bench::map_rows<atl::btree_map<int, long long>, atl::btree_map<int, long long, std::ranges::less, std::plus<>>>();
 }
 
 namespace {

@@ -1178,3 +1178,30 @@ namespace btree_boundaries {
 	static_assert(std::is_nothrow_move_constructible_v<atl::btree_map<int, int>>);
 	static_assert(std::is_nothrow_move_assignable_v<atl::btree_map<int, int>>);
 }
+
+namespace btree_boundaries {
+	using plain = atl::btree_map<int, long long>;
+	using folded = atl::btree_map<int, long long, std::ranges::less, std::plus<>>;
+	using entries = std::vector<std::pair<int, long long>>;
+	template<typename Tree>
+	concept can_fold = requires(Tree const &tree) {
+		{ tree.fold() } -> std::same_as<typename Tree::fold_type>;
+		{ tree.fold(0, 1) } -> std::same_as<typename Tree::fold_type>;
+	};
+	template<typename Op>
+	concept can_aggregate = requires { typename atl::btree_map<int, int, std::ranges::less, Op>; };
+	static_assert(sizeof(plain) == sizeof(void *));
+	static_assert(!can_fold<plain> && !can_fold<atl::btree_set<int>>);
+	static_assert(can_fold<folded> && can_fold<atl::btree_set<int, std::ranges::less, std::plus<>>>);
+	static_assert(std::same_as<folded::fold_type, long long>);
+	static_assert(std::same_as<atl::btree_set<int>::fold_type, int>);
+	static_assert(!can_aggregate<decltype([zero = 0](int, int) mutable { return zero; })>);
+	static_assert(!can_aggregate<decltype([](int, int) {})>);
+	static_assert(!std::default_initializable<folded>);
+	static_assert(!std::constructible_from<folded, std::ranges::less>);
+	static_assert(!std::constructible_from<folded, atl::sorted_unique_t, entries>);
+	static_assert(!std::constructible_from<plain, int, std::plus<>>);
+	static_assert(!std::constructible_from<folded, int, std::minus<>>);
+	static_assert(!std::constructible_from<folded, atl::sorted_unique_t, std::vector<int>, int, std::plus<>>);
+	static_assert(std::constructible_from<folded, atl::sorted_unique_t, entries, int, std::plus<>>);
+}

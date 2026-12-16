@@ -22,18 +22,28 @@
 
 namespace atl {
 	/**
-	 * @brief Owning B-tree map with unique keys and subtree order statistics.
+	 * @brief Owning B-tree map with unique keys, subtree counts and optional ordered folds.
 	 * @note Any mutation may invalidate every returned pointer and reference.
 	 *       Runtime-only: nodes use explicitly managed, uninitialized storage.
+	 * @note A failed aggregate evaluation leaves the entry change committed.
+	 *       Clear, replace or successfully change an entry before folding again.
 	 * @tparam Key Key type, with nonthrowing moves.
 	 * @tparam Value Mapped type with nonthrowing moves, or void for a set.
 	 * @tparam Compare Strict weak ordering of const keys.
+	 * @tparam Op Associative operation on mapped values (keys for a set), or void to disable folds.
 	 */
-	template<typename Key, typename Value = void, typename Compare = std::ranges::less>
-		requires std::strict_weak_order<Compare const &, Key const &, Key const &>
+	template<typename Key, typename Value = void, typename Compare = std::ranges::less, typename Op = void>
+		requires(std::strict_weak_order<Compare const &, Key const &, Key const &>
+				 && (std::is_void_v<Op> || (std::is_void_v<Value> ? binary_operation<Op, Key> : binary_operation<Op, Value>)))
 	class btree_map {
 		static constexpr bool has_value = !std::is_void_v<Value>;
+		static constexpr bool has_op = !std::is_void_v<Op>;
 
+	public:
+		/** @brief Mapped values for a map, keys for a set. */
+		using fold_type = std::conditional_t<has_value, Value, Key>;
+
+	private:
 		struct no_value {};
 
 		using mapped = std::conditional_t<has_value, Value, no_value>;
@@ -110,17 +120,37 @@ namespace atl {
 				++used;
 			}
 
-			void remove(unsigned pos) noexcept {
-				for (unsigned i = pos; i + 1 < used; ++i) assign_from(i, *this, i + 1);
-				destroy(--used);
+			void remove(unsigned pos, unsigned count = 1) noexcept {
+				for (unsigned i = pos; i + count < used; ++i) assign_from(i, *this, i + count);
+				unsigned const remaining = used - count;
+				while (used > remaining) destroy(--used);
 			}
 		};
 
-		struct internal_node : leaf_node {
+		struct node_links : leaf_node {
 			std::array<std::uint32_t, capacity + 2> children{};
-			// Phase 2 can add an aggregate alongside each child count.
 			std::array<std::size_t, capacity + 2> counts{};
 		};
+
+		struct folded_node : node_links {
+			std::array<std::optional<fold_type>, capacity + 2> aggregates;
+		};
+
+		using internal_node = std::conditional_t<has_op, folded_node, node_links>;
+
+		// A disengaged aggregate marks an edge that needs a bottom-up pull.
+		static void invalidate(internal_node &parent, unsigned pos) noexcept {
+			if constexpr (has_op) parent.aggregates[pos].reset();
+		}
+
+		static void move_child(internal_node &dst, unsigned to, internal_node &src, unsigned from) noexcept {
+			dst.children[to] = src.children[from];
+			dst.counts[to] = src.counts[from];
+			if constexpr (has_op) {
+				dst.aggregates[to] = std::move(src.aggregates[from]);
+				src.aggregates[from].reset();
+			}
+		}
 
 		template<typename Node>
 		struct node_pool {
@@ -161,17 +191,43 @@ namespace atl {
 			}
 		};
 
-		struct state {
+		using operation = std::conditional_t<has_op, Op, no_value>;
+
+		struct fold_state {
+			[[no_unique_address]] operation op;
+			fold_type identity;
+			std::optional<fold_type> whole;
+		};
+
+		struct state : std::conditional_t<has_op, fold_state, no_value> {
 			[[no_unique_address]] Compare comp;
 			node_pool<leaf_node> leaves;
 			node_pool<internal_node> branches;
 			std::uint32_t root = 0;
 			std::size_t size = 0;
 
-			explicit state(Compare compare) : comp(detail::move_or_copy(compare)) {}
+			explicit state(Compare compare)
+				requires(!has_op)
+				: comp(detail::move_or_copy(compare)) {}
+
+			state(Compare compare, operation combine, fold_type identity_value)
+				requires(has_op)
+				: fold_state{detail::move_or_copy(combine), std::move(identity_value), {}}, comp(detail::move_or_copy(compare)) {}
 		};
 
 		std::unique_ptr<state> state_;
+
+		static constexpr bool can_copy = std::copy_constructible<Key> && std::copy_constructible<mapped>
+									  && std::copy_constructible<Compare> && std::is_copy_constructible_v<operation>;
+
+		static std::unique_ptr<state> copy_settings(state const &other)
+			requires(can_copy)
+		{
+			if constexpr (has_op)
+				return std::make_unique<state>(other.comp, other.op, other.identity);
+			else
+				return std::make_unique<state>(other.comp);
+		}
 
 		static bool is_leaf(std::uint32_t id) noexcept { return (id & leaf_bit) != 0; }
 
@@ -198,8 +254,13 @@ namespace atl {
 		void release(std::uint32_t id) noexcept {
 			if (is_leaf(id))
 				state_->leaves.release(id & ~leaf_bit);
-			else
+			else {
+				if constexpr (has_op) {
+					auto &nd = branch(id);
+					for (unsigned i = 0; i <= nd.used; ++i) invalidate(nd, i);
+				}
 				state_->branches.release(id);
+			}
 		}
 
 		template<typename A, typename B>
@@ -287,12 +348,91 @@ namespace atl {
 			return result;
 		}
 
+		fold_type const &operand(leaf_node const &nd, unsigned pos) const noexcept
+			requires(has_op)
+		{
+			if constexpr (has_value)
+				return nd.value(pos);
+			else
+				return nd.key(pos);
+		}
+
+		fold_type combine(fold_type const &a, fold_type const &b) const
+			requires(has_op)
+		{
+			return std::invoke(std::as_const(state_->op), a, b);
+		}
+
+		// Only missing edges are traversed. Publish each subtotal after all
+		// of its descendants succeed, so a later pull can resume after a throw.
+		fold_type pull(std::uint32_t id)
+			requires(has_op)
+		{
+			if (is_leaf(id)) {
+				auto const &nd = node(id);
+				auto result = combine(state_->identity, operand(nd, 0));
+				for (unsigned i = 1; i < nd.used; ++i) result = combine(result, operand(nd, i));
+				return result;
+			}
+			auto &nd = branch(id);
+			auto child = [&](unsigned pos) -> fold_type const & {
+				auto &cached = nd.aggregates[pos];
+				if (!cached) cached.emplace(pull(nd.children[pos]));
+				return *cached;
+			};
+			auto result = combine(child(0), operand(nd, 0));
+			for (unsigned i = 1; i < nd.used; ++i) {
+				result = combine(result, child(i));
+				result = combine(result, operand(nd, i));
+			}
+			return combine(result, child(nd.used));
+		}
+
+		void refresh() {
+			if constexpr (has_op) {
+				state_->whole.reset();
+				if (state_->root != 0) state_->whole.emplace(pull(state_->root));
+			}
+		}
+
+		// Null bounds mean the entire corresponding side is included.
+		template<typename Lo, typename Hi>
+		void fold_range(std::uint32_t id, Lo const *lo, Hi const *hi, fold_type &result) const
+			requires(has_op)
+		{
+			auto const &nd = node(id);
+			unsigned const first = lo ? lower(nd, *lo) : 0;
+			unsigned const last = hi ? lower(nd, *hi) : nd.used;
+			if (first > last) return;
+			if (is_leaf(id)) {
+				for (unsigned i = first; i < last; ++i) result = combine(result, operand(nd, i));
+				return;
+			}
+			auto const &parent = branch(id);
+			for (unsigned i = first; i <= last; ++i) {
+				auto const *low = i == first ? lo : nullptr;
+				auto const *high = i == last ? hi : nullptr;
+				if (low || high)
+					fold_range(parent.children[i], low, high, result);
+				else
+					result = combine(result, *parent.aggregates[i]);
+				if (i != last) result = combine(result, operand(nd, i));
+			}
+		}
+
 		bool insert_prepared(path const &route, Key &key, mapped &value, bool assign) {
 			if (route.found) {
 				if constexpr (has_value)
 					if (assign) {
 						auto const at = route.steps[route.depth - 1];
 						node(at.id).value(at.pos) = std::move(value);
+						if constexpr (has_op) {
+							for (unsigned level = 0; level + 1 < route.depth; ++level) {
+								auto const [id, pos] = route.steps[level];
+								invalidate(branch(id), pos);
+							}
+							refresh();
+						}
 					}
 				return false;
 			}
@@ -315,7 +455,11 @@ namespace atl {
 				for (unsigned level = route.depth; level != 0; --level) {
 					std::uint32_t const id = route.steps[level - 1].id;
 					auto &left = node(id);
-					if (!is_leaf(id) && !child_split) ++branch(id).counts[route.steps[level - 1].pos];
+					if (!is_leaf(id) && !child_split) {
+						unsigned const child = route.steps[level - 1].pos;
+						++branch(id).counts[child];
+						invalidate(branch(id), child);
+					}
 					child_split = left.used > capacity;
 					if (!child_split) continue;
 					std::uint32_t const right_id = is_leaf(id) ? state_->leaves.take() | leaf_bit : state_->branches.take();
@@ -323,18 +467,16 @@ namespace atl {
 					unsigned const mid = left.used / 2;
 					for (unsigned i = mid + 1; i < left.used; ++i) right.construct_from(right.used++, left, i);
 					if (!is_leaf(id)) {
-						for (unsigned i = 0; i <= right.used; ++i) branch(right_id).children[i] = branch(id).children[mid + 1 + i];
-						for (unsigned i = 0; i <= right.used; ++i) branch(right_id).counts[i] = branch(id).counts[mid + 1 + i];
+						for (unsigned i = 0; i <= right.used; ++i) move_child(branch(right_id), i, branch(id), mid + 1 + i);
 					}
 					std::uint32_t const parent_id = level == 1 ? state_->branches.take() : route.steps[level - 2].id;
 					auto &parent = branch(parent_id);
 					unsigned const pos = level == 1 ? 0 : route.steps[level - 2].pos;
 					parent.open(pos);
 					parent.construct_from(pos, left, mid);
-					for (unsigned i = parent.used; i > pos + 1; --i) {
-						parent.children[i] = parent.children[i - 1];
-						parent.counts[i] = parent.counts[i - 1];
-					}
+					for (unsigned i = parent.used; i > pos + 1; --i) move_child(parent, i, parent, i - 1);
+					invalidate(parent, pos);
+					invalidate(parent, pos + 1);
 					parent.children[pos] = id;
 					parent.children[pos + 1] = right_id;
 					while (left.used > mid) left.destroy(--left.used);
@@ -344,7 +486,70 @@ namespace atl {
 				}
 			}
 			++state_->size;
+			refresh();
 			return true;
+		}
+
+		// Borrow one entry or merge with a sibling. Return the new slot of
+		// the child being repaired, which may have moved to its left.
+		unsigned rebalance(internal_node &parent, unsigned pos) noexcept {
+			auto const id = parent.children[pos];
+			auto &nd = node(id);
+			invalidate(parent, pos);
+			if (pos != 0 && node(parent.children[pos - 1]).used > minimum) {
+				std::uint32_t const left_id = parent.children[pos - 1];
+				auto &left = node(left_id);
+				nd.open(0);
+				nd.construct_from(0, parent, pos - 1);
+				parent.assign_from(pos - 1, left, left.used - 1);
+				if (!is_leaf(id)) {
+					for (unsigned i = nd.used; i > 0; --i) move_child(branch(id), i, branch(id), i - 1);
+					move_child(branch(id), 0, branch(left_id), left.used);
+				}
+				left.destroy(--left.used);
+				parent.counts[pos - 1] = total(left_id);
+				invalidate(parent, pos - 1);
+				parent.counts[pos] = total(id);
+			} else if (pos < parent.used && node(parent.children[pos + 1]).used > minimum) {
+				std::uint32_t const right_id = parent.children[pos + 1];
+				auto &right = node(right_id);
+				nd.construct_from(nd.used++, parent, pos);
+				parent.assign_from(pos, right, 0);
+				if (!is_leaf(id)) {
+					move_child(branch(id), nd.used, branch(right_id), 0);
+					for (unsigned i = 0; i < right.used; ++i) move_child(branch(right_id), i, branch(right_id), i + 1);
+				}
+				right.remove(0);
+				invalidate(parent, pos + 1);
+				parent.counts[pos] = total(id);
+				parent.counts[pos + 1] = total(right_id);
+			} else {
+				unsigned const separator = pos != 0 ? pos - 1 : pos;
+				std::uint32_t const left_id = parent.children[separator], right_id = parent.children[separator + 1];
+				auto &left = node(left_id);
+				auto &right = node(right_id);
+				left.construct_from(left.used++, parent, separator);
+				unsigned const offset = left.used;
+				for (unsigned i = 0; i < right.used; ++i) left.construct_from(left.used++, right, i);
+				if (!is_leaf(left_id))
+					for (unsigned i = 0; i <= right.used; ++i) move_child(branch(left_id), offset + i, branch(right_id), i);
+				parent.remove(separator);
+				invalidate(parent, separator);
+				invalidate(parent, separator + 1);
+				for (unsigned i = separator + 1; i <= parent.used; ++i) move_child(parent, i, parent, i + 1);
+				parent.counts[separator] = total(left_id);
+				release(right_id);
+				return separator;
+			}
+			return pos;
+		}
+
+		void shrink_root() noexcept {
+			while (state_->root != 0 && node(state_->root).used == 0) {
+				std::uint32_t const old = state_->root;
+				state_->root = is_leaf(old) ? 0 : branch(old).children[0];
+				release(old);
+			}
 		}
 
 		void erase_path(path route) noexcept {
@@ -369,91 +574,123 @@ namespace atl {
 				auto const up = route.steps[level - 2];
 				auto &parent = branch(up.id);
 				unsigned const pos = up.pos;
-				parent.counts[pos] = total(id);
-				if (nd.used >= minimum) continue;
-				if (pos != 0 && node(parent.children[pos - 1]).used > minimum) {
-					std::uint32_t const left_id = parent.children[pos - 1];
-					auto &left = node(left_id);
-					nd.open(0);
-					nd.construct_from(0, parent, pos - 1);
-					parent.assign_from(pos - 1, left, left.used - 1);
-					if (!is_leaf(id)) {
-						for (unsigned i = nd.used; i > 0; --i) {
-							branch(id).children[i] = branch(id).children[i - 1];
-							branch(id).counts[i] = branch(id).counts[i - 1];
-						}
-						branch(id).children[0] = branch(left_id).children[left.used];
-						branch(id).counts[0] = branch(left_id).counts[left.used];
-					}
-					left.destroy(--left.used);
-					parent.counts[pos - 1] = total(left_id);
+				if (nd.used < minimum)
+					rebalance(parent, pos);
+				else {
 					parent.counts[pos] = total(id);
-				} else if (pos < parent.used && node(parent.children[pos + 1]).used > minimum) {
-					std::uint32_t const right_id = parent.children[pos + 1];
-					auto &right = node(right_id);
-					nd.construct_from(nd.used++, parent, pos);
-					parent.assign_from(pos, right, 0);
-					if (!is_leaf(id)) {
-						branch(id).children[nd.used] = branch(right_id).children[0];
-						branch(id).counts[nd.used] = branch(right_id).counts[0];
-						for (unsigned i = 0; i < right.used; ++i) {
-							branch(right_id).children[i] = branch(right_id).children[i + 1];
-							branch(right_id).counts[i] = branch(right_id).counts[i + 1];
-						}
-					}
-					right.remove(0);
-					parent.counts[pos] = total(id);
-					parent.counts[pos + 1] = total(right_id);
-				} else {
-					unsigned const separator = pos != 0 ? pos - 1 : pos;
-					std::uint32_t const left_id = parent.children[separator], right_id = parent.children[separator + 1];
-					auto &left = node(left_id);
-					auto &right = node(right_id);
-					left.construct_from(left.used++, parent, separator);
-					unsigned const offset = left.used;
-					for (unsigned i = 0; i < right.used; ++i) left.construct_from(left.used++, right, i);
-					if (!is_leaf(left_id))
-						for (unsigned i = 0; i <= right.used; ++i) {
-							branch(left_id).children[offset + i] = branch(right_id).children[i];
-							branch(left_id).counts[offset + i] = branch(right_id).counts[i];
-						}
-					parent.remove(separator);
-					for (unsigned i = separator + 1; i <= parent.used; ++i) {
-						parent.children[i] = parent.children[i + 1];
-						parent.counts[i] = parent.counts[i + 1];
-					}
-					parent.counts[separator] = total(left_id);
-					release(right_id);
+					invalidate(parent, pos);
 				}
 			}
-			if (node(state_->root).used == 0) {
-				std::uint32_t const old = state_->root;
-				state_->root = is_leaf(old) ? 0 : branch(old).children[0];
-				release(old);
-			}
+			shrink_root();
 			--state_->size;
 		}
 
-		path select_path(std::size_t index) const noexcept {
+		// Locate a gap between entries, leaving the rank relative to its child.
+		static unsigned child_at(internal_node const &nd, std::size_t &index) noexcept {
+			unsigned pos = 0;
+			while (pos < nd.used && index > nd.counts[pos]) {
+				index -= nd.counts[pos] + 1;
+				++pos;
+			}
+			return pos;
+		}
+
+		path select_from(std::uint32_t id, std::size_t index) const noexcept {
 			path route;
-			std::uint32_t id = state_->root;
 			for (;;) {
 				if (is_leaf(id)) {
 					route.steps[route.depth++] = {id, unsigned(index)};
 					break;
 				}
 				auto const &nd = branch(id);
-				unsigned pos = 0;
-				while (pos < nd.used && index > nd.counts[pos]) {
-					index -= nd.counts[pos] + 1;
-					++pos;
-				}
+				unsigned const pos = child_at(nd, index);
 				route.steps[route.depth++] = {id, pos};
 				if (pos < nd.used && index == nd.counts[pos]) break;
 				id = nd.children[pos];
 			}
 			route.found = true;
 			return route;
+		}
+
+		path select_path(std::size_t index) const noexcept { return select_from(state_->root, index); }
+
+		void discard(std::uint32_t id) noexcept {
+			if (!is_leaf(id)) {
+				auto &nd = branch(id);
+				for (unsigned i = 0; i <= nd.used; ++i) discard(nd.children[i]);
+			}
+			release(id);
+		}
+
+		// Drop contiguous children and the same number of separators. At
+		// the right edge the first separator precedes the first dropped child.
+		void drop_children(internal_node &nd, unsigned first, unsigned last) noexcept {
+			if (first == last) return;
+			for (unsigned i = first; i < last; ++i) {
+				discard(nd.children[i]);
+				invalidate(nd, i);
+			}
+			unsigned const count = last - first;
+			for (unsigned i = last; i <= nd.used; ++i) move_child(nd, i - count, nd, i);
+			nd.remove(last > nd.used ? first - 1 : first, count);
+		}
+
+		// A cut can leave a chain of zero-key branches, each with just one
+		// child. Defer these until there is a sibling. Borrowing or merging
+		// supplies a separator, so we can also repair the exposed child below.
+		void repair_children(internal_node &nd) noexcept {
+			unsigned pos = 0;
+			while (nd.used != 0 && pos <= nd.used) {
+				if (node(nd.children[pos]).used >= minimum) {
+					++pos;
+					continue;
+				}
+				pos = rebalance(nd, pos);
+				auto const id = nd.children[pos];
+				if (!is_leaf(id)) repair_children(branch(id));
+			}
+		}
+
+		// Trim the two rank boundaries. Only their common ancestor needs
+		// a new separator: promote the last surviving entry on the left.
+		void erase_indices(std::uint32_t id, std::size_t first, std::size_t last, std::size_t count) noexcept {
+			if (is_leaf(id)) {
+				node(id).remove(unsigned(first), unsigned(last - first));
+				return;
+			}
+			auto &nd = branch(id);
+			auto trim = [&](unsigned pos, std::size_t lo, std::size_t hi) {
+				if (lo == hi) return;
+				erase_indices(nd.children[pos], lo, hi, nd.counts[pos]);
+				nd.counts[pos] -= hi - lo;
+				invalidate(nd, pos);
+			};
+			if (first == 0) {
+				unsigned const end = child_at(nd, last);
+				trim(end, 0, last);
+				drop_children(nd, 0, end);
+			} else if (last == count) {
+				unsigned const start = child_at(nd, first);
+				trim(start, first, nd.counts[start]);
+				drop_children(nd, start + 1, nd.used + 1);
+			} else {
+				--first;
+				unsigned const start = child_at(nd, first);
+				unsigned const end = child_at(nd, last);
+				if (start == end) {
+					trim(start, first + 1, last);
+				} else {
+					if (first < nd.counts[start]) {
+						auto const route = select_from(nd.children[start], first);
+						auto const at = route.steps[route.depth - 1];
+						nd.assign_from(start, node(at.id), at.pos);
+						trim(start, first, nd.counts[start]);
+					}
+					trim(end, 0, last);
+					drop_children(nd, start + 1, end);
+				}
+			}
+			repair_children(nd);
 		}
 
 	public:
@@ -521,23 +758,39 @@ namespace atl {
 	public:
 		/** @brief Construct an empty map. Runtime-only. */
 		btree_map()
-			requires std::default_initializable<Compare>
+			requires(!has_op && std::default_initializable<Compare>)
 			: btree_map(Compare{}) {}
 
 		/** @brief Construct an empty map with the supplied order. */
-		explicit btree_map(Compare comp) : state_(std::make_unique<state>(detail::move_or_copy(comp))) {}
+		explicit btree_map(Compare comp)
+			requires(!has_op)
+			: state_(std::make_unique<state>(detail::move_or_copy(comp))) {}
+
+		/** @brief Construct an empty fold tree with a two-sided identity and an associative operation. */
+		template<typename OpArg = Op>
+			requires(has_op && std::same_as<OpArg, Op>)
+		btree_map(fold_type identity, std::type_identity_t<OpArg> op, Compare comp = {})
+			: state_(std::make_unique<state>(detail::move_or_copy(comp), detail::move_or_copy(op), std::move(identity))) {}
 
 		/** @brief Build sorted unique entries in O(n), moving owning rvalue ranges. */
 		template<std::ranges::input_range R>
-			requires(has_value ? detail::key_value_entry<detail::forwarded_element_t<R>, Key, mapped> : std::convertible_to<detail::forwarded_element_t<R>, Key>)
+			requires(!has_op && (has_value ? detail::key_value_entry<detail::forwarded_element_t<R>, Key, mapped> : std::convertible_to<detail::forwarded_element_t<R>, Key>))
 		btree_map(sorted_unique_t, R &&entries, Compare comp = {}) : btree_map(detail::move_or_copy(comp)) {
+			build_sorted(std::forward<R>(entries));
+		}
+
+		/** @brief Build a fold tree from sorted unique entries in O(n). */
+		template<std::ranges::input_range R, typename OpArg = Op>
+			requires(has_op && std::same_as<OpArg, Op> && (has_value ? detail::key_value_entry<detail::forwarded_element_t<R>, Key, mapped> : std::convertible_to<detail::forwarded_element_t<R>, Key>))
+		btree_map(sorted_unique_t, R &&entries, fold_type identity, std::type_identity_t<OpArg> op, Compare comp = {})
+			: btree_map(std::move(identity), detail::move_or_copy(op), detail::move_or_copy(comp)) {
 			build_sorted(std::forward<R>(entries));
 		}
 
 		/** @brief Copy into independent pools. */
 		btree_map(btree_map const &other)
-			requires(std::copy_constructible<Key> && std::copy_constructible<mapped> && std::copy_constructible<Compare>)
-			: state_(other.state_ ? std::make_unique<state>(other.state_->comp) : nullptr) {
+			requires(can_copy)
+			: state_(other.state_ ? copy_settings(*other.state_) : nullptr) {
 			if (!state_) return;
 			std::vector<std::conditional_t<has_value, std::pair<Key, mapped>, Key>> entries;
 			entries.reserve(other.size());
@@ -553,7 +806,7 @@ namespace atl {
 
 		/** @brief Copy before replacing the destination. */
 		btree_map &operator=(btree_map const &other)
-			requires(std::copy_constructible<Key> && std::copy_constructible<mapped> && std::copy_constructible<Compare>)
+			requires(can_copy)
 		{
 			if (this != &other) {
 				btree_map copy(other);
@@ -581,6 +834,7 @@ namespace atl {
 				state_->leaves.free_size = state_->branches.free_size = 0;
 				state_->root = 0;
 				state_->size = 0;
+				if constexpr (has_op) state_->whole.reset();
 			}
 		}
 
@@ -656,13 +910,14 @@ namespace atl {
 			return kth(index).value;
 		}
 
-		/** @brief Remove a key; true when present. Strong exception guarantee. */
+		/** @brief Remove a key; true when present. Comparisons precede mutation. */
 		template<detail::ordered_lookup_key<Key, Compare> Lookup = Key>
 		bool erase(Lookup const &k) {
 			atl_assert(state_);
 			auto const route = descend(as_lookup(k));
 			if (!route.found) return false;
 			erase_path(route);
+			refresh();
 			return true;
 		}
 
@@ -672,7 +927,10 @@ namespace atl {
 			atl_assert(state_);
 			std::size_t const first = rank(lo), last = rank(hi);
 			if (first >= last) return 0;
-			for (std::size_t i = first; i < last; ++i) erase_path(select_path(first));
+			erase_indices(state_->root, first, last, state_->size);
+			state_->size -= last - first;
+			shrink_root();
+			refresh();
 			return last - first;
 		}
 
@@ -720,6 +978,26 @@ namespace atl {
 			}
 			if (best.id == 0) return std::nullopt;
 			return entry_of(best);
+		}
+
+		/** @brief Fold mapped values (set keys) in key order over [lo, hi) in O(log n) node visits. */
+		template<detail::ordered_lookup_key<Key, Compare> Lo = Key, detail::ordered_lookup_key<Key, Compare> Hi = Key>
+			requires(has_op)
+		[[nodiscard]] fold_type fold(Lo const &lo, Hi const &hi) const {
+			atl_assert(state_ && (empty() || state_->whole));
+			auto const &low = as_lookup(lo);
+			auto const &high = as_lookup(hi);
+			auto result = state_->identity;
+			if (!empty()) fold_range(state_->root, std::addressof(low), std::addressof(high), result);
+			return result;
+		}
+
+		/** @brief Whole-tree ordered fold in O(1), or the identity for an empty tree. */
+		[[nodiscard]] fold_type fold() const
+			requires(has_op)
+		{
+			atl_assert(state_ && (empty() || state_->whole));
+			return empty() ? state_->identity : *state_->whole;
 		}
 
 		/** @brief Visit every entry in key order. */
@@ -823,10 +1101,11 @@ namespace atl {
 				}
 			}
 			state_->size = input.size();
+			refresh();
 		}
 	};
 
 	/** @brief Mapped-value-free B-tree with the same ordering operations. */
-	template<typename Key, typename Compare = std::ranges::less>
-	using btree_set = btree_map<Key, void, Compare>;
+	template<typename Key, typename Compare = std::ranges::less, typename Op = void>
+	using btree_set = btree_map<Key, void, Compare, Op>;
 }
