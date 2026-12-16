@@ -457,18 +457,26 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Stored key type. */
 		using key_type = Key;
+		/** @brief Type used for positions and element counts. */
 		using size_type = std::size_t;
 
+		/** @brief A key without a mapped value: what the set tier's `kth`/`next`/`prev` return. */
 		struct set_entry {
-			Key const &key;
+			Key const &key; ///< Stored key; invalidated by any mutation of the map.
 		};
 
+		/** @brief A key with its mapped value: what the map tier's `kth`/`next`/`prev` return. */
 		struct map_entry {
-			Key const &key;
-			mapped const &value;
+			Key const &key;		 ///< Stored key; invalidated by any mutation of the map.
+			mapped const &value; ///< Mapped value; shares the key reference's lifetime.
 		};
 
+		/**
+		 * @brief A stored entry, by reference into a node: `{key}` for a set,
+		 *        `{key, value}` for a map. Invalidated by any mutation of the map.
+		 */
 		using entry = std::conditional_t<has_value, map_entry, set_entry>;
 
 	private:
