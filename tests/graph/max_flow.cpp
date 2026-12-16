@@ -269,6 +269,47 @@ TEST_CASE("max_flow: million-vertex paths use heap storage", "[graph]") {
 	check(ex::max_flow_by_capacity_scaling_dinic(n, edges, 0, n - 1));
 }
 
+namespace {
+	/**
+	 * @brief Cherkassky--Goldberg AK network: 4k+6 vertices, source 0, sink 1,
+	 *        value 2k+3. Highest-first discharge alone sends one unit at a time
+	 *        down its chains, so these sizes run the downward sweep rounds.
+	 */
+	[[nodiscard]] std::vector<g::flow_arc<int64>> ak_network(g::vertex_id k) {
+		std::vector<g::flow_arc<int64>> arcs;
+		auto const add = [&](g::vertex_id u, g::vertex_id v, int64 capacity) { arcs.push_back({u - 1, v - 1, capacity}); };
+		for (g::vertex_id i = 0; i < k; ++i) {
+			add(i + 3, i + 4, int64(k - i + 1));
+			add(i + 3, k + 4, 1);
+		}
+		add(k + 3, 2 * k + 4, 1);
+		add(k + 3, k + 4, 1);
+		for (g::vertex_id i = k + 3; i <= 2 * k + 2; ++i) add(i + 1, i + 2, int64(k + 1));
+		g::vertex_id const d = 2 * k + 4;
+		for (g::vertex_id i = d; i <= 2 * k + d; ++i) add(i + 1, i + 2, int64(k));
+		for (g::vertex_id i = 0; i < k; ++i) add(i + d + 1, 2 * k + 2 - i + d, 1);
+		add(1, 3, 1000000);
+		add(1, d + 1, 1000000);
+		add(d, 2, 1000000);
+		add(4 * k + 6, 2, 1000000);
+		return arcs;
+	}
+}
+
+TEST_CASE("max_flow: AK networks are certified after the downward sweep rounds", "[graph]") {
+	for (g::vertex_id const k : {2u, 300u, 1000u}) {
+		auto arcs = ak_network(k);
+		std::size_t const n = 4 * std::size_t(k) + 6;
+		for (int pass = 0; pass < 2; ++pass) {
+			auto const result = g::max_flow(n, arcs, 0, 1);
+			REQUIRE(result.value == 2 * int64(k) + 3);
+			certify(n, arcs, 0, 1, result);
+			REQUIRE(g::max_flow_value(n, arcs, 0, 1) == 2 * int64(k) + 3);
+			std::ranges::reverse(arcs); // the same network in the opposite arc order
+		}
+	}
+}
+
 TEST_CASE("max_flow: exact dyadic arithmetic at the double significand bound", "[graph]") {
 	// Every capacity and the source sum, in eighths, is at most 2^53.
 	double const half = 0x1p49;

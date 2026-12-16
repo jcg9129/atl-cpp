@@ -79,9 +79,11 @@ Expected stdout:
 ## Complexity
 
 For n vertices and m input edges, plain entries take
-O(n² sqrt(m) + n + m) time and O(n+m) heap storage. The lower-bound reductions
+O(n² sqrt(m) + nm + n) time and O(n+m) heap storage. The nm term dominates
+only with more than n² edges, which takes parallel edges or self-loops: each
+failed discharge pass rescans them. The lower-bound reductions
 add two vertices and at most n supply arcs; their bound is
-O((n+2)² sqrt(m+n) + n+m). Feasibility uses one maximum-flow call;
+O((n+2)² sqrt(m+n) + (n+2)(m+n)). Feasibility uses one maximum-flow call;
 bounded extremals use two. All traversals use heap queues or explicit paths,
 with O(1) call stack even on million-vertex paths. Allocation failures propagate.
 
@@ -352,7 +354,12 @@ sink distances with reverse-residual BFS. A circular discharge scan pushes
 along admissible arcs while collecting a relabel target. Intrusive active
 buckets and per-height gap lists avoid allocation in the hot loop; an empty
 height band retires exactly the stranded vertices above it. A global relabel
-runs per n local relabels. The second phase roots the same engine at the source
+runs per n local relabels. Highest-first order alone can send excess down a
+chain one unit at a time when the chain sits above the vertices still feeding
+it, which is quadratic on AK networks. So after every 16n highest-first
+discharges, n discharges sweep the heights downward instead. A vertex relabeled
+during a sweep waits for the next round, letting excess merge at the head of
+such a chain. Runs that finish within 16n discharges never sweep. The second phase roots the same engine at the source
 to drain stranded excess, leaving a feasible witness. Heights cap at n in both
 phases. `max_flow_value` ends with the first phase.
 

@@ -248,12 +248,36 @@ namespace atl::graph {
 				return sweep(it[u], net.offset[u + 1]) || sweep(net.offset[u], it[u]);
 			};
 
-			uint32 relabels = 0;
+			// Highest-first order lets one unit at a time run down a chain
+			// that sits above the vertices still feeding it, which is
+			// quadratic on AK networks. After every 16n highest-first
+			// discharges, n discharges sweep the heights downward instead;
+			// a vertex relabeled during the sweep waits for the next round,
+			// so excess arriving at a chain head merges before moving on.
+			uint32 relabels = 0, level = 0;
+			bool sweeping = false;
+			uint64 budget = uint64(16) * n;
 			for (;;) {
+				if (budget == 0) {
+					sweeping = !sweeping;
+					budget = sweeping ? uint64(n) : uint64(16) * n;
+					level = 0;
+				}
+				--budget;
 				while (hi > 0 && bucket_head[hi] == none) --hi;
-				uint32 const u = bucket_head[hi];
+				if (sweeping) {
+					// cursor steps share the pop budget, so a sweep costs O(n)
+					while (level > 0 && bucket_head[level] == none) {
+						--level;
+						if (budget > 0) --budget;
+					}
+					if (level == 0) level = hi; // a round ended: restart from the top
+				} else {
+					level = hi;
+				}
+				uint32 const u = bucket_head[level];
 				if (u == none) break; // no live active vertex left
-				bucket_head[hi] = bucket_next[u];
+				bucket_head[level] = bucket_next[u];
 				if (height[u] >= n) continue; // lifted to death while queued
 				while (excess[u] > 0 && !discharge_pass(u)) {
 					uint32 const prior_height = height[u];
@@ -274,10 +298,15 @@ namespace atl::graph {
 					}
 					height[u] = lift;
 					gap_insert(u, lift);
-					hi = lift;
+					hi = (std::max)(hi, lift);
 					if (++relabels >= n) {
 						relabels = 0;
 						global_relabel();
+						level = 0;
+						break;
+					}
+					if (sweeping) {
+						enqueue(u);
 						break;
 					}
 				}
@@ -306,7 +335,7 @@ namespace atl::graph {
 	 * @return Owned result in input iteration order. edge_flow is feasible;
 	 * source_side is residual reachability from source, certifying a cut of value.
 	 * Self-loops carry zero. The input is neither modified nor retained.
-	 * @complexity O(n^2 sqrt(m) + n + m) time, O(n + m) heap storage and O(1) call stack.
+	 * @complexity O(n^2 sqrt(m) + nm + n) time (nm dominates only past n^2 arcs), O(n + m) heap storage and O(1) call stack.
 	 * Uses two highest-label push-relabel phases with gaps and global relabeling;
 	 * no recursion per vertex, including on million-vertex paths. Allocation failures propagate.
 	 */
@@ -352,7 +381,7 @@ namespace atl::graph {
 	 * @param sink Distinct sink vertex.
 	 * @pre All size, endpoint, conversion and arithmetic bounds of atl::graph::max_flow apply.
 	 * @return Maximum value, with no edge witness or cut certificate.
-	 * @complexity O(n^2 sqrt(m) + n + m) time, O(n + m) heap storage and O(1) call stack.
+	 * @complexity O(n^2 sqrt(m) + nm + n) time (nm dominates only past n^2 arcs), O(n + m) heap storage and O(1) call stack.
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires(detail::flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
@@ -396,7 +425,7 @@ namespace atl::graph {
 	 * adjusted supply fits Flow (asserted). Floating arithmetic obeys atl::graph::max_flow's bounds.
 	 * @return Per-input-edge feasible flows, or nullopt for unequal total supply/demand
 	 * or infeasible bounds. Inputs are not retained; allocation failures propagate.
-	 * @complexity O((n+2)^2 sqrt(m+n) + n + m) time, O(n+m) heap storage, O(1) call stack.
+	 * @complexity O((n+2)^2 sqrt(m+n) + (n+2)(m+n)) time, O(n+m) heap storage, O(1) call stack.
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires detail::bounded_flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
@@ -531,7 +560,7 @@ namespace atl::graph {
 	 * @return nullopt when infeasible, otherwise an owned flow witness and cut S
 	 * with value = sum upper(S->T) - sum lower(T->S). No input is retained.
 	 * Allocation failures propagate.
-	 * @complexity O((n+2)^2 sqrt(m+n) + n+m) time, O(n+m) heap storage, O(1) call stack.
+	 * @complexity O((n+2)^2 sqrt(m+n) + (n+2)(m+n)) time, O(n+m) heap storage, O(1) call stack.
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires detail::bounded_flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
@@ -551,7 +580,7 @@ namespace atl::graph {
 	 * @pre All size, endpoint and arithmetic bounds of atl::graph::bounded_max_flow apply.
 	 * @return nullopt when infeasible, otherwise an owned witness and source set S
 	 * with value = sum lower(S->T) - sum upper(T->S). Allocation failures propagate.
-	 * @complexity O((n+2)^2 sqrt(m+n) + n+m) time, O(n+m) heap storage, O(1) call stack.
+	 * @complexity O((n+2)^2 sqrt(m+n) + (n+2)(m+n)) time, O(n+m) heap storage, O(1) call stack.
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires detail::bounded_flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
