@@ -908,12 +908,15 @@ namespace atl {
 			visit_range(nd.right, lo, hi, visit);
 		}
 
-		// Record the search before changing links. Node ids survive any
-		// pool relocation during leaf construction.
+		/**
+		 * @brief The ancestors of one search, recorded before any link changes.
+		 *        Node ids survive pool relocation during leaf construction.
+		 */
 		struct search_path {
+			/** @brief One step of the search. */
 			struct edge {
-				uint32 id;
-				bool right;
+				uint32 id;	///< The node passed.
+				bool right; ///< Whether the search continued into its right child.
 			};
 
 			// Only the suffix of an unusually long path needs allocation.
