@@ -1305,3 +1305,32 @@ TEST_CASE("btree_map: accepted callable and range forms", "[accepted_calls][btre
 }
 template class atl::btree_map<int>;
 template class atl::btree_map<int, int>;
+
+TEST_CASE("btree_map: fold constructors and callables", "[accepted_calls][btree_map]") {
+	using namespace treap_splay_accepted;
+	auto order = [offset = 1](int a, int b) { return a + offset < b + offset; };
+	auto sum = [offset = 0](int a, int b) { return a + b + offset; };
+	std::array entries{std::pair{1, 3}, std::pair{2, 5}};
+	atl::btree_map<int, int, decltype(order), decltype(sum)> sorted(atl::sorted_unique, entries, 0, sum, order);
+	REQUIRE(sorted.fold() == 8);
+	REQUIRE(sorted.fold(1, 2) == 3);
+	mutable_order cmp;
+	mutable_sum add;
+	atl::btree_map<int, int, std::reference_wrapper<mutable_order>, std::reference_wrapper<mutable_sum>> wrapped(0, std::ref(add), std::ref(cmp));
+	wrapped.insert(1, 5);
+	REQUIRE(wrapped.fold() == 5);
+	atl::btree_map<int, int, std::ranges::less, const_sum> strict(0, {});
+	strict.insert(1, 2);
+	REQUIRE(strict.fold(0, 2) == 2);
+	publication_review_calls::copy_sum combine;
+	atl::btree_map<int, int, std::ranges::less, publication_review_calls::copy_sum> copied(0, combine);
+	copied.insert(1, 4);
+	REQUIRE(copied.fold() == 4);
+	auto const member_sum = &member_value::combine;
+	atl::btree_map<int, member_value, std::ranges::less, decltype(member_sum)> member({}, member_sum);
+	member.update(2, &member_value::increment);
+	REQUIRE(member.fold().number == 1);
+	atl::btree_set<int, std::ranges::less, std::plus<>> keys(atl::sorted_unique, std::views::iota(1, 5), 0, {});
+	REQUIRE(keys.fold() == 10);
+}
+template class atl::btree_map<int, int, std::less<>, std::plus<>>;

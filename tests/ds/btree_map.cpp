@@ -4,6 +4,7 @@
 #include <catch2/catch.hpp>
 #include <compare>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -272,4 +273,147 @@ TEST_CASE("btree_map: maximum node capacity and descending rebalancing", "[btree
 	for (std::size_t i = 0; i < 499; ++i) REQUIRE(descending.kth(i).key == 2999 - int(i));
 	for (int i = 0; i <= 500; ++i) REQUIRE(descending.erase(i));
 	REQUIRE(descending.size() == 499);
+}
+
+namespace {
+	using matrix = std::array<std::uint32_t, 4>;
+
+	struct product {
+		matrix operator()(matrix const &a, matrix const &b) const {
+			return {(a[0] * b[0] + a[1] * b[2]) % 1009, (a[0] * b[1] + a[1] * b[3]) % 1009,
+					(a[2] * b[0] + a[3] * b[2]) % 1009, (a[2] * b[1] + a[3] * b[3]) % 1009};
+		}
+	};
+
+	template<typename Key, typename Value, typename Op, typename Generate>
+	void fold_oracle(Value identity, Op op, Generate generate) {
+		using tree_type = atl::btree_map<Key, Value, std::ranges::less, Op>;
+		std::mt19937 rng(91);
+		std::map<Key, Value> model;
+		for (int i = 0; i < 1600; ++i) model.emplace(Key(2 * i), generate(rng));
+		tree_type tree(atl::sorted_unique, model, identity, op);
+		auto verify = [&](Key const &lo, Key const &hi) {
+			Value whole = identity, range = identity;
+			for (auto const &[k, v] : model) {
+				whole = op(whole, v);
+				if (!(k < lo) && k < hi) range = op(range, v);
+			}
+			REQUIRE(tree.size() == model.size());
+			REQUIRE(tree.fold() == whole);
+			REQUIRE(tree.fold(lo, hi) == range);
+		};
+		verify(Key(-1), Key(4000));
+		for (int step = 0; step < 6000; ++step) {
+			Key const key(int(rng() % 3200));
+			Value const value = generate(rng);
+			switch (rng() % 8) {
+			case 0:
+			case 1:
+				REQUIRE(tree.insert(key, value) == model.emplace(key, value).second);
+				break;
+			case 2:
+			case 3:
+				REQUIRE(tree.insert_or_assign(key, value) == model.insert_or_assign(key, value).second);
+				break;
+			case 4: {
+				auto update = [&](Value const &v) { return v == Value{} ? value : op(v, value); };
+				model[key] = update(model[key]);
+				REQUIRE(tree.update(key, update) == model.at(key));
+				break;
+			}
+			case 5:
+			case 6:
+				REQUIRE(tree.erase(key) == (model.erase(key) != 0));
+				break;
+			default: {
+				Key const hi(number(key) + int(rng() % 16));
+				auto first = model.lower_bound(key), last = model.lower_bound(hi);
+				REQUIRE(tree.erase(key, hi) == std::size_t(std::distance(first, last)));
+				model.erase(first, last);
+				break;
+			}
+			}
+			verify(key, Key(int(rng() % 3200)));
+			if (step % 307 == 0) {
+				auto copy = tree;
+				REQUIRE(copy.fold() == tree.fold());
+				copy.clear();
+				REQUIRE(copy.fold() == identity);
+				copy = tree;
+				tree = std::move(copy);
+			}
+		}
+		REQUIRE(tree.erase(Key(-1), Key(4000)) == model.size());
+		model.clear();
+		verify(Key(10), Key(10));
+		for (int i = 0; i < 400; ++i) {
+			auto const next = generate(rng);
+			tree.insert(Key(i), next);
+			model.emplace(Key(i), next);
+		}
+		verify(Key(50), Key(300));
+		while (!model.empty()) {
+			auto const it = std::next(model.begin(), std::ptrdiff_t(rng() % model.size()));
+			REQUIRE(tree.erase(it->first));
+			model.erase(it);
+			verify(Key(12), Key(215));
+		}
+	}
+}
+
+TEST_CASE("btree_map: ordered folds match naive sums and matrix products", "[btree_map]") {
+	auto scalar = [](std::mt19937 &rng) { return int(rng() % 100); };
+	auto matrices = [](std::mt19937 &rng) {
+		// Determinant one keeps long products from collapsing to zero.
+		auto const a = std::uint32_t(rng() % 1009), b = std::uint32_t(rng() % 1009);
+		return matrix{(1 + a * b) % 1009, a, b, 1};
+	};
+	fold_oracle<int>(0, std::plus<>{}, scalar);
+	fold_oracle<large_key>(0, std::plus<>{}, scalar);
+	fold_oracle<int>(matrix{1, 0, 0, 1}, product{}, matrices);
+	fold_oracle<large_key>(matrix{1, 0, 0, 1}, product{}, matrices);
+}
+
+TEST_CASE("btree_map: set folds, descending order and mixed lookup types", "[btree_map]") {
+	atl::btree_set<int, std::ranges::greater, std::plus<>> set(0, {});
+	for (int i = 0; i < 3000; ++i) set.insert(i);
+	REQUIRE(set.fold(22, 10) == 198);
+	REQUIRE(set.fold(10, 22) == 0);
+	REQUIRE(set.erase(2999, 10) == 2989);
+	REQUIRE(set.fold() == 55);
+
+	atl::btree_map<std::string, std::string, transparent_order, std::plus<>> tree("", {});
+	for (int i = 0; i < 100; ++i) tree.insert(std::to_string(100 + i), std::to_string(i));
+	REQUIRE(tree.fold("109", std::string_view("115")) == "91011121314");
+	REQUIRE(tree.fold(std::string_view("115"), "109").empty());
+}
+
+TEST_CASE("btree_map: folds and bulk cuts only recompute boundary paths", "[btree_map]") {
+	int calls = 0;
+	auto add = [&](int a, int b) {
+		++calls;
+		return a + b;
+	};
+	std::vector<std::pair<large_key, int>> input;
+	for (int i = 0; i < 20000; ++i) input.emplace_back(large_key(i), 1);
+	atl::btree_map<large_key, int, std::ranges::less, decltype(add)> tree(atl::sorted_unique, input, 0, add);
+	REQUIRE(calls < 40000);
+	calls = 0;
+	REQUIRE(tree.fold() == 20000);
+	REQUIRE(calls == 0);
+	REQUIRE(tree.fold(large_key(2), large_key(19998)) == 19996);
+	REQUIRE(calls < 512);
+	calls = 0;
+	REQUIRE(tree.erase(large_key(413), large_key(18711)) == 18298);
+	REQUIRE(calls < 512);
+	REQUIRE(tree.fold() == 1702);
+	REQUIRE(tree.kth(412).key.value == 412);
+	REQUIRE(tree.kth(413).key.value == 18711);
+	REQUIRE(tree.rank(large_key(18711)) == 413);
+	REQUIRE(tree.erase(large_key(1), large_key(19999)) == 1700);
+	REQUIRE(tree.fold() == 2);
+	REQUIRE(tree.erase(large_key(19999)));
+	REQUIRE(tree.fold() == 1);
+	REQUIRE(tree.erase(large_key(0)));
+	REQUIRE(tree.fold() == 0);
 }

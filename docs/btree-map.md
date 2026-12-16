@@ -1,7 +1,8 @@
 # `atl::btree_map` / `atl::btree_set`
 
-An ordered map and set with unique keys and order statistics. Packed nodes
-reduce pointer chasing for online insert, erase and lookup streams.
+An ordered map and set with unique keys, order statistics and optional
+ordered folds. Packed nodes reduce pointer chasing for online insert, erase
+and lookup streams.
 
 ```cpp
 #include <atl/ds/btree_map.hpp>
@@ -21,25 +22,35 @@ Expected stdout:
 
 ```cpp
 template<typename Key, typename Value = void,
-         typename Compare = std::ranges::less>
+         typename Compare = std::ranges::less, typename Op = void>
 class btree_map;
 ```
 
-`btree_set<Key, Compare>` aliases `btree_map<Key, void, Compare>`. Keys and
-mapped values must be nothrow move constructible and nothrow move assignable
-(checked with `static_assert`). Unused slots do not construct keys or values;
-move-only mapped values and keys without default constructors are supported.
+`btree_set<Key, Compare, Op>` aliases `btree_map<Key, void, Compare, Op>`.
+Keys and mapped values must be nothrow move constructible and nothrow move
+assignable (checked with `static_assert`). Unused slots do not construct keys
+or values. Plain maps support move-only mapped values and keys without
+default constructors.
 `Compare const &` orders const keys with a strict weak order. Comparator
 equivalence defines uniqueness, and assignment preserves the stored key.
 
-`key_type` is `Key`; `size_type` is `std::size_t`. An `entry` contains
+`key_type` is `Key` and `size_type` is `std::size_t`. An `entry` contains
 `Key const &key` and, for a map, `Value const &value`.
+
+`fold_type` is `Value` for a map and `Key` for a set. By default `Op = void`
+disables folds. To enable them, supply an associative operation and its
+two-sided identity. `atl::binary_operation` checks that `Op const &` accepts
+two const operands and returns a result convertible to `fold_type`. Fold
+queries return by value and require a copyable fold type. Operands follow
+key order, so the operation can be noncommutative.
 
 | signature | behavior |
 |---|---|
-| `btree_map()` / `explicit btree_map(Compare comp)` | empty tree |
-| `btree_map(sorted_unique_t, R&& entries, Compare comp = {})` | sorted unique keys or `(key, value)` tuples |
-| `btree_map(btree_map const&)` / copy assignment | independent pools; requires copyable payloads and comparator |
+| `btree_map()` / `explicit btree_map(Compare comp)` | empty plain tree |
+| `btree_map(fold_type identity, std::type_identity_t<OpArg> op, Compare comp = {})` | empty fold tree, with `OpArg = Op` |
+| `btree_map(sorted_unique_t, R&& entries, Compare comp = {})` | plain tree from sorted unique keys or `(key, value)` tuples |
+| `btree_map(sorted_unique_t, R&& entries, fold_type identity, std::type_identity_t<OpArg> op, Compare comp = {})` | fold tree from sorted unique entries |
+| `btree_map(btree_map const&)` / copy assignment | independent pools, requires copyable payloads, comparator and any operation |
 | `btree_map(btree_map&&) noexcept` / move assignment | transfer ownership; source becomes empty |
 | `bool insert(Key key)` | set tier; true if new |
 | `bool insert(Key key, std::type_identity_t<V> value)` | map tier; keep an existing value |
@@ -52,6 +63,8 @@ equivalence defines uniqueness, and assignment preserves the stored key.
 | `std::size_t rank(Lookup const& k) const` | number of keys strictly before k |
 | `entry kth(std::size_t i) const` | zero-based ordered entry |
 | `std::optional<entry> next(Lookup const& k) const` / `prev(Lookup const& k) const` | inclusive successor / predecessor under `Compare` |
+| `fold_type fold(Lo const& lo, Hi const& hi) const` | ordered fold over `[lo, hi)`, identity for empty or inverted ranges |
+| `fold_type fold() const` | ordered fold over the whole tree, identity if empty |
 | `void for_each(Visit visit) const` | in-order `visit(key)` or `visit(key, value)` |
 | `void for_each(Lo const& lo, Hi const& hi, Visit visit) const` | visit just `[lo, hi)` |
 | `void reserve(std::size_t n)` | preallocate nodes for n additional keys, counting recycled slots |
@@ -70,43 +83,58 @@ ranges and lvalues copy. The container is runtime-only because raw slots use
 explicit object lifetimes and pointer casts.
 
 A moved-from map may be destroyed, assigned, cleared or queried for emptiness;
-mutations needing storage require an active map.
+folds and mutations needing storage require an active map.
 
 ## Complexity
 
-Single-key operations and rank/select take O(log n) node visits. Node capacity
-is a compile-time constant for each payload type. Lookup does not read subtree
-counts. Size and emptiness take O(1). Range erasure takes
-O(log n + removed * log n); range visits take O(log n + visited). Full visits,
-copies and sorted construction take O(n). Clear and destruction take time
-proportional to allocated pool slots; move construction takes O(1), and move
-assignment first destroys the destination. Reserve costs O(new pool slots).
-Memory is O(allocated slots), including recycled nodes and block rounding.
-Costs assume constant-time payload operations.
+Single-key operations, rank/select and range folds take O(log n) node visits.
+The whole-tree fold, size and emptiness take O(1). Range erasure takes
+O(log n + removed) node work. Range visits take O(log n + visited).
+For a fixed node capacity B, a mutation recomputes O(log n) subtotals
+with O(B) calls to `Op` per subtotal. Discarding a subtree needs no calls
+to `Op`. A range fold uses O(B log n) calls and a whole-tree fold uses none.
+
+Full visits, copies and sorted construction take O(n). Clear and destruction
+take time proportional to allocated pool slots. Move construction takes O(1)
+and move assignment first destroys the destination. Reserve costs O(new pool
+slots). Memory is O(allocated slots), including recycled nodes and block
+rounding. Costs assume constant-time payload and algebra operations.
 
 ## Preconditions
 
-Asserted with `ATL_ASSERT`: `i < size()` for `kth`, presence for `at`, strictly
-increasing input for sorted construction, an active map for mutations and
-reserve, and representable 32-bit node indices. The leaf tag leaves 31 index
-bits in each pool. Reserve requests must be below 2^31.
+With `ATL_ASSERT`, the tree checks `i < size()` for `kth`, presence for
+`at`, strictly increasing input for sorted construction, an active map for
+mutations, reserve and folds, valid fold caches for queries and representable
+32-bit node indices. The leaf tag leaves 31 index bits in each pool. Reserve
+requests must be below 2^31.
 
-Documented only: comparator ordering laws; callbacks must not mutate the map
-during visitation or update; destructors must not throw. Sorted construction
-requires the input order to agree with the supplied comparator.
+The caller is responsible for the ordering and algebraic laws and for keeping
+arithmetic results representable. Sorted input must agree with the supplied
+comparator. Callbacks must not mutate the tree during an operation.
+Destructors must not throw.
 
 ## Exceptions
 
-Insert, insert-or-assign, update and both erase overloads provide the strong
-guarantee for allocation or comparison failures: contents and size are
-unchanged. Insert arguments are constructed before mutation. Updates prepare
-the callable result before changing an entry; a throwing callable leaves the
-map unchanged. User callables and comparators may retain their own side effects.
+The strong guarantee preserves the entries, size and existing aggregates.
+A failed allocation can leave extra unused pool capacity. User callables
+may retain their own side effects.
 
-Destruction, clear and moves are noexcept. Copy assignment builds a temporary
-before replacing the destination. A failed reserve can retain additional
-unused pool blocks while preserving entries. Visiting propagates callback and
-comparison exceptions without changing the map.
+| Operation or failure | Guarantee |
+|---|---|
+| Constructors, including sorted construction | A failed construction releases all owned storage. |
+| Copy construction or assignment | Strong for both maps. Assignment finishes a temporary before replacing the destination. |
+| Lookups, rank/select, either `fold` or `for_each` | Strong, including comparison, result construction, callback and algebra failures. |
+| `reserve` | Strong for contents and aggregates. |
+| `insert`, `insert_or_assign`, `update`, either `erase` | Strong on comparison, lookup conversion, pool allocation or entry construction failure. A throwing update callback also leaves the map unchanged. |
+| Evaluating `Op` or converting its result during a mutation | Restricted for folds. The entire entry change has taken effect. Ownership, counts, size and order remain valid. |
+| Moves, destruction, `clear`, `size`, `empty` | Nonthrowing. |
+
+After a failed aggregate evaluation, all operations except the two folds
+remain available. Before querying a fold, clear the map, replace it with a
+valid map or successfully change an entry. An insertion of a duplicate or
+erasure of a missing key makes no change and does not repair aggregates.
+The next change also recomputes any missing subtotals from earlier
+failures, which may add recovery work. Cleanup never invokes `Op`.
 
 ## Measured performance
 
@@ -128,8 +156,9 @@ Row details and fairness notes are in
 Every mutation may invalidate all returned references and pointers. References
 in `entry` do not extend the container's lifetime. `prev(k)` includes an equal
 key, matching `treap_map`; it is not a strict predecessor. Range bounds follow
-`Compare`, including descending orders. There are no iterator, aggregate,
-split, union, sibling or shared-pool APIs in phase 1.
+`Compare`, including descending orders. On a miss, `update` passes `Value{}`
+to the callback even if the supplied identity differs. The tree has no
+iterator, split, union, sibling or shared-pool APIs.
 
 ## How it works
 
@@ -137,22 +166,42 @@ Leaves and internal nodes store separate contiguous key and value arrays.
 Capacity uses a 256-byte payload budget, clamped to 4 through 255 keys. An
 extra uninitialized slot supports insertion overflow. Internal nodes add
 32-bit child handles and one subtree count per child. Internal separators
-also own entries. A future aggregate can sit alongside each child count.
+also own entries. With folds enabled, an internal node stores one optional
+subtotal per child alongside the counts. The tree stores a single additional
+total for the root. Leaves have the same layout in both tiers. Plain trees
+omit all aggregate storage and maintenance.
+
+A range fold follows the lower and upper bounds down the tree. It combines
+the selected slice of each boundary leaf and uses cached subtotals for
+fully covered children between the paths. Each internal separator contributes
+its own operand between the left and right child results.
 
 Two owning pools allocate fixed-size blocks and recycle node indices through
 free lists. Reusing a node allocates nothing. Comparisons first record an
 iterative descent. Insert preallocates all split nodes before moving entries;
 full nodes split upward and can grow a new root. Erase replaces an internal
 entry by its predecessor, then borrows or merges upward and shrinks an empty
-root. Every shift uses nonthrowing moves. Range erasure resolves both ranks
-before mutation, then erases positions without further comparisons.
+root. Every shift uses nonthrowing moves.
+
+Range erasure resolves both ranks before mutation. It trims the boundary
+children and recycles fully covered subtrees. When a cut spans children,
+the last retained entry on the left can replace the separating key.
+Underfull nodes borrow or merge on the way back up. An empty branch with
+one child waits until its parent can supply a sibling. Empty roots collapse
+until the root has entries or the tree is empty.
+
+Child handles, counts and cached subtotals move together. A changed child
+loses its cached subtotal. Once all structural edits are complete, a
+bottom-up pass follows only missing subtotals and publishes the root total
+last. This keeps comparisons and potentially throwing algebra out of the
+structural edits.
 
 Sorted construction stages the input, chooses the height and distributes
-subtree sizes evenly. An explicit stack assigns contiguous input intervals to children and finishes
-them before constructing parent separators; this builds O(n) nodes and entries
-without repeated insertion or recursion. Arithmetic keys up to eight bytes
-with the default comparator use linear in-node search; other keys use binary
-search. The benchmark report records the local search-strategy comparison.
+subtree sizes evenly. An explicit stack assigns contiguous input intervals
+to children and finishes them before constructing parent separators. A fold
+tree then computes all subtotals once. Arithmetic keys up to eight bytes
+with the default comparator use linear in-node search. Other keys use
+binary search.
 
 ## See also
 
