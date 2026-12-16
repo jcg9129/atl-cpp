@@ -303,7 +303,7 @@ namespace {
 				capacity[p] = j & 1 ? 0 : e.capacity;
 				mate[p] = slot[j ^ 1];
 			}
-			for (std::size_t i = 0; i < m; ++i) input_arc[i] = slot[2 * i];
+			for (std::size_t i = 0; i < m; ++i) input_arc[i] = slot[2 * i + 1]; // the reverse arc holds the flow
 		}
 	};
 }
