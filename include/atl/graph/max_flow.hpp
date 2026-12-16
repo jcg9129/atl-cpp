@@ -258,7 +258,8 @@ namespace atl::graph {
 					uint32 const w = queue[at];
 					for (uint32 a = net.offset[w]; a < net.offset[w + 1]; ++a) {
 						uint32 const x = net.head[a]; // mate[a] is the arc x -> w
-						if (net.capacity[net.mate[a]] > 0 && height[x] == n && x != root) {
+						// the cheap label test first spares the scattered mate lookup
+						if (height[x] == n && x != root && net.capacity[net.mate[a]] > 0) {
 							height[x] = height[w] + 1;
 							queue.push_back(x);
 						}
