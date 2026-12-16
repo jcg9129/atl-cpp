@@ -67,7 +67,8 @@ constraints check lvalue invocation and the update's convertible result.
 
 Copy construction/assignment deep-clones nodes into the source pool. Assignment
 builds a temporary before replacing the destination. Moves
-transfer the handle. Destruction recycles the owned nodes. A moved-from handle
+transfer the handle. Destruction recycles the owned nodes if another handle
+shares the pool. The last handle releases the pool directly. A moved-from handle
 may be destroyed, assigned, cleared or queried for emptiness; operations that
 need its pool require an active handle. These containers are runtime-only
 because their ownership uses `std::shared_ptr`.
@@ -122,7 +123,7 @@ Clear or assignment from a valid active source restores ordinary use.
 | `insert_or_assign`: replacing an existing value | basic without a fold, otherwise restricted on value or aggregate failure |
 | `update`: callback or constructing the new node | strong when the callback or construction fails before changing a node |
 | `update`: assigning, rotating or pulling | basic without a fold for an existing value assignment; otherwise restricted |
-| either `erase` | restricted on comparator, payload or algebra failure; nodes are detached before joining and recycled after a successful join |
+| either `erase` | restricted on payload or algebra failure and on comparator failure during range erasure. Removed nodes are recycled after a successful join |
 | `split` | restricted on comparator, payload or algebra failure; failure retains all nodes in the original handle |
 | `merge_union` | restricted for the destination on comparator, payload or algebra failure; source is emptied even on failure, with surviving nodes owned by the destination; duplicate keys may already have been discarded |
 | `clear` | nonthrowing; optional reset failures cannot prevent recycling |
@@ -162,10 +163,17 @@ remain allocated until the pool is released.
 ## How it works
 
 Pool id zero is the empty subtree. Each node stores a random priority,
-size and optional ordered aggregate. Single-key insertion searches once and
-rotates a new leaf up to restore priority order; erasure joins the removed
-node's children and repairs its search path. Assignments repair aggregates
-without changing sizes. Merge follows priority order and split
+size and optional ordered aggregate. Single-key mutations record the search
+path as node ids and directions. A long path can spill beyond the local
+buffer. The last left turn gives the lower-bound candidate. On a hit, only
+the candidate's ancestors stay on the path. All comparisons and path
+allocations finish before links change.
+
+Insertion rotates a new leaf up to restore priority order. Each rotation
+transfers the old subtree's size to its new root. Erasure joins the removed
+node's children. Both operations adjust ancestor sizes before repairing
+their aggregates, so a throwing fold cannot leave stale sizes. Assignments
+repair aggregates without changing sizes. Merge follows priority order and split
 follows a monotone key boundary, pulling sizes and aggregates on the return
 walk. Range folds descend along two boundaries without changing links.
 Sorted construction maintains a Cartesian tree's right spine, pulling each

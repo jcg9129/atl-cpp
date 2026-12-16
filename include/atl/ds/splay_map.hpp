@@ -10,6 +10,7 @@
 #include <atl/types/alias.hpp>
 #include <atl/types/tags.hpp>
 #include <atl/utils/assert.hpp>
+#include <atl/utils/prefetch.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -210,64 +211,100 @@ namespace atl {
 			}
 
 			/**
-			 * @brief Plain-map descent: chain nodes temporarily hold prefix sizes.
-			 *        Assembly subtracts each prefix from its side's final size,
-			 *        avoiding child-size loads during the spine repair pass.
+			 * @brief Top-down descent from a map root. A chain ends in a vacant
+			 *        child slot, initially the head itself. Plain maps record prefix
+			 *        sizes, while folds need the reverse walk from the tail.
 			 */
 			template<splay_probe Probe>
-			uint32 descend(uint32 root, Probe &&probe)
-				requires(!has_op)
-			{
+			uint32 descend(uint32 root, Probe &&probe) {
 				if (root == 0) return 0;
 				uint32 const total = size(root);
+				uint32 remaining = total;
 				uint32 heads[2]{}, tails[2]{}, counts[2]{};
+				uint32 *ends[2]{&heads[0], &heads[1]};
 				uint32 t = root;
-				auto const hang = [&]<bool After>(uint32 x, uint32 weight) {
-					links(x).size = counts[After];
-					counts[After] += weight;
-					if (heads[After] == 0)
-						heads[After] = x;
-					else {
-						set_child(tails[After], !After, x);
-						set_parent(x, tails[After]);
+				auto const hang = [&]<bool After>(uint32 x, uint32 next) {
+					if constexpr (!has_op) {
+						// The only nodes left outside both chains are under next.
+						uint32 const next_size = size(next);
+						uint32 const weight = remaining - next_size;
+						remaining = next_size;
+						links(x).size = counts[After];
+						counts[After] += weight;
 					}
+					*ends[After] = x;
+					ends[After] = &links(x).child[!After];
+					set_parent(x, tails[After]);
 					tails[After] = x;
 				};
 				auto const assemble = [&]<bool After>() {
 					if (heads[After] == 0) return;
 					uint32 const inner = child(t, After);
-					set_child(tails[After], !After, inner);
+					*ends[After] = inner;
 					if (inner != 0) set_parent(inner, tails[After]);
 					set_child(t, After, heads[After]);
 					set_parent(heads[After], t);
+					// A throwing pull must not assemble the same chain twice.
+					heads[After] = 0;
+				};
+				auto const inspect = [&](uint32 x) {
+					uint32 const left = child(x, 0), right = child(x, 1);
+					atl::prefetch(&links(left));
+					atl::prefetch(&links(right));
+					if constexpr (has_op && !is_interleaved) {
+						// Pulling an aggregate also reads the off-path payload.
+						atl::prefetch(&payloads(left));
+						atl::prefetch(&payloads(right));
+					}
+					return probe(x);
 				};
 				splay_step step;
 				auto const advance = [&]<bool Side>() {
 					uint32 const c = child(t, Side);
 					if (c == 0) return false;
-					splay_step const next = probe(c);
+					splay_step const next = inspect(c);
 					if (next == (Side ? splay_step::right : splay_step::left)) {
 						if (uint32 const grandchild = child(c, Side); grandchild != 0) {
 							uint32 const inner = child(c, !Side);
-							uint32 const rotated_size = 1 + size(child(t, !Side)) + size(inner);
-							links(t).size = rotated_size;
+							// Only c and its outer subtree leave the old root.
+							if constexpr (!has_op) links(t).size = remaining - size(grandchild) - 1;
 							set_child(t, Side, inner);
 							if (inner != 0) set_parent(inner, t);
 							set_child(c, !Side, t);
 							set_parent(t, c);
-							hang.template operator()<!Side>(c, 1 + rotated_size);
+							uint32 const rotated = t;
+							hang.template operator()<!Side>(c, grandchild);
 							t = grandchild;
-							step = probe(t);
+							if constexpr (has_op) pull(rotated);
+							step = inspect(t);
 							return true;
 						}
 					}
-					hang.template operator()<!Side>(t, 1 + size(child(t, !Side)));
+					hang.template operator()<!Side>(t, c);
 					t = c;
 					step = next;
 					return true;
 				};
+				auto const finish = [&]<bool After>() {
+					uint32 const first = heads[After];
+					if (first == 0) return;
+					if constexpr (has_op) {
+						assemble.template operator()<After>();
+						for (uint32 x = tails[After];; x = parent(x)) {
+							pull(x);
+							if (x == first) break;
+						}
+					} else {
+						uint32 const side_size = counts[After] + size(child(t, After));
+						for (uint32 x = first;; x = child(x, !After)) {
+							links(x).size = side_size - size(x);
+							if (x == tails[After]) break;
+						}
+						assemble.template operator()<After>();
+					}
+				};
 				try {
-					step = probe(t);
+					step = inspect(t);
 					while (step != splay_step::stop) {
 						if (step == splay_step::left) {
 							if (!advance.template operator()<false>()) break;
@@ -275,6 +312,14 @@ namespace atl {
 							if (!advance.template operator()<true>()) break;
 						}
 					}
+					finish.template operator()<false>();
+					finish.template operator()<true>();
+					set_parent(t, 0);
+					if constexpr (has_op)
+						pull(t);
+					else
+						links(t).size = total;
+					return t;
 				} catch (...) {
 					assemble.template operator()<false>();
 					assemble.template operator()<true>();
@@ -282,21 +327,6 @@ namespace atl {
 					detail::splay_recover_root(*this, root);
 					throw;
 				}
-				auto const finish = [&]<bool After>() {
-					uint32 const side_size = counts[After] + size(child(t, After));
-					if (heads[After] != 0) {
-						for (uint32 x = heads[After];; x = child(x, !After)) {
-							links(x).size = side_size - size(x);
-							if (x == tails[After]) break;
-						}
-					}
-					assemble.template operator()<After>();
-				};
-				finish.template operator()<false>();
-				finish.template operator()<true>();
-				set_parent(t, 0);
-				links(t).size = total;
-				return t;
 			}
 
 			void truncate(std::size_t count) noexcept {
@@ -518,10 +548,10 @@ namespace atl {
 					return {pool_->key(x)};
 			}
 
-			/** @brief Keep aggregate and experimental engines on their own descent. */
+			/** @brief Only the library engine uses the map-specific descent. */
 			template<splay_probe Probe>
 			static uint32 descend(pool &p, uint32 root, Probe &&probe) {
-				if constexpr (!has_op && std::same_as<Engine, splay_engine>)
+				if constexpr (std::same_as<Engine, splay_engine>)
 					return p.descend(root, std::forward<Probe>(probe));
 				else
 					return Engine::descend(p, root, std::forward<Probe>(probe));
@@ -824,7 +854,8 @@ namespace atl {
 
 			/** @brief Recycle this map's nodes into the shared pool. @note Not constexpr (uses a shared_ptr node pool). */
 			~splay_map_impl() {
-				if (pool_) pool_->recycle(root_);
+				// The last handle releases the entire pool, including recycled slots.
+				if (pool_.use_count() > 1) pool_->recycle(root_);
 			}
 
 			/** @brief Number of elements in this handle; zero for a moved-from handle. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
