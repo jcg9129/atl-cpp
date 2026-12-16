@@ -334,7 +334,6 @@ namespace atl {
 			uint32 t = root_, candidate = 0;
 			while (t != 0) {
 				node const &nd = pool_->nodes[t];
-				pool_->prefetch_children(nd);
 				if (pool_->compare_keys(nd.key, k)) {
 					t = nd.right;
 				} else {
@@ -352,7 +351,6 @@ namespace atl {
 		{
 			if (t == 0) return pool_->id;
 			node const &nd = pool_->nodes[t];
-			pool_->prefetch_children(nd);
 			if (pool_->compare_keys(nd.key, lo)) return fold_from(nd.right, lo);
 			return pool_->fold_values(pool_->fold_values(fold_from(nd.left, lo), pool_->fold_type_of(nd)), pool_->nodes[nd.right].aggregate);
 		}
@@ -364,7 +362,6 @@ namespace atl {
 		{
 			if (t == 0) return pool_->id;
 			node const &nd = pool_->nodes[t];
-			pool_->prefetch_children(nd);
 			if (!pool_->compare_keys(nd.key, hi)) return fold_until(nd.left, hi);
 			return pool_->fold_values(pool_->fold_values(pool_->nodes[nd.left].aggregate, pool_->fold_type_of(nd)), fold_until(nd.right, hi));
 		}
@@ -714,7 +711,6 @@ namespace atl {
 			uint32 t = root_;
 			while (t != 0) {
 				node const &nd = pool_->nodes[t];
-				pool_->prefetch_children(nd);
 				if (pool_->compare_keys(nd.key, key)) {
 					count += pool_->nodes[nd.left].size + 1;
 					t = nd.right;
@@ -736,7 +732,6 @@ namespace atl {
 			auto k = uint32(i);
 			for (;;) {
 				node const &nd = pool_->nodes[t];
-				pool_->prefetch_children(nd);
 				uint32 const ls = pool_->nodes[nd.left].size;
 				if (k < ls)
 					t = nd.left;
