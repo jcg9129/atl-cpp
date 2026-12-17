@@ -1028,7 +1028,7 @@ namespace search_iteration_checks {
 		if (external.reachable(0) || !external.reachable(3)) return false;
 		std::vector<std::vector<edge<int>>> const weighted{{{1, 2}}, {{2, 3}}, {}, {}};
 		auto search = dijkstra(weighted, 0);
-		if (!check(search)) return false;
+		if (!check(search.clone())) return false;
 		search.restart(1).finish();
 		if (search.distance(2) != 3 || search.parent(2) != 1 || search.edge_to(2).weight != 3) return false;
 		search.restart(std::array{0, 3}).finish();

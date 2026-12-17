@@ -14,6 +14,7 @@
 #include <limits>
 #include <list>
 #include <memory>
+#include <new>
 #include <random>
 #include <ranges>
 #include <tuple>
@@ -347,7 +348,7 @@ TEST_CASE("Dijkstra input cursor copies share state and referenced take settles 
 	auto second = first;
 	first++;
 	REQUIRE((*second).vertex == 1);
-	auto snapshot = search;
+	auto snapshot = search.clone();
 	search.finish();
 	REQUIRE_FALSE(snapshot.reachable(2));
 	snapshot.finish();
@@ -450,7 +451,7 @@ TEST_CASE("Dijkstra borrows lvalues and owns moved queues", "[graph][dijkstra]")
 	{
 		auto search = g::dijkstra(graph, 0, heap);
 		static_assert(std::ranges::view<decltype(search)>);
-		static_assert(std::copyable<decltype(search)>);
+		static_assert(!std::copyable<decltype(search)>);
 		REQUIRE(moves == 0);
 		REQUIRE(resets == 1);
 		REQUIRE(domain == 3);
@@ -512,7 +513,7 @@ TEST_CASE("Dijkstra exact incoming arcs in noncontiguous random-access rows surv
 		if (node.vertex == 1) break;
 	auto const *incoming = &search.edge_to(1);
 	REQUIRE(incoming == &rows[0].back());
-	auto snapshot = search;
+	auto snapshot = search.clone();
 	auto moved = std::move(search);
 	moved.finish();
 	snapshot.finish();
@@ -553,7 +554,7 @@ TEST_CASE("Dijkstra incoming coordinates use the same const row as the scan", "[
 	REQUIRE(&search.edge_to(1) == &input.rows[0].readable[0]);
 }
 
-TEST_CASE("Dijkstra indexed queues expose settlements across zero-distance ties and copies", "[graph][dijkstra]") {
+TEST_CASE("Dijkstra indexed queues expose settlements across zero-distance ties and clones", "[graph][dijkstra]") {
 	auto check = []<typename Dist, std::size_t Arity>() {
 		std::vector<std::vector<g::edge<Dist>>> const rows{{{1, 0}, {2, 5}}, {{2, 0}}, {}, {}};
 		atl::indexed_d_ary_heap<Dist, Arity> heap;
@@ -569,7 +570,7 @@ TEST_CASE("Dijkstra indexed queues expose settlements across zero-distance ties 
 		REQUIRE(search.distance(1) == 0);
 		REQUIRE_FALSE(search.reachable(2));
 		REQUIRE(search.distance(2) == (std::numeric_limits<Dist>::max)());
-		auto snapshot = search;
+		auto snapshot = search.clone();
 		auto moved = std::move(search);
 		moved.finish();
 		snapshot.finish();
@@ -752,4 +753,132 @@ TEST_CASE("Dijkstra dense reset clears tentative results and becomes sparse agai
 	};
 	check(g::dijkstra(rows, 0));
 	check(g::dijkstra(rows, 0, atl::indexed_d_ary_heap<int>{}));
+}
+
+namespace {
+	struct audit_exact_queue {
+		using key_type = long;
+		using entry = std::pair<long, g::vertex_id>;
+		std::vector<entry> data;
+		std::size_t resets = 0;
+		bool fail_push = false;
+		bool fail_reset = false;
+
+		void reset(std::size_t) {
+			++resets;
+			data.clear();
+			if (std::exchange(fail_reset, false)) throw std::bad_alloc{};
+		}
+
+		void push(long key, g::vertex_id v) {
+			if (std::exchange(fail_push, false)) throw std::bad_alloc{};
+			data.emplace_back(key, v);
+		}
+
+		template<typename T>
+		void push(T, g::vertex_id) { throw 42; }
+
+		entry pop() {
+			auto at = std::ranges::min_element(data);
+			auto result = *at;
+			*at = data.back();
+			data.pop_back();
+			return result;
+		}
+
+		bool empty() const { return data.empty(); }
+	};
+}
+
+TEST_CASE("Dijkstra seeds using the queue distance type and each begin starts over", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<long>>> rows{{{1, 2}}, {}};
+	std::vector<g::vertex_id> sources(4, 0);
+	audit_exact_queue heap;
+	auto view = g::dijkstra(rows, sources, heap);
+	REQUIRE((*view.begin()).vertex == 0);
+	REQUIRE(heap.resets == 1);
+	{
+		auto cursor = view.begin();
+		REQUIRE(heap.resets == 2);
+		++cursor;
+		REQUIRE((*cursor).vertex == 1);
+	}
+	REQUIRE((*view.begin()).vertex == 0);
+	REQUIRE(heap.resets == 3);
+}
+
+TEST_CASE("Dijkstra views are move-only and clone borrowed queues independently", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<long>>> rows{{{1, 2}, {2, 9}}, {{2, 3}}, {}};
+	audit_exact_queue heap;
+	auto view = g::dijkstra(rows, 0, heap);
+	STATIC_REQUIRE(std::ranges::view<decltype(view)>);
+	STATIC_REQUIRE_FALSE(std::copy_constructible<decltype(view)>);
+	STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<decltype(view)>);
+	auto cursor = view.begin();
+	++cursor;
+	REQUIRE((*cursor).vertex == 1);
+	REQUIRE_FALSE(heap.empty());
+	auto snapshot = view.clone();
+	STATIC_REQUIRE(std::same_as<decltype(snapshot), g::dijkstra_view<decltype(rows), long, audit_exact_queue>>);
+	snapshot.finish();
+	REQUIRE(snapshot.distance(2) == 5);
+	REQUIRE_FALSE(view.reachable(2));
+	REQUIRE_FALSE(heap.empty());
+	view.finish();
+	REQUIRE(view.distance(2) == 5);
+	snapshot.restart(1).finish();
+	REQUIRE(snapshot.distance(2) == 3);
+	REQUIRE(view.distance(2) == 5);
+	auto pipeline = view.clone() | std::views::take(1);
+	REQUIRE(std::ranges::distance(pipeline) == 1);
+}
+
+TEST_CASE("Dijkstra moved-from views are empty and restartable", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<int>>> rows{{{1, 2}}, {{2, 3}}, {}};
+	auto check = [](auto view) {
+		(void)view.begin();
+		auto moved = std::move(view);
+		REQUIRE(view.begin() == view.end());
+		REQUIRE(view.rest().empty());
+		view.finish();
+		moved.finish();
+		view.restart(0).finish();
+		REQUIRE(view.distance(2) == 5);
+		view = std::move(moved);
+		REQUIRE(moved.begin() == moved.end());
+		moved.restart(std::array<g::vertex_id, 1>{1}).finish();
+		REQUIRE(moved.distance(2) == 3);
+	};
+	check(g::dijkstra(rows, 0));
+	check(g::dijkstra(rows, 0, atl::indexed_d_ary_heap<int>{}));
+	atl::indexed_d_ary_heap<int> heap;
+	check(g::dijkstra(rows, 0, heap));
+}
+
+TEST_CASE("Dijkstra restart restores state after a failed source insertion", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<long>>> rows(2048);
+	rows[0] = {{1, 2}};
+	audit_exact_queue heap;
+	auto view = g::dijkstra(rows, std::array<g::vertex_id, 0>{}, heap);
+	view.finish();
+	heap.fail_push = true;
+	REQUIRE_THROWS_AS(view.restart(0), std::bad_alloc);
+	view.restart(0).finish();
+	REQUIRE(view.reachable(0));
+	REQUIRE(view.distance(1) == 2);
+	REQUIRE_FALSE(view.reachable(2));
+}
+
+TEST_CASE("Dijkstra recovers from a queue reset allocation failure", "[graph][dijkstra]") {
+	std::vector<std::vector<g::edge<long>>> rows(2048);
+	rows[0] = {{1, 2}};
+	audit_exact_queue heap;
+	auto view = g::dijkstra(rows, 0, heap);
+	view.finish();
+	heap.fail_reset = true;
+	REQUIRE_THROWS_AS(view.restart(1), std::bad_alloc);
+	REQUIRE((*view.begin()).vertex == 0);
+	view.restart(1).finish();
+	REQUIRE_FALSE(view.reachable(0));
+	REQUIRE(view.distance(1) == 0);
 }

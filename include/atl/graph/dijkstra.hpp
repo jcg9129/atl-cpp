@@ -133,6 +133,10 @@ namespace atl::graph {
 	 * Iterators borrow this search and share its cursor. Settlements are yielded
 	 * by value (bind with auto or auto const&; auto& does not compile).
 	 * Iterators must not outlive or be used after moving the search.
+	 * Views are move-only; clone() copies results and owns an independent queue.
+	 * A moved-from view is empty and restartable on the same graph. Beginning and
+	 * reseeding provide the basic exception guarantee; a successful restart clears
+	 * all state from a failed run.
 	 *
 	 * The graph and adjacency storage must remain alive and unchanged. Incoming
 	 * edges are borrowed when scans yield storage lvalues (including CSR spans),
@@ -144,7 +148,7 @@ namespace atl::graph {
 	 * and sums fit Dist, and finite distances are below `std::numeric_limits<Dist>::max()`.
 	 * Floating weights and sums are finite. Overflow is the caller's responsibility.
 	 * @complexity Construction O(n + K) for default queues. Indexed-heap time
-	 * O(n + K + (m + K) log(n + 1)), storage O(n). Radix time
+	 * O(n + K + (m + K) log(n + 1)), storage O(n + K). Radix time
 	 * O(n + K + (m + K) b), retained storage O(n + (m + K) b), b the key bit width.
 	 * Custom queue and graph access costs add their own bounds.
 	 */
@@ -154,6 +158,10 @@ namespace atl::graph {
 	class dijkstra_view : public std::ranges::view_interface<dijkstra_view<Graph, Dist, Queue>> {
 		static_assert(detail::is_min_dijkstra_queue<std::remove_cvref_t<Queue>>,
 					  "Dijkstra extracts minimum distances: pass an indexed heap ordered by std::less");
+		template<detail::dijkstra_graph G, detail::dijkstra_distance D, dijkstra_queue Q>
+			requires std::same_as<D, typename std::remove_reference_t<Q>::key_type>
+		friend class dijkstra_view;
+
 		using Edge = edge_t<Graph>;
 		static constexpr bool borrows_edges = detail::borrows_dijkstra_edge<Graph>;
 		static constexpr bool indexes_edges = borrows_edges && detail::has_indexable_edges<Graph>;
@@ -226,7 +234,7 @@ namespace atl::graph {
 			record_touch(s);
 			distance_[s] = 0;
 			predecessor_[s].parent = s;
-			queue().push(0, s);
+			queue().push(Dist(0), s);
 		}
 
 		constexpr void reset() {
@@ -243,10 +251,16 @@ namespace atl::graph {
 			}
 			touched_.clear();
 			dense_reset_ = false;
-			queue().reset(distance_.size());
 			current_ = {none, none, 0};
 			exhausted_ = false;
 			has_begun_ = false;
+			try {
+				queue().reset(distance_.size());
+			} catch (...) {
+				dense_reset_ = true;
+				exhausted_ = has_begun_ = true;
+				throw;
+			}
 		}
 
 		constexpr void seed_sources() {
@@ -340,6 +354,40 @@ namespace atl::graph {
 				advance_sparse<Finishes>();
 		}
 
+		/** @brief Snapshot state and copy the queue, including when the source borrows it. */
+		template<typename OtherQueue>
+		constexpr dijkstra_view(dijkstra_view<Graph, Dist, OtherQueue> const &other, detail::nothing)
+			: g_(other.g_), distance_(other.distance_),
+			  settled_(other.settled_), current_(other.current_), exhausted_(other.exhausted_), heap_(other.queue()),
+			  touched_(other.touched_), dense_reset_(other.dense_reset_), sources_(other.sources_),
+			  source_(other.source_), has_begun_(other.has_begun_) {
+			predecessor_.reserve(other.predecessor_.size());
+			for (auto const &entry : other.predecessor_) predecessor_.emplace_back(entry.parent, entry.incoming);
+		}
+
+		/** @brief Leave the source empty without touching a transferred or borrowed queue. */
+		constexpr void clear_moved() {
+			distance_.clear();
+			predecessor_.clear();
+			touched_.clear();
+			sources_.clear();
+			source_ = none;
+			current_ = {none, none, 0};
+			exhausted_ = has_begun_ = true;
+			dense_reset_ = false;
+		}
+
+		/** @brief Rebuild the vertex domain when restarting a moved-from search. */
+		constexpr void restore_domain() {
+			auto const n = checked_count(*g_);
+			if (distance_.size() == n) return;
+			std::vector<Dist> distances(n, (std::numeric_limits<Dist>::max)());
+			std::vector<predecessor> predecessors(n);
+			if constexpr (!uses_heap_marks) settled_ = dense_marker(n);
+			distance_.swap(distances);
+			predecessor_.swap(predecessors);
+		}
+
 	public:
 		/** @brief Input cursor borrowing its search; copies share the cursor state. */
 		class iterator {
@@ -377,9 +425,51 @@ namespace atl::graph {
 			}
 		};
 
+		/** @brief Views are move-only; use clone() for an independent snapshot. */
+		constexpr dijkstra_view(dijkstra_view const &) = delete;
+		/** @brief Views are move-only; use clone() for an independent snapshot. */
+		constexpr dijkstra_view &operator=(dijkstra_view const &) = delete;
+
+		/** @brief Deep-copy the published state and queue; the returned view owns its queue.
+		 * @complexity Linear in retained storage. */
+		[[nodiscard]] constexpr auto clone() const
+			requires std::copy_constructible<std::remove_reference_t<Queue>> && std::is_copy_constructible_v<stored_edge>
+		{
+			return dijkstra_view<Graph, Dist, std::remove_reference_t<Queue>>(*this, detail::nothing{});
+		}
+
+		/** @brief Transfer storage, leaving an empty, restartable source view. */
+		constexpr dijkstra_view(dijkstra_view &&other) noexcept(std::is_nothrow_move_constructible_v<decltype(heap_)>)
+			: g_(other.g_), distance_(std::move(other.distance_)), predecessor_(std::move(other.predecessor_)),
+			  settled_(std::move(other.settled_)), current_(other.current_), exhausted_(other.exhausted_),
+			  heap_(std::move(other.heap_)), touched_(std::move(other.touched_)), dense_reset_(other.dense_reset_),
+			  sources_(std::move(other.sources_)), source_(other.source_), has_begun_(other.has_begun_) {
+			other.clear_moved();
+		}
+
+		/** @brief Transfer storage, leaving an empty, restartable source view. */
+		constexpr dijkstra_view &operator=(dijkstra_view &&other) noexcept(std::is_nothrow_move_assignable_v<decltype(heap_)>) {
+			if (this != std::addressof(other)) {
+				g_ = other.g_;
+				distance_ = std::move(other.distance_);
+				predecessor_ = std::move(other.predecessor_);
+				settled_ = std::move(other.settled_);
+				current_ = other.current_;
+				exhausted_ = other.exhausted_;
+				heap_ = std::move(other.heap_);
+				touched_ = std::move(other.touched_);
+				dense_reset_ = other.dense_reset_;
+				sources_ = std::move(other.sources_);
+				source_ = other.source_;
+				has_begun_ = other.has_begun_;
+				other.clear_moved();
+			}
+			return *this;
+		}
+
 		/** @brief Initialize a search from a valid source; no arcs are scanned. */
 		constexpr dijkstra_view(Graph const &g, vertex_id source, Queue heap = Queue{})
-			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
+			: g_(std::addressof(g)), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
 			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			source_ = source;
@@ -390,16 +480,17 @@ namespace atl::graph {
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view(Graph const &g, Sources const &sources, Queue heap = Queue{})
-			: g_(&g), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
+			: g_(std::addressof(g)), distance_(checked_count(g), (std::numeric_limits<Dist>::max)()),
 			  predecessor_(distance_.size()), settled_(uses_heap_marks ? 0 : distance_.size()), heap_(std::forward<Queue>(heap)) {
 			queue().reset(distance_.size());
 			for (auto const &s : sources) sources_.push_back(vertex_id(s));
 			seed_sources();
 		}
 
-		/** @brief Start over from the sources, reusing all storage. */
+		/** @brief Start over from the sources, reusing all storage; a moved-from view stays empty. */
 		constexpr iterator begin() {
 			if (has_begun_) {
+				if (source_ == none && sources_.empty()) return iterator(*this);
 				reset();
 				seed_sources();
 			}
@@ -419,7 +510,8 @@ namespace atl::graph {
 
 		/** @brief Reseed in the same storage. */
 		constexpr dijkstra_view &restart(vertex_id source) {
-			atl_assert(source < distance_.size());
+			atl_assert(source < graph::vertex_count(*g_));
+			restore_domain();
 			reset();
 			sources_.clear();
 			source_ = source;
@@ -431,6 +523,7 @@ namespace atl::graph {
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view &restart(Sources const &sources) {
+			restore_domain();
 			reset();
 			sources_.clear();
 			source_ = none;

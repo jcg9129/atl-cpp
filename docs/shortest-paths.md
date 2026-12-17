@@ -114,8 +114,10 @@ vertices. Both public heaps model this contract.
 
 A supplied lvalue heap is borrowed: keep it alive and exclusively available
 to the search until the search is finished or destroyed, including across
-early stops and moves. An rvalue heap is owned by the search. Copying a
-search with a borrowed heap shares that heap; only one such copy may use it.
+early stops and moves. An rvalue heap is owned by the search. The view is move-only; `clone()`
+returns an independent snapshot that owns a copy of the queue, even when the
+original search borrows its queue. Cloning requires a copyable queue and
+predecessor storage and costs linear time and storage in the retained state.
 
 Each source is a root with `parent == vertex` and distance zero, including sources joined by zero-weight
 arcs. Duplicate sources are ignored. Equal-distance settlement order and
@@ -161,7 +163,7 @@ Only settled results are visible: even an enqueued vertex reports unreachable
 until yielded. Settled results are exact and survive resumption.
 
 A new `begin()` starts over from the sources, invalidates prior cursors and
-reuses storage, just as BFS and DFS do. Iterating twice gives the same sequence
+reuses storage, just as BFS and DFS do; it costs O(K) plus the reset. Iterating twice gives the same sequence
 (for equal-distance ties, the queue determines order). Keep an iterator and
 increment it to continue after `break`, or iterate `search.rest()`, a
 `std::ranges::subrange` including the current settlement. `finish()` expands
@@ -181,10 +183,15 @@ must meet the same reset contract for an unchanged vertex domain. The search
 must outlive its iterators. Settlements are yielded by value: bind them with `auto` or
 `auto const &`; `auto &` does not compile. Moving or assigning the search
 invalidates iterators.
-Copying a copyable search snapshots its result state and owned queue; a borrowed
-queue is shared. Cursors still belong to the original search. Range adapters
-may copy views: adapt
-`std::ranges::ref_view(search)` when queries must observe the original search.
+The move-only search remains a ranges view. `clone()` snapshots its result
+state and independently copies its queue; cursors still belong to the original
+search. Range adaptor pipelines on named views need `std::move(search)` or
+`search.clone()`. Use `std::ranges::ref_view(search)` when queries must observe
+the original search. Moved-from searches are valid and empty; `restart(...)`
+restores their vertex storage and starts a new run on the same graph.
+Reseeding and beginning provide the basic exception guarantee: the search stays
+valid after an allocation or queue exception, and a successful `restart(...)`
+restores the same state as a fresh search.
 Fully consuming `std::ranges::ref_view(search) | std::views::take(k)` performs
 an increment after the k-th yield, so it may settle one additional vertex; `take(0)` can still settle a root.
 
@@ -213,7 +220,7 @@ Each increment expands one row and may discard many stale heap entries;
 constant-time increments are not promised.
 
 With an indexed 4-ary heap, total time
-O(n + K + (e + K) log(n + 1)) and O(n) storage. Radix queues take
+O(n + K + (e + K) log(n + 1)) and O(n + K) storage, including the saved sources. Radix queues take
 O(n + K + (e + K) b), with b the distance encoding bit width. Retained radix
 bucket capacities have the conservative bound
 O(n + (e + K) b): a bucket keeps its allocation after redistribution, so
