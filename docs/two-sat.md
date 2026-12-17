@@ -94,8 +94,8 @@ nothing. For k=1 use `force(a)`; for k=2 use `add_different(a, b)`.
 `at_most_one` supports arbitrary length. Duplicate literal occurrences count
 separately, so repeating a literal twice forbids it. Complementary literals and
 mixed signs work as usual. Constraints are append-only; copy the builder to
-branch from an existing formula. Copy assignment preserves the original formula
-if allocation fails. Moving leaves a valid formula with zero variables and clauses.
+branch from an existing formula. Copy assignment reuses storage and provides the basic exception guarantee:
+if allocation fails, the destination has zero variables and clauses. Moving leaves a valid formula with zero variables and clauses.
 
 ## How it works
 

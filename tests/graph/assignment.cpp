@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
+#include <compare>
 #include <cstddef>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -537,4 +539,78 @@ TEST_CASE("assignment: empty columns retain row-sized results and Monge uncrossi
 	int costs[2][2]{{0, 1}, {1, 0}};
 	REQUIRE(g::assignment(costs).cost == costs[0][0] + costs[1][1]);
 	REQUIRE(costs[0][0] + costs[1][1] < costs[0][1] + costs[1][0]);
+}
+
+namespace assignment_refix2 {
+	struct cost_proxy {
+		operator int() && { return 7; }
+
+		operator int() const & { throw 1; }
+	};
+
+	struct cost_iterator {
+		using value_type = int;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+
+		difference_type p{};
+
+		cost_proxy operator*() const & { return {}; }
+
+		cost_proxy operator*() const && = delete;
+
+		cost_proxy operator[](difference_type) const { return {}; }
+
+		auto operator<=>(cost_iterator const &) const = default;
+
+		cost_iterator &operator+=(difference_type n) {
+			p += n;
+			return *this;
+		}
+
+		cost_iterator &operator-=(difference_type n) {
+			p -= n;
+			return *this;
+		}
+
+		cost_iterator &operator++() { return *this += 1; }
+
+		cost_iterator &operator--() { return *this -= 1; }
+
+		cost_iterator operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		cost_iterator operator--(int) {
+			auto x = *this;
+			--*this;
+			return x;
+		}
+
+		friend cost_iterator operator+(cost_iterator x, difference_type n) { return x += n; }
+
+		friend cost_iterator operator+(difference_type n, cost_iterator x) { return x += n; }
+
+		friend cost_iterator operator-(cost_iterator x, difference_type n) { return x -= n; }
+
+		friend difference_type operator-(cost_iterator a, cost_iterator b) {
+			return a.p - b.p;
+		}
+	};
+
+}
+
+TEST_CASE("assignment: proxy conversion uses the dereference value category in both shapes", "[graph]") {
+	using iterator = assignment_refix2::cost_iterator;
+	auto row = std::ranges::subrange(iterator{0}, iterator{1});
+	std::array square{row};
+	STATIC_REQUIRE(g::cost_matrix<decltype(square)>);
+	REQUIRE(g::assignment(square).cost == 7);
+	std::array tall{row, row};
+	STATIC_REQUIRE(g::cost_matrix<decltype(tall)>);
+	auto const result = g::assignment(tall);
+	REQUIRE(result.cost == 7);
+	REQUIRE(result.col_to_row.size() == 1);
 }

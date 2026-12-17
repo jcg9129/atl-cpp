@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <memory>
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -113,7 +114,7 @@ TEST_CASE("vertex groups and partitions: moved sources report empty", "[graph]")
 	REQUIRE(owned.count() == 0);
 }
 
-TEST_CASE("vertex groups and partitions: failed allocation preserves old storage", "[graph]") {
+TEST_CASE("vertex groups and partitions: failed allocation leaves empty reusable objects", "[graph]") {
 	g::vertex_partition const source(std::vector<uint32>(1024, 1), 2);
 	for (std::size_t failure : {std::size_t(0), std::size_t(1)}) {
 		auto destination = g::vertex_partition({0}, 1).groups();
@@ -127,9 +128,12 @@ TEST_CASE("vertex groups and partitions: failed allocation preserves old storage
 		}
 		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
 		REQUIRE(threw);
-		REQUIRE(destination.offsets == std::vector<uint32>{0, 1});
-		REQUIRE(destination.members == std::vector<g::vertex_id>{0});
-		REQUIRE(destination[0][0] == 0);
+		REQUIRE(destination.offsets.empty());
+		REQUIRE(destination.members.empty());
+		REQUIRE(destination.empty());
+		REQUIRE(destination.begin() == destination.end());
+		destination = incoming;
+		REQUIRE(destination.members == incoming.members);
 	}
 	g::vertex_partition destination({0}, 1);
 	graph_copy_test::allocations_before_failure = 0;
@@ -141,10 +145,49 @@ TEST_CASE("vertex groups and partitions: failed allocation preserves old storage
 	}
 	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
 	REQUIRE(threw);
-	REQUIRE(destination.component == std::vector<uint32>{0});
-	REQUIRE(destination.count() == 1);
-	REQUIRE(destination.groups()[0].size() == 1);
+	REQUIRE(destination.component.empty());
+	REQUIRE(destination.count() == 0);
+	REQUIRE(destination.groups().empty());
 	destination = source;
 	REQUIRE(destination.count() == 2);
 	REQUIRE(destination.component == source.component);
+}
+
+TEST_CASE("vertex groups and partitions: copy assignment reuses sufficient capacity", "[graph]") {
+	g::vertex_groups groups({0, 1}, {0}), incoming({0, 1}, {1});
+	g::vertex_partition partition({0}, 1), source({1}, 2);
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		groups = incoming;
+		partition = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE_FALSE(threw);
+	REQUIRE(groups.members == incoming.members);
+	REQUIRE(groups.offsets == incoming.offsets);
+	REQUIRE(partition.component == source.component);
+	REQUIRE(partition.count() == 2);
+	auto const *groups_alias = std::addressof(groups);
+	auto const *partition_alias = std::addressof(partition);
+	groups = *groups_alias;
+	partition = *partition_alias;
+	REQUIRE(groups[0][0] == 1);
+	REQUIRE(partition.count() == 2);
+}
+
+TEST_CASE("vertex_groups: copies preserve both valid empty representations", "[graph]") {
+	g::vertex_groups initial;
+	auto moved = std::move(initial);
+	auto copied = initial;
+	REQUIRE(copied.offsets.empty());
+	REQUIRE(copied.members.empty());
+	REQUIRE(copied.count() == 0);
+	REQUIRE(copied.begin() == copied.end());
+	copied = moved;
+	REQUIRE(copied.offsets == std::vector<uint32>{0});
+	REQUIRE(copied.members.empty());
+	REQUIRE(copied.count() == 0);
 }

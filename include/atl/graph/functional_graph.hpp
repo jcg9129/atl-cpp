@@ -382,6 +382,15 @@ namespace atl::graph {
 			std::vector<vertex_id> head_;															  ///< Derived heavy-chain heads in prefix mode.
 			std::vector<Value> prefix_;																  ///< Upward fold including the chain head in prefix mode.
 
+			static constexpr bool nothrow_move_assignment =
+				std::is_nothrow_move_assignable_v<decltype(topology_)>
+				&& std::is_nothrow_move_assignable_v<Value>
+				&& std::is_nothrow_move_assignable_v<Operation>
+				&& std::is_nothrow_move_assignable_v<decltype(cycles_)>
+				&& std::is_nothrow_move_assignable_v<decltype(upward_)>
+				&& std::is_nothrow_move_assignable_v<decltype(head_)>
+				&& std::is_nothrow_move_assignable_v<decltype(prefix_)>;
+
 			/** @brief Build from validated successors and values; O(n) time/space.
 			 * Both arrive by const reference: MSVC's constant evaluation misreads by-value vector
 			 * parameters of a delegated-to constructor.
@@ -443,9 +452,9 @@ namespace atl::graph {
 			constexpr functional_graph_walk_engine(functional_graph_walk_engine &&) = default;
 
 			/** @brief Transfer preprocessing; a failed move leaves both indices empty. */
-			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine &&other) noexcept(false) {
+			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine &&other) noexcept(nothrow_move_assignment) {
 				if (this == std::addressof(other)) return *this;
-				try {
+				auto assign = [&] {
 					topology_ = std::move(other.topology_);
 					identity_ = std::move(other.identity_);
 					operation_ = std::move(other.operation_);
@@ -453,10 +462,17 @@ namespace atl::graph {
 					upward_ = std::move(other.upward_);
 					head_ = std::move(other.head_);
 					prefix_ = std::move(other.prefix_);
-				} catch (...) {
-					clear_preprocessing();
-					other.clear_preprocessing();
-					throw;
+				};
+				if constexpr (nothrow_move_assignment)
+					assign();
+				else {
+					try {
+						assign();
+					} catch (...) {
+						clear_preprocessing();
+						other.clear_preprocessing();
+						throw;
+					}
 				}
 				other.clear_preprocessing();
 				return *this;

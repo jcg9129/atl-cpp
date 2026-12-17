@@ -6,6 +6,7 @@
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <ranges>
@@ -510,3 +511,47 @@ TEST_CASE("offline lca: adversarial directed-union query order remains correct",
 		REQUIRE(g::offline_lca(graph, root, queries) == expected);
 	}
 }
+
+namespace lca_refix2 {
+	using vertex_pair = std::pair<unsigned, unsigned>;
+
+	struct pair_proxy {
+		unsigned first, second;
+
+		operator vertex_pair() const {
+			return {first, second};
+		}
+	};
+
+	struct pair_iterator {
+		using value_type = vertex_pair;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::forward_iterator_tag;
+
+		pair_proxy const *p{};
+
+		pair_proxy const &operator*() const { return *p; }
+
+		pair_iterator &operator++() {
+			++p;
+			return *this;
+		}
+
+		pair_iterator operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		bool operator==(pair_iterator const &) const = default;
+	};
+
+	using proxy_pairs = std::ranges::subrange<
+		pair_iterator, pair_iterator, std::ranges::subrange_kind::sized>;
+
+}
+
+static_assert(std::ranges::forward_range<lca_refix2::proxy_pairs const>);
+static_assert(!g::vertex_pair_range<lca_refix2::proxy_pairs>);
+static_assert(!g::vertex_pair_range<lca_refix2::proxy_pairs const>);
+static_assert(g::vertex_pair_range<std::array<std::pair<unsigned, unsigned>, 1>>);

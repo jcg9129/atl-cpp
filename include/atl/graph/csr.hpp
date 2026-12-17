@@ -42,76 +42,112 @@ namespace atl::graph {
 		using list_reference_t = std::add_lvalue_reference_t<std::add_const_t<
 			std::remove_reference_t<std::ranges::range_reference_t<R const>>>>;
 
-		/** @brief Named list-edge initialization, with traits left to the constructor contract. */
-		template<typename Edge, typename A>
-		concept adjacent_list_member_buildable = std::is_aggregate_v<Edge> && list_edge<Edge>
-											  && !traits_target<Edge> && !traits_source<Edge> && !traits_weight<Edge>
-											  && (weighted_adjacency_edge<Edge>
-													  ? requires(A const &a, vertex_id from, vertex_id to) { Edge{.from = from, .to = to, .weight = graph::weight(a)}; }
-													  : requires(vertex_id from, vertex_id to) { Edge{.from = from, .to = to}; });
+		/** @brief Ordinary storage has no graph-traits accessor overrides. */
+		template<typename Edge>
+		concept ordinary_edge_storage = !traits_target<Edge> && !traits_source<Edge> && !traits_weight<Edge>
+									 && !traits_capacity<Edge> && !traits_lower<Edge> && !traits_cost<Edge>;
 
-		/** @brief Stored edges use non-narrowing list initialization. Traits must round-trip. */
+		// Keep the input weight alive and unchanged for assert-only round trips.
+		// Both admission and construction use this same const lvalue expression.
+		template<typename A>
+		using adjacent_input_weight_t = std::add_lvalue_reference_t<std::add_const_t<
+			std::remove_reference_t<decltype(graph::weight(std::declval<A const &>()))>>>;
+
+		/** @brief Named aggregate initialization uses endpoint prvalues. */
+		template<typename Edge, typename A>
+		concept adjacent_member_buildable = std::is_aggregate_v<Edge> && ordinary_edge_storage<Edge>
+										 && (list_edge<Edge>
+												 ? (weighted_adjacency_edge<Edge>
+														? requires(adjacent_input_weight_t<A> weight, vertex_id from, vertex_id to) { Edge{.from = vertex_id(from), .to = vertex_id(to), .weight = weight}; }
+														: requires(vertex_id from, vertex_id to) { Edge{.from = vertex_id(from), .to = vertex_id(to)}; })
+												 : (weighted_adjacency_edge<Edge>
+														? requires(adjacent_input_weight_t<A> weight, vertex_id to) { Edge{.to = vertex_id(to), .weight = weight}; }
+														: requires(vertex_id to) { Edge{.to = vertex_id(to)}; }));
+
+		/** @brief Constructor-based storage uses endpoint prvalues and the cached weight. */
+		template<typename Edge, typename A>
+		concept adjacent_constructor_buildable =
+			(list_edge<Edge>
+				 ? (weighted_adjacency_edge<Edge>
+						? requires(adjacent_input_weight_t<A> weight, vertex_id from, vertex_id to) { Edge{vertex_id(from), vertex_id(to), weight}; }
+						: requires(vertex_id from, vertex_id to) { Edge{vertex_id(from), vertex_id(to)}; })
+				 : (weighted_adjacency_edge<Edge>
+						? requires(adjacent_input_weight_t<A> weight, vertex_id to) { Edge{vertex_id(to), weight}; }
+						: requires(vertex_id to) { Edge{vertex_id(to)}; }));
+
+		/** @brief Implicit construction uses exactly the expressions checked here. */
 		template<typename Edge, typename A>
 		concept adjacent_buildable = adjacency_edge<Edge> && std::default_initializable<Edge>
 								  && std::movable<Edge> && list_edge<A>
-								  && (std::integral<Edge> || adjacent_list_member_buildable<Edge, A>
-									  || (list_edge<Edge>
-											  ? (weighted_adjacency_edge<Edge>
-													 ? requires(A const &a, vertex_id from, vertex_id to) { Edge{from, to, graph::weight(a)}; }
-													 : requires(vertex_id from, vertex_id to) { Edge{from, to}; })
-											  : (weighted_adjacency_edge<Edge>
-													 ? requires(A const &a, vertex_id to) { Edge{to, graph::weight(a)}; }
-													 : requires(vertex_id to) { Edge{to}; })))
-								  && (!(traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>)
-									  || !weighted_adjacency_edge<Edge>
-									  || requires(Edge const &e, A const &a) { { graph::weight(e) == graph::weight(a) } -> std::convertible_to<bool>; });
+								  && ((std::integral<Edge> && ordinary_edge_storage<Edge>)
+									  || (std::is_class_v<Edge> && (std::is_aggregate_v<Edge> && ordinary_edge_storage<Edge> ? adjacent_member_buildable<Edge, A> : adjacent_constructor_buildable<Edge, A>)));
 
-		/**
-		 * @brief Construct an adjacency element with target @p to and the input weight.
-		 * List-edge storage also retains the source; undirected builds reverse the endpoints.
-		 */
+		/** @brief Build from already extracted endpoints, reading the input weight once. */
 		template<typename Edge, list_edge A>
 			requires adjacent_buildable<Edge, A>
-		[[nodiscard]] constexpr Edge adjacent_from(A const &a, vertex_id to) {
+		[[nodiscard]] constexpr Edge adjacent_from(A const &a, [[maybe_unused]] vertex_id from, vertex_id to) {
 			if constexpr (std::integral<Edge>) {
 				atl_assert(uint64(to) <= uint64((std::numeric_limits<Edge>::max)()));
 				return Edge(to);
-			} else if constexpr (list_edge<Edge>) {
-				vertex_id from = to == graph::target(a) ? graph::source(a) : graph::target(a);
-				Edge result = [&]() -> Edge {
-					if constexpr (adjacent_list_member_buildable<Edge, A>) {
-						if constexpr (weighted_adjacency_edge<Edge>)
-							return Edge{.from = from, .to = to, .weight = graph::weight(a)};
-						else
-							return Edge{.from = from, .to = to};
-					} else if constexpr (weighted_adjacency_edge<Edge>)
-						return Edge{from, to, graph::weight(a)};
-					else
-						return Edge{from, to};
-				}();
-				atl_assert(graph::target(result) == to && graph::source(result) == from);
-				if constexpr ((traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>) && weighted_adjacency_edge<Edge>)
-					atl_assert(static_cast<bool>(graph::weight(result) == graph::weight(a)));
-				return result;
 			} else {
-				Edge result = [&]() -> Edge {
-					if constexpr (weighted_adjacency_edge<Edge>)
-						return Edge{to, graph::weight(a)};
-					else
-						return Edge{to};
-				}();
-				atl_assert(graph::target(result) == to);
-				if constexpr ((traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>) && weighted_adjacency_edge<Edge>)
-					atl_assert(static_cast<bool>(graph::weight(result) == graph::weight(a)));
-				return result;
+				auto construct = [&]<typename... Weights>(Weights const &...weight) -> Edge {
+					auto initialize = [&]() -> Edge {
+						if constexpr (adjacent_member_buildable<Edge, A>) {
+							if constexpr (list_edge<Edge>) {
+								if constexpr (weighted_adjacency_edge<Edge>)
+									return Edge{.from = vertex_id(from), .to = vertex_id(to), .weight = (weight, ...)};
+								else
+									return Edge{.from = vertex_id(from), .to = vertex_id(to)};
+							} else if constexpr (weighted_adjacency_edge<Edge>)
+								return Edge{.to = vertex_id(to), .weight = (weight, ...)};
+							else
+								return Edge{.to = vertex_id(to)};
+						} else if constexpr (list_edge<Edge>)
+							return Edge{vertex_id(from), vertex_id(to), weight...};
+						else
+							return Edge{vertex_id(to), weight...};
+					};
+#ifdef ATL_ASSERT
+					Edge result = initialize();
+					if constexpr (requires { static_cast<bool>(graph::target(result) == to); })
+						atl_assert(static_cast<bool>(graph::target(result) == to));
+					if constexpr (list_edge<Edge> && requires { static_cast<bool>(graph::source(result) == from); })
+						atl_assert(static_cast<bool>(graph::source(result) == from));
+					if constexpr (weighted_adjacency_edge<Edge> && requires { (static_cast<bool>(graph::weight(result) == weight) && ...); })
+						atl_assert((static_cast<bool>(graph::weight(result) == weight) && ...));
+					return result;
+#else
+					return initialize();
+#endif
+				};
+				if constexpr (weighted_adjacency_edge<Edge>)
+					return construct(graph::weight(a));
+				else
+					return construct();
 			}
+		}
+
+		/** @brief Construct an edge with target @p to, reversing list endpoints when needed. */
+		template<typename Edge, list_edge A>
+			requires adjacent_buildable<Edge, A>
+		[[nodiscard]] constexpr Edge adjacent_from(A const &a, vertex_id to) {
+			if constexpr (list_edge<Edge>) {
+				auto const target = graph::target(a);
+				auto const source = graph::source(a);
+				return detail::adjacent_from<Edge>(a, to == target ? source : target, to);
+			} else
+				return detail::adjacent_from<Edge>(a, 0, to);
 		}
 
 		template<typename Edge, list_edge A>
 			requires adjacent_buildable<Edge, A>
 		[[nodiscard]] constexpr Edge adjacent_from(A const &a) {
-			return detail::adjacent_from<Edge>(a, graph::target(a));
+			if constexpr (list_edge<Edge>)
+				return detail::adjacent_from<Edge>(a, graph::source(a), graph::target(a));
+			else
+				return detail::adjacent_from<Edge>(a, 0, graph::target(a));
 		}
+
 	}
 
 	/**
@@ -138,12 +174,12 @@ namespace atl::graph {
 		/**
 		 * @brief Counting-sort build shared by every constructor: one stored
 		 *        edge per element (two when @p HasBothDirections), projected
-		 *        through `proj(element, head)`, in stable input order per source.
+		 *        through `proj(element, source, head)`, in stable input order per source.
 		 * @pre `n <= 2^32 - 1` and the stored edge count fits `uint32` (both asserted).
 		 */
 		template<bool HasBothDirections, edge_list R, typename Proj>
 			requires std::convertible_to<
-				std::invoke_result_t<Proj const &, detail::list_reference_t<R>, vertex_id>, Edge>
+				std::invoke_result_t<Proj const &, detail::list_reference_t<R>, vertex_id, vertex_id>, Edge>
 		constexpr void build(std::size_t n, R const &arcs, Proj const &proj) {
 			atl_assert(n <= (std::numeric_limits<vertex_id>::max)() && n < (std::numeric_limits<std::size_t>::max)());
 			offset_.assign(n + 1, 0);
@@ -172,8 +208,8 @@ namespace atl::graph {
 				for (; arcs_it != arcs_last; ++arcs_it) {
 					auto const &a = *arcs_it;
 					vertex_id const s = graph::source(a), t = graph::target(a);
-					edges_[offset_[s]++] = std::invoke(proj, a, t);
-					if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+					edges_[offset_[s]++] = std::invoke(proj, a, s, t);
+					if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, t, s);
 				}
 			}
 			std::ranges::copy_backward(offset_.begin(), offset_.end() - 1, offset_.end());
@@ -189,13 +225,17 @@ namespace atl::graph {
 		/** @brief Stored adjacency element type. */
 		using value_type = Edge;
 		/** @brief Independent copy of the owned state. */
-		constexpr csr(csr const &) = default;
+		constexpr csr(csr const &)
+			requires std::copy_constructible<Edge>
+		= default;
 
 		/** @brief Transfer ownership, leaving the source empty. */
 		constexpr csr(csr &&other) noexcept { *this = std::move(other); }
 
 		/** @brief Copy with the strong exception guarantee. */
-		constexpr csr &operator=(csr const &other) {
+		constexpr csr &operator=(csr const &other)
+			requires std::copy_constructible<Edge>
+		{
 			if (this == std::addressof(other)) return *this;
 			csr copy(other);
 			offset_.swap(copy.offset_);
@@ -223,9 +263,9 @@ namespace atl::graph {
 			requires detail::adjacent_buildable<Edge, std::ranges::range_value_t<R const>>
 				  && detail::adjacent_buildable<Edge, std::remove_cvref_t<detail::list_reference_t<R>>>
 		constexpr csr(std::size_t n, R const &arcs) {
-			build<false>(n, arcs, []<list_edge A>(A const &a, vertex_id to)
+			build<false>(n, arcs, []<list_edge A>(A const &a, vertex_id from, vertex_id to)
 							 requires detail::adjacent_buildable<Edge, A>
-						 { return detail::adjacent_from<Edge>(a, to); });
+						 { return detail::adjacent_from<Edge>(a, from, to); });
 		}
 
 		/**
@@ -239,7 +279,7 @@ namespace atl::graph {
 			requires std::default_initializable<Edge> && std::movable<Edge>
 				  && std::convertible_to<std::invoke_result_t<Proj const &, detail::list_reference_t<R>>, Edge>
 		constexpr csr(std::size_t n, R const &arcs, Proj proj) {
-			build<false>(n, arcs, [&proj]<list_edge A>(A const &a, vertex_id) -> Edge
+			build<false>(n, arcs, [&proj]<list_edge A>(A const &a, vertex_id, vertex_id) -> Edge
 							 requires std::is_invocable_r_v<Edge, Proj const &, A const &>
 						 { return std::invoke(std::as_const(proj), a); });
 		}
@@ -257,9 +297,9 @@ namespace atl::graph {
 			// starts from adopt's prvalue: MSVC rejects constant evaluation of a
 			// private constructor initializing a named local here (C2248)
 			csr g = adopt({0}, {});
-			g.build<true>(n, arcs, []<list_edge A>(A const &a, vertex_id to)
+			g.build<true>(n, arcs, []<list_edge A>(A const &a, vertex_id from, vertex_id to)
 							  requires detail::adjacent_buildable<Edge, A>
-						  { return detail::adjacent_from<Edge>(a, to); });
+						  { return detail::adjacent_from<Edge>(a, from, to); });
 			return g;
 		}
 

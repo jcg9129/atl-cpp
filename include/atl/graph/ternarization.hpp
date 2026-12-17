@@ -98,8 +98,9 @@ namespace atl::graph {
 	 *        distance-preserving tree of maximum degree three (see @ref atl::graph::ternarization). Extra children are fanned through a **size-balanced**
 	 *        binary tree of fake vertices. Splits follow subtree-weighted prefix
 	 *        midpoints; indivisible child subtrees can make the two operands
-	 *        unequal in size. The weighted depth bound keeps a binary
-	 *        convolution tree at O(n log n) even at high-degree vertices.
+	 *        unequal in size. The weighted depth bound gives O(n log n) for the sum of
+	 *        operand sizes at fake-vertex merges, even at high-degree vertices;
+	 *        convolution work depends on the cost of each merge.
 	 *
 	 * `Weight` defaults to the graph's edge weight (unit `int` hops when
 	 * unweighted); fake structural edges get weight 0. Real vertices keep their

@@ -50,7 +50,8 @@ are accepted as members. Traits explicitly control their own endpoint types.
 `vertex_count(Graph const &g)` returns `std::size_t` and
 `out_edges(Graph const &g, vertex_id u)` returns `decltype(auto)`.
 Both prefer the member pair `g.vertex_count()` / `g.out_edges(u)`; otherwise a
-const sized random-access range of edge ranges uses its size and indexed row.
+const sized random-access range of edge ranges uses its size and the iterator's
+indexed result, preserving its value category: reference, proxy or value.
 
 | Concepts | Checked requirement |
 |---|---|
@@ -100,13 +101,21 @@ avoiding iterators that would dangle when a frame moves.
 
 For `template<adjacency_edge Edge> class csr`, `value_type` is `Edge`.
 Constructors additionally require a default-initializable movable stored
-edge and a compatible conversion from the list element. For class edge types,
-implicit conversion uses non-narrowing list initialization: `Edge{to}` or `Edge{to, weight}` for adjacency
-storage, `Edge{from, to}` or `Edge{from, to, weight}` for list-edge storage.
-Aggregates with named list-edge fields can use designated initialization.
-When traits customize an edge, constructed targets, sources and weights must
-round-trip through their accessors (asserted). Use an explicit projection for a different
-field layout or an intentional narrowing conversion.
+edge and a compatible conversion from the list element. Ordinary integral storage
+without graph-traits accessor customizations uses the target alone. Compact integral
+storage, such as `unsigned short`, must represent every target; this conversion is
+checked in assert builds only and can truncate when assertions are disabled.
+Ordinary aggregates with named fields use designated initialization of `.to` and
+optional `.from`/`.weight`. Other class types use non-narrowing list initialization:
+`Edge{vertex_id(to)}` or `Edge{vertex_id(to), weight}`, and the corresponding
+list-edge forms with `vertex_id(from)`. Endpoints are prvalues; implicit construction
+must produce self-contained endpoint storage. Borrowing representations require
+an explicit projection with a suitable lifetime. The input weight is read once and
+used as a const lvalue in both the constraint and construction.
+Constructed targets, sources and weights must round-trip through their accessors
+where equality is available (checked in assert builds only, including member and
+bit-field storage). Equality is not an admission requirement. Use an explicit
+projection for a different field layout or an intentional narrowing conversion.
 
 | Signature | Result / semantics | Complexity |
 |---|---|---|
@@ -142,18 +151,20 @@ or assigned over; moving the owning vectors transfers the storage.
 Moved-from CSR graphs are valid empty graphs. Copy assignment preserves the original
 graph if copying throws. Moved-from vertex groups and partitions are also valid
 and empty; their counts are zero, and empty groups have equal begin/end iterators.
+Their copy assignments reuse storage and provide the basic exception guarantee:
+a failure clears every destination array and count.
 
 ### Generated graph API
 
 `constexpr implicit_graph(std::size_t n, Neighbors neighbors)` owns its callable;
 `constexpr std::size_t vertex_count() const noexcept` returns `n`, and
 `constexpr decltype(auto) out_edges(vertex_id u) const` calls `neighbors(u)`.
-The callable must be constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
-range of adjacency edges. Construction and vertex count add O(1) work;
+The callable type must be an unqualified object type, constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
+range whose value and reference types model adjacency edges. Construction and vertex count add O(1) work;
 row cost and lifetime follow the callable. Copy assignment copies the callable
 before replacing anything, so a throwing copy leaves the graph unchanged. A callable
 whose move constructor can throw is held in an `std::optional`: if moving it throws,
-the graph is left valid and empty. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
+both graphs are left valid and empty. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
 Repeated generation must preserve adjacency order during a traversal. For a
 grid, generating four moves can avoid loading a materialized edge array.
 
@@ -414,8 +425,10 @@ count. It is a constexpr random-access sized range of read-only spans, with
 Asserted for partitions: vertex/component counts fit `uint32`, `count() + 1`
 fits `size_t`, and each id is below `count()`. `same` asserts valid vertices;
 flat indexing asserts a valid group. Public array mutations must preserve the
-invariants: nonempty nondecreasing offsets starting at zero and ending at
-`members.size()`, and valid component ids. Spans are invalidated when their
+invariants: nonempty nondecreasing offsets start at zero, and
+`offsets.back() == members.size()` when offsets is nonempty. Empty offsets are
+allowed only with empty members, including copies of moved-from groups. Component
+ids remain valid. Spans are invalidated when their
 members storage is destroyed or reallocated. Results of `groups()` own independent storage.
 
 Historical benchmark tables below retain the former names: `groups()` meant

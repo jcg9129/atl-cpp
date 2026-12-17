@@ -327,8 +327,8 @@ namespace atl::graph {
 		&& std::ranges::sized_range<std::ranges::range_reference_t<Matrix const>>
 		&& std::numeric_limits<detail::assignment_cost_t<Matrix>>::is_specialized
 		&& std::semiregular<detail::assignment_cost_t<Matrix>>
-		&& requires(detail::assignment_row_t<Matrix> row) {
-			   { std::ranges::begin(row)[std::size_t(0)] } -> std::convertible_to<detail::assignment_cost_t<Matrix>>;
+		&& requires(std::ranges::iterator_t<detail::assignment_row_t<Matrix>> it) {
+			   detail::assignment_cost_t<Matrix>(*it);
 		   };
 
 	namespace detail {
@@ -432,10 +432,7 @@ namespace atl::graph {
 					{
 						auto row_it = std::ranges::begin(row);
 						auto row_last = std::ranges::end(row);
-						for (; row_it != row_last; ++row_it) {
-							auto const &x = *row_it;
-							flat.push_back(x);
-						}
+						for (; row_it != row_last; ++row_it) flat.push_back(C(*row_it));
 					}
 				}
 			}
@@ -458,9 +455,9 @@ namespace atl::graph {
 			for (std::size_t j0 = 0; j0 < cols; j0 += (std::min)(tile, cols - j0))
 				for (std::size_t i = i0; i < i0 + (std::min)(tile, rows - i0); ++i) {
 					auto &&row = rows_it[i];
-					auto columns_it = std::ranges::begin(row);
-					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j)
-						flat[j * rows + i] = columns_it[j];
+					auto columns_it = std::ranges::begin(row) + std::ranges::range_difference_t<decltype(row)>(j0);
+					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j, ++columns_it)
+						flat[j * rows + i] = C(*columns_it);
 				}
 		auto r = detail::dense_assignment<S>(cols, rows, flat, false);
 		std::swap(r.row_to_col, r.col_to_row);

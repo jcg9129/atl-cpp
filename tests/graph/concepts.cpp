@@ -462,3 +462,87 @@ static_assert([] {
 	source = std::move(destination);
 	return source.vertex_count() == 1 && destination.vertex_count() == 0;
 }());
+
+namespace concepts_refix2 {
+	struct destructive_rows {
+		static inline bool fail = false;
+		bool usable = true;
+		destructive_rows() = default;
+
+		destructive_rows(destructive_rows &&other) : usable(std::exchange(other.usable, false)) {
+			if (fail) throw 1;
+		}
+
+		std::array<unsigned, 1> operator()(unsigned) const { return {usable ? 0U : 1U}; }
+	};
+
+	struct proxy {
+		operator unsigned() const { return 0; }
+	};
+
+	struct proxy_iterator {
+		using value_type = unsigned;
+		using difference_type = std::ptrdiff_t;
+		proxy const *position = nullptr;
+
+		proxy const &operator*() const { return *position; }
+
+		proxy_iterator &operator++() {
+			++position;
+			return *this;
+		}
+
+		proxy_iterator operator++(int) {
+			auto old = *this;
+			++*this;
+			return old;
+		}
+
+		bool operator==(proxy_iterator const &) const = default;
+	};
+
+	struct proxy_rows {
+		std::ranges::subrange<proxy_iterator> operator()(unsigned) const;
+	};
+
+	template<typename T>
+	concept admitted = requires { typename g::implicit_graph<T>; };
+}
+
+static_assert(concepts_refix2::admitted<concepts_audit::neighbors>);
+static_assert(!concepts_refix2::admitted<concepts_audit::neighbors const>);
+static_assert(!concepts_refix2::admitted<concepts_audit::neighbors &>);
+static_assert(!concepts_refix2::admitted<concepts_audit::neighbors const &>);
+static_assert(std::ranges::input_range<std::invoke_result_t<concepts_refix2::proxy_rows const &, unsigned>>);
+static_assert(!concepts_refix2::admitted<concepts_refix2::proxy_rows>);
+
+TEST_CASE("implicit graph: a destructive throwing generator move empties both graphs", "[graph]") {
+	using rows = concepts_refix2::destructive_rows;
+	g::implicit_graph destination(1, rows{}), source(1, rows{});
+	rows::fail = true;
+	bool threw = false;
+	try {
+		destination = std::move(source);
+	} catch (int) {
+		threw = true;
+	}
+	rows::fail = false;
+	REQUIRE(threw);
+	REQUIRE(destination.vertex_count() == 0);
+	REQUIRE(source.vertex_count() == 0);
+	destination = g::implicit_graph(1, rows{});
+	source = g::implicit_graph(1, rows{});
+	REQUIRE(destination.out_edges(0)[0] == 0);
+	REQUIRE(source.out_edges(0)[0] == 0);
+}
+
+TEST_CASE("out_edges: indexed rows preserve references and owning values", "[graph]") {
+	std::array<std::array<int, 1>, 1> rows{{{0}}};
+	STATIC_REQUIRE(std::same_as<decltype(g::out_edges(rows, 0)), std::array<int, 1> const &>);
+	REQUIRE(std::addressof(g::out_edges(rows, 0)) == std::addressof(rows[0]));
+	auto generated = std::views::iota(0, 1) | std::views::transform([](int) { return std::array<int, 1>{0}; });
+	STATIC_REQUIRE(g::adjacency_graph<decltype(generated)>);
+	STATIC_REQUIRE(std::same_as<decltype(g::out_edges(generated, 0)), std::array<int, 1>>);
+	auto owned = g::out_edges(generated, 0);
+	REQUIRE(owned[0] == 0);
+}

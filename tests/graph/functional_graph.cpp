@@ -763,3 +763,8 @@ TEST_CASE("functional graph: failed move commit clears the entire walk index", "
 	exercise.operator()<false>();
 	exercise.operator()<true>();
 }
+
+static_assert(std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<unsigned, std::plus<unsigned>>>);
+static_assert(!std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<int, functional_refix::throwing_move_add>>);
+static_assert(std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<unsigned, std::plus<unsigned>, true>>);
+static_assert(!std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<int, functional_refix::throwing_move_add, true>>);

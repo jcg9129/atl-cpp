@@ -68,13 +68,19 @@ namespace atl::graph {
 		constexpr two_sat(two_sat &&other) noexcept
 			: variables_(std::exchange(other.variables_, 0)), total_variables_(std::exchange(other.total_variables_, 0)), clauses_(std::move(other.clauses_)) { other.clauses_.clear(); }
 
-		/** @brief Copy with the strong exception guarantee. */
+		/** @brief Copy with the basic exception guarantee; failure leaves an empty formula. */
 		constexpr two_sat &operator=(two_sat const &other) {
 			if (this == std::addressof(other)) return *this;
-			auto copied_clauses = other.clauses_;
-			clauses_.swap(copied_clauses);
-			variables_ = other.variables_;
-			total_variables_ = other.total_variables_;
+			try {
+				clauses_ = other.clauses_;
+				variables_ = other.variables_;
+				total_variables_ = other.total_variables_;
+			} catch (...) {
+				clauses_.clear();
+				variables_ = 0;
+				total_variables_ = 0;
+				throw;
+			}
 			return *this;
 		}
 

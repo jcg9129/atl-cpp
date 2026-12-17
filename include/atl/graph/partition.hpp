@@ -23,8 +23,8 @@ namespace atl::graph {
 	 * are invalidated by changes to members storage or destruction of its owner.
 	 */
 	struct vertex_groups {
-		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty after move
-		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()`
+		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty allowed only with empty members
+		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()` when offsets is nonempty
 
 		/** @brief Empty groups with an initial zero offset. */
 		constexpr vertex_groups() = default;
@@ -43,13 +43,17 @@ namespace atl::graph {
 			other.members.clear();
 		}
 
-		/** @brief Copy all storage before committing; a failed copy leaves the old groups. */
+		/** @brief Copy with the basic exception guarantee; failure leaves empty groups. */
 		constexpr vertex_groups &operator=(vertex_groups const &other) {
 			if (this == std::addressof(other)) return *this;
-			auto copied_offsets = other.offsets;
-			auto copied_members = other.members;
-			offsets.swap(copied_offsets);
-			members.swap(copied_members);
+			try {
+				offsets = other.offsets;
+				members = other.members;
+			} catch (...) {
+				offsets.clear();
+				members.clear();
+				throw;
+			}
 			return *this;
 		}
 
@@ -192,12 +196,17 @@ namespace atl::graph {
 		constexpr vertex_partition(vertex_partition &&other) noexcept
 			: component(std::move(other.component)), count_(std::exchange(other.count_, 0)) { other.component.clear(); }
 
-		/** @brief Copy with the strong exception guarantee. */
+		/** @brief Copy with the basic exception guarantee; failure leaves an empty partition. */
 		constexpr vertex_partition &operator=(vertex_partition const &other) {
 			if (this == std::addressof(other)) return *this;
-			auto copied_component = other.component;
-			component.swap(copied_component);
-			count_ = other.count_;
+			try {
+				component = other.component;
+				count_ = other.count_;
+			} catch (...) {
+				component.clear();
+				count_ = 0;
+				throw;
+			}
 			return *this;
 		}
 

@@ -355,7 +355,8 @@ namespace atl::graph {
 	/** @brief Out-edges of vertex @p u: `g.out_edges(u)` if provided, else `g[u]`.
 	 * @pre `u < vertex_count(g)`. Repeated calls give the same adjacency order;
 	 * reference-returning ranges remain valid while algorithms scan the graph.
-	 * @return The member result or a reference to the indexed row.
+	 * @return The member result or the iterator's indexed result, preserving its value category
+	 * (reference, proxy or value).
 	 */
 	template<typename Graph>
 		requires(detail::member_graph<Graph> || detail::range_graph<Graph>)
@@ -433,14 +434,14 @@ namespace atl::graph {
 	 */
 	template<typename R>
 	concept vertex_pair_range =
-		std::ranges::forward_range<R> && std::ranges::sized_range<R>
-		&& requires(std::ranges::range_value_t<R> const &q) {
+		std::ranges::forward_range<R const> && std::ranges::sized_range<R const>
+		&& requires(std::add_lvalue_reference_t<std::add_const_t<std::remove_reference_t<std::ranges::range_reference_t<R const>>>> q) {
 			   // the typename requirement guards the arity check: tuple_size
 			   // of a non-tuple is incomplete, and instantiating tuple_size_v
 			   // on it is a hard error, not a substitution failure (the same
 			   // shape the standard's pair-like exposition concept uses)
-			   typename std::tuple_size<std::ranges::range_value_t<R>>::type;
-			   requires std::tuple_size_v<std::ranges::range_value_t<R>> == 2;
+			   typename std::tuple_size<std::ranges::range_value_t<R const>>::type;
+			   requires std::tuple_size_v<std::ranges::range_value_t<R const>> == 2;
 			   { std::get<0>(q) } -> std::convertible_to<vertex_id>;
 			   { std::get<1>(q) } -> std::convertible_to<vertex_id>;
 		   };
@@ -514,10 +515,12 @@ namespace atl::graph {
 	 * @tparam Neighbors Const-callable row generator accepting `vertex_id`.
 	 */
 	template<typename Neighbors>
-		requires requires(Neighbors const &f, vertex_id u) {
-			{ f(std::move(u)) } -> std::ranges::input_range;
-			requires adjacency_edge<std::ranges::range_value_t<std::invoke_result_t<Neighbors const &, vertex_id>>>;
-		}
+		requires std::is_object_v<Neighbors> && std::same_as<Neighbors, std::remove_cvref_t<Neighbors>>
+			  && requires(Neighbors const &f, vertex_id u) {
+					 { f(std::move(u)) } -> std::ranges::input_range;
+					 requires adjacency_edge<std::ranges::range_value_t<std::invoke_result_t<Neighbors const &, vertex_id>>>;
+					 requires adjacency_edge<std::remove_cvref_t<std::ranges::range_reference_t<std::invoke_result_t<Neighbors const &, vertex_id>>>>;
+				 }
 	class implicit_graph {
 		// Nothrow-movable generators (lambdas, std::function) are rebuilt in place
 		// and commit without throwing. A generator whose move can throw lives in an
@@ -542,6 +545,7 @@ namespace atl::graph {
 		}
 
 		constexpr void commit(implicit_graph &&other) noexcept(inline_generator) {
+			auto const count = std::exchange(other.n_, 0);
 			if constexpr (inline_generator) {
 				auto *location = std::addressof(neighbors_);
 				std::destroy_at(location);
@@ -551,7 +555,7 @@ namespace atl::graph {
 				neighbors_.reset();
 				if (other.neighbors_) neighbors_.emplace(std::move(*other.neighbors_));
 			}
-			n_ = std::exchange(other.n_, 0);
+			n_ = count;
 		}
 
 	public:

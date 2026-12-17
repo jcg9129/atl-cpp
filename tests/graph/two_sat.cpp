@@ -156,7 +156,7 @@ TEST_CASE("two_sat: mixed helpers and repeated auxiliary encodings against enume
 	}
 }
 
-TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]") {
+TEST_CASE("two_sat: failed copy assignment clears counts and permits reuse", "[graph]") {
 	g::two_sat destination(2);
 	destination.force({1, true});
 	g::two_sat source(1);
@@ -172,16 +172,18 @@ TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]")
 	REQUIRE(threw);
 	auto answer = destination.solve();
 	REQUIRE(answer);
-	REQUIRE(answer->size() == 2);
-	REQUIRE((*answer)[1] == 1);
+	REQUIRE(answer->empty());
+	destination = source;
+	REQUIRE(destination.solve()->size() == 1);
+	REQUIRE((*destination.solve())[0] == 1);
 	auto moved = std::move(destination);
 	REQUIRE(destination.solve()->empty());
 	destination = std::move(moved);
 	REQUIRE(moved.solve()->empty());
-	REQUIRE(destination.solve()->size() == 2);
+	REQUIRE(destination.solve()->size() == 1);
 }
 
-TEST_CASE("two_sat: allocation failure preserves an unsatisfiable formula", "[graph]") {
+TEST_CASE("two_sat: allocation failure leaves a valid empty formula", "[graph]") {
 	g::two_sat destination(1), source(2);
 	destination.force({0, true});
 	destination.force({0, false});
@@ -195,7 +197,7 @@ TEST_CASE("two_sat: allocation failure preserves an unsatisfiable formula", "[gr
 	}
 	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
 	REQUIRE(threw);
-	REQUIRE_FALSE(destination.solve());
+	REQUIRE(destination.solve()->empty());
 	destination = source;
 	REQUIRE(destination.solve()->size() == 2);
 }
@@ -211,4 +213,24 @@ TEST_CASE("two_sat: at_most_one preserves constraints as clause storage grows", 
 		formula.force({1, true});
 		REQUIRE_FALSE(formula.solve());
 	}
+}
+
+TEST_CASE("two_sat: copy assignment reuses clause storage and copies auxiliary counts", "[graph]") {
+	g::two_sat destination(3), source(3);
+	for (unsigned i = 0; i < 8; ++i) destination.force({0, false});
+	source.at_most_one(std::array{lit{0, true}, lit{1, true}, lit{2, true}});
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE_FALSE(threw);
+	REQUIRE(destination.solve()->size() == 3);
+	destination.force({0, true});
+	destination.force({1, true});
+	REQUIRE_FALSE(destination.solve());
+	REQUIRE(source.solve());
 }

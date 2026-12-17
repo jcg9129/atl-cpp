@@ -2,8 +2,10 @@
 #include <atl/graph/csr.hpp>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <random>
+#include <type_traits>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -362,11 +364,8 @@ TEST_CASE("csr: list initialization preserves authoritative traits and movable e
 	REQUIRE_FALSE(moved.out_edges(0)[0].extra);
 	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<g::edge<unsigned short>, g::arc<int>>);
 	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<g::arc<unsigned short>, g::arc<int>>);
-	STATIC_REQUIRE(g::detail::adjacent_buildable<csr_refix::mutable_endpoints, g::arc<>>);
-	g::csr<csr_refix::mutable_endpoints> mutable_graph(2, plain);
-	REQUIRE(mutable_graph.out_edges(0)[0].to == 1);
-	g::csr<csr_refix::mutable_weighted_endpoints> mutable_weighted(2, weighted);
-	REQUIRE(mutable_weighted.out_edges(0)[0].weight == 7);
+	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<csr_refix::mutable_endpoints, g::arc<>>);
+	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<csr_refix::mutable_weighted_endpoints, g::arc<int>>);
 }
 
 TEST_CASE("csr: adjacency-only storage does not extract an unused source", "[graph]") {
@@ -384,4 +383,139 @@ TEST_CASE("csr: adjacency-only storage does not extract an unused source", "[gra
 	auto adjacent_both = g::csr<g::edge<>>::undirected(2, arcs);
 	REQUIRE(csr_refix::endpoint_calls == undirected_calls);
 	REQUIRE(adjacent_both.edge_count() == integral_both.edge_count());
+}
+
+namespace csr_refix2 {
+	inline g::vertex_id fallback = 0;
+
+	struct borrowing_edge {
+		std::reference_wrapper<g::vertex_id> to{fallback};
+	};
+
+	struct borrowing_arc {
+		std::reference_wrapper<g::vertex_id> from{fallback}, to{fallback};
+	};
+
+	struct tagged_edge {
+		g::vertex_id to;
+		int tag = 19;
+		int weight = 0;
+	};
+
+	struct tagged_arc {
+		g::vertex_id from, to;
+		int tag = 19;
+		int weight = 0;
+	};
+
+	struct bit_edge {
+		g::vertex_id to : 2;
+		unsigned weight : 2;
+	};
+
+	struct bit_arc {
+		g::vertex_id from : 2;
+		g::vertex_id to : 2;
+		unsigned weight : 2;
+	};
+
+	struct opaque_weight {
+		int value = 0;
+	};
+
+	struct opaque_edge {
+		g::vertex_id destination = 0;
+		opaque_weight weight;
+	};
+
+	struct counted_arc {
+		g::vertex_id from, to;
+		int payload;
+	};
+
+	inline unsigned source_reads = 0, target_reads = 0, weight_reads = 0;
+}
+
+template<>
+struct atl::graph::graph_traits<char16_t> {
+	static unsigned target(char16_t value) { return unsigned(value) >> 1; }
+
+	static unsigned weight(char16_t value) { return unsigned(value) & 1U; }
+};
+
+template<>
+struct atl::graph::graph_traits<csr_refix2::opaque_edge> {
+	static g::vertex_id target(csr_refix2::opaque_edge const &e) { return e.destination; }
+};
+
+template<>
+struct atl::graph::graph_traits<csr_refix2::counted_arc> {
+	static g::vertex_id source(csr_refix2::counted_arc const &a) {
+		++csr_refix2::source_reads;
+		return a.from;
+	}
+
+	static g::vertex_id target(csr_refix2::counted_arc const &a) {
+		++csr_refix2::target_reads;
+		return a.to;
+	}
+
+	static int weight(csr_refix2::counted_arc const &a) {
+		++csr_refix2::weight_reads;
+		return a.payload;
+	}
+};
+
+static_assert(!std::constructible_from<g::csr<csr_refix2::borrowing_edge>, std::size_t, std::vector<g::arc<>> const &>);
+static_assert(!std::constructible_from<g::csr<csr_refix2::borrowing_arc>, std::size_t, std::vector<g::arc<>> const &>);
+static_assert(!std::constructible_from<g::csr<char16_t>, std::size_t, std::vector<g::arc<unsigned>> const &>);
+static_assert(!std::is_copy_constructible_v<g::csr<csr_refix::move_only_edge>>);
+static_assert(!std::is_copy_assignable_v<g::csr<csr_refix::move_only_edge>>);
+static_assert(std::movable<g::csr<csr_refix::move_only_edge>>);
+static_assert(std::constructible_from<g::csr<unsigned short>, std::size_t, std::vector<g::arc<>> const &>);
+
+TEST_CASE("csr: named adjacency and list fields preserve intervening defaults", "[graph]") {
+	g::arc<int> arcs[]{{0, 1, 7}};
+	g::csr<csr_refix2::tagged_edge> graph(2, arcs);
+	REQUIRE(graph.out_edges(0)[0].tag == 19);
+	REQUIRE(graph.out_edges(0)[0].weight == 7);
+	auto both = g::csr<csr_refix2::tagged_arc>::undirected(2, arcs);
+	REQUIRE(both.out_edges(1)[0].from == 1);
+	REQUIRE(both.out_edges(1)[0].to == 0);
+	REQUIRE(both.out_edges(1)[0].tag == 19);
+	REQUIRE(both.out_edges(1)[0].weight == 7);
+}
+
+TEST_CASE("csr: compact integral and member bit-field capacities are asserted", "[graph]") {
+	g::arc<> compact[]{{0, 65535}};
+	g::csr<unsigned short> graph(65536, compact);
+	REQUIRE(graph.out_edges(0)[0] == 65535);
+	g::arc<> overflowing[]{{0, 65536}};
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<unsigned short>(65537, overflowing); }));
+	g::arc<unsigned> weights[]{{0, 1, 5}}, targets[]{{0, 5, 1}}, sources[]{{5, 0, 1}};
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix2::bit_edge>(2, weights); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix2::bit_edge>(6, targets); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix2::bit_arc>(2, weights); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix2::bit_arc>(6, targets); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix2::bit_arc>(6, sources); }));
+}
+
+TEST_CASE("csr: equality is optional and input accessors are read once per conversion", "[graph]") {
+	g::arc<csr_refix2::opaque_weight> opaque[]{{0, 1, {7}}};
+	STATIC_REQUIRE(std::constructible_from<g::csr<csr_refix2::opaque_edge>, std::size_t, decltype(opaque) const &>);
+	g::csr<csr_refix2::opaque_edge> graph(2, opaque);
+	REQUIRE(graph.out_edges(0)[0].weight.value == 7);
+	csr_refix2::counted_arc const input{0, 1, 7};
+	csr_refix2::source_reads = csr_refix2::target_reads = csr_refix2::weight_reads = 0;
+	auto const stored = g::detail::adjacent_from<g::arc<int>>(input);
+	REQUIRE(stored.from == 0);
+	REQUIRE(stored.to == 1);
+	REQUIRE(stored.weight == 7);
+	REQUIRE(csr_refix2::source_reads == 1);
+	REQUIRE(csr_refix2::target_reads == 1);
+	REQUIRE(csr_refix2::weight_reads == 1);
+	csr_refix2::weight_reads = 0;
+	auto const customized = g::detail::adjacent_from<csr_refix::stored_weight>(input);
+	REQUIRE(g::weight(customized) == 7);
+	REQUIRE(csr_refix2::weight_reads == 1);
 }
