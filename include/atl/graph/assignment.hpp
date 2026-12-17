@@ -401,9 +401,15 @@ namespace atl::graph {
 		auto const raw_rows = std::ranges::size(costs);
 		atl_assert(detail::assignment_size_fits(raw_rows));
 		std::size_t const rows = std::size_t(raw_rows);
-		auto const raw_cols = rows == 0 ? 0 : std::ranges::size(costs[0]);
-		atl_assert(detail::assignment_size_fits(raw_cols));
-		std::size_t const cols = std::size_t(raw_cols);
+		// a named row: libc++ rejects ranges::size on a proxy row prvalue
+		auto const raw_cols = [&]() -> std::size_t {
+			if (rows == 0) return 0;
+			auto &&first = costs[0];
+			auto const size = std::ranges::size(first);
+			atl_assert(detail::assignment_size_fits(size));
+			return std::size_t(size);
+		}();
+		std::size_t const cols = raw_cols;
 		std::vector<C> flat;
 		atl_assert(rows < none && cols < none);
 		atl_assert(cols == 0 || rows <= flat.max_size() / cols);
@@ -420,7 +426,11 @@ namespace atl::graph {
 			return detail::dense_assignment<S>(rows, cols, flat, rows == cols);
 		}
 		flat.resize(rows * cols);
-		for (std::size_t i = 0; i < rows; ++i) atl_assert(detail::assignment_size_equal(std::ranges::size(costs[i]), cols));
+		for (std::size_t i = 0; i < rows; ++i)
+			atl_assert([&] {
+				auto &&row = costs[i];
+				return detail::assignment_size_equal(std::ranges::size(row), cols);
+			}());
 		// transpose in 32x32 tiles: a row-order scatter keeps `cols` write
 		// streams open at stride `rows` (1.9x slower at 2000x1000 int32,
 		// record 2026-10-15, Xeon Platinum 8280, plain -O2)
