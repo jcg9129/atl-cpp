@@ -183,7 +183,7 @@ namespace atl::graph {
 		out = vertex_partition{std::move(out.component), count};
 	}
 
-	/** @brief Owning convenience wrapper for @ref two_edge_connected_components(Graph const &, vertex_partition &).
+	/** @brief Owning convenience wrapper for @ref graph::two_edge_connected_components(Graph const &, vertex_partition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
 	 * @complexity O(n + m) time and O(n) auxiliary storage.
@@ -191,7 +191,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr vertex_partition two_edge_connected_components(Graph const &g) {
 		vertex_partition out;
-		two_edge_connected_components(g, out);
+		graph::two_edge_connected_components(g, out);
 		return out;
 	}
 
@@ -222,7 +222,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr std::vector<arc<>> bridges(Graph const &g) {
 		std::vector<arc<>> out;
-		bridges(g, out);
+		graph::bridges(g, out);
 		return out;
 	}
 }

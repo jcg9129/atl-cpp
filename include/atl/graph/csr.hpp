@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -42,18 +43,30 @@ namespace atl::graph {
 			std::remove_reference_t<std::ranges::range_reference_t<R const>>>>;
 
 		/**
-		 * @brief Whether adjacency element @p Edge can be built from list edge
-		 *        @p A: an integral @p Edge from the target alone, a weighted
-		 *        @p Edge as `Edge{target, weight}` (so @p A must be weighted),
-		 *        any other @p Edge as `Edge{target}`.
+		 * @brief Whether aggregate members can be filled by name from list edge @p A.
 		 */
 		template<typename Edge, typename A>
-		concept adjacent_buildable =
-			adjacency_edge<Edge> && std::default_initializable<Edge> && std::movable<Edge> && list_edge<A>
-			&& (std::integral<Edge>
-				|| (weighted_adjacency_edge<Edge>
-						? requires(A const &a, vertex_id v) { Edge{v, graph::weight(a)}; }
-						: requires(vertex_id v) { Edge{v}; }));
+		concept adjacent_member_buildable = std::is_aggregate_v<Edge> && !traits_target<Edge> && member_target<Edge>
+										 && requires(Edge &e, A const &a, vertex_id v) {
+												e.to = decltype(e.to)(v);
+												requires(!list_edge<Edge> || requires { e.from = decltype(e.from)(v); });
+												requires(!weighted_adjacency_edge<Edge> || requires { e.weight = decltype(e.weight)(graph::weight(a)); });
+											};
+
+		/** @brief Stored edges use named aggregate fields or the endpoint/weight constructor contract.
+		 * List-edge storage receives the source before the target in constructor form.
+		 */
+		template<typename Edge, typename A>
+		concept adjacent_buildable = adjacency_edge<Edge> && std::default_initializable<Edge>
+								  && std::movable<Edge> && list_edge<A>
+								  && (std::integral<Edge> || adjacent_member_buildable<Edge, A>
+									  || (list_edge<Edge>
+											  ? (weighted_adjacency_edge<Edge>
+													 ? requires(A const &a, vertex_id v) { Edge{v, v, graph::weight(a)}; }
+													 : requires(vertex_id v) { Edge{v, v}; })
+											  : (weighted_adjacency_edge<Edge>
+													 ? requires(A const &a, vertex_id v) { Edge{v, graph::weight(a)}; }
+													 : requires(vertex_id v) { Edge{v}; })));
 
 		/**
 		 * @brief The adjacency element @p Edge pointing at @p to and carrying
@@ -68,6 +81,40 @@ namespace atl::graph {
 			if constexpr (std::integral<Edge>) {
 				atl_assert(uint64(to) <= uint64((std::numeric_limits<Edge>::max)()));
 				return Edge(to);
+			} else if constexpr (adjacent_member_buildable<Edge, A>) {
+				[[maybe_unused]] vertex_id const from = to == graph::target(a) ? graph::source(a) : graph::target(a);
+				// named fields, so member order does not matter; designated initialization keeps
+				// direct payload construction where the aggregate allows it
+				Edge const result = [&]() -> Edge {
+					if constexpr (list_edge<Edge> && weighted_adjacency_edge<Edge>
+								  && requires { Edge{.from = from, .to = to, .weight = graph::weight(a)}; })
+						return Edge{.from = from, .to = to, .weight = graph::weight(a)};
+					else if constexpr (list_edge<Edge> && !weighted_adjacency_edge<Edge>
+									   && requires { Edge{.from = from, .to = to}; })
+						return Edge{.from = from, .to = to};
+					else if constexpr (!list_edge<Edge> && weighted_adjacency_edge<Edge>
+									   && requires { Edge{.to = to, .weight = graph::weight(a)}; })
+						return Edge{.to = to, .weight = graph::weight(a)};
+					else if constexpr (!list_edge<Edge> && !weighted_adjacency_edge<Edge> && requires { Edge{.to = to}; })
+						return Edge{.to = to};
+					else {
+						Edge e{};
+						e.to = decltype(e.to)(to);
+						if constexpr (list_edge<Edge>) e.from = decltype(e.from)(from);
+						if constexpr (weighted_adjacency_edge<Edge>) e.weight = decltype(e.weight)(graph::weight(a));
+						return e;
+					}
+				}();
+				// a narrow target or source field would truncate silently
+				atl_assert(graph::target(result) == to);
+				if constexpr (list_edge<Edge>) atl_assert(graph::source(result) == from);
+				return result;
+			} else if constexpr (list_edge<Edge>) {
+				vertex_id const from = to == graph::target(a) ? graph::source(a) : graph::target(a);
+				if constexpr (weighted_adjacency_edge<Edge>)
+					return Edge{from, to, graph::weight(a)};
+				else
+					return Edge{from, to};
 			} else if constexpr (weighted_adjacency_edge<Edge>)
 				return Edge{to, graph::weight(a)};
 			else
@@ -115,7 +162,7 @@ namespace atl::graph {
 			atl_assert(n <= (std::numeric_limits<vertex_id>::max)() && n < (std::numeric_limits<std::size_t>::max)());
 			offset_.assign(n + 1, 0);
 			[[maybe_unused]] std::size_t stored = 0;
-			for (auto const &a : arcs) {
+			for (auto const &a : std::ranges::subrange(std::ranges::begin(arcs), std::ranges::end(arcs))) {
 				atl_assert(graph::source(a) < n && graph::target(a) < n);
 				atl_assert(stored <= (std::numeric_limits<uint32>::max)() - (HasBothDirections ? 2U : 1U));
 				++offset_[graph::source(a) + 1];
@@ -128,7 +175,7 @@ namespace atl::graph {
 			// offset_[u] doubles as u's write cursor, ending at u's slice end =
 			// the start of u + 1; one shift right restores the starts (cheaper
 			// than a separate cursor copy, measured in benchmarks/graph/csr.cpp)
-			for (auto const &a : arcs) {
+			for (auto const &a : std::ranges::subrange(std::ranges::begin(arcs), std::ranges::end(arcs))) {
 				vertex_id const s = graph::source(a), t = graph::target(a);
 				edges_[offset_[s]++] = std::invoke(proj, a, t);
 				if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
@@ -145,6 +192,30 @@ namespace atl::graph {
 	public:
 		/** @brief Stored adjacency element type. */
 		using value_type = Edge;
+		/** @brief Independent copy of the owned state. */
+		constexpr csr(csr const &) = default;
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr csr(csr &&other) noexcept { *this = std::move(other); }
+
+		/** @brief Copy with the strong exception guarantee. */
+		constexpr csr &operator=(csr const &other) {
+			if (this == std::addressof(other)) return *this;
+			csr copy(other);
+			offset_.swap(copy.offset_);
+			edges_.swap(copy.edges_);
+			return *this;
+		}
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr csr &operator=(csr &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			offset_ = std::move(other.offset_);
+			other.offset_.clear();
+			edges_ = std::move(other.edges_);
+			other.edges_.clear();
+			return *this;
+		}
 
 		/**
 		 * @brief Directed graph from an edge list: each element contributes one edge
@@ -153,7 +224,7 @@ namespace atl::graph {
 		 * @complexity O(n + m)
 		 */
 		template<edge_list R>
-			requires detail::adjacent_buildable<Edge, std::ranges::range_value_t<R>>
+			requires detail::adjacent_buildable<Edge, std::ranges::range_value_t<R const>>
 				  && detail::adjacent_buildable<Edge, std::remove_cvref_t<detail::list_reference_t<R>>>
 		constexpr csr(std::size_t n, R const &arcs) {
 			build<false>(n, arcs, []<list_edge A>(A const &a, vertex_id to)
@@ -172,7 +243,7 @@ namespace atl::graph {
 			requires std::default_initializable<Edge> && std::movable<Edge>
 				  && std::convertible_to<std::invoke_result_t<Proj const &, detail::list_reference_t<R>>, Edge>
 		constexpr csr(std::size_t n, R const &arcs, Proj proj) {
-			build<false>(n, arcs, [&proj]<list_edge A>(A const &a, vertex_id)
+			build<false>(n, arcs, [&proj]<list_edge A>(A const &a, vertex_id) -> Edge
 							 requires std::is_invocable_r_v<Edge, Proj const &, A const &>
 						 { return std::invoke(std::as_const(proj), a); });
 		}
@@ -184,7 +255,7 @@ namespace atl::graph {
 		 * @complexity O(n + m)
 		 */
 		template<edge_list R>
-			requires detail::adjacent_buildable<Edge, std::ranges::range_value_t<R>>
+			requires detail::adjacent_buildable<Edge, std::ranges::range_value_t<R const>>
 				  && detail::adjacent_buildable<Edge, std::remove_cvref_t<detail::list_reference_t<R>>>
 		[[nodiscard]] static constexpr csr undirected(std::size_t n, R const &arcs) {
 			// starts from adopt's prvalue: MSVC rejects constant evaluation of a
@@ -218,7 +289,7 @@ namespace atl::graph {
 		}
 
 		/** @brief Number of row slices. @complexity O(1) */
-		[[nodiscard]] constexpr std::size_t vertex_count() const noexcept { return offset_.size() - 1; }
+		[[nodiscard]] constexpr std::size_t vertex_count() const noexcept { return offset_.empty() ? 0 : offset_.size() - 1; }
 
 		/** @brief Number of stored directed adjacency elements. @complexity O(1) */
 		[[nodiscard]] constexpr std::size_t edge_count() const noexcept { return edges_.size(); }
@@ -240,15 +311,15 @@ namespace atl::graph {
 
 	/** @brief Deduce the adjacency element from an edge list: `csr rows(n, arcs)`. */
 	template<edge_list R>
-	csr(std::size_t, R &&) -> csr<detail::adjacent_of_t<std::ranges::range_value_t<R>>>;
+	csr(std::size_t, R const &) -> csr<detail::adjacent_of_t<std::ranges::range_value_t<R const>>>;
 
 	/** @brief Deduced undirected build: `undirected_csr(n, arcs)`. */
 	template<edge_list R>
-		requires detail::adjacent_buildable<detail::adjacent_of_t<std::ranges::range_value_t<R>>, std::ranges::range_value_t<R>>
-			  && detail::adjacent_buildable<detail::adjacent_of_t<std::ranges::range_value_t<R>>,
+		requires detail::adjacent_buildable<detail::adjacent_of_t<std::ranges::range_value_t<R const>>, std::ranges::range_value_t<R const>>
+			  && detail::adjacent_buildable<detail::adjacent_of_t<std::ranges::range_value_t<R const>>,
 											std::remove_cvref_t<detail::list_reference_t<R>>>
 	[[nodiscard]] constexpr auto undirected_csr(std::size_t n, R const &arcs) {
-		return csr<detail::adjacent_of_t<std::ranges::range_value_t<R>>>::undirected(n, arcs);
+		return csr<detail::adjacent_of_t<std::ranges::range_value_t<R const>>>::undirected(n, arcs);
 	}
 
 	namespace detail {

@@ -58,12 +58,17 @@ functional_graph_decomposition_of(Successors &&successors);
 `successor_range` accepts sized input ranges of integral ids, excluding bool and character
 types. The `values` range has exactly `Value` as its range value type. Successor and query references must convert to their range value types; proxies are supported.
 Both input ranges are consumed once; values move only from owning rvalues, and copy from spans and views.
+Moved-from indices are valid and empty. Copy assignment provides the basic exception
+guarantee: a failed walk-index member assignment may leave an empty index, whose
+metadata queries remain valid.
 
 `cycle_id[v]` is the eventual cycle, including for tail vertices. Cycles are numbered by
 increasing minimum vertex; each list starts at its minimum and follows successor order.
 `cycle_position[v]` is the cycle index, or `none` on tails. `cycle_root[v]` is the first cycle
 vertex reached, itself on cycles; `depth_to_cycle[v]` counts steps to it. `cycles` contains
-exactly the depth-zero vertices. Empty graphs have empty arrays and `cycles.offsets == {0}`.
+exactly the depth-zero vertices. Empty graphs have empty arrays; newly constructed empty graphs have
+`cycles.offsets == {0}`, while moved-from or failed-assignment states may have
+an empty offsets array. Both representations report zero cycles.
 
 ```cpp
 class functional_graph_successor_index {

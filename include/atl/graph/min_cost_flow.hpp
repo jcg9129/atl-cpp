@@ -58,7 +58,7 @@ namespace atl::graph {
 					if (net.capacity[a] <= 0) continue;
 					uint32 const w = net.head[a];
 					Cost candidate = potentials[v];
-					add_flow(candidate, net.cost[a]);
+					detail::add_flow(candidate, net.cost[a]);
 					if (candidate < potentials[w]) {
 						potentials[w] = candidate;
 						if (!queued[w]) {
@@ -115,13 +115,16 @@ namespace atl::graph {
 			using C = Cost;
 			std::size_t const m = arcs.size();
 			atl_assert(n < none - 1 && m <= std::size_t(none) - n && b.size() == n);
+			[[maybe_unused]] F positive_supply = 0;
+			for (F const value : b)
+				if (value > 0) detail::add_flow(positive_supply, value);
 			uint32 const root = uint32(n);
 			C largest = 0;
 			for (auto const &e : arcs) {
 				atl_assert(e.cost != std::numeric_limits<C>::lowest());
 				largest = (std::max)(largest, e.cost < C(0) ? C(-e.cost) : e.cost);
 			}
-			C const artificial_cost = simplex_artificial_cost(n, largest);
+			C const artificial_cost = detail::simplex_artificial_cost(n, largest);
 			F const infinite_capacity = (std::numeric_limits<F>::max)();
 
 			std::vector<F> arc_flow(m + n, 0), arc_capacity(m + n, infinite_capacity);
@@ -165,7 +168,7 @@ namespace atl::graph {
 			};
 
 			for (uint32 v = 0; v < n; ++v) {
-				atl_assert(b[v] != std::numeric_limits<F>::lowest());
+				if constexpr (std::numeric_limits<F>::is_integer) atl_assert(b[v] != std::numeric_limits<F>::lowest());
 				is_up[v] = b[v] >= 0;
 				arc_flow[m + v] = b[v] >= 0 ? b[v] : -b[v];
 				potentials[v] = is_up[v] ? C(0) : artificial_cost;
@@ -402,8 +405,8 @@ namespace atl::graph {
 			atl_assert(std::ranges::size(edges) < arcs.max_size());
 			arcs.reserve(std::ranges::size(edges) + 1);
 		}
-		for (auto const &e : edges) {
-			atl_assert(graph::source(e) < n && graph::target(e) < n && capacity(e) >= 0);
+		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
+			atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
 			arcs.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)), F(graph::capacity(e)),
 							C(graph::cost(e))});
 			atl_assert(arcs.size() < std::size_t(none) - n);
@@ -412,7 +415,7 @@ namespace atl::graph {
 			largest = (std::max)(largest, c < C(0) ? C(-c) : c);
 			// saturating: several "infinite" source edges must not overflow
 			if (vertex_id(graph::source(e)) == source)
-				out = F(capacity(e)) > limit - out ? limit : F(out + F(capacity(e)));
+				out = F(graph::capacity(e)) > limit - out ? limit : F(out + F(graph::capacity(e)));
 		}
 		// a t->s reward beyond any simple s-t path cost makes every
 		// augmenting path a negative cycle, so the optimum is a maximum flow
@@ -480,7 +483,7 @@ namespace atl::graph {
 		atl_assert(n < none - 1 && b.size() == n);
 		auto const lower_of = []([[maybe_unused]] edge const &e) {
 			if constexpr (bounded_capacitated_edge<edge>)
-				return F(lower(e));
+				return F(graph::lower(e));
 			else
 				return F(0);
 		};
@@ -491,25 +494,27 @@ namespace atl::graph {
 			detail::add_flow(total, s);
 			if (s > 0) detail::add_flow(supplied, s);
 		}
-		if (total != 0) return std::nullopt;
 		std::vector<flow_arc<F, C>> arcs;
 		if constexpr (std::ranges::sized_range<EdgeList const>) arcs.reserve(std::ranges::size(edges));
-		for (auto const &e : edges) {
+		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 			F const l = lower_of(e);
-			atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && capacity(e) >= l);
+			atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && graph::capacity(e) >= l);
 			arcs.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)),
-							F(F(capacity(e)) - l), C(cost(e))});
-			detail::add_flow(supply[graph::source(e)], F(-l));
-			detail::add_flow(supply[graph::target(e)], l);
+							F(F(graph::capacity(e)) - l), C(graph::cost(e))});
+			if (graph::source(e) != graph::target(e)) {
+				detail::add_flow(supply[graph::source(e)], F(-l));
+				detail::add_flow(supply[graph::target(e)], l);
+			}
 		}
+		if (total != 0) return std::nullopt;
 		auto x = detail::network_simplex(n, arcs, supply);
 		if (!x) return std::nullopt;
 
 		min_cost_flow_result<F, C> r;
 		r.edge_flow = std::move(*x);
-		for (std::size_t i = 0; auto const &e : edges) {
+		for (std::size_t i = 0; auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 			r.edge_flow[i] += lower_of(e);
-			detail::add_flow(r.cost, detail::cost_product(C(r.edge_flow[i]), C(cost(e))));
+			detail::add_flow(r.cost, detail::cost_product(C(r.edge_flow[i]), C(graph::cost(e))));
 			++i;
 		}
 		r.value = supplied;
@@ -562,10 +567,10 @@ namespace atl::graph {
 		atl_assert(n < none - 1);
 		detail::cost_residual<F, C> net(n, edges);
 		atl_assert(edge_flow.size() == net.input_arc.size());
-		for (std::size_t i = 0; auto const &e : edges) {
+		for (std::size_t i = 0; auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 			F const l = [&] {
 				if constexpr (bounded_capacitated_edge<edge>)
-					return F(lower(e));
+					return F(graph::lower(e));
 				else
 					return F(0);
 			}();

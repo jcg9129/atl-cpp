@@ -354,3 +354,37 @@ TEST_CASE("max_flow: vertex and residual sizing checks precede allocation", "[gr
 						 | std::views::transform([](uint64) { return g::flow_arc<int>{0, 1, 1}; });
 	REQUIRE(atl_test::aborts([&] { (void)g::max_flow(2, excessive, 0, 1); }));
 }
+
+namespace max_flow_audit {
+	struct edge {
+		unsigned from, to;
+		int lower, capacity;
+	};
+
+	[[maybe_unused]] int capacity(edge const &) { return 0; }
+
+	[[maybe_unused]] int lower(edge const &) { return 0; }
+}
+
+TEST_CASE("feasible flow: a lower-bounded self-loop leaves supplies unchanged", "[graph]") {
+	int const bound = (std::numeric_limits<int>::max)();
+	g::bounded_flow_arc<int> edges[]{{0, 0, 2, 2}, {1, 0, 0, bound}};
+	auto result = g::feasible_flow(2, edges, {-bound, bound});
+	REQUIRE(result);
+	REQUIRE((*result)[0] == 2);
+	REQUIRE((*result)[1] == bound);
+}
+
+TEST_CASE("feasible flow: edge validation precedes an unbalanced-supply return", "[graph]") {
+	REQUIRE(atl_test::aborts([] { g::bounded_flow_arc<int> edges[]{{0,0,2,1}}; (void)g::feasible_flow(1,edges,{1}); }));
+	REQUIRE(atl_test::aborts([] { g::flow_arc<int> edges[]{{0,1,1}}; (void)g::feasible_flow(1,edges,{1}); }));
+}
+
+TEST_CASE("flow reductions: unrelated ADL capacity and lower functions are ignored", "[graph]") {
+	max_flow_audit::edge edges[]{{0, 1, 1, 2}};
+	auto feasible = g::feasible_flow<int>(2, edges, {1, -1});
+	REQUIRE(feasible);
+	REQUIRE((*feasible)[0] == 1);
+	REQUIRE(g::bounded_max_flow<int>(2, edges, 0, 1)->value == 2);
+	REQUIRE(g::bounded_min_flow<int>(2, edges, 0, 1)->value == 1);
+}

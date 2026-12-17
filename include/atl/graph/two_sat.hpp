@@ -6,8 +6,10 @@
 #include <atl/utils/assert.hpp>
 #include <concepts>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 namespace atl::graph {
@@ -57,6 +59,31 @@ namespace atl::graph {
 		 */
 		constexpr explicit two_sat(std::size_t variables) : variables_(variables), total_variables_(variables) {
 			atl_assert(variables <= none / 2);
+		}
+
+		/** @brief Independent copy of the formula. */
+		constexpr two_sat(two_sat const &) = default;
+
+		/** @brief Transfer the formula, leaving an empty source. */
+		constexpr two_sat(two_sat &&other) noexcept
+			: variables_(std::exchange(other.variables_, 0)), total_variables_(std::exchange(other.total_variables_, 0)), clauses_(std::move(other.clauses_)) { other.clauses_.clear(); }
+
+		/** @brief Copy with the strong exception guarantee. */
+		constexpr two_sat &operator=(two_sat const &other) {
+			clauses_ = other.clauses_;
+			variables_ = other.variables_;
+			total_variables_ = other.total_variables_;
+			return *this;
+		}
+
+		/** @brief Transfer the formula, leaving an empty source. */
+		constexpr two_sat &operator=(two_sat &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			clauses_ = std::move(other.clauses_);
+			other.clauses_.clear();
+			variables_ = std::exchange(other.variables_, 0);
+			total_variables_ = std::exchange(other.total_variables_, 0);
+			return *this;
 		}
 
 		/** @brief Add `(a or b)`. @pre Both variables are user indices (asserted).
@@ -121,7 +148,7 @@ namespace atl::graph {
 				implications.push_back({c.from ^ 1U, c.to});
 				implications.push_back({c.to ^ 1U, c.from});
 			}
-			auto const partition = scc(csr(2 * total_variables_, implications));
+			auto const partition = graph::scc(csr(2 * total_variables_, implications));
 			for (std::size_t v = 0; v < total_variables_; ++v)
 				if (partition.component[2 * v] == partition.component[2 * v + 1]) return std::nullopt;
 			assignment result(variables_);

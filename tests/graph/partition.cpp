@@ -93,3 +93,21 @@ TEST_CASE("vertex_groups: random access and range iteration", "[graph]") {
 	g::vertex_groups const empty;
 	REQUIRE(empty.begin() == empty.end());
 }
+
+TEST_CASE("vertex groups and partitions: moved sources report empty", "[graph]") {
+	atl::graph::vertex_groups groups{{0, 1}, {0}};
+	auto moved = std::move(groups);
+	REQUIRE(groups.count() == 0);
+	REQUIRE(groups.empty());
+	REQUIRE(groups.begin() == groups.end());
+	REQUIRE(groups.members.empty());
+	groups = std::move(moved);
+	REQUIRE(moved.count() == 0);
+	atl::graph::vertex_partition partition({0}, 1);
+	auto owned = std::move(partition);
+	REQUIRE(partition.count() == 0);
+	REQUIRE(partition.component.empty());
+	REQUIRE(partition.groups().empty());
+	partition = std::move(owned);
+	REQUIRE(owned.count() == 0);
+}

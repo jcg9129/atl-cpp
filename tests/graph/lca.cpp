@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <limits>
 #include <random>
+#include <ranges>
 #include <tuple>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -366,4 +368,43 @@ TEST_CASE("lca asserts vertex domains and parent-forest structure", "[graph]") {
 		g::lca const tree{std::array<uint32, 2>{g::none, g::none}};
 		tree.path(0, 1, [](uint32, uint32, bool) {});
 	}));
+}
+
+namespace lca_audit {
+	struct id {
+		g::vertex_id value;
+
+		operator g::vertex_id() && { return value; }
+
+		operator g::vertex_id() & { return 0; }
+	};
+}
+
+TEST_CASE("lca: parent proxies retain their conversion category", "[graph]") {
+	auto parents = std::views::iota(0U, 2U) | std::views::transform([](unsigned v) { return lca_audit::id{v}; });
+	g::lca tree(parents);
+	REQUIRE(tree.root(1) == 1);
+}
+
+TEST_CASE("lca: failed copy assignment preserves complete preprocessing", "[graph]") {
+	g::lca destination(std::vector<g::vertex_id>{0, 0, 1});
+	g::lca source(std::vector<g::vertex_id>{0, 0, 1, 2, 3, 4});
+	graph_copy_test::allocations_before_failure = 1;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(threw);
+	REQUIRE(destination.size() == 3);
+	REQUIRE(destination.ancestor(2, 2) == 0);
+	REQUIRE(destination(1, 2) == 1);
+	destination = source;
+	REQUIRE(destination.size() == 6);
+	auto moved = std::move(destination);
+	REQUIRE(destination.size() == 0);
+	REQUIRE(destination.order().empty());
+	REQUIRE(moved.ancestor(5, 4) == 1);
 }

@@ -129,3 +129,156 @@ TEST_CASE("csr: narrow stored targets are checked", "[graph]") {
 	std::vector<g::arc<>> const arcs{{0, 40000}};
 	REQUIRE(atl_test::aborts([&] { g::csr<short> const rows(40001, arcs); (void)rows; }));
 }
+
+namespace csr_audit {
+	struct throwing_edge {
+		unsigned to = 0;
+		throwing_edge() = default;
+
+		throwing_edge(throwing_edge const &) { throw 1; }
+
+		throwing_edge &operator=(throwing_edge const &) { throw 1; }
+	};
+
+	struct conversion_base {
+		virtual operator unsigned() const { return 0; }
+
+		virtual ~conversion_base() = default;
+	};
+
+	struct conversion_derived : conversion_base {
+		operator unsigned() const override { return 1; }
+	};
+
+	struct differing_list {
+		g::arc<> plain{0, 1};
+		g::arc<int> weighted{0, 1, 42};
+
+		auto begin() { return &plain; }
+
+		auto end() { return &plain + 1; }
+
+		auto begin() const { return &weighted; }
+
+		auto end() const { return &weighted + 1; }
+	};
+}
+
+TEST_CASE("csr: preserve named endpoints and projection conversions", "[graph]") {
+	g::arc<> arcs[]{{0, 1}};
+	g::csr<g::arc<>> graph(2, arcs);
+	REQUIRE(graph.out_edges(0)[0].from == 0);
+	REQUIRE(graph.out_edges(0)[0].to == 1);
+	auto both = g::csr<g::arc<>>::undirected(2, arcs);
+	REQUIRE(both.out_edges(1)[0].from == 1);
+	REQUIRE(both.out_edges(1)[0].to == 0);
+
+	struct tagged_edge {
+		int tag = 19;
+		unsigned to = 0;
+	};
+
+	g::csr<tagged_edge> tagged(2, arcs);
+	REQUIRE(tagged.out_edges(0)[0].to == 1);
+	REQUIRE(tagged.out_edges(0)[0].tag == 19);
+	g::arc<int> weighted_arcs[]{{0, 1, 7}};
+	auto weighted = g::csr<g::arc<int>>::undirected(2, weighted_arcs);
+	REQUIRE(weighted.out_edges(1)[0].from == 1);
+	REQUIRE(weighted.out_edges(1)[0].to == 0);
+	REQUIRE(weighted.out_edges(1)[0].weight == 7);
+
+	struct weight_first {
+		int weight = 0;
+		unsigned to = 0;
+	};
+
+	g::csr<weight_first> reordered(2, weighted_arcs);
+	REQUIRE(reordered.out_edges(0)[0].to == 1);
+	REQUIRE(reordered.out_edges(0)[0].weight == 7);
+	csr_audit::conversion_derived derived;
+	g::csr<unsigned> projected(2, arcs, [&](auto const &) -> csr_audit::conversion_base const & { return derived; });
+	REQUIRE(projected.out_edges(0)[0] == 1);
+}
+
+TEST_CASE("csr: deduction follows the const edge list", "[graph]") {
+	csr_audit::differing_list list;
+	g::csr graph(2, list);
+	STATIC_REQUIRE(g::weighted_adjacency_graph<decltype(graph)>);
+	REQUIRE(graph.out_edges(0)[0].weight == 42);
+}
+
+TEST_CASE("csr: failed copy assignment preserves row consistency", "[graph]") {
+	using graph_type = g::csr<csr_audit::throwing_edge>;
+	auto destination = graph_type::adopt({0, 0}, {});
+	auto source = graph_type::adopt({0, 1}, std::vector<csr_audit::throwing_edge>(1));
+	REQUIRE_THROWS_AS(destination = source, int);
+	REQUIRE(destination.vertex_count() == 1);
+	REQUIRE(destination.out_degree(0) == destination.edge_count());
+}
+
+TEST_CASE("csr: moved sources and reversed empty graphs stay empty", "[graph]") {
+	g::arc<> arcs[]{{0, 1}};
+	g::csr<unsigned> source(2, arcs);
+	auto destination = std::move(source);
+	REQUIRE(source.vertex_count() == 0);
+	REQUIRE(source.edge_count() == 0);
+	REQUIRE(g::reversed_csr(source).vertex_count() == 0);
+	source = std::move(destination);
+	REQUIRE(destination.vertex_count() == 0);
+	REQUIRE(destination.edge_count() == 0);
+	REQUIRE(source.out_edges(0)[0] == 1);
+}
+
+namespace csr_audit {
+	struct adapted_arc {
+		unsigned origin = 0, destination = 0;
+	};
+}
+
+template<>
+struct atl::graph::graph_traits<csr_audit::adapted_arc> {
+	static unsigned source(csr_audit::adapted_arc const &element) { return element.origin; }
+
+	static unsigned target(csr_audit::adapted_arc const &element) { return element.destination; }
+};
+
+TEST_CASE("csr: adapted list-edge storage receives both endpoints", "[graph]") {
+	g::arc<> arcs[]{{0, 1}};
+	g::csr<csr_audit::adapted_arc> graph(2, arcs);
+	REQUIRE(g::source(graph.out_edges(0)[0]) == 0);
+	REQUIRE(g::target(graph.out_edges(0)[0]) == 1);
+	auto both = g::csr<csr_audit::adapted_arc>::undirected(2, arcs);
+	REQUIRE(g::source(both.out_edges(1)[0]) == 1);
+	REQUIRE(g::target(both.out_edges(1)[0]) == 0);
+}
+
+TEST_CASE("csr: named endpoint conversion must preserve the target", "[graph]") {
+	struct narrow_edge {
+		unsigned tag = 0;
+		atl::uint16 to = 0;
+	};
+
+	g::arc<> arcs[]{{0, 1}};
+	g::csr<narrow_edge> graph(2, arcs);
+	REQUIRE(g::target(graph.out_edges(0)[0]) == 1);
+	REQUIRE(atl_test::aborts([] {
+		g::arc<> oversized[]{{0, 65536}};
+		(void)g::csr<narrow_edge>(65537, oversized);
+	}));
+}
+
+namespace csr_narrow_field {
+	struct narrow_edge {
+		unsigned to : 8;
+	};
+}
+
+TEST_CASE("csr rejects a target that a narrow named field would truncate", "[graph][csr]") {
+	std::vector<g::arc<>> const fits{{0, 255}};
+	g::csr<csr_narrow_field::narrow_edge> const g(256, fits);
+	REQUIRE(g::target(g.out_edges(0)[0]) == 255);
+#ifdef ATL_ASSERT
+	std::vector<g::arc<>> const truncated{{0, 256}};
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_narrow_field::narrow_edge>(257, truncated); }));
+#endif
+}

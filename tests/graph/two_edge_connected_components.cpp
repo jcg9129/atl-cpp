@@ -10,6 +10,7 @@
 #include <limits>
 #include <list>
 #include <random>
+#include <span>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -298,4 +299,23 @@ TEST_CASE("bridges: deterministic DFS orientation, completion order and capacity
 		REQUIRE(out.data() == storage);
 		REQUIRE(bridge_set(out) == bridge_set(g::bridges(graph)));
 	}
+}
+
+namespace two_edge_connected_components_adl_audit {
+	struct graph {
+		std::size_t vertex_count() const { return 1; }
+
+		std::span<unsigned const> out_edges([[maybe_unused]] unsigned u) const { return {}; }
+	};
+
+	[[maybe_unused]] void two_edge_connected_components(graph const &, atl::graph::vertex_partition &) {}
+
+	[[maybe_unused]] void bridges(graph const &, std::vector<atl::graph::arc<>> &out) { out.push_back({0, 0}); }
+
+}
+
+TEST_CASE("two_edge_connected_components: owning calls ignore unrelated ADL overloads", "[graph]") {
+	two_edge_connected_components_adl_audit::graph net;
+	REQUIRE(atl::graph::two_edge_connected_components(net).component.size() == 1);
+	REQUIRE(atl::graph::bridges(net).empty());
 }

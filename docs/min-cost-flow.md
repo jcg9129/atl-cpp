@@ -47,7 +47,7 @@ Each algorithm has its own checked arithmetic bounds, described below.
 The accepted inputs differ from `min_cost_max_flow` in these ways:
 
 - Both scaling functions require integer costs. Capacity scaling also requires
-  integer-valued capacities and every negative-cost arc's capacity strictly
+  integer-valued capacities and flow limit, and every negative-cost arc's capacity strictly
   below `max(Flow)`, including self-loops and unused arcs.
 - Per-vertex saturation sums and excess arithmetic must fit Flow. Capacity
   scaling additionally checks each vertex's incoming and outgoing negative-cost
@@ -573,7 +573,7 @@ The worst-case bound is O(m log(U+1) (m+n log n)), where U bounds capacities.
 These ideas were studied in LEMON 1.3.1 CapacityScaling (Boost Software
 License 1.0); the implementation is independent.
 
-This function requires integer-valued capacities and an integer cost computation type. Every negative-cost
+This function requires integer-valued capacities and flow limit, and an integer cost computation type. Every negative-cost
 arc must have capacity strictly below `max(F)` (including self-loops and unused
 arcs), and each vertex's incoming and outgoing saturated capacity sums must
 separately fit F. These preconditions are asserted before overflowing arithmetic.

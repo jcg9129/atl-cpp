@@ -9,6 +9,8 @@
 #include <concepts>
 #include <cstddef>
 #include <limits>
+#include <memory>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -33,6 +35,29 @@ namespace atl::graph {
 		csr<edge<Weight>> tree; ///< Binarized weighted tree, degree <= 3.
 		vertex_id root;			///< Real root, retaining its input id.
 		uint32 real_count;		///< Input vertex count; smaller ids are real.
+
+		/** @brief Own a binarized tree and its original-vertex metadata. */
+		constexpr ternarization(csr<edge<Weight>> graph, vertex_id real_root, uint32 original_count)
+			: tree(std::move(graph)), root(real_root), real_count(original_count) {}
+
+		/** @brief Independent copy. */
+		constexpr ternarization(ternarization const &) = default;
+
+		/** @brief Transfer the tree, leaving an empty source. */
+		constexpr ternarization(ternarization &&other) noexcept
+			: tree(std::move(other.tree)), root(std::exchange(other.root, none)), real_count(std::exchange(other.real_count, 0)) {}
+
+		/** @brief Copy with the strong exception guarantee. */
+		constexpr ternarization &operator=(ternarization const &) = default;
+
+		/** @brief Transfer the tree, leaving an empty source. */
+		constexpr ternarization &operator=(ternarization &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			tree = std::move(other.tree);
+			root = std::exchange(other.root, none);
+			real_count = std::exchange(other.real_count, 0);
+			return *this;
+		}
 
 		/** @brief Whether vertex @p v of `tree` is an original (not a fake) vertex. */
 		[[nodiscard]] constexpr bool is_real(vertex_id v) const noexcept { return v < real_count; }
@@ -122,7 +147,7 @@ namespace atl::graph {
 		[[maybe_unused]] std::size_t rejected = 0;
 		for (std::size_t at = 0; at < order.size(); ++at) {
 			uint32 const v = order[at];
-			for (auto const &e : graph::out_edges(g, v)) {
+			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 				uint32 const w = graph::target(e);
 				if (!seen.try_visit(w)) {
 					atl_assert(++rejected < n); // see @pre: acyclic

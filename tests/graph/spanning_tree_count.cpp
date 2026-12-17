@@ -1,16 +1,26 @@
 #include <atl/ds/dsu.hpp>
 #include <atl/graph/concepts.hpp>
-#include <atl/graph/spanning_tree_count.hpp>
+#include <atl/nt/basic.hpp>
 #include <atl/nt/dynamic_mod_int.hpp>
+#include <atl/nt/gaussian_elimination.hpp>
+#include <atl/nt/matrix.hpp>
 #include <atl/nt/mod_int.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <bit>
 #include <catch2/catch.hpp>
 #include <random>
+#include <ranges>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+
+// Include the graph header with the same function-like macros used by platform headers.
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#include <atl/graph/spanning_tree_count.hpp>
+#undef min
+#undef max
 
 using atl::uint32;
 using atl::uint64;

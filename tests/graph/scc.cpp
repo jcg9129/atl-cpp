@@ -278,3 +278,19 @@ TEST_CASE("scc: whole-prefix close preserves the singleton suffix and reused sto
 	REQUIRE(result.component == std::vector<g::vertex_id>{0, 0, 1, 2, 3});
 	REQUIRE(result.count() == 4);
 }
+
+namespace scc_adl_audit {
+	struct graph {
+		std::size_t vertex_count() const { return 1; }
+
+		std::span<unsigned const> out_edges([[maybe_unused]] unsigned u) const { return {}; }
+	};
+
+	[[maybe_unused]] void scc(graph const &, atl::graph::vertex_partition &) {}
+
+}
+
+TEST_CASE("scc: owning calls ignore unrelated ADL overloads", "[graph]") {
+	scc_adl_audit::graph net;
+	REQUIRE(atl::graph::scc(net).component.size() == 1);
+}

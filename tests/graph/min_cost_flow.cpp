@@ -678,3 +678,101 @@ TEST_CASE("capacity scaling: invalid inputs assert", "[graph][capacity_scaling]"
 	REQUIRE(atl_test::aborts([&] { (void)g::min_cost_max_flow_by_capacity_scaling(2, edges{}, 0, 0); }));
 	REQUIRE(atl_test::aborts([&] { (void)g::min_cost_max_flow_by_capacity_scaling(2, edges{}, 0, 1, int64(-1)); }));
 }
+
+namespace min_cost_audit {
+	struct edge {
+		unsigned from, to;
+		int lower, capacity, cost;
+	};
+
+	[[maybe_unused]] int capacity(edge const &) { return 0; }
+
+	[[maybe_unused]] int lower(edge const &) { return 0; }
+
+	[[maybe_unused]] int cost(edge const &) { return 0; }
+
+	using arc_type = g::flow_arc<int, int>;
+
+	struct stop {
+		arc_type const *position;
+
+		friend bool operator!=(arc_type const *it, stop s) { return it != s.position; }
+	};
+
+	struct edges {
+		arc_type data[2]{{0, 1, 1, 1}, {0, 1, 1, 2}};
+
+		arc_type const *begin() const { return data; }
+
+		stop end() const { return {data + 1}; }
+
+		friend arc_type const *end(edges const &range) { return range.data + 2; }
+	};
+}
+
+TEST_CASE("min-cost flow: CPO iteration observes every edge", "[graph]") {
+	min_cost_audit::edges edges;
+	auto result = g::min_cost_max_flow(2, edges, 0, 1);
+	REQUIRE(result.value == 2);
+	REQUIRE(result.cost == 3);
+	REQUIRE(result.edge_flow.size() == 2);
+	REQUIRE(g::max_flow(2, edges, 0, 1).value == 2);
+	auto capacity_scaled = g::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1);
+	REQUIRE(capacity_scaled.value == 2);
+	REQUIRE(capacity_scaled.cost == 3);
+	auto cost_scaled = g::min_cost_max_flow_by_cost_scaling(2, edges, 0, 1);
+	REQUIRE(cost_scaled.value == 2);
+	REQUIRE(cost_scaled.cost == 3);
+	auto feasible = g::feasible_flow(2, edges, {2, -2});
+	REQUIRE(feasible);
+	REQUIRE(*feasible == std::vector<int>{1, 1});
+}
+
+TEST_CASE("min-cost flow: customization calls ignore unrelated ADL functions", "[graph]") {
+	min_cost_audit::edge edges[]{{0, 1, 1, 2, 3}};
+	auto result = g::min_cost_feasible_flow<int, int>(2, edges, {2, -2});
+	REQUIRE(result);
+	REQUIRE(result->cost == 6);
+	REQUIRE(result->edge_flow[0] == 2);
+}
+
+TEST_CASE("min-cost feasible flow: validate edges before returning unbalanced supplies", "[graph]") {
+	REQUIRE(atl_test::aborts([] { g::bounded_flow_arc<int,int> edges[]{{0,0,2,1,0}}; (void)g::min_cost_feasible_flow(1,edges,{1}); }));
+	REQUIRE(atl_test::aborts([] { g::flow_arc<int,int> edges[]{{0,1,1,0}}; (void)g::min_cost_feasible_flow(1,edges,{1}); }));
+}
+
+TEST_CASE("min-cost feasible flow: shifted positive supplies must fit Flow", "[graph]") {
+	REQUIRE(atl_test::aborts([] {
+		using flow = atl::int16;
+		using edge = g::bounded_flow_arc<flow, long long>;
+		constexpr flow amount = 16384;
+		std::vector<edge> edges;
+		for (unsigned v = 0; v < 8; v += 2) {
+			edges.push_back({v + 1, v, amount, amount, 0});
+			if (v != 0) {
+				edges.push_back({v, 0, 0, amount, -1});
+				edges.push_back({1, v + 1, 0, amount, -1});
+			}
+		}
+		(void)g::min_cost_feasible_flow(8, edges, std::vector<flow>(8));
+	}));
+}
+
+TEST_CASE("min-cost simplex: floating supplies may equal the lowest value", "[graph]") {
+	float const amount = (std::numeric_limits<float>::max)();
+	g::flow_arc<float, float> edges[]{{0, 1, amount, 0}};
+	auto result = g::min_cost_feasible_flow(2, edges, {amount, -amount});
+	REQUIRE(result);
+	REQUIRE(result->value == amount);
+	REQUIRE(result->cost == 0);
+	REQUIRE(result->edge_flow[0] == amount);
+}
+
+TEST_CASE("min-cost feasible flow: a fixed self-loop does not shift supplies", "[graph]") {
+	int const bound = (std::numeric_limits<int>::max)();
+	g::bounded_flow_arc<int, int> edges[]{{0, 0, 2, 2, 0}, {1, 0, 0, bound, 0}};
+	auto result = g::min_cost_feasible_flow(2, edges, {-bound, bound});
+	REQUIRE(result);
+	REQUIRE(result->edge_flow == std::vector<int>{2, bound});
+	REQUIRE(result->cost == 0);
+}

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -27,7 +28,8 @@ namespace atl::graph {
 						   && std::convertible_to<std::ranges::range_reference_t<Successors>, std::ranges::range_value_t<Successors>>;
 
 	/** @brief Canonical cycle/tree decomposition; cycles are numbered by increasing minimum vertex.
-	 * Each cycle starts at its minimum and follows successor order. Empty graphs have offsets {0}.
+	 * Each cycle starts at its minimum and follows successor order. Constructed empty graphs have offsets {0};
+	 * moved-from and failed-assignment states may have an empty offsets array.
 	 */
 	struct functional_graph_decomposition {
 		std::vector<uint32> cycle_id;		///< Eventual cycle id, including tails.
@@ -98,11 +100,11 @@ namespace atl::graph {
 			auto const n = std::size_t(raw_size);
 			std::vector<vertex_id> result;
 			result.reserve(n);
-			for (std::ranges::range_value_t<Successors> const raw : successors) {
-				atl_assert(fits_vertex_id(raw));
+			for (std::ranges::range_value_t<Successors> const raw : std::ranges::subrange(std::ranges::begin(successors), std::ranges::end(successors))) {
+				atl_assert(detail::fits_vertex_id(raw));
 				atl_assert(std::cmp_less(raw, n));
 				atl_assert(result.size() < n);
-				result.push_back(target(raw));
+				result.push_back(graph::target(raw));
 			}
 			atl_assert(result.size() == n);
 			return result;
@@ -120,7 +122,7 @@ namespace atl::graph {
 			result.cycles.offsets.reserve(n + 1);
 			for (vertex_id start = 0; start < n; ++start) {
 				if (!is_cycle[start] || result.cycle_id[start] != none) continue;
-				auto const id = functional_graph_id(result.cycles.count());
+				auto const id = detail::functional_graph_id(result.cycles.count());
 				vertex_id v = start;
 				uint32 position = 0;
 				do {
@@ -130,13 +132,13 @@ namespace atl::graph {
 					result.cycles.members.push_back(v);
 					v = successors[v];
 				} while (v != start);
-				result.cycles.offsets.push_back(functional_graph_id(result.cycles.members.size()));
+				result.cycles.offsets.push_back(detail::functional_graph_id(result.cycles.members.size()));
 			}
 			for (vertex_id v : order) {
 				vertex_id const parent = successors[v];
 				result.cycle_id[v] = result.cycle_id[parent];
 				result.cycle_root[v] = result.cycle_root[parent];
-				result.depth_to_cycle[v] = functional_graph_id(std::size_t(result.depth_to_cycle[parent]) + 1);
+				result.depth_to_cycle[v] = detail::functional_graph_id(std::size_t(result.depth_to_cycle[parent]) + 1);
 			}
 			return result;
 		}
@@ -153,7 +155,7 @@ namespace atl::graph {
 			for (std::size_t at = 0; at < order.size(); ++at)
 				if (--indegree[successors[order[at]]] == 0) order.push_back(successors[order[at]]);
 			std::ranges::reverse(order);
-			return functional_graph_metadata(successors, indegree, order);
+			return detail::functional_graph_metadata(successors, indegree, order);
 		}
 
 		/** @brief Validate a query before any indexing or step arithmetic. */
@@ -180,7 +182,7 @@ namespace atl::graph {
 
 			/** @brief Build from validated successors, in O(n) time/space. */
 			constexpr explicit functional_graph_topology(std::vector<vertex_id> const &successors)
-				: decomposition(functional_graph_peeling(successors)) {
+				: decomposition(detail::functional_graph_peeling(successors)) {
 				if (successors.empty()) return;
 				// The cut goes into a local array: writing it into a by-value vector parameter gives a
 				// wrong forest under MSVC's constant evaluation.
@@ -189,14 +191,28 @@ namespace atl::graph {
 				forest.emplace(cut);
 			}
 
+			/** @brief Independent owned topology. */
+			constexpr functional_graph_topology(functional_graph_topology const &) = default;
+			/** @brief Transfer topology, leaving no source vertices. */
+			constexpr functional_graph_topology(functional_graph_topology &&) noexcept = default;
+			/** @brief Transfer the owned arrays. */
+			constexpr functional_graph_topology &operator=(functional_graph_topology &&) noexcept = default;
+
+			/** @brief Copy all preprocessing before replacing it. */
+			constexpr functional_graph_topology &operator=(functional_graph_topology const &other) {
+				if (this == std::addressof(other)) return *this;
+				functional_graph_topology copy(other);
+				return *this = std::move(copy);
+			}
+
 			/** @brief Validated k-step endpoint without consulting any values. */
 			[[nodiscard]] constexpr vertex_id successor(vertex_id start, uint64 steps) const {
-				functional_graph_check(decomposition.cycle_id.size(), start, steps);
+				detail::functional_graph_check(decomposition.cycle_id.size(), start, steps);
 				uint32 const depth = decomposition.depth_to_cycle[start];
 				// steps < depth implies a tail vertex, so the graph is nonempty and forest is engaged; the
 				// explicit test only spells that out for static analysis
-				if (steps < depth && forest) return forest->ancestor(start, functional_graph_id(std::size_t(steps)));
-				return functional_graph_cycle_vertex(decomposition, decomposition.cycle_root[start], steps - depth);
+				if (steps < depth && forest) return forest->ancestor(start, detail::functional_graph_id(std::size_t(steps)));
+				return detail::functional_graph_cycle_vertex(decomposition, decomposition.cycle_root[start], steps - depth);
 			}
 		};
 
@@ -214,12 +230,18 @@ namespace atl::graph {
 			atl_assert(std::ranges::size(values) == n);
 			std::vector<Value> result;
 			result.reserve(n);
-			for (auto &&value : values) {
+			for (auto &&value : std::ranges::subrange(std::ranges::begin(values), std::ranges::end(values))) {
 				atl_assert(result.size() < n);
 				result.emplace_back(atl::detail::forward_element<Values>(std::forward<decltype(value)>(value)));
 			}
 			atl_assert(result.size() == n);
 			return result;
+		}
+
+		/** @brief Convert the result before assignment and invoke only the documented const operands. */
+		template<std::copyable Value, binary_operation<Value> Operation>
+		[[nodiscard]] constexpr Value functional_graph_compose(Operation const &operation, Value const &left, Value const &right) {
+			return std::invoke(operation, left, right);
 		}
 
 		/** @brief Ordered monoid exponentiation with no unused final squaring.
@@ -229,9 +251,9 @@ namespace atl::graph {
 		template<std::copyable Value, binary_operation<Value> Operation>
 		[[nodiscard]] constexpr Value functional_graph_power(Value value, uint64 exponent, Value identity, Operation const &operation) {
 			while (exponent != 0) {
-				if (exponent & 1) identity = std::invoke(std::as_const(operation), identity, value);
+				if (exponent & 1) identity = detail::functional_graph_compose<Value>(operation, identity, value);
 				exponent >>= 1;
-				if (exponent != 0) value = std::invoke(std::as_const(operation), value, value);
+				if (exponent != 0) value = detail::functional_graph_compose<Value>(operation, value, value);
 			}
 			return identity;
 		}
@@ -244,7 +266,7 @@ namespace atl::graph {
 
 			/** @brief Invoke ordered composition; monoid laws and representability are documented preconditions. */
 			[[nodiscard]] constexpr Value operator()(Value const &left, Value const &right) const {
-				return std::invoke(std::as_const(operation), left, right);
+				return detail::functional_graph_compose<Value>(operation, left, right);
 			}
 		};
 
@@ -265,7 +287,7 @@ namespace atl::graph {
 												   std::vector<Value> const &values, Value identity, Operation operation)
 				: identity_(std::move(identity)), operation_(std::move(operation)) {
 				auto const n = decomposition.cycles.members.size();
-				functional_graph_check_fold_size(n);
+				detail::functional_graph_check_fold_size(n);
 				prefix_.assign(n, identity_);
 				suffix_.assign(n, identity_);
 				std::vector<Value> cycle_values;
@@ -276,15 +298,22 @@ namespace atl::graph {
 					Value fold = identity_;
 					for (std::size_t p = begin; p < end; ++p) {
 						prefix_[p] = fold;
-						fold = std::invoke(std::as_const(operation_), fold, cycle_values[p]);
+						fold = detail::functional_graph_compose<Value>(operation_, fold, cycle_values[p]);
 					}
 					fold = identity_;
 					for (std::size_t p = end; p-- > begin;) {
-						fold = std::invoke(std::as_const(operation_), cycle_values[p], fold);
+						fold = detail::functional_graph_compose<Value>(operation_, cycle_values[p], fold);
 						suffix_[p] = fold;
 					}
 				}
 				intervals_.emplace(std::move(cycle_values), identity_, functional_graph_operation<Value, Operation>{operation_});
+			}
+
+			/** @brief Discard all preprocessing after a failed owning assignment. */
+			constexpr void clear() noexcept {
+				prefix_.clear();
+				suffix_.clear();
+				intervals_.reset();
 			}
 
 			/** @brief Fold steps cycle edges from root, in O(log n + log(steps+1)) operations. */
@@ -295,16 +324,16 @@ namespace atl::graph {
 				auto const length = end - begin;
 				Value result = identity_;
 				if (steps >= length) {
-					Value lap = std::invoke(std::as_const(operation_), suffix_[position], prefix_[position]);
-					result = functional_graph_power(std::move(lap), steps / length, identity_, operation_);
+					Value lap = detail::functional_graph_compose<Value>(operation_, suffix_[position], prefix_[position]);
+					result = detail::functional_graph_power(std::move(lap), steps / length, identity_, operation_);
 				}
 				uint64 const residue = steps % length;
 				atl_assert(residue < length);
 				auto const remaining = std::size_t(residue);
 				if (remaining <= end - position)
-					return std::invoke(std::as_const(operation_), result, intervals_->fold(position, position + remaining));
-				result = std::invoke(std::as_const(operation_), result, suffix_[position]);
-				return std::invoke(std::as_const(operation_), result, intervals_->fold(begin, begin + remaining - (end - position)));
+					return detail::functional_graph_compose<Value>(operation_, result, intervals_->fold(position, position + remaining));
+				result = detail::functional_graph_compose<Value>(operation_, result, suffix_[position]);
+				return detail::functional_graph_compose<Value>(operation_, result, intervals_->fold(begin, begin + remaining - (end - position)));
 			}
 		};
 
@@ -347,7 +376,7 @@ namespace atl::graph {
 							// The first preorder child is heavy; every other child starts a chain.
 							bool const is_heavy = parent != none && forest.entry_time(parent) + 1 == p;
 							head_[v] = is_heavy ? head_[parent] : v;
-							prefix_[v] = is_heavy ? Value(std::invoke(std::as_const(operation_), values[v], prefix_[parent])) : values[v];
+							prefix_[v] = is_heavy ? detail::functional_graph_compose<Value>(operation_, values[v], prefix_[parent]) : values[v];
 						}
 					}
 				}
@@ -359,8 +388,8 @@ namespace atl::graph {
 				requires functional_graph_value_range<Values, Value>
 			[[nodiscard]] static constexpr auto inputs(Successors &&successors, Values &&values) {
 				atl_assert(std::ranges::size(successors) <= functional_graph_maximum_fold_vertices);
-				auto owned_successors = functional_graph_input(std::forward<Successors>(successors));
-				auto owned_values = functional_graph_values<Value>(std::forward<Values>(values), owned_successors.size());
+				auto owned_successors = detail::functional_graph_input(std::forward<Successors>(successors));
+				auto owned_values = detail::functional_graph_values<Value>(std::forward<Values>(values), owned_successors.size());
 				return std::pair(std::move(owned_successors), std::move(owned_values));
 			}
 
@@ -369,6 +398,37 @@ namespace atl::graph {
 				: functional_graph_walk_engine(owned.first, owned.second, std::move(identity), std::move(operation), validated_successors) {}
 
 		public:
+			/** @brief Independent copy of the preprocessing. */
+			constexpr functional_graph_walk_engine(functional_graph_walk_engine const &) = default;
+			/** @brief Transfer the preprocessing; the source has no vertices. */
+			constexpr functional_graph_walk_engine(functional_graph_walk_engine &&) = default;
+			/** @brief Transfer the owned preprocessing. */
+			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine &&) = default;
+
+			/** @brief Copy with the basic guarantee; a failed member assignment leaves no vertices. */
+			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine const &other) {
+				if (this == std::addressof(other)) return *this;
+				functional_graph_walk_engine copy(other);
+				try {
+					*this = std::move(copy);
+				} catch (...) {
+					auto &decomposition = topology_.decomposition;
+					decomposition.cycle_id.clear();
+					decomposition.cycle_position.clear();
+					decomposition.depth_to_cycle.clear();
+					decomposition.cycle_root.clear();
+					decomposition.cycles.offsets.clear();
+					decomposition.cycles.members.clear();
+					topology_.forest.reset();
+					cycles_.clear();
+					upward_.reset();
+					head_.clear();
+					prefix_.clear();
+					throw;
+				}
+				return *this;
+			}
+
 			/** @brief Own and preprocess inputs; asserted graph/value-count bounds match the public walk index. */
 			template<successor_range Successors, typename Values>
 				requires functional_graph_value_range<Values, Value>
@@ -393,24 +453,24 @@ namespace atl::graph {
 				Value fold = identity_;
 				if (tail_steps) {
 					auto const &forest = *topology_.forest;
-					vertex_id const top = forest.ancestor(start, functional_graph_id(std::size_t(tail_steps)));
+					vertex_id const top = forest.ancestor(start, detail::functional_graph_id(std::size_t(tail_steps)));
 					if constexpr (IsPrefix) {
 						vertex_id v = start;
 						while (head_[v] != head_[top]) {
-							fold = std::invoke(std::as_const(operation_), fold, prefix_[v]);
+							fold = detail::functional_graph_compose<Value>(operation_, fold, prefix_[v]);
 							v = forest.parent(head_[v]);
 						}
-						fold = std::invoke(std::as_const(operation_), fold, upward_->fold(size() - 1 - forest.entry_time(v), size() - 1 - forest.entry_time(top)));
+						fold = detail::functional_graph_compose<Value>(operation_, fold, upward_->fold(size() - 1 - forest.entry_time(v), size() - 1 - forest.entry_time(top)));
 					} else {
 						auto const append_interval = [&](uint32 l, uint32 r, [[maybe_unused]] bool is_reversed) {
 							atl_assert(is_reversed);
-							fold = std::invoke(std::as_const(operation_), fold, upward_->fold(size() - r, size() - l));
+							fold = detail::functional_graph_compose<Value>(operation_, fold, upward_->fold(size() - r, size() - l));
 						};
 						forest.path(start, top, append_interval, false);
 					}
 				}
 				if (steps > tail_steps)
-					fold = std::invoke(std::as_const(operation_), fold, cycles_.fold(decomp, decomp.cycle_root[start], steps - tail_steps));
+					fold = detail::functional_graph_compose<Value>(operation_, fold, cycles_.fold(decomp, decomp.cycle_root[start], steps - tail_steps));
 				return {endpoint, std::move(fold)};
 			}
 		};
@@ -464,6 +524,8 @@ namespace atl::graph {
 	 * values[v] is the value of the step v -> successors[v]; walk(v,k) folds the k values of the
 	 * vertices it leaves (start included, endpoint excluded), in traversal order.
 	 * No inverse, commutativity or idempotence is required. Copies own independent storage.
+	 * Copy assignment gives the basic exception guarantee; a failed member assignment may leave an empty index.
+	 * Moved-from indices are valid and empty.
 	 * @tparam Value Copyable outgoing-edge value.
 	 * @tparam Operation Copyable const-invocable binary operation returning a value convertible to Value.
 	 * @pre Operation is associative, stable/pure, identity is two-sided, and every intermediate fold

@@ -266,3 +266,106 @@ TEST_CASE("topological_order: unrelated edge_count members are not graph require
 	REQUIRE(answer.order.size() == 8192);
 	REQUIRE(std::ranges::is_sorted(answer.order));
 }
+
+namespace topological_audit {
+	struct answer {
+		virtual operator bool() const { return false; }
+
+		virtual ~answer() = default;
+	};
+
+	struct yes : answer {
+		operator bool() const override { return true; }
+	};
+
+	struct compare {
+		bool descending;
+
+		answer const &operator()(g::vertex_id a, g::vertex_id b) const {
+			static answer no;
+			static yes affirmative;
+			return (descending ? a > b : a < b) ? static_cast<answer const &>(affirmative) : no;
+		}
+	};
+
+	struct rvalue_compare {
+		bool operator()(g::vertex_id &&a, g::vertex_id &&b) const { return a < b; }
+	};
+
+	struct immovable_compare {
+		immovable_compare() = default;
+		immovable_compare(immovable_compare const &) = delete;
+		immovable_compare(immovable_compare &&) = delete;
+
+		bool operator()(g::vertex_id a, g::vertex_id b) const { return a < b; }
+	};
+
+	struct adl_compare {
+		bool operator()(g::vertex_id a, g::vertex_id b) const { return a < b; }
+	};
+
+	[[maybe_unused]] void lexicographic_topological_order(std::vector<std::vector<g::vertex_id>> const &, adl_compare, g::topological_order_result &) {}
+}
+
+TEST_CASE("topological order: comparator conversions and operand categories are preserved", "[graph]") {
+	std::vector<std::vector<g::vertex_id>> graph(2);
+	REQUIRE(g::lexicographic_topological_order(graph, topological_audit::compare{false}).order[0] == 0);
+	REQUIRE(g::lexicographic_topological_order(graph, topological_audit::compare{true}).order[0] == 1);
+	REQUIRE(g::lexicographic_topological_order(graph, topological_audit::rvalue_compare{}).order[0] == 0);
+	REQUIRE(g::lexicographic_topological_order(graph, topological_audit::immovable_compare{}).order[0] == 0);
+	REQUIRE(g::lexicographic_topological_order(graph, topological_audit::adl_compare{}).order.size() == 2);
+}
+
+namespace topological_order_adl_audit {
+	struct graph {
+		std::size_t vertex_count() const { return 1; }
+
+		std::span<unsigned const> out_edges([[maybe_unused]] unsigned u) const { return {}; }
+	};
+
+	[[maybe_unused]] void topological_order(graph const &, atl::graph::topological_order_result &) {}
+
+}
+
+TEST_CASE("topological_order: owning calls ignore unrelated ADL overloads", "[graph]") {
+	topological_order_adl_audit::graph net;
+	REQUIRE(atl::graph::topological_order(net).order.size() == 1);
+}
+
+namespace topological_count_audit {
+	struct row {
+		struct iterator {
+			using value_type = unsigned;
+			using difference_type = atl::int16;
+			using iterator_concept = std::forward_iterator_tag;
+			unsigned position = 0;
+
+			unsigned operator*() const { return 0; }
+
+			iterator &operator++() {
+				++position;
+				return *this;
+			}
+
+			iterator operator++(int) {
+				auto old = *this;
+				++*this;
+				return old;
+			}
+
+			bool operator==(iterator const &) const = default;
+		};
+
+		iterator begin() const { return {0}; }
+
+		iterator end() const { return {65536}; }
+	};
+}
+
+TEST_CASE("topological order: unsized row counts do not wrap the iterator difference type", "[graph]") {
+	topological_count_audit::row edges;
+	STATIC_REQUIRE_FALSE(std::ranges::sized_range<decltype(edges)>);
+	REQUIRE(g::detail::topological_order_row_size(edges) == 65536);
+	std::vector<topological_count_audit::row> graph(1);
+	REQUIRE(g::detail::topological_order_small_degrees(graph));
+}

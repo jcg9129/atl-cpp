@@ -30,13 +30,28 @@ namespace atl::graph {
 	concept vertex_compare = std::strict_weak_order<Compare &, vertex_id, vertex_id>;
 
 	namespace detail {
+		/** @brief Arc-count bound for one row; saturates above the 32-bit degree limit. */
+		template<std::ranges::input_range Row>
+		[[nodiscard]] constexpr uint64 topological_order_row_size(Row &&row) {
+			if constexpr (std::ranges::sized_range<Row>)
+				return uint64(std::ranges::size(row));
+			else {
+				uint64 count = 0;
+				for (auto it = std::ranges::begin(row); it != std::ranges::end(row); ++it) {
+					++count;
+					if (count > (std::numeric_limits<uint32>::max)()) break;
+				}
+				return count;
+			}
+		}
+
 		/** @brief Whether the total arc count bounds every in-degree to 32 bits. */
 		template<scannable_graph Graph>
 		constexpr bool topological_order_small_degrees(Graph const &g) {
 			auto constexpr limit = (std::numeric_limits<uint32>::max)();
 			uint64 m = 0;
 			for (vertex_id u = 0; u < graph::vertex_count(g); ++u) {
-				auto const count = uint64(std::ranges::distance(graph::out_edges(g, u)));
+				auto const count = detail::topological_order_row_size(graph::out_edges(g, u));
 				if (count > limit - m) return false;
 				m += count;
 			}
@@ -74,10 +89,10 @@ namespace atl::graph {
 
 		/** @brief Kahn traversal with a degree buffer selected from the arc count. */
 		template<bool UsesHeap, scannable_graph Graph, vertex_compare Compare, typename Degree>
-		constexpr void topological_order_run(Graph const &g, Compare cmp, std::vector<Degree> &degree, topological_order_result &result) {
+		constexpr void topological_order_run(Graph const &g, Compare &&cmp, std::vector<Degree> &degree, topological_order_result &result) {
 			atl_assert(graph::vertex_count(g) < none);
 			auto const n = graph::vertex_count(g);
-			topological_order_count_degrees(g, degree);
+			detail::topological_order_count_degrees(g, degree);
 			// assign, not resize: GCC 15 -O3 reports a false -Warray-bounds on resize here.
 			result.order.assign(n, 0);
 			auto *const order = result.order.data();
@@ -87,7 +102,7 @@ namespace atl::graph {
 			auto const heap_begin = result.order.rbegin();
 			// Standard heap algorithms expose the greatest element under their
 			// comparator; reverse the arguments to expose the user's smallest.
-			auto heap_cmp = [&cmp](vertex_id a, vertex_id b) { return std::invoke(cmp, b, a); };
+			auto heap_cmp = [&cmp](vertex_id a, vertex_id b) -> bool { return std::invoke(cmp, vertex_id(b), vertex_id(a)); };
 			auto enqueue = [&](vertex_id v) {
 				if constexpr (UsesHeap) {
 					order[n - 1 - ready++] = v;
@@ -167,16 +182,16 @@ namespace atl::graph {
 
 		/** @brief Dispatch once, keeping the counter width out of the hot loops. */
 		template<bool UsesHeap, scannable_graph Graph, vertex_compare Compare>
-		constexpr void topological_order_dispatch(Graph const &g, Compare cmp, topological_order_result &out) {
+		constexpr void topological_order_dispatch(Graph const &g, Compare &cmp, topological_order_result &out) {
 			atl_assert(graph::vertex_count(g) < none);
 			out.cycle.clear();
-			if (topological_order_small_degrees(g)) {
+			if (detail::topological_order_small_degrees(g)) {
 				// The cycle is unused during Kahn: retain its storage for narrow degrees.
 				out.cycle.assign(graph::vertex_count(g), 0);
-				topological_order_run<UsesHeap>(g, std::move(cmp), out.cycle, out);
+				detail::topological_order_run<UsesHeap>(g, cmp, out.cycle, out);
 			} else {
 				std::vector<uint64> degree(graph::vertex_count(g));
-				topological_order_run<UsesHeap>(g, std::move(cmp), degree, out);
+				detail::topological_order_run<UsesHeap>(g, cmp, degree, out);
 			}
 		}
 	}
@@ -194,7 +209,8 @@ namespace atl::graph {
 	 */
 	template<detail::scannable_graph Graph>
 	constexpr void topological_order(Graph const &g, topological_order_result &out) {
-		detail::topological_order_dispatch<false>(g, std::less<>{}, out);
+		auto cmp = std::less<>{};
+		detail::topological_order_dispatch<false>(g, cmp, out);
 	}
 
 	/**
@@ -207,7 +223,7 @@ namespace atl::graph {
 	 */
 	template<detail::scannable_graph Graph, vertex_compare Compare>
 	constexpr void lexicographic_topological_order(Graph const &g, Compare cmp, topological_order_result &out) {
-		detail::topological_order_dispatch<true>(g, std::move(cmp), out);
+		detail::topological_order_dispatch<true>(g, cmp, out);
 	}
 
 	/** @brief Owning FIFO topological order or cycle; see the reuse overload.
@@ -218,7 +234,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr topological_order_result topological_order(Graph const &g) {
 		topological_order_result out;
-		topological_order(g, out);
+		graph::topological_order(g, out);
 		detail::topological_order_release_scratch(out);
 		return out;
 	}
@@ -232,7 +248,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph, vertex_compare Compare = std::less<>>
 	[[nodiscard]] constexpr topological_order_result lexicographic_topological_order(Graph const &g, Compare cmp = {}) {
 		topological_order_result out;
-		lexicographic_topological_order(g, std::move(cmp), out);
+		detail::topological_order_dispatch<true>(g, cmp, out);
 		detail::topological_order_release_scratch(out);
 		return out;
 	}

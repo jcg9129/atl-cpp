@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 namespace g = atl::graph;
 using lit = g::two_sat::literal;
 
@@ -153,4 +154,29 @@ TEST_CASE("two_sat: mixed helpers and repeated auxiliary encodings against enume
 			});
 		}
 	}
+}
+
+TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]") {
+	g::two_sat destination(2);
+	destination.force({1, true});
+	g::two_sat source(1);
+	for (int i = 0; i < 1024; ++i) source.force({0, true});
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(threw);
+	auto answer = destination.solve();
+	REQUIRE(answer);
+	REQUIRE(answer->size() == 2);
+	REQUIRE((*answer)[1] == 1);
+	auto moved = std::move(destination);
+	REQUIRE(destination.solve()->empty());
+	destination = std::move(moved);
+	REQUIRE(moved.solve()->empty());
+	REQUIRE(destination.solve()->size() == 2);
 }
