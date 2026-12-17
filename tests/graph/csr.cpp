@@ -3,6 +3,7 @@
 #include <catch2/catch.hpp>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <random>
 #include <type_traits>
@@ -628,6 +629,13 @@ TEST_CASE("csr: scalar diagnostics compare integral signs without conversions", 
 	g::csr<csr_refix3::signed_to_unsigned_edge> graph(1, positive);
 	REQUIRE(graph.out_edges(0)[0].weight == 7);
 	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix3::signed_to_unsigned_edge>(1, negative); }));
+}
+
+TEST_CASE("csr: NaN weights are preserved in assert builds", "[graph]") {
+	g::arc<double> arcs[]{{0, 0, std::numeric_limits<double>::quiet_NaN()}};
+	g::csr<g::edge<double>> graph(1, arcs);
+	double const w = graph.out_edges(0)[0].weight;
+	REQUIRE(w != w);
 }
 
 TEST_CASE("csr: character enum pointer and boolean scalar weights remain usable", "[graph]") {

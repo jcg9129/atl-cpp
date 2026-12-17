@@ -90,6 +90,9 @@ namespace atl::graph {
 						  && !std::same_as<Actual, bool> && !std::same_as<Expected, bool>)
 				// Promotion also admits character weights to cmp_equal.
 				atl_assert(std::cmp_equal(+actual, +expected));
+			else if constexpr (std::floating_point<Actual> && std::floating_point<Expected>)
+				// a preserved NaN compares unequal to itself
+				atl_assert(actual == expected || (actual != actual && expected != expected));
 			else
 				atl_assert(static_cast<bool>(actual == expected));
 		}
