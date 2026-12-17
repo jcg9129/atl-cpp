@@ -20,7 +20,8 @@ namespace atl::graph {
 	 *        @ref atl::graph::csr row table, minus the graph interface — at most two allocations
 	 *        independent of the number of groups.
 	 * @pre Public arrays preserve the stated offsets invariant; group slices
-	 * are invalidated by changes to members storage or destruction of its owner.
+	 * are invalidated by copy assignment, reallocation or destruction of members storage,
+	 * and mutations that destroy or replace their elements, even if the allocation is reused.
 	 */
 	struct vertex_groups {
 		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty allowed only with empty members
@@ -43,7 +44,9 @@ namespace atl::graph {
 			other.members.clear();
 		}
 
-		/** @brief Copy with the basic exception guarantee; failure leaves empty groups. */
+		/** @brief Copy with the basic exception guarantee; failure leaves empty groups.
+		 * Invalidates spans into members, even when its allocation is reused.
+		 */
 		constexpr vertex_groups &operator=(vertex_groups const &other) {
 			if (this == std::addressof(other)) return *this;
 			try {

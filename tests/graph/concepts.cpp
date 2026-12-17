@@ -546,3 +546,82 @@ TEST_CASE("out_edges: indexed rows preserve references and owning values", "[gra
 	auto owned = g::out_edges(generated, 0);
 	REQUIRE(owned[0] == 0);
 }
+
+namespace concepts_refix3 {
+	using Row = std::array<int, 1>;
+
+	struct indexed_rows {
+		using value_type = Row;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using D = difference_type;
+
+		Row const *p{};
+
+		Row const &operator*() const { return *p; }
+
+		Row const &operator[](D i) const { return p[i]; }
+
+		// A separate indexing convention for unsigned labels.
+		Row const &operator[](g::vertex_id i) const {
+			return p[i ^ 1u];
+		}
+
+		auto operator<=>(indexed_rows const &) const = default;
+
+		indexed_rows &operator+=(D n) {
+			p += n;
+			return *this;
+		}
+
+		indexed_rows &operator-=(D n) {
+			p -= n;
+			return *this;
+		}
+
+		indexed_rows &operator++() { return *this += 1; }
+
+		indexed_rows &operator--() { return *this -= 1; }
+
+		indexed_rows operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		indexed_rows operator--(int) {
+			auto x = *this;
+			--*this;
+			return x;
+		}
+
+		friend indexed_rows operator+(indexed_rows i, D n) { return i += n; }
+
+		friend indexed_rows operator+(D n, indexed_rows i) { return i += n; }
+
+		friend indexed_rows operator-(indexed_rows i, D n) { return i -= n; }
+
+		friend D operator-(indexed_rows a, indexed_rows b) { return a.p - b.p; }
+	};
+}
+
+template<>
+struct atl::graph::graph_traits<unsigned short> {
+	static unsigned target(unsigned short e) { return unsigned(e) ^ 1U; }
+};
+
+TEST_CASE("graph accessors: integral traits override the plain endpoint interpretation", "[graph]") {
+	auto graph = g::csr<unsigned short>::adopt({0, 1, 1}, {0});
+	REQUIRE(g::target(graph.out_edges(0)[0]) == 1);
+	REQUIRE(g::target(static_cast<unsigned short>(1)) == 0);
+}
+
+TEST_CASE("out_edges: range indexing uses the iterator difference type", "[graph]") {
+	using iterator = concepts_refix3::indexed_rows;
+	concepts_refix3::Row rows[]{{1}, {0}};
+	auto graph = std::ranges::subrange(iterator{rows}, iterator{rows + 2});
+	STATIC_REQUIRE(std::random_access_iterator<iterator>);
+	STATIC_REQUIRE(g::adjacency_graph<decltype(graph)>);
+	REQUIRE(g::out_edges(graph, 0)[0] == 1);
+	REQUIRE(g::out_edges(graph, 1)[0] == 0);
+}

@@ -106,15 +106,22 @@ without graph-traits accessor customizations uses the target alone. Compact inte
 storage, such as `unsigned short`, must represent every target; this conversion is
 checked in assert builds only and can truncate when assertions are disabled.
 Ordinary aggregates with named fields use designated initialization of `.to` and
-optional `.from`/`.weight`. Other class types use non-narrowing list initialization:
+optional `.from`/`.weight`. Other class or union types use non-narrowing list initialization:
 `Edge{vertex_id(to)}` or `Edge{vertex_id(to), weight}`, and the corresponding
 list-edge forms with `vertex_id(from)`. Endpoints are prvalues; implicit construction
 must produce self-contained endpoint storage. Borrowing representations require
 an explicit projection with a suitable lifetime. The input weight is read once and
 used as a const lvalue in both the constraint and construction.
-Constructed targets, sources and weights must round-trip through their accessors
-where equality is available (checked in assert builds only, including member and
-bit-field storage). Equality is not an admission requirement. Use an explicit
+Constructed targets and sources must round-trip through their accessors (checked
+in assert builds only, including member and bit-field storage). Weight comparisons
+are restricted to scalar types (arithmetic, enum or pointer) on both sides, when
+equality is available. Assert builds snapshot the input scalar weight before
+construction, so later accessor calls cannot change the expected value. Non-bool
+integral comparisons use `std::cmp_equal`; other scalar comparisons use ordinary
+C++ equality, which can round integers in mixed integer/floating comparisons.
+Non-scalar weights are not compared, even if they declare equality. Equality is
+not an admission requirement. Boolean CSR storage is excluded because
+`std::vector<bool>` cannot back contiguous spans. Use an explicit
 projection for a different field layout or an intentional narrowing conversion.
 
 | Signature | Result / semantics | Complexity |
@@ -129,7 +136,7 @@ projection for a different field layout or an intentional narrowing conversion.
 | `constexpr std::span<Edge const> out_edges(vertex_id u) const` | read-only row | O(1) |
 | `constexpr std::size_t out_degree(vertex_id u) const` | row length | O(1) |
 
-Integral storage uses the target alone. Member-convention aggregates initialize
+Ordinary integral storage uses the target alone. Member-convention aggregates initialize
 `.to` and optional `.from`/`.weight` by name. Other types use `Edge{target}` or
 `Edge{target, weight}`; list-edge storage uses `Edge{source, target}` or
 `Edge{source, target, weight}`. The reverse direction uses `source(a)` directly,
@@ -428,8 +435,10 @@ flat indexing asserts a valid group. Public array mutations must preserve the
 invariants: nonempty nondecreasing offsets start at zero, and
 `offsets.back() == members.size()` when offsets is nonempty. Empty offsets are
 allowed only with empty members, including copies of moved-from groups. Component
-ids remain valid. Spans are invalidated when their
-members storage is destroyed or reallocated. Results of `groups()` own independent storage.
+ids remain valid. Spans into `members` are invalidated by copy assignment, by
+storage destruction or reallocation, and by any mutation that destroys or replaces
+their elements, even when the allocation is reused. Results of `groups()` own
+independent storage.
 
 Historical benchmark tables below retain the former names: `groups()` meant
 nested vectors and `grouped()` meant the flat storage now returned by `groups()`.

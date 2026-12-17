@@ -614,3 +614,125 @@ TEST_CASE("assignment: proxy conversion uses the dereference value category in b
 	REQUIRE(result.cost == 7);
 	REQUIRE(result.col_to_row.size() == 1);
 }
+
+namespace assignment_refix3 {
+	template<typename T>
+	struct indexed_iterator {
+		using value_type = T;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using D = difference_type;
+
+		static inline int increments = 0;
+		T const *p{};
+
+		T const &operator*() const { return *p; }
+
+		T const &operator[](D n) const { return p[n]; }
+
+		T const &operator[]([[maybe_unused]] std::size_t n) const { throw 1; }
+
+		auto operator<=>(indexed_iterator const &) const = default;
+
+		indexed_iterator &operator+=(D n) {
+			p += n;
+			return *this;
+		}
+
+		indexed_iterator &operator-=(D n) {
+			p -= n;
+			return *this;
+		}
+
+		indexed_iterator &operator++() {
+			++increments;
+			++p;
+			return *this;
+		}
+
+		indexed_iterator &operator--() {
+			--p;
+			return *this;
+		}
+
+		indexed_iterator operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		indexed_iterator operator--(int) {
+			auto x = *this;
+			--*this;
+			return x;
+		}
+
+		friend indexed_iterator operator+(indexed_iterator i, D n) { return i += n; }
+
+		friend indexed_iterator operator+(D n, indexed_iterator i) { return i += n; }
+
+		friend indexed_iterator operator-(indexed_iterator i, D n) { return i -= n; }
+
+		friend D operator-(indexed_iterator a, indexed_iterator b) { return a.p - b.p; }
+	};
+
+	struct cost {
+		static inline unsigned moves = 0;
+		int value = 0;
+		cost() = default;
+
+		explicit cost(int n) : value(n) {}
+
+		cost(cost const &) = default;
+
+		cost(cost &&other) noexcept : value(other.value) { ++moves; }
+
+		cost &operator=(cost const &) = default;
+		cost &operator=(cost &&) = default;
+
+		operator long long() const { return value; }
+	};
+}
+
+template<>
+struct std::numeric_limits<assignment_refix3::cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: tall transpose indexes rows without per-cell increments", "[graph]") {
+	using iterator = assignment_refix3::indexed_iterator<int>;
+	int values[]{1, 2};
+	auto row = std::ranges::subrange(iterator{values}, iterator{values + 2});
+	STATIC_REQUIRE(std::random_access_iterator<iterator>);
+	for (int n : {3, 6, 12, 24, 65}) {
+		std::vector<decltype(row)> matrix(std::size_t(n), row);
+		STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+		iterator::increments = 0;
+		REQUIRE(g::assignment(matrix).cost == 3);
+		REQUIRE(iterator::increments == 0);
+	}
+	// A second column tile must index from the beginning of the row too.
+	std::vector<int> values_wide(40, 1);
+	auto wide_row = std::ranges::subrange(iterator{values_wide.data()}, iterator{values_wide.data() + values_wide.size()});
+	std::vector<decltype(wide_row)> matrix(65, wide_row);
+	iterator::increments = 0;
+	REQUIRE(g::assignment(matrix).cost == 40);
+	REQUIRE(iterator::increments == 0);
+}
+
+TEST_CASE("assignment: outer indexing uses its iterator difference type in both shapes", "[graph]") {
+	using row = std::array<int, 2>;
+	using iterator = assignment_refix3::indexed_iterator<row>;
+	row rows[]{{1, 8}, {9, 2}, {7, 6}};
+	auto tall = std::ranges::subrange(iterator{rows}, iterator{rows + 3});
+	STATIC_REQUIRE(g::cost_matrix<decltype(tall)>);
+	REQUIRE(g::assignment(tall).cost == 3);
+	auto wide = std::ranges::subrange(iterator{rows}, iterator{rows + 1});
+	REQUIRE(g::assignment(wide).cost == 1);
+}
+
+TEST_CASE("assignment: flat construction directly emplaces cost values", "[graph]") {
+	using cost = assignment_refix3::cost;
+	cost matrix[2][3]{{cost(1), cost(5), cost(9)}, {cost(6), cost(2), cost(8)}};
+	cost::moves = 0;
+	REQUIRE(g::assignment<long long>(matrix).cost == 3);
+	REQUIRE(cost::moves == 0);
+}

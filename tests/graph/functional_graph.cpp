@@ -768,3 +768,16 @@ static_assert(std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<u
 static_assert(!std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<int, functional_refix::throwing_move_add>>);
 static_assert(std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<unsigned, std::plus<unsigned>, true>>);
 static_assert(!std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<int, functional_refix::throwing_move_add, true>>);
+
+namespace functional_refix3 {
+	template<typename Operation>
+	concept admitted = requires { typename g::detail::functional_graph_walk_engine<int, Operation, false>; };
+}
+
+TEST_CASE("functional graph: nonassignable operations are rejected before move assignment", "[graph]") {
+	[[maybe_unused]] auto operation = [bias = 0](int a, int b) { return a + b + bias; };
+	STATIC_REQUIRE_FALSE(std::is_move_assignable_v<decltype(operation)>);
+	STATIC_REQUIRE_FALSE(functional_refix3::admitted<decltype(operation)>);
+	STATIC_REQUIRE(functional_refix3::admitted<std::plus<int>>);
+	STATIC_REQUIRE(std::is_move_assignable_v<g::detail::functional_graph_walk_engine<int, std::plus<int>, false>>);
+}

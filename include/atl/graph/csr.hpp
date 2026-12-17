@@ -47,7 +47,7 @@ namespace atl::graph {
 		concept ordinary_edge_storage = !traits_target<Edge> && !traits_source<Edge> && !traits_weight<Edge>
 									 && !traits_capacity<Edge> && !traits_lower<Edge> && !traits_cost<Edge>;
 
-		// Keep the input weight alive and unchanged for assert-only round trips.
+		// Bind the input weight as a const lvalue for construction.
 		// Both admission and construction use this same const lvalue expression.
 		template<typename A>
 		using adjacent_input_weight_t = std::add_lvalue_reference_t<std::add_const_t<
@@ -80,7 +80,7 @@ namespace atl::graph {
 		concept adjacent_buildable = adjacency_edge<Edge> && std::default_initializable<Edge>
 								  && std::movable<Edge> && list_edge<A>
 								  && ((std::integral<Edge> && ordinary_edge_storage<Edge>)
-									  || (std::is_class_v<Edge> && (std::is_aggregate_v<Edge> && ordinary_edge_storage<Edge> ? adjacent_member_buildable<Edge, A> : adjacent_constructor_buildable<Edge, A>)));
+									  || ((std::is_class_v<Edge> || std::is_union_v<Edge>) && (std::is_aggregate_v<Edge> && ordinary_edge_storage<Edge> ? adjacent_member_buildable<Edge, A> : adjacent_constructor_buildable<Edge, A>)));
 
 		/** @brief Build from already extracted endpoints, reading the input weight once. */
 		template<typename Edge, list_edge A>
@@ -108,14 +108,35 @@ namespace atl::graph {
 							return Edge{vertex_id(to), weight...};
 					};
 #ifdef ATL_ASSERT
-					Edge result = initialize();
-					if constexpr (requires { static_cast<bool>(graph::target(result) == to); })
-						atl_assert(static_cast<bool>(graph::target(result) == to));
-					if constexpr (list_edge<Edge> && requires { static_cast<bool>(graph::source(result) == from); })
-						atl_assert(static_cast<bool>(graph::source(result) == from));
-					if constexpr (weighted_adjacency_edge<Edge> && requires { (static_cast<bool>(graph::weight(result) == weight) && ...); })
-						atl_assert((static_cast<bool>(graph::weight(result) == weight) && ...));
-					return result;
+					auto checked_initialize = [&]() -> Edge {
+						Edge result = initialize();
+						atl_assert(graph::target(result) == to);
+						if constexpr (list_edge<Edge>) atl_assert(graph::source(result) == from);
+						return result;
+					};
+					if constexpr (weighted_adjacency_edge<Edge>) {
+						using InputWeight = std::remove_cvref_t<decltype((weight, ...))>;
+						using StoredWeight = edge_weight_t<Edge>;
+						// Restrict diagnostics to scalar weights: an equality declaration
+						// for a container need not have an instantiable body.
+						if constexpr ((std::is_arithmetic_v<InputWeight> || std::is_enum_v<InputWeight> || std::is_pointer_v<InputWeight>)
+									  && (std::is_arithmetic_v<StoredWeight> || std::is_enum_v<StoredWeight> || std::is_pointer_v<StoredWeight>)) {
+							InputWeight const snapshot((weight, ...));
+							Edge result = checked_initialize();
+							auto validate_weight = []<typename Actual, typename Expected>(Actual const &actual, Expected const &expected) {
+								if constexpr (std::integral<Actual> && std::integral<Expected>
+											  && !std::same_as<std::remove_cv_t<Actual>, bool> && !std::same_as<std::remove_cv_t<Expected>, bool>)
+									// Promotion also admits character weights to cmp_equal.
+									atl_assert(std::cmp_equal(+actual, +expected));
+								else if constexpr (requires { static_cast<bool>(actual == expected); })
+									atl_assert(static_cast<bool>(actual == expected));
+							};
+							validate_weight(graph::weight(result), snapshot);
+							return result;
+						} else
+							return checked_initialize();
+					} else
+						return checked_initialize();
 #else
 					return initialize();
 #endif
@@ -166,6 +187,7 @@ namespace atl::graph {
 	 *           @ref atl::graph::adjacency_edge).
 	 */
 	template<adjacency_edge Edge>
+		requires(!std::same_as<std::remove_cv_t<Edge>, bool>)
 	class csr {
 		/** @brief `n + 1` entries; the edges of `u` live in `[offset_[u], offset_[u + 1])`. */
 		std::vector<uint32> offset_;
@@ -226,7 +248,7 @@ namespace atl::graph {
 		using value_type = Edge;
 		/** @brief Independent copy of the owned state. */
 		constexpr csr(csr const &)
-			requires std::copy_constructible<Edge>
+			requires std::is_copy_constructible_v<Edge>
 		= default;
 
 		/** @brief Transfer ownership, leaving the source empty. */
@@ -234,7 +256,7 @@ namespace atl::graph {
 
 		/** @brief Copy with the strong exception guarantee. */
 		constexpr csr &operator=(csr const &other)
-			requires std::copy_constructible<Edge>
+			requires std::is_copy_constructible_v<Edge>
 		{
 			if (this == std::addressof(other)) return *this;
 			csr copy(other);

@@ -519,3 +519,133 @@ TEST_CASE("csr: equality is optional and input accessors are read once per conve
 	REQUIRE(g::weight(customized) == 7);
 	REQUIRE(csr_refix2::weight_reads == 1);
 }
+
+namespace csr_refix3 {
+	struct input {
+		g::vertex_id from, to;
+		unsigned payload;
+	};
+
+	struct output {
+		g::vertex_id to;
+		unsigned weight;
+	};
+
+	inline unsigned scratch = 0;
+
+	union union_edge {
+		g::vertex_id to;
+		unsigned other;
+	};
+
+	struct explicit_copy_edge {
+		g::vertex_id to{};
+		explicit_copy_edge() = default;
+
+		explicit explicit_copy_edge(g::vertex_id v) : to(v) {}
+
+		explicit explicit_copy_edge(explicit_copy_edge const &) = default;
+		explicit_copy_edge(explicit_copy_edge &&) = default;
+		explicit_copy_edge &operator=(explicit_copy_edge &&) = default;
+	};
+
+	struct signed_to_unsigned_edge {
+		g::vertex_id to{};
+		unsigned weight{};
+		signed_to_unsigned_edge() = default;
+
+		signed_to_unsigned_edge(g::vertex_id v, int w) : to(v), weight(unsigned(w)) {}
+	};
+
+	template<typename T>
+	concept admitted = requires { typename g::csr<T>; };
+}
+
+template<>
+struct atl::graph::graph_traits<csr_refix3::input> {
+	static unsigned const &weight(csr_refix3::input const &a) {
+		csr_refix3::scratch = a.payload;
+		return csr_refix3::scratch;
+	}
+};
+
+template<>
+struct atl::graph::graph_traits<csr_refix3::output> {
+	static unsigned const &target(csr_refix3::output const &e) {
+		csr_refix3::scratch = e.to;
+		return csr_refix3::scratch;
+	}
+};
+
+template<>
+struct atl::graph::graph_traits<bool> {
+	static unsigned target(bool e) { return unsigned(e); }
+};
+
+TEST_CASE("csr: scalar weight validation snapshots accessor scratch storage", "[graph]") {
+	csr_refix3::input arcs[]{{0, 0, 7}};
+	g::csr<csr_refix3::output> graph(1, arcs);
+	REQUIRE(graph.out_edges(0)[0].weight == 7);
+	auto both = g::csr<csr_refix3::output>::undirected(1, arcs);
+	REQUIRE(both.out_edges(0).size() == 2);
+	for (auto const &e : both.out_edges(0)) REQUIRE(e.weight == 7);
+}
+
+TEST_CASE("csr: union storage builds and boolean storage is rejected", "[graph]") {
+	STATIC_REQUIRE(g::adjacency_edge<bool>);
+	STATIC_REQUIRE_FALSE(csr_refix3::admitted<bool>);
+	g::arc<> arcs[]{{0, 1}};
+	STATIC_REQUIRE(std::constructible_from<g::csr<csr_refix3::union_edge>, std::size_t, decltype(arcs) const &>);
+	g::csr<csr_refix3::union_edge> graph(2, arcs);
+	REQUIRE(graph.out_edges(0)[0].to == 1);
+	auto both = g::csr<csr_refix3::union_edge>::undirected(2, arcs);
+	REQUIRE(both.out_edges(1)[0].to == 0);
+}
+
+TEST_CASE("csr: non-scalar weights do not instantiate container equality", "[graph]") {
+	using weight = std::vector<csr_refix2::opaque_weight>;
+	g::arc<weight> arcs[]{{0, 0, weight{{7}}}};
+	g::csr<g::edge<weight>> graph(1, arcs);
+	REQUIRE(graph.out_edges(0)[0].weight[0].value == 7);
+}
+
+TEST_CASE("csr: explicit copy constructors support independent graph copies", "[graph]") {
+	using edge = csr_refix3::explicit_copy_edge;
+	STATIC_REQUIRE(std::is_copy_constructible_v<edge>);
+	STATIC_REQUIRE_FALSE(std::copy_constructible<edge>);
+	STATIC_REQUIRE(std::is_copy_constructible_v<g::csr<edge>>);
+	STATIC_REQUIRE(std::is_copy_assignable_v<g::csr<edge>>);
+	g::arc<> arcs[]{{0, 1}};
+	g::csr<edge> source(2, arcs);
+	auto copied = source;
+	g::csr<edge> assigned(0, std::vector<g::arc<>>{});
+	assigned = source;
+	source = g::csr<edge>(0, std::vector<g::arc<>>{});
+	REQUIRE(copied.vertex_count() == 2);
+	REQUIRE(copied.out_edges(0)[0].to == 1);
+	REQUIRE(assigned.vertex_count() == 2);
+	REQUIRE(assigned.out_edges(0)[0].to == 1);
+	REQUIRE(copied.out_edges(0).data() != assigned.out_edges(0).data());
+}
+
+TEST_CASE("csr: scalar diagnostics compare integral signs without conversions", "[graph]") {
+	g::arc<int> positive[]{{0, 0, 7}}, negative[]{{0, 0, -1}};
+	g::csr<csr_refix3::signed_to_unsigned_edge> graph(1, positive);
+	REQUIRE(graph.out_edges(0)[0].weight == 7);
+	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_refix3::signed_to_unsigned_edge>(1, negative); }));
+}
+
+TEST_CASE("csr: character enum pointer and boolean scalar weights remain usable", "[graph]") {
+	enum class label { value = 7 };
+	auto exercise = []<typename Weight>(Weight value) {
+		g::arc<Weight> arcs[]{{0, 0, value}};
+		g::csr<g::edge<Weight>> graph(1, arcs);
+		REQUIRE(graph.out_edges(0)[0].weight == value);
+	};
+	exercise('a');
+	exercise(char16_t(7));
+	exercise(label::value);
+	int value = 7;
+	exercise(&value);
+	exercise(true);
+}

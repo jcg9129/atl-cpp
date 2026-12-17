@@ -408,11 +408,12 @@ namespace atl::graph {
 		auto const raw_rows = std::ranges::size(costs);
 		atl_assert(detail::assignment_size_fits(raw_rows));
 		std::size_t const rows = std::size_t(raw_rows);
+		using RowsDifference = std::ranges::range_difference_t<Matrix const>;
 		auto rows_it = std::ranges::begin(costs);
 		// a named row: libc++ rejects ranges::size on a proxy row prvalue
 		auto const raw_cols = [&]() -> std::size_t {
 			if (rows == 0) return 0;
-			auto &&first = rows_it[0];
+			auto &&first = rows_it[RowsDifference(0)];
 			auto const size = std::ranges::size(first);
 			atl_assert(detail::assignment_size_fits(size));
 			return std::size_t(size);
@@ -432,7 +433,7 @@ namespace atl::graph {
 					{
 						auto row_it = std::ranges::begin(row);
 						auto row_last = std::ranges::end(row);
-						for (; row_it != row_last; ++row_it) flat.push_back(C(*row_it));
+						for (; row_it != row_last; ++row_it) flat.emplace_back(*row_it);
 					}
 				}
 			}
@@ -444,7 +445,7 @@ namespace atl::graph {
 		flat.resize(rows * cols);
 		for (std::size_t i = 0; i < rows; ++i)
 			atl_assert([&] {
-				auto &&row = rows_it[i];
+				auto &&row = rows_it[RowsDifference(i)];
 				return detail::assignment_size_equal(std::ranges::size(row), cols);
 			}());
 		// transpose in 32x32 tiles: a row-order scatter keeps `cols` write
@@ -454,10 +455,11 @@ namespace atl::graph {
 		for (std::size_t i0 = 0; i0 < rows; i0 += (std::min)(tile, rows - i0))
 			for (std::size_t j0 = 0; j0 < cols; j0 += (std::min)(tile, cols - j0))
 				for (std::size_t i = i0; i < i0 + (std::min)(tile, rows - i0); ++i) {
-					auto &&row = rows_it[i];
-					auto columns_it = std::ranges::begin(row) + std::ranges::range_difference_t<decltype(row)>(j0);
-					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j, ++columns_it)
-						flat[j * rows + i] = C(*columns_it);
+					auto &&row = rows_it[RowsDifference(i)];
+					auto const columns_it = std::ranges::begin(row);
+					using D = std::ranges::range_difference_t<decltype(row)>;
+					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j)
+						flat[j * rows + i] = C(columns_it[D(j)]);
 				}
 		auto r = detail::dense_assignment<S>(cols, rows, flat, false);
 		std::swap(r.row_to_col, r.col_to_row);

@@ -9,11 +9,13 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace atl::graph {
 	template<adjacency_edge Edge>
+		requires(!std::same_as<std::remove_cv_t<Edge>, bool>)
 	class csr;
 
 	/** @brief Either a complete DAG order or one directed cycle. */

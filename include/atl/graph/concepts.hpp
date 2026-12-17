@@ -106,7 +106,7 @@ namespace atl::graph {
 	 *        conventions (`.to` / `.from` / `.weight`): specialize and provide
 	 *        the matching static accessors (`target(e)`, and `source(e)` /
 	 *        `weight(e)` where applicable); capacity, lower and cost follow the same rule. A specialization overrides member
-	 *        detection — explicit beats convention.
+	 *        detection and plain integral interpretation — explicit beats convention.
 	 * @tparam Edge Adapted element type.
 	 */
 	template<typename Edge>
@@ -204,8 +204,8 @@ namespace atl::graph {
 	}
 
 	/**
-	 * @brief Target vertex of an edge: the value itself for integral edges, `.to` by
-	 * convention, or `graph_traits<Edge>::target`. An integral id outside
+	 * @brief Target vertex of an edge: `graph_traits<Edge>::target` takes precedence,
+	 * followed by the value itself for integral edges, then `.to` by convention. An integral id outside
 	 * `[0, 2^32)` violates an asserted precondition. `none` is representable
 	 * but cannot name a vertex. Traits returning integral ids receive the same check.
 	 * @pre Integral endpoints fit `vertex_id`; other endpoint conversions preserve their value.
@@ -214,13 +214,13 @@ namespace atl::graph {
 	template<typename Edge>
 		requires(detail::vertex_integral<Edge> || detail::traits_target<Edge> || detail::member_target<Edge>)
 	[[nodiscard]] constexpr vertex_id target(Edge const &e) {
-		if constexpr (detail::vertex_integral<Edge>) {
-			atl_assert(detail::fits_vertex_id(e));
-			return vertex_id(e);
-		} else if constexpr (detail::traits_target<Edge>) {
+		if constexpr (detail::traits_target<Edge>) {
 			decltype(auto) id = graph_traits<Edge>::target(e);
 			if constexpr (std::integral<std::remove_cvref_t<decltype(id)>>) atl_assert(detail::fits_vertex_id(id));
 			return vertex_id(std::forward<decltype(id)>(id));
+		} else if constexpr (detail::vertex_integral<Edge>) {
+			atl_assert(detail::fits_vertex_id(e));
+			return vertex_id(e);
 		} else {
 			if constexpr (std::integral<std::remove_cvref_t<decltype(e.to)>>) atl_assert(detail::fits_vertex_id(e.to));
 			return vertex_id(e.to);
@@ -248,8 +248,8 @@ namespace atl::graph {
 	}
 
 	/**
-	 * @brief Weight of an edge: `.weight` or `graph_traits`. Integral edges are
-	 * unweighted — algorithms that want unit weights say so explicitly.
+	 * @brief Weight of an edge: `graph_traits` takes precedence over `.weight`.
+	 * Plain integral edges are unweighted — algorithms that want unit weights say so explicitly.
 	 */
 	template<typename Edge>
 		requires(detail::traits_weight<Edge> || detail::member_weight<Edge>)
@@ -352,7 +352,7 @@ namespace atl::graph {
 			return std::ranges::size(g);
 	}
 
-	/** @brief Out-edges of vertex @p u: `g.out_edges(u)` if provided, else `g[u]`.
+	/** @brief Out-edges of vertex @p u: `g.out_edges(u)` if provided, else the range iterator indexed with its difference type.
 	 * @pre `u < vertex_count(g)`. Repeated calls give the same adjacency order;
 	 * reference-returning ranges remain valid while algorithms scan the graph.
 	 * @return The member result or the iterator's indexed result, preserving its value category
@@ -364,7 +364,7 @@ namespace atl::graph {
 		if constexpr (detail::member_graph<Graph>)
 			return g.out_edges(u);
 		else
-			return std::ranges::begin(g)[u];
+			return std::ranges::begin(g)[std::ranges::range_difference_t<Graph const>(u)];
 	}
 
 	/** @brief The out-edge range type returned by a const graph, preserving const qualification. */
