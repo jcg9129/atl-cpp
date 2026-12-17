@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -183,6 +184,11 @@ namespace atl::graph {
 		template<typename Edge>
 		concept member_cost = requires(Edge const &e) { e.cost; };
 
+		/** @brief Scalar numeric members, including enum and native extended-integer bit-fields. */
+		template<typename T>
+		concept scalar_numeric_member = std::is_arithmetic_v<T> || std::is_enum_v<T>
+									 || (!std::is_class_v<T> && !std::is_union_v<T> && std::numeric_limits<T>::is_integer);
+
 		/**
 		 * @brief Whether @p id fits the `vertex_id` representation, including `none`:
 		 *        nonnegative and at most the largest `vertex_id`. Compared in
@@ -249,6 +255,8 @@ namespace atl::graph {
 	[[nodiscard]] constexpr decltype(auto) weight(Edge const &e) {
 		if constexpr (detail::traits_weight<Edge>)
 			return graph_traits<Edge>::weight(e);
+		else if constexpr (detail::scalar_numeric_member<decltype(e.weight)>)
+			return decltype(e.weight)(e.weight);
 		else
 			return (e.weight);
 	}
@@ -259,6 +267,8 @@ namespace atl::graph {
 	[[nodiscard]] constexpr decltype(auto) capacity(Edge const &e) {
 		if constexpr (detail::traits_capacity<Edge>)
 			return graph_traits<Edge>::capacity(e);
+		else if constexpr (detail::scalar_numeric_member<decltype(e.capacity)>)
+			return decltype(e.capacity)(e.capacity);
 		else
 			return (e.capacity);
 	}
@@ -274,6 +284,8 @@ namespace atl::graph {
 	[[nodiscard]] constexpr decltype(auto) lower(Edge const &e) {
 		if constexpr (detail::traits_lower<Edge>)
 			return graph_traits<Edge>::lower(e);
+		else if constexpr (detail::scalar_numeric_member<decltype(e.lower)>)
+			return decltype(e.lower)(e.lower);
 		else
 			return (e.lower);
 	}
@@ -288,6 +300,8 @@ namespace atl::graph {
 	[[nodiscard]] constexpr decltype(auto) cost(Edge const &e) {
 		if constexpr (detail::traits_cost<Edge>)
 			return graph_traits<Edge>::cost(e);
+		else if constexpr (detail::scalar_numeric_member<decltype(e.cost)>)
+			return decltype(e.cost)(e.cost);
 		else
 			return (e.cost);
 	}
@@ -408,7 +422,7 @@ namespace atl::graph {
 	 */
 	template<typename EdgeList>
 	concept edge_list =
-		std::ranges::forward_range<EdgeList const> && list_edge<std::ranges::range_value_t<EdgeList>>
+		std::ranges::forward_range<EdgeList const> && list_edge<std::ranges::range_value_t<EdgeList const>>
 		&& list_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>;
 
 	/**
@@ -433,7 +447,7 @@ namespace atl::graph {
 
 	/** @brief An @ref atl::graph::edge_list whose elements carry weights. */
 	template<typename EdgeList>
-	concept weighted_edge_list = edge_list<EdgeList> && weighted_list_edge<std::ranges::range_value_t<EdgeList>>
+	concept weighted_edge_list = edge_list<EdgeList> && weighted_list_edge<std::ranges::range_value_t<EdgeList const>>
 							  && weighted_list_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>;
 
 	/** @brief A flow-network edge: both endpoints plus a capacity. */
@@ -450,22 +464,22 @@ namespace atl::graph {
 
 	/** @brief An @ref atl::graph::edge_list of @ref atl::graph::capacitated_edge elements: a flow network. */
 	template<typename EdgeList>
-	concept capacitated_edge_list = edge_list<EdgeList> && capacitated_edge<std::ranges::range_value_t<EdgeList>>
+	concept capacitated_edge_list = edge_list<EdgeList> && capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 								 && capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>;
 
 	/** @brief An @ref atl::graph::edge_list of @ref atl::graph::cost_capacitated_edge elements: a costed flow network. */
 	template<typename EdgeList>
 	concept cost_capacitated_edge_list =
-		edge_list<EdgeList> && cost_capacitated_edge<std::ranges::range_value_t<EdgeList>>
+		edge_list<EdgeList> && cost_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 		&& cost_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>;
 
 	/** @brief The capacity type of a capacitated edge list. */
 	template<typename EdgeList>
-	using capacity_t = edge_capacity_t<std::ranges::range_value_t<EdgeList>>;
+	using capacity_t = edge_capacity_t<std::ranges::range_value_t<EdgeList const>>;
 
 	/** @brief The cost type of a cost-capacitated edge list. */
 	template<typename EdgeList>
-	using cost_t = edge_cost_t<std::ranges::range_value_t<EdgeList>>;
+	using cost_t = edge_cost_t<std::ranges::range_value_t<EdgeList const>>;
 
 	/**
 	 * @brief A flow or capacity value type as the flow algorithms use it:
@@ -501,7 +515,7 @@ namespace atl::graph {
 	 */
 	template<typename Neighbors>
 		requires requires(Neighbors const &f, vertex_id u) {
-			{ f(u) } -> std::ranges::input_range;
+			{ f(std::move(u)) } -> std::ranges::input_range;
 			requires adjacency_edge<std::ranges::range_value_t<std::invoke_result_t<Neighbors const &, vertex_id>>>;
 		}
 	class implicit_graph {
@@ -522,6 +536,25 @@ namespace atl::graph {
 			atl_assert(n <= (std::numeric_limits<vertex_id>::max)());
 		}
 
+		/** @brief Copy the generated domain and callable. */
+		constexpr implicit_graph(implicit_graph const &) = default;
+		/** @brief Copy the generated domain and callable. */
+		constexpr implicit_graph &operator=(implicit_graph const &) = default;
+
+		/** @brief Transfer the callable, leaving an empty source domain. */
+		constexpr implicit_graph(implicit_graph &&other) noexcept(std::is_nothrow_move_constructible_v<Neighbors>)
+			: n_(std::exchange(other.n_, 0)), neighbors_(std::move(other.neighbors_)) {}
+
+		/** @brief Transfer the callable, leaving an empty source domain. */
+		constexpr implicit_graph &operator=(implicit_graph &&other) noexcept(std::is_nothrow_move_assignable_v<Neighbors>)
+			requires std::is_move_assignable_v<Neighbors>
+		{
+			if (this == std::addressof(other)) return *this;
+			neighbors_ = std::move(other.neighbors_);
+			n_ = std::exchange(other.n_, 0);
+			return *this;
+		}
+
 		/** @brief Number of vertices in the generated domain. @complexity O(1) */
 		[[nodiscard]] constexpr std::size_t vertex_count() const noexcept { return n_; }
 
@@ -530,7 +563,7 @@ namespace atl::graph {
 		 */
 		[[nodiscard]] constexpr decltype(auto) out_edges(vertex_id u) const {
 			atl_assert(u < n_);
-			return neighbors_(u);
+			return neighbors_(std::move(u));
 		}
 	};
 }

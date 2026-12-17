@@ -48,7 +48,7 @@ namespace atl::graph {
 	 */
 	template<assignment_sum Sum>
 	struct assignment_result {
-		Sum cost{};						///< Minimum sum over matched entries.
+		Sum cost = 0;					///< Minimum sum over matched entries.
 		std::vector<uint32> row_to_col; ///< Column for each row, or none.
 		std::vector<uint32> col_to_row; ///< Row for each column, or none.
 		std::vector<Sum> row_potential; ///< Row dual variables.
@@ -103,7 +103,7 @@ namespace atl::graph {
 																		std::vector<C> const &cost, bool should_reduce) {
 			atl_assert(rows <= cols && (rows == 0 || cols <= cost.max_size() / rows));
 			atl_assert(cost.size() == rows * cols && (!should_reduce || rows == cols));
-			Sum constexpr unreached = (std::numeric_limits<Sum>::max)() / 4;
+			Sum const unreached = (std::numeric_limits<Sum>::max)() / 4;
 			assignment_result<Sum> r;
 			r.row_to_col.assign(rows, none);
 			r.col_to_row.assign(cols, none);
@@ -325,6 +325,23 @@ namespace atl::graph {
 		   };
 
 	namespace detail {
+		/** @brief Check dimensions before narrowing, including signed and extended range size types. */
+		template<typename Size>
+		[[nodiscard]] constexpr bool assignment_size_fits(Size size) {
+			using Check = std::common_type_t<Size, uint64>;
+			Check const value = Check(size);
+			if constexpr (std::numeric_limits<Check>::is_signed)
+				if (value < Check(0)) return false;
+			return value < Check(none) && value <= Check((std::numeric_limits<std::size_t>::max)());
+		}
+
+		/** @brief Compare row sizes without signed/unsigned warnings or narrowing. */
+		template<typename Size>
+		[[nodiscard]] constexpr bool assignment_size_equal(Size size, std::size_t expected) {
+			using Check = std::common_type_t<Size, uint64>;
+			return Check(size) == Check(expected);
+		}
+
 		template<typename Sum, typename Matrix>
 		using sum_t = std::conditional_t<
 			std::is_void_v<Sum>,
@@ -381,17 +398,27 @@ namespace atl::graph {
 	[[nodiscard]] constexpr auto assignment(Matrix const &costs) {
 		using C = std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>;
 		using S = detail::sum_t<Sum, Matrix>;
-		std::size_t const rows = std::ranges::size(costs);
-		std::size_t const cols = rows == 0 ? 0 : std::ranges::size(costs[0]);
+		auto const raw_rows = std::ranges::size(costs);
+		atl_assert(detail::assignment_size_fits(raw_rows));
+		std::size_t const rows = std::size_t(raw_rows);
+		// a named row: libc++ rejects ranges::size on a proxy row prvalue
+		auto const raw_cols = [&]() -> std::size_t {
+			if (rows == 0) return 0;
+			auto &&first = costs[0];
+			auto const size = std::ranges::size(first);
+			atl_assert(detail::assignment_size_fits(size));
+			return std::size_t(size);
+		}();
+		std::size_t const cols = raw_cols;
 		std::vector<C> flat;
 		atl_assert(rows < none && cols < none);
 		atl_assert(cols == 0 || rows <= flat.max_size() / cols);
 		flat.reserve(rows * cols);
 		bool const should_flip = rows > cols;
 		if (!should_flip) {
-			for (auto const &row : costs) {
-				atl_assert(std::size_t(std::ranges::size(row)) == cols);
-				for (auto const &x : row) flat.push_back(x);
+			for (auto &&row : std::ranges::subrange(std::ranges::begin(costs), std::ranges::end(costs))) {
+				atl_assert(detail::assignment_size_equal(std::ranges::size(row), cols));
+				for (auto const &x : std::ranges::subrange(std::ranges::begin(row), std::ranges::end(row))) flat.push_back(x);
 			}
 			if (rows == cols && rows > 0)
 				if (int const kind = detail::monge_kind<S>(rows, flat); kind != 0)
@@ -399,7 +426,11 @@ namespace atl::graph {
 			return detail::dense_assignment<S>(rows, cols, flat, rows == cols);
 		}
 		flat.resize(rows * cols);
-		for (std::size_t i = 0; i < rows; ++i) atl_assert(std::size_t(std::ranges::size(costs[i])) == cols);
+		for (std::size_t i = 0; i < rows; ++i)
+			atl_assert([&] {
+				auto &&row = costs[i];
+				return detail::assignment_size_equal(std::ranges::size(row), cols);
+			}());
 		// transpose in 32x32 tiles: a row-order scatter keeps `cols` write
 		// streams open at stride `rows` (1.9x slower at 2000x1000 int32,
 		// record 2026-10-15, Xeon Platinum 8280, plain -O2)

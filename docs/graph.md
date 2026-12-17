@@ -114,9 +114,11 @@ edge and a compatible conversion from the list element.
 | `constexpr std::span<Edge const> out_edges(vertex_id u) const` | read-only row | O(1) |
 | `constexpr std::size_t out_degree(vertex_id u) const` | row length | O(1) |
 
-An integral stored edge takes the target alone; a weighted edge is constructed
-as `Edge{target, weight}`; another unweighted edge as `Edge{target}`. The
-reverse direction uses `source(a)` directly, including trait-adapted arcs.
+Integral storage uses the target alone. Member-convention aggregates initialize
+`.to` and optional `.from`/`.weight` by name. Other types use `Edge{target}` or
+`Edge{target, weight}`; list-edge storage uses `Edge{source, target}` or
+`Edge{source, target, weight}`. The reverse direction uses `source(a)` directly,
+including trait-adapted arcs.
 The input order within each source row is stable. In an undirected build, each
 arc contributes its forward entry then reverse entry; a self-loop contributes
 two consecutive entries. Parallel edges remain present.
@@ -131,15 +133,18 @@ valid targets; they are responsible for fields beyond the standard conversion.
 An invalid precondition aborts only when `ATL_ASSERT` is active. Standard
 allocation failures propagate. Spans last until their storage owner is destroyed
 or assigned over; moving the owning vectors transfers the storage.
+Moved-from CSR graphs are valid empty graphs. Copy assignment preserves the original
+graph if copying throws. Moved-from vertex groups and partitions are also valid
+and empty; their counts are zero, and empty groups have equal begin/end iterators.
 
 ### Generated graph API
 
 `constexpr implicit_graph(std::size_t n, Neighbors neighbors)` owns its callable;
 `constexpr std::size_t vertex_count() const noexcept` returns `n`, and
 `constexpr decltype(auto) out_edges(vertex_id u) const` calls `neighbors(u)`.
-The callable must be constructible from its rvalue, accept `vertex_id` as a const object and return an input
+The callable must be constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
 range of adjacency edges. Construction and vertex count add O(1) work;
-row cost and lifetime follow the callable. Asserted: `n <= none` and `u < n`.
+row cost and lifetime follow the callable. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
 Repeated generation must preserve adjacency order during a traversal. For a
 grid, generating four moves can avoid loading a materialized edge array.
 

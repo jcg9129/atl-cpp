@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/graph/detail/min_cost_flow_common.hpp>
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <limits>
@@ -18,7 +19,7 @@ namespace atl::graph {
 	 * of incoming and outgoing negative-cost capacities fit F (asserted).
 	 * @pre Endpoints are below n, capacities and limit are nonnegative, and
 	 * fewer than UINT32_MAX/2 input arcs leave room for the closure (asserted).
-	 * Capacities are integer-valued; the cost computation type is integer.
+	 * Capacities and limit are integer-valued; the cost computation type is integer.
 	 * Conversions are exact; per-vertex saturation sums and excesses fit F.
 	 * The sufficient bound 16*(n+1)*(max|cost|+1) fits C (asserted without overflow).
 	 * For every input edge, capacity(e)*|cost(e)| and the sum of these
@@ -32,7 +33,7 @@ namespace atl::graph {
 	 * @param edges Input edges, in output witness order.
 	 * @param source Valid source vertex, distinct from sink.
 	 * @param sink Valid sink vertex.
-	 * @param limit Nonnegative maximum flow value.
+	 * @param limit Nonnegative integer-valued maximum flow value (asserted).
 	 * @return Exact maximum value, minimum cost and owned per-edge flows.
 	 * @complexity O(m log(U+1) (m+n log n)) time, where U bounds capacities;
 	 * O(n+m) heap storage and O(1) stack.
@@ -48,6 +49,7 @@ namespace atl::graph {
 		using F = graph::detail::flow_t<Flow, EdgeList>;
 		using C = graph::detail::cost_type<Cost, EdgeList>;
 		atl_assert(n < graph::none - 1 && source < n && sink < n && source != sink && limit >= 0);
+		if constexpr (std::is_floating_point_v<F>) atl_assert(std::trunc(limit) == limit);
 		graph::min_cost_flow_result<F, C> r;
 		C largest = 0;
 		F out = 0, top = 0;
@@ -57,7 +59,7 @@ namespace atl::graph {
 			atl_assert(std::ranges::size(edges) < arcs.max_size());
 			arcs.reserve(std::ranges::size(edges) + 1);
 		}
-		for (auto const &e : edges) {
+		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 			atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
 			arcs.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e)), C(graph::cost(e))});
 			atl_assert(arcs.size() < (std::numeric_limits<uint32>::max)() / 2);

@@ -236,3 +236,12 @@ TEST_CASE("scaling solvers instantiate with sixteen-bit arithmetic", "[graph][mi
 	certify(3, edges, 0, 2, solve<true>(3, edges, 0, 2, F(1)), F(1));
 	certify(3, edges, 0, 2, solve<false>(3, edges, 0, 2, F(1)), F(1));
 }
+
+TEST_CASE("capacity scaling: fractional flow limits violate the integral limit contract", "[graph]") {
+	REQUIRE(atl_test::aborts([] {
+		std::vector<g::flow_arc<double, int>> edges;
+		(void)g::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1, 0.5);
+	}));
+	std::vector<g::flow_arc<double, int>> edges{{0, 1, 2, 3}};
+	REQUIRE(g::min_cost_max_flow_by_capacity_scaling(2, edges, 0, 1, 1.0).value == 1.0);
+}

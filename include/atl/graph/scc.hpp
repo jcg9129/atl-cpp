@@ -184,7 +184,7 @@ namespace atl::graph {
 		out = vertex_partition{std::move(component), std::size_t(n - next_component)};
 	}
 
-	/** @brief Owning convenience wrapper for @ref scc(Graph const &, vertex_partition &).
+	/** @brief Owning convenience wrapper for @ref graph::scc(Graph const &, vertex_partition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
 	 * @complexity O(n + m) time and O(n) auxiliary storage.
@@ -192,7 +192,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr vertex_partition scc(Graph const &g) {
 		vertex_partition out;
-		scc(g, out);
+		graph::scc(g, out);
 		return out;
 	}
 }

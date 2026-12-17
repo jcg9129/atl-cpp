@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -22,11 +23,11 @@ namespace atl::graph {
 	 * are invalidated by changes to members storage or destruction of its owner.
 	 */
 	struct vertex_groups {
-		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries, starting at 0
+		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty after move
 		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()`
 
 		/** @brief Number of groups. */
-		[[nodiscard]] constexpr std::size_t count() const noexcept { return offsets.size() - 1; }
+		[[nodiscard]] constexpr std::size_t count() const noexcept { return offsets.empty() ? 0 : offsets.size() - 1; }
 
 		/** @brief Number of groups, as for a sized range. */
 		[[nodiscard]] constexpr std::size_t size() const noexcept { return count(); }
@@ -145,6 +146,25 @@ namespace atl::graph {
 			atl_assert(component.size() <= none && component_count <= none
 					   && component_count < (std::numeric_limits<std::size_t>::max)());
 			atl_assert(std::ranges::all_of(component, [component_count](uint32 c) { return c < component_count; }));
+		}
+
+		/** @brief Independent copy. */
+		constexpr vertex_partition(vertex_partition const &) = default;
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr vertex_partition(vertex_partition &&other) noexcept
+			: component(std::move(other.component)), count_(std::exchange(other.count_, 0)) { other.component.clear(); }
+
+		/** @brief Copy with the strong exception guarantee. */
+		constexpr vertex_partition &operator=(vertex_partition const &) = default;
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr vertex_partition &operator=(vertex_partition &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			component = std::move(other.component);
+			other.component.clear();
+			count_ = std::exchange(other.count_, 0);
+			return *this;
 		}
 
 		/** @brief Number of components; invariant `component[v] < count()` for every v. */

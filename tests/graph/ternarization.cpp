@@ -172,3 +172,16 @@ TEST_CASE("ternarization_of: a cyclic or disconnected input aborts", "[graph]") 
 	std::vector<std::vector<uint32>> const forest{{1}, {0}, {3}, {2}};
 	CHECK(atl_test::aborts([&] { (void)g::ternarization_of(forest, 0); }));
 }
+
+TEST_CASE("ternarization: moved metadata describes an empty source tree", "[graph]") {
+	auto graph = atl::graph::csr<unsigned>::adopt({0, 1, 2}, {1, 0});
+	auto source = atl::graph::ternarization_of(graph, 0);
+	auto destination = std::move(source);
+	REQUIRE(source.tree.vertex_count() == 0);
+	REQUIRE(source.real_count == 0);
+	REQUIRE(source.root == atl::graph::none);
+	REQUIRE_FALSE(source.is_real(0));
+	source = std::move(destination);
+	REQUIRE(destination.tree.vertex_count() == 0);
+	REQUIRE_FALSE(destination.is_real(0));
+}

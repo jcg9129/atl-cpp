@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -288,7 +289,7 @@ namespace atl::graph {
 			order_.push_back(r);
 			for (; head < order_.size(); ++head) {
 				uint32 const u = order_[head];
-				for (auto const &e : graph::out_edges(g, u)) {
+				for (auto &&e_row = graph::out_edges(g, u); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 					vertex_id const w = graph::target(e);
 					atl_assert(w < n);
 					if (root_[w] != none) continue;
@@ -329,6 +330,54 @@ namespace atl::graph {
 		}
 
 	public:
+		/** @brief Independent copy of the owned state. */
+		constexpr lca(lca const &) = default;
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr lca(lca &&other) noexcept { *this = std::move(other); }
+
+		/** @brief Copy with the strong exception guarantee. */
+		constexpr lca &operator=(lca const &other) {
+			if (this == std::addressof(other)) return *this;
+			lca copy(other);
+			parent_.swap(copy.parent_);
+			depth_.swap(copy.depth_);
+			head_.swap(copy.head_);
+			root_.swap(copy.root_);
+			entry_time_.swap(copy.entry_time_);
+			exit_time_.swap(copy.exit_time_);
+			order_.swap(copy.order_);
+			sv_.swap(copy.sv_);
+			path_head_.swap(copy.path_head_);
+			std::swap(is_single_tree_, copy.is_single_tree_);
+			return *this;
+		}
+
+		/** @brief Transfer ownership, leaving the source empty. */
+		constexpr lca &operator=(lca &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			parent_ = std::move(other.parent_);
+			other.parent_.clear();
+			depth_ = std::move(other.depth_);
+			other.depth_.clear();
+			head_ = std::move(other.head_);
+			other.head_.clear();
+			root_ = std::move(other.root_);
+			other.root_.clear();
+			entry_time_ = std::move(other.entry_time_);
+			other.entry_time_.clear();
+			exit_time_ = std::move(other.exit_time_);
+			other.exit_time_.clear();
+			order_ = std::move(other.order_);
+			other.order_.clear();
+			sv_ = std::move(other.sv_);
+			other.sv_.clear();
+			path_head_ = std::move(other.path_head_);
+			other.path_head_.clear();
+			is_single_tree_ = std::exchange(other.is_single_tree_, true);
+			return *this;
+		}
+
 		/**
 		 * @brief Rooted tree. In a forest, @p root's component is rooted at
 		 * @p root and every other component at its smallest vertex, so
@@ -360,7 +409,7 @@ namespace atl::graph {
 		template<typename Parents>
 			requires vertex_range<Parents const> && std::convertible_to<std::ranges::range_reference_t<Parents const>, vertex_id>
 		constexpr explicit lca(Parents const &parents) {
-			for (auto &&p : parents) parent_.push_back(detail::tree_vertex_id(p));
+			for (auto &&p : std::ranges::subrange(std::ranges::begin(parents), std::ranges::end(parents))) parent_.push_back(detail::tree_vertex_id(std::forward<decltype(p)>(p)));
 			std::size_t const n = parent_.size();
 			atl_assert(n > 0 && n < std::size_t(1) << 31);
 			for (std::size_t v = 0; v < n; ++v)
@@ -561,7 +610,7 @@ namespace atl::graph {
 					   && m <= none / 2);
 
 			std::vector<uint32> offset(n + 1, 0), slot(2 * m), which(2 * m);
-			for (auto const &[first, second] : queries) {
+			for (auto const &[first, second] : std::ranges::subrange(std::ranges::begin(queries), std::ranges::end(queries))) {
 				vertex_id const u = detail::tree_vertex_id(first), v = detail::tree_vertex_id(second);
 				atl_assert(u < n && v < n);
 				++offset[u + 1];
@@ -571,7 +620,7 @@ namespace atl::graph {
 			{
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				uint32 i = 0;
-				for (auto const &[first, second] : queries) {
+				for (auto const &[first, second] : std::ranges::subrange(std::ranges::begin(queries), std::ranges::end(queries))) {
 					vertex_id const u = detail::tree_vertex_id(first), v = detail::tree_vertex_id(second);
 					slot[cursor[u]] = v;
 					which[cursor[u]++] = i;

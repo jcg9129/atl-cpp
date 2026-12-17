@@ -265,7 +265,7 @@ namespace atl::graph {
 		}
 	}
 
-	/** @brief Owning convenience wrapper for @ref biconnected_components(Graph const &, block_decomposition &).
+	/** @brief Owning convenience wrapper for @ref graph::biconnected_components(Graph const &, block_decomposition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
 	 * @complexity O(n + m) time and O(n) auxiliary storage.
@@ -273,7 +273,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {
 		block_decomposition out;
-		biconnected_components(g, out);
+		graph::biconnected_components(g, out);
 		return out;
 	}
 }

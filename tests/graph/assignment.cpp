@@ -9,8 +9,10 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
+#include "../expect_abort.hpp"
 
 namespace g = atl::graph;
 namespace ex = atl::experimental;
@@ -288,4 +290,165 @@ TEST_CASE("assignment arithmetic at a conservative documented bound", "[graph]")
 	auto const empty = g::assignment(empty_columns);
 	REQUIRE(empty.cost == 0);
 	REQUIRE(empty.row_to_col == std::vector<uint32>(3, g::none));
+}
+
+namespace assignment_audit {
+	struct sum {
+		int value;
+
+		constexpr sum(int initial = 1) : value(initial) {}
+
+		explicit constexpr sum(std::size_t initial) : value(static_cast<int>(initial)) {}
+
+		constexpr operator int() const { return value; }
+
+		sum &operator+=(sum other) {
+			value += other.value;
+			return *this;
+		}
+
+		sum &operator-=(sum other) {
+			value -= other.value;
+			return *this;
+		}
+
+		friend sum operator/(sum a, int b) { return a.value / b; }
+	};
+
+	struct row {
+		int data[1]{7};
+
+		int *begin() { return data; }
+
+		int *end() { return data + 1; }
+
+		int operator[](std::size_t index) const { return data[index]; }
+	};
+
+	struct row_proxy {
+		int data[1]{7};
+		int altered[1]{8};
+
+		int *begin() { return data; }
+
+		int *end() { return data + 1; }
+
+		int const *begin() const { return altered; }
+
+		int const *end() const { return altered + 1; }
+
+		int operator[](std::size_t index) const { return data[index]; }
+	};
+}
+
+template<>
+struct std::numeric_limits<assignment_audit::sum> : std::numeric_limits<int> {
+	static constexpr assignment_audit::sum(max)() noexcept { return (std::numeric_limits<int>::max)(); }
+};
+
+TEST_CASE("assignment: zero identity and runtime arithmetic honor the Sum contract", "[graph]") {
+	int costs[1][2]{{7, 9}};
+	STATIC_REQUIRE(atl::graph::assignment_sum<assignment_audit::sum>);
+	REQUIRE(int(atl::graph::assignment<assignment_audit::sum>(costs).cost) == 7);
+	std::vector<std::vector<int>> empty_columns(3);
+	REQUIRE(int(atl::graph::assignment<assignment_audit::sum>(empty_columns).cost) == 0);
+}
+
+TEST_CASE("assignment: mutable generated rows retain their reference category", "[graph]") {
+	assignment_audit::row row;
+	std::span<assignment_audit::row> costs(&row, 1);
+	REQUIRE(atl::graph::assignment(costs).cost == 7);
+	auto generated = std::views::iota(0, 1) | std::views::transform([]([[maybe_unused]] int index) { return assignment_audit::row_proxy{}; });
+	REQUIRE(atl::graph::assignment(generated).cost == 7);
+}
+
+namespace assignment_size_audit {
+	struct row {
+		int data[1]{7};
+
+		int const *begin() const { return data; }
+
+		int const *end() const { return data + 1; }
+
+		atl::uint64 size() const { return atl::uint64(1) << 32; }
+
+		int operator[]([[maybe_unused]] std::size_t index) const { return data[0]; }
+	};
+
+	struct matrix {
+		std::array<int, 1> data[1]{{7}};
+
+		auto begin() const { return data; }
+
+		auto end() const { return data + 1; }
+
+		atl::uint64 size() const { return atl::uint64(1) << 32; }
+
+		auto const &operator[]([[maybe_unused]] std::size_t index) const { return data[0]; }
+	};
+}
+
+TEST_CASE("assignment: dimensions are checked before narrowing to size_t", "[graph]") {
+	REQUIRE(atl_test::aborts([] { assignment_size_audit::matrix costs; (void)g::assignment(costs); }));
+	REQUIRE(atl_test::aborts([] { assignment_size_audit::row costs[1]; (void)g::assignment(costs); }));
+}
+
+namespace assignment_range_audit {
+	struct stop {
+		int const *position;
+
+		friend bool operator!=(int const *it, stop last) { return it != last.position; }
+	};
+
+	struct row {
+		int data[2]{7, 3};
+
+		int const *begin() const { return data; }
+
+		stop end() const { return {data + 1}; }
+
+		friend int const *end(row const &range) { return range.data + 2; }
+
+		std::size_t size() const { return 2; }
+
+		int operator[](std::size_t index) const { return data[index]; }
+	};
+}
+
+TEST_CASE("assignment: row iteration uses the range customization points", "[graph]") {
+	assignment_range_audit::row costs[1];
+	REQUIRE(g::assignment(costs).cost == 3);
+}
+
+namespace assignment_signed_size_audit {
+	struct row {
+		int data[2]{7, 3};
+
+		auto begin() const { return data; }
+
+		auto end() const { return data + 2; }
+
+		int size() const { return 2; }
+
+		int operator[](std::size_t index) const { return data[index]; }
+	};
+
+	struct matrix {
+		row data[1];
+
+		auto begin() const { return data; }
+
+		auto end() const { return data + 1; }
+
+		int size() const { return 1; }
+
+		row const &operator[](std::size_t index) const { return data[index]; }
+	};
+}
+
+TEST_CASE("assignment: signed range sizes remain valid before dimension narrowing", "[graph]") {
+	assignment_signed_size_audit::matrix costs;
+	REQUIRE(g::assignment(costs).cost == 3);
+	REQUIRE_FALSE(g::detail::assignment_size_fits(-1));
+	REQUIRE_FALSE(g::detail::assignment_size_equal(-1, 1));
 }

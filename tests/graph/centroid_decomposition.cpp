@@ -305,3 +305,13 @@ TEST_CASE("tree algorithms use heap traversal storage on a million-vertex path",
 	REQUIRE(pairs == atl::uint64(vertices) * (vertices - 1) / 2 - (vertices - 1));
 	REQUIRE(g::ternarization_of(tree, 0).tree.vertex_count() == vertices);
 }
+
+TEST_CASE("centroid visit: value callback arguments are passed as values", "[graph]") {
+	auto graph = atl::graph::csr<unsigned>::adopt({0, 1, 3, 4}, {1, 0, 2, 1});
+	int calls = 0;
+	atl::graph::centroid_visit(graph, [&](atl::graph::vertex_id &&, atl::graph::vertex_id &&, std::span<atl::graph::centroid_vertex const> &&component) {
+		REQUIRE_FALSE(component.empty());
+		++calls;
+	});
+	REQUIRE(calls == 3);
+}

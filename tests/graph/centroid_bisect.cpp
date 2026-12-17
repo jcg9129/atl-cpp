@@ -1,10 +1,12 @@
 #include <atl/experimental/graph/centroid_bisect_variants.hpp>
 #include <atl/graph/centroid_bisect.hpp>
+#include <atl/graph/csr.hpp>
 #include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <random>
 #include <span>
 #include <vector>
@@ -279,3 +281,35 @@ namespace {
 static_assert(is_split_callback<split_plain>);
 static_assert(is_split_callback<split_weighted>);
 static_assert(!is_split_callback<split_wrong>);
+
+namespace centroid_bisect_audit {
+	struct weight {
+		int cost = 0;
+	};
+
+	using edge = atl::graph::edge<weight>;
+
+	edge *operator&(edge &) {
+		static edge substitute{0, weight{9}};
+		return std::addressof(substitute);
+	}
+}
+
+TEST_CASE("centroid bisection: overloaded edge address does not redirect parent weights", "[graph]") {
+	using edge = centroid_bisect_audit::edge;
+	auto graph = atl::graph::csr<edge>::adopt({0, 1, 3, 4}, {{1, {2}}, {0, {2}}, {2, {3}}, {1, {3}}});
+	int total = -1;
+	atl::graph::centroid_bisect(graph, [&](auto, auto, auto, auto a, auto b) { total = a[0].weight.cost + b[0].weight.cost; });
+	REQUIRE(total == 5);
+}
+
+TEST_CASE("centroid bisection: value callback arguments are passed as values", "[graph]") {
+	auto graph = atl::graph::csr<unsigned>::adopt({0, 1, 3, 4}, {1, 0, 2, 1});
+	int calls = 0;
+	atl::graph::centroid_bisect(graph, [&](atl::graph::vertex_id &&, std::span<atl::graph::visit const> &&a, std::span<atl::graph::visit const> &&b) {
+		REQUIRE(a.size() == 1);
+		REQUIRE(b.size() == 1);
+		++calls;
+	});
+	REQUIRE(calls == 1);
+}

@@ -619,3 +619,103 @@ TEST_CASE("functional graphs: segment storage count bound", "[graph][functional_
 		REQUIRE(atl_test::aborts([&] { (void)e::functional_graph_walks_by_reverse_dfs(oversized_successors{uint64(limit) + 1}, std::array<unsigned, 0>{}, std::array<g::functional_graph_successor_query, 0>{}, 0u, std::plus<unsigned>{}); }));
 	}
 }
+
+namespace functional_audit {
+	struct value {
+		unsigned data;
+
+		value(unsigned initial = 0) : data(initial) {}
+
+		value &operator=(bool flag) {
+			data = unsigned(flag);
+			return *this;
+		}
+	};
+
+	struct combine {
+		unsigned operator()(value const &a, value const &b) const { return a.data | b.data; }
+	};
+
+	struct const_add {
+		unsigned operator()(unsigned const &a, unsigned const &b) const { return a + b; }
+
+		unsigned operator()(unsigned &, unsigned &&) const = delete;
+	};
+
+	struct values {
+		enum { begin,
+			   end };
+
+		unsigned data[1]{7};
+	};
+
+	unsigned const *begin(values const &range) { return range.data; }
+
+	unsigned const *end(values const &range) { return range.data + 1; }
+
+	struct throwing_add {
+		static inline bool fail = false;
+		throwing_add() = default;
+		throwing_add(throwing_add const &) = default;
+
+		throwing_add &operator=(throwing_add const &) {
+			if (fail) throw 1;
+			return *this;
+		}
+
+		unsigned operator()(unsigned a, unsigned b) const { return a + b; }
+	};
+}
+
+TEST_CASE("functional graph: composition converts before assignment and uses const operands", "[graph]") {
+	unsigned successors[]{0};
+	functional_audit::value values[]{2};
+	g::functional_graph_walk_index<functional_audit::value, functional_audit::combine> index(successors, values, 0, {});
+	REQUIRE(index.walk(0, 1).fold.data == 2);
+	REQUIRE(index.walk(0, 5).fold.data == 2);
+	unsigned weights[]{3};
+	g::functional_graph_walk_index<unsigned, functional_audit::const_add> const_index(successors, weights, 0, {});
+	REQUIRE(const_index.walk(0, 1).fold == 3);
+	REQUIRE(const_index.walk(0, 4).fold == 12);
+	g::detail::functional_graph_walk_engine<unsigned, functional_audit::const_add, true> prefix_index(successors, weights, 0, {});
+	REQUIRE(prefix_index.walk(0, 4).fold == 12);
+}
+
+TEST_CASE("functional graph: values and successors use range customization points", "[graph]") {
+	unsigned successors[]{0};
+	functional_audit::values const values;
+	g::functional_graph_walk_index<unsigned, std::plus<unsigned>> index(successors, values, 0, {});
+	REQUIRE(index.walk(0, 1).fold == 7);
+	functional_audit::values successors_range;
+	successors_range.data[0] = 0;
+	g::functional_graph_successor_index successor_index(successors_range);
+	REQUIRE(successor_index.successor(0, 10) == 0);
+	auto moved = std::move(successor_index);
+	REQUIRE(successor_index.size() == 0);
+	REQUIRE(successor_index.decomposition().cycles.count() == 0);
+	REQUIRE(moved.successor(0, 10) == 0);
+	auto moved_walk = std::move(index);
+	REQUIRE(index.size() == 0);
+	REQUIRE(index.decomposition().cycles.count() == 0);
+	REQUIRE(moved_walk.walk(0, 1).fold == 7);
+}
+
+TEST_CASE("functional graph: failed walk-index assignment leaves consistent metadata", "[graph]") {
+	unsigned loops[]{0, 1}, cycle[]{1, 0}, values[]{1, 2};
+	using index_type = g::functional_graph_walk_index<unsigned, functional_audit::throwing_add>;
+	index_type destination(loops, values, 0, {}), source(cycle, values, 0, {});
+	functional_audit::throwing_add::fail = true;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (int) {
+		threw = true;
+	}
+	functional_audit::throwing_add::fail = false;
+	REQUIRE(threw);
+	REQUIRE(destination.size() == 0);
+	REQUIRE(destination.decomposition().cycles.count() == 0);
+	REQUIRE(destination.decomposition().depth_to_cycle.empty());
+	destination = source;
+	REQUIRE(destination.walk(0, 2).fold == 3);
+}

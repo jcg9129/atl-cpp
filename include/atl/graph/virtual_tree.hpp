@@ -128,11 +128,11 @@ namespace atl::graph {
 		 *
 		 * O(k + n / 64) with sequential word reads and no element buffer, against the counting sort's
 		 * O(k + n) count pass: it replaces counting from n / 128 keys. Reading clears each word, so the bitmap is zero again.
-		 * @pre @p bits is all zero (asserted, O(n / 64))
+		 * @pre The retained prefix of @p bits is all zero (asserted, O(n / 64))
 		 */
 		constexpr void virtual_tree_bitmap_sort(lca const &tree, std::vector<uint64> &keys, std::vector<uint64> &bits) {
-			atl_assert(std::ranges::all_of(bits, [](uint64 word) { return word == 0; }));
 			bits.resize((tree.size() + 63) / 64);
+			atl_assert(std::ranges::all_of(bits, [](uint64 word) { return word == 0; }));
 			for (uint64 const key : keys) {
 				atl_assert((key >> 32) < tree.size());
 				uint32 const t = uint32(key >> 32);
@@ -180,30 +180,30 @@ namespace atl::graph {
 				if (k <= stack_key_capacity) {
 					std::array<uint64, stack_key_capacity> sorted{};
 					std::size_t i = 0;
-					for (auto &&key : keys) {
-						vertex_id const v = detail::tree_vertex_id(key);
+					for (auto &&key : std::ranges::subrange(std::ranges::begin(keys), std::ranges::end(keys))) {
+						vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
 						atl_assert(v < n);
 						sorted[i++] = uint64(tree.entry_time(v)) << 32 | v;
 					}
 					std::ranges::sort(sorted.begin(), sorted.begin() + std::ptrdiff_t(k));
-					virtual_tree_sweep(tree, std::span<uint64 const>(sorted.data(), k), s.stack, false, out);
+					detail::virtual_tree_sweep(tree, std::span<uint64 const>(sorted.data(), k), s.stack, false, out);
 					return;
 				}
 			}
 			s.sorted.clear();
 			if constexpr (std::ranges::sized_range<R>) s.sorted.reserve(std::size_t(std::ranges::size(keys)));
-			for (auto &&key : keys) {
-				vertex_id const v = detail::tree_vertex_id(key);
+			for (auto &&key : std::ranges::subrange(std::ranges::begin(keys), std::ranges::end(keys))) {
+				vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
 				atl_assert(v < n);
 				s.sorted.push_back(uint64(tree.entry_time(v)) << 32 | v);
 			}
 			std::size_t const k = s.sorted.size();
 			atl_assert(k < std::size_t(1) << 31);
 			if (k >= n / 128 + (n % 128 != 0))
-				virtual_tree_bitmap_sort(tree, s.sorted, s.bits);
+				detail::virtual_tree_bitmap_sort(tree, s.sorted, s.bits);
 			else
 				std::ranges::sort(s.sorted);
-			virtual_tree_sweep(tree, s.sorted, s.stack, k >= n / 64 + (n % 64 != 0), out);
+			detail::virtual_tree_sweep(tree, s.sorted, s.stack, k >= n / 64 + (n % 64 != 0), out);
 		}
 	}
 
@@ -250,7 +250,7 @@ namespace atl::graph {
 		requires std::convertible_to<std::ranges::range_reference_t<R>, vertex_id>
 	[[nodiscard]] constexpr virtual_tree virtual_tree_of(lca const &tree, R &&keys) {
 		virtual_tree out;
-		virtual_tree_of(tree, std::forward<R>(keys), out);
+		graph::virtual_tree_of(tree, std::forward<R>(keys), out);
 		return out;
 	}
 

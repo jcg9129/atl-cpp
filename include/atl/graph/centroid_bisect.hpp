@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -110,7 +111,7 @@ namespace atl::graph {
 					if constexpr (WantEdges) f.parent_edge.push_back(Edge{});
 					seen.try_visit(s);
 					for (std::size_t i = 0; i < f.vertices.size(); ++i)
-						for (auto const &e : graph::out_edges(g, f.vertices[i])) {
+						for (auto &&e_row = graph::out_edges(g, f.vertices[i]); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 							uint32 const w = graph::target(e);
 							if (!seen.try_visit(w)) continue;
 							f.vertices.push_back(w);
@@ -226,13 +227,13 @@ namespace atl::graph {
 				};
 				for (std::size_t k = 0, below = c; k < path.size(); below = path[k++])
 					// the edge below path[k] now hangs path[k] under `below`
-					place(path[k], uint32(below), up_group, WantEdges ? &fr.parent_edge[below] : nullptr);
+					place(path[k], uint32(below), up_group, WantEdges ? std::addressof(fr.parent_edge[below]) : nullptr);
 				for (uint32 i = 1; i < m; ++i) {
 					if (i == c || is_on_path[i]) continue;
 					uint32 const p = parent[i];
 					rooted_depth[i] = rooted_depth[p] + 1;
 					if (p != c) group[i] = group[p];
-					place(i, p, group[i], WantEdges ? &fr.parent_edge[i] : nullptr);
+					place(i, p, group[i], WantEdges ? std::addressof(fr.parent_edge[i]) : nullptr);
 				}
 				for (uint32 const x : path) is_on_path[x] = 0;
 				std::size_t const n0 = take;
@@ -301,9 +302,9 @@ namespace atl::graph {
 				auto const a = component.subspan(1, n0);
 				auto const b = component.subspan(1 + n0);
 				if constexpr (is_weighted)
-					f(c, a, b, ec.subspan(1, n0), ec.subspan(1 + n0));
+					f(vertex_id(c), std::span<visit const>(a), std::span<visit const>(b), ec.subspan(1, n0), ec.subspan(1 + n0));
 				else
-					f(c, a, b);
+					f(vertex_id(c), std::span<visit const>(a), std::span<visit const>(b));
 			});
 	}
 

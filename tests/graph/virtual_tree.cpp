@@ -285,3 +285,31 @@ TEST_CASE("virtual_tree: bitmap word boundaries and reused scratch", "[graph]") 
 	std::vector<uint64> keys;
 	CHECK(atl_test::aborts([&] { g::detail::virtual_tree_bitmap_sort(tree, keys, scratch.bits); }));
 }
+
+namespace virtual_tree_audit {
+	struct id {
+		g::vertex_id value;
+
+		operator g::vertex_id() && { return value; }
+
+		operator g::vertex_id() & { return 0; }
+	};
+}
+
+TEST_CASE("virtual tree: key proxies retain their conversion category", "[graph]") {
+	g::lca tree(std::vector<g::vertex_id>{0, 0});
+	auto keys = std::views::iota(1U, 2U) | std::views::transform([](unsigned v) { return virtual_tree_audit::id{v}; });
+	auto result = g::virtual_tree_of(tree, keys);
+	REQUIRE(result.vertices == std::vector<g::vertex_id>{1});
+}
+
+TEST_CASE("virtual tree: bitmap shrink precedes the zero-state assertion", "[graph]") {
+	g::lca tree(std::vector<g::vertex_id>{0});
+	std::vector<atl::uint64> bits(8192, 0), keys{0};
+	// Discarded words need not be scanned or satisfy the retained bitmap invariant.
+	bits.back() = 1;
+	g::detail::virtual_tree_bitmap_sort(tree, keys, bits);
+	REQUIRE(bits.size() == 1);
+	REQUIRE(bits[0] == 0);
+	REQUIRE(keys == std::vector<atl::uint64>{0});
+}

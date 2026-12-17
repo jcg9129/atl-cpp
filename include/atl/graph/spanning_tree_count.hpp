@@ -9,6 +9,7 @@
 #include <atl/utils/assert.hpp>
 #include <cstddef>
 #include <limits>
+#include <ranges>
 #include <utility>
 
 namespace atl::graph {
@@ -38,9 +39,9 @@ namespace atl::graph {
 		 */
 		template<laplacian_kind Kind, modular_integer Z, edge_list EdgeList>
 		[[nodiscard]] constexpr matrix<Z> reduced_laplacian(std::size_t vertex_count, EdgeList const &edges, vertex_id root) {
-			atl_assert(vertex_count >= 1 && vertex_count <= std::numeric_limits<uint32>::max());
+			atl_assert(vertex_count >= 1 && vertex_count <= (std::numeric_limits<uint32>::max)());
 			atl_assert(root < vertex_count);
-			atl_assert(Z::mod() > 0 && Z::mod() <= std::numeric_limits<uint64>::max());
+			atl_assert(Z::mod() > 0 && Z::mod() <= (std::numeric_limits<uint64>::max)());
 			matrix<Z> laplacian(vertex_count - 1, vertex_count - 1);
 			Z const one = Z(uint64(1));
 			auto const add_degree = [&](vertex_id v) {
@@ -49,7 +50,7 @@ namespace atl::graph {
 			auto const sub_adjacency = [&](vertex_id u, vertex_id v) {
 				if (u != root && v != root) laplacian(u - uint32(u > root), v - uint32(v > root)) -= one;
 			};
-			for (auto const &e : edges) {
+			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 				vertex_id const u = graph::source(e), v = graph::target(e);
 				atl_assert(u < vertex_count && v < vertex_count);
 				if (u == v) continue;

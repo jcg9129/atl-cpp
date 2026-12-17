@@ -1,5 +1,8 @@
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/csr.hpp>
+#include <atl/graph/dijkstra.hpp>
+#include <atl/graph/min_cost_flow.hpp>
+#include <array>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
@@ -256,4 +259,101 @@ TEST_CASE("graph traits: integral endpoints are checked prior to narrowing", "[g
 	atl::uint64 const unrepresentable = atl::uint64(1) << 32;
 	REQUIRE(atl_test::aborts([&] { (void)g::target(wide_trait_arc{0, unrepresentable}); }));
 	REQUIRE(atl_test::aborts([&] { (void)g::source(wide_trait_arc{unrepresentable, 0}); }));
+}
+
+namespace concepts_audit {
+	struct bit_edge {
+		unsigned from, to;
+		int weight : 5;
+		int capacity : 5;
+		int lower : 5;
+		int cost : 5;
+	};
+
+	struct neighbors {
+		std::array<double, 1> operator()(g::vertex_id &) const { return {0}; }
+
+		std::array<unsigned, 1> operator()(g::vertex_id &&) const { return {0}; }
+	};
+}
+
+TEST_CASE("graph accessors: bit-field arithmetic is returned by value", "[graph]") {
+	using edge_type = concepts_audit::bit_edge;
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::weight(std::declval<edge_type const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::capacity(std::declval<edge_type const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::lower(std::declval<edge_type const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::cost(std::declval<edge_type const &>()))>);
+	edge_type edges[]{{0, 1, 7, 3, 1, 2}};
+	g::csr graph(2, edges);
+	REQUIRE(graph.out_edges(0)[0].weight == 7);
+	std::vector<std::vector<edge_type>> rows{{edges[0]}, {}};
+	auto shortest_paths = g::dijkstra(rows, 0);
+	shortest_paths.finish();
+	REQUIRE(shortest_paths.distance(1) == 7);
+	auto result = g::min_cost_feasible_flow<int, int>(2, edges, {2, -2});
+	REQUIRE(result);
+	REQUIRE(result->edge_flow[0] == 2);
+	REQUIRE(result->cost == 4);
+}
+
+TEST_CASE("implicit graph: row generation uses the constrained value category", "[graph]") {
+	g::implicit_graph graph(1, concepts_audit::neighbors{});
+	STATIC_REQUIRE(g::adjacency_graph<decltype(graph)>);
+	REQUIRE(graph.out_edges(0)[0] == 0);
+}
+
+TEST_CASE("implicit graph: a moved callable leaves an empty source domain", "[graph]") {
+	auto neighbors = []([[maybe_unused]] unsigned vertex) { return std::array<unsigned, 1>{0}; };
+	g::implicit_graph source(1, neighbors);
+	auto destination = std::move(source);
+	REQUIRE(source.vertex_count() == 0);
+	REQUIRE(destination.out_edges(0)[0] == 0);
+	source = std::move(destination);
+	REQUIRE(destination.vertex_count() == 0);
+}
+
+namespace concepts_audit {
+	enum number : int { one = 1,
+						two = 2,
+						seven = 7 };
+
+	struct enum_bit_edge {
+		unsigned from, to;
+		number weight : 4;
+		number capacity : 4;
+		number lower : 4;
+		number cost : 4;
+	};
+#if ATL_HAS_INT128
+	struct wide_bit_edge {
+		unsigned from, to;
+		atl::int128 weight : 8;
+		atl::int128 capacity : 8;
+		atl::int128 lower : 8;
+		atl::int128 cost : 8;
+	};
+#endif
+}
+
+TEST_CASE("graph accessors: enum and extended integer bit-fields are values", "[graph]") {
+	using enum_edge = concepts_audit::enum_bit_edge;
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::weight(std::declval<enum_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::capacity(std::declval<enum_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::lower(std::declval<enum_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::cost(std::declval<enum_edge const &>()))>);
+	enum_edge edges[]{{0, 1, concepts_audit::seven, concepts_audit::two, concepts_audit::one, concepts_audit::two}};
+	auto result = g::min_cost_feasible_flow<int, int>(2, edges, {2, -2});
+	REQUIRE(result);
+	REQUIRE(result->cost == 4);
+#if ATL_HAS_INT128
+	using wide_edge = concepts_audit::wide_bit_edge;
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::weight(std::declval<wide_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::capacity(std::declval<wide_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::lower(std::declval<wide_edge const &>()))>);
+	STATIC_REQUIRE_FALSE(std::is_reference_v<decltype(g::cost(std::declval<wide_edge const &>()))>);
+	wide_edge wide_edges[]{{0, 1, 7, 2, 1, 2}};
+	auto wide_result = g::min_cost_feasible_flow<int, int>(2, wide_edges, {2, -2});
+	REQUIRE(wide_result);
+	REQUIRE(wide_result->cost == 4);
+#endif
 }

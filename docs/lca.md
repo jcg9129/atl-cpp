@@ -3,6 +3,8 @@
 Build a static forest once to answer lowest-common-ancestor, ancestor, distance
 and path queries. Heavy-first preorder lets the same structure drive subtree
 and path operations on a segment tree. Use a dynamic forest when topology changes.
+Copies own independent preprocessing. Copy assignment preserves the original index
+if copying throws; moving leaves a valid index with size zero.
 
 ```cpp
 #include <atl/graph/lca.hpp>

@@ -259,6 +259,8 @@ targets and zero-valued default weight initialization. Arbitrary asymmetric
 graphs are outside the contract even if their rejection count happens to pass.
 Weight conversion must preserve the distances the caller intends. Result
 spans follow [CSR ownership rules](graph.md). Allocation failures propagate.
+Moving leaves a valid empty source ternarization: `real_count` is zero and
+`root` is `none`. Copy assignment preserves the original value if copying throws.
 
 ### Measured performance
 

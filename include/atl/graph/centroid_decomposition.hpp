@@ -72,7 +72,7 @@ namespace atl::graph {
 				std::size_t head = tail;
 				order[tail++] = s;
 				for (; head < tail; ++head)
-					for (auto const &e : graph::out_edges(g, order[head])) {
+					for (auto &&e_row = graph::out_edges(g, order[head]); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 						uint32 const w = graph::target(e);
 						if (marks.try_visit(w)) order[tail++] = w;
 					}
@@ -122,17 +122,17 @@ namespace atl::graph {
 		[[nodiscard]] constexpr std::vector<uint32> vertex_ranking(Graph const &g) {
 			std::size_t const n = graph::vertex_count(g);
 			atl_assert(n < (uint64(1) << 31));
-			auto const order = forest_bfs_order(g);
+			auto const order = detail::forest_bfs_order(g);
 			std::vector<uint32> label(n), mask(n, 0);
 			for (std::size_t i = n; i-- > 0;) {
 				uint32 const v = order[i];
 				uint32 used = 0, duplicated = 0;
-				for (auto const &e : graph::out_edges(g, v)) {
+				for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 					uint32 const m = mask[graph::target(e)]; // parent still 0: no-op
 					duplicated |= used & m;
 					used |= m;
 				}
-				uint32 const one_hot = next_rank(used, duplicated);
+				uint32 const one_hot = detail::next_rank(used, duplicated);
 				label[v] = one_hot;
 				mask[v] = (used | one_hot) & (~one_hot + 1);
 			}
@@ -220,7 +220,7 @@ namespace atl::graph {
 			std::size_t count = 0;
 			scratch[count++] = {c, none, 0, none};
 			uint32 branch = 0;
-			for (auto const &e : graph::out_edges(g, c)) {
+			for (auto &&e_row = graph::out_edges(g, c); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 				uint32 const seed = graph::target(e);
 				if (label[seed] >= label[c]) continue;
 				if constexpr (wants_edges) edge_scratch[count] = e; // center -> seed
@@ -233,7 +233,7 @@ namespace atl::graph {
 					// sweeping strongest-first, the last one preceding v's own
 					// event is the weakest — v's centroid parent
 					parent_center[v] = c;
-					for (auto const &e2 : graph::out_edges(g, v)) {
+					for (auto &&e2_row = graph::out_edges(g, v); auto const &e2 : std::ranges::subrange(std::ranges::begin(e2_row), std::ranges::end(e2_row))) {
 						uint32 const w = graph::target(e2);
 						if (w == p || label[w] >= label[c]) continue;
 						if constexpr (wants_edges) edge_scratch[count] = e2; // v -> w
@@ -245,9 +245,9 @@ namespace atl::graph {
 			}
 			std::span<centroid_vertex const> const comp(scratch.data(), count);
 			if constexpr (wants_edges)
-				f(c, parent_center[c], comp, std::span<Edge const>(edge_scratch.data(), count));
+				f(vertex_id(c), vertex_id(parent_center[c]), std::span<centroid_vertex const>(comp), std::span<Edge const>(edge_scratch.data(), count));
 			else
-				f(c, parent_center[c], comp);
+				f(vertex_id(c), vertex_id(parent_center[c]), std::span<centroid_vertex const>(comp));
 		}
 	}
 
@@ -307,7 +307,7 @@ namespace atl::graph {
 		for (std::size_t i = n; i-- > 0;) {
 			uint32 const v = order[i];
 			uint32 used = 0, duplicated = 0;
-			for (auto const &e : graph::out_edges(g, v)) {
+			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 				uint32 const m = mask[graph::target(e)];
 				duplicated |= used & m;
 				used |= m;
@@ -317,7 +317,7 @@ namespace atl::graph {
 			mask[v] = (used | one_hot) & (~one_hot + 1);
 			vertex_id merged = none;
 			bool has_parent = false;
-			for (auto const &e : graph::out_edges(g, v)) {
+			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
 				vertex_id x = graph::target(e);
 				if (label[x] == 0) { // the BFS parent, not processed yet
 					has_parent = true;

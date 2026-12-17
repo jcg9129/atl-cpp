@@ -331,3 +331,19 @@ TEST_CASE("biconnected_components: reclaimed ranks preserve every small block pa
 		REQUIRE(agrees(r, ex::biconnected_components_by_paired_boundaries(net)));
 	}
 }
+
+namespace biconnected_components_adl_audit {
+	struct graph {
+		std::size_t vertex_count() const { return 1; }
+
+		std::span<unsigned const> out_edges([[maybe_unused]] unsigned u) const { return {}; }
+	};
+
+	[[maybe_unused]] void biconnected_components(graph const &, atl::graph::block_decomposition &) {}
+
+}
+
+TEST_CASE("biconnected_components: owning calls ignore unrelated ADL overloads", "[graph]") {
+	biconnected_components_adl_audit::graph net;
+	REQUIRE(atl::graph::biconnected_components(net).block.size() == 1);
+}

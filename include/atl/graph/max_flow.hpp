@@ -39,7 +39,7 @@ namespace atl::graph {
 
 		template<typename Flow, typename EdgeList>
 		concept bounded_flow_network = flow_network<Flow, EdgeList> && signed_flow_value<Flow>
-									&& ((!bounded_capacitated_edge<std::ranges::range_value_t<EdgeList>>
+									&& ((!bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 										 && !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>)
 										|| requires(std::ranges::range_reference_t<EdgeList const> e) { Flow(graph::lower(e)); });
 
@@ -128,7 +128,7 @@ namespace atl::graph {
 				auto const m = detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 				atl_assert(n < (std::size_t(1) << 31) && m <= (std::numeric_limits<uint32>::max)() / 2);
 				offset.assign(n + 1, 0);
-				for (auto const &e : edges) {
+				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 					atl_assert(graph::source(e) < n && graph::target(e) < n
 							   && graph::capacity(e) >= 0);
 					++offset[graph::source(e) + 1];
@@ -142,7 +142,7 @@ namespace atl::graph {
 				input_arc = raw_vector<uint32>(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
-				for (auto const &e : edges) {
+				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 					uint32 const a = cursor[graph::source(e)]++;
 					uint32 const b = cursor[graph::target(e)]++;
 					head[a] = graph::target(e);
@@ -472,7 +472,7 @@ namespace atl::graph {
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires(detail::flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
-				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList>>
+				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 				 && !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>)
 	[[nodiscard]] constexpr auto max_flow(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink) {
 		using F = detail::flow_t<Flow, EdgeList>;
@@ -517,7 +517,7 @@ namespace atl::graph {
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
 		requires(detail::flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
-				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList>>
+				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 				 && !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>)
 	[[nodiscard]] constexpr auto max_flow_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink) {
 		using F = detail::flow_t<Flow, EdgeList>;
@@ -570,7 +570,7 @@ namespace atl::graph {
 			requires(!bounded_capacitated_edge<Edge> || requires { F(graph::lower(e)); })
 		{
 			if constexpr (bounded_capacitated_edge<Edge>)
-				return F(lower(e));
+				return F(graph::lower(e));
 			else
 				return F(0);
 		};
@@ -578,22 +578,24 @@ namespace atl::graph {
 		std::vector<F> supply = std::move(b);
 		F total = 0;
 		for (auto const s : supply) detail::add_flow(total, s);
-		if (total != 0) return std::nullopt;
 		std::vector<flow_arc<F>> arcs;
 		if constexpr (std::ranges::sized_range<EdgeList const>) {
 			atl_assert(n <= arcs.max_size() && std::ranges::size(edges) <= arcs.max_size() - n);
 			arcs.reserve(std::ranges::size(edges) + n);
 		}
-		for (auto const &e : edges) {
+		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 			F const l = lower_of(e);
 			atl_assert(graph::source(e) < n && graph::target(e) < n);
-			F const c = F(capacity(e));
+			F const c = F(graph::capacity(e));
 			atl_assert(l >= 0 && c >= l);
 			arcs.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)),
 							F(c - l)});
-			detail::add_flow(supply[graph::source(e)], F(-l));
-			detail::add_flow(supply[graph::target(e)], l);
+			if (graph::source(e) != graph::target(e)) {
+				detail::add_flow(supply[graph::source(e)], F(-l));
+				detail::add_flow(supply[graph::target(e)], l);
+			}
 		}
+		if (total != 0) return std::nullopt;
 		std::size_t const m = arcs.size();
 		uint32 const super_s = uint32(n), super_t = uint32(n) + 1;
 		F need = 0;
@@ -607,11 +609,11 @@ namespace atl::graph {
 			}
 		}
 
-		auto feasible = max_flow(n + 2, arcs, super_s, super_t);
+		auto feasible = graph::max_flow(n + 2, arcs, super_s, super_t);
 		if (feasible.value != need) return std::nullopt;
 		feasible.edge_flow.resize(m);
 		std::size_t i = 0;
-		for (auto const &e : edges) feasible.edge_flow[i++] += lower_of(e);
+		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) feasible.edge_flow[i++] += lower_of(e);
 		return std::move(feasible.edge_flow);
 	}
 
@@ -637,19 +639,19 @@ namespace atl::graph {
 				closed.reserve(std::ranges::size(edges) + 2);
 			}
 			F wide = 1;
-			for (auto const &e : edges) {
+			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 				F l = 0;
 				if constexpr (bounded_capacitated_edge<std::remove_cvref_t<decltype(e)>>)
-					l = F(lower(e));
+					l = F(graph::lower(e));
 				closed.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)), l,
-								  F(capacity(e))});
-				atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(capacity(e)) >= l);
-				add_flow(wide, F(capacity(e)));
+								  F(graph::capacity(e))});
+				atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(graph::capacity(e)) >= l);
+				detail::add_flow(wide, F(graph::capacity(e)));
 			}
 			std::size_t const m = closed.size();
 			closed.push_back({sink, source, 0, wide});
 			closed.push_back({source, sink, 0, wide});
-			auto const base = feasible_flow(n, closed, std::vector<F>(n, 0));
+			auto const base = graph::feasible_flow(n, closed, std::vector<F>(n, 0));
 			if (!base) return std::nullopt;
 
 			std::vector<flow_arc<F>> residual;
@@ -660,8 +662,8 @@ namespace atl::graph {
 									F(closed[i].capacity - (*base)[i])});
 				residual.push_back({closed[i].to, closed[i].from, F((*base)[i] - closed[i].lower)});
 			}
-			auto more = is_forward ? max_flow(n, residual, source, sink)
-								   : max_flow(n, residual, sink, source);
+			auto more = is_forward ? graph::max_flow(n, residual, source, sink)
+								   : graph::max_flow(n, residual, sink, source);
 
 			max_flow_result<F> r;
 			F const shortcut = F((*base)[m] - (*base)[m + 1]);

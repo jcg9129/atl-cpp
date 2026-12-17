@@ -47,7 +47,7 @@ namespace atl::graph {
 							   };
 
 		template<typename EdgeList>
-		concept unbounded_cost_edges = !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList>>
+		concept unbounded_cost_edges = !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
 									&& !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>;
 
 		// Division checks the product without first forming an overflowing bound.
@@ -90,7 +90,7 @@ namespace atl::graph {
 				auto const m = detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 				atl_assert(n < none - 1 && m <= (std::numeric_limits<uint32>::max)() / 2);
 				offset.assign(n + 1, 0);
-				for (auto const &e : edges) {
+				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 					atl_assert(graph::source(e) < n && graph::target(e) < n
 							   && graph::capacity(e) >= 0);
 					++offset[graph::source(e) + 1];
@@ -104,7 +104,7 @@ namespace atl::graph {
 				input_arc.resize(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
-				for (auto const &e : edges) {
+				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
 					uint32 const a = cursor[graph::source(e)]++;
 					uint32 const b = cursor[graph::target(e)]++;
 					head[a] = graph::target(e);
@@ -160,14 +160,14 @@ namespace atl::graph {
 					heap[at] = last;
 					position[last] = at;
 				}
-				Cost const base = flow_difference(distance[v], Cost(-price[v]));
+				Cost const base = detail::flow_difference(distance[v], Cost(-price[v]));
 				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
 					uint32 const w = net.head[a];
 					if (net.capacity[a] <= 0 || net.capacity[a] < threshold || position[w] == graph::none) continue;
 					Cost candidate = base;
-					add_flow(candidate, net.cost[a]);
-					add_flow(candidate, slack);
-					candidate = flow_difference(candidate, price[w]);
+					detail::add_flow(candidate, net.cost[a]);
+					detail::add_flow(candidate, slack);
+					candidate = detail::flow_difference(candidate, price[w]);
 					atl_assert(candidate >= distance[v]);
 					if (candidate >= distance[w]) continue;
 					distance[w] = candidate;
@@ -183,7 +183,7 @@ namespace atl::graph {
 					position[w] = at;
 				}
 			}
-			for (uint32 v = 0; v < n; ++v) add_flow(price[v], distance[v]);
+			for (uint32 v = 0; v < n; ++v) detail::add_flow(price[v], distance[v]);
 		}
 
 		// Preserve every price in the deficit-reachable region. Only vertices
@@ -209,7 +209,7 @@ namespace atl::graph {
 					queue.push_back(v);
 				}
 			}
-			normalize_cost_potentials(net, price, Flow(0), slack, fixed);
+			detail::normalize_cost_potentials(net, price, Flow(0), slack, fixed);
 		}
 
 		template<signed_flow_value Flow, cost_arithmetic Cost>
