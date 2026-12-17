@@ -154,7 +154,9 @@ namespace atl_test {
 			static_cast<void>(_CrtSetReportMode(_CRT_ERROR, 0));
 			static_cast<void>(_CrtSetReportMode(_CRT_ASSERT, 0));
 			SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-			body();
+			// volatile: a body that always aborts must not make the exit below unreachable (C4702)
+			static bool volatile run_body = true;
+			if (run_body) body();
 			std::_Exit(86);
 		}
 		return detail::reexec_aborts(test_name, index);
