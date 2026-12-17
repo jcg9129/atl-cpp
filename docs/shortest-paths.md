@@ -191,8 +191,10 @@ the original search. Moved-from searches are valid and empty under the
 [graph view contract](graph.md#representations); `restart(...)`
 restores their vertex storage and starts a new run on the same graph.
 Reseeding and beginning provide the basic exception guarantee: the search stays
-valid after an allocation or queue exception, and a successful `begin()` or
-`restart(...)` restores the same state as a fresh search.
+valid after an allocation or queue exception. If collecting replacement sources
+throws, the search has no sources or reached vertices, and every subsequent
+`begin()` is empty until a successful `restart(...)`. After other failures, a
+successful `begin()` or `restart(...)` restores the same state as a fresh search.
 Fully consuming `std::ranges::ref_view(search) | std::views::take(k)` performs
 an increment after the k-th yield, so it may settle one additional vertex; `take(0)` can still settle a root.
 

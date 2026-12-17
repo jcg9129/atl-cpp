@@ -191,7 +191,6 @@ namespace atl::graph {
 		std::vector<vertex_id> touched_;
 		bool dense_reset_ = false;
 		std::vector<vertex_id> sources_;
-		std::vector<vertex_id> source_staging_; ///< Reusable temporary for transactional source replacement.
 		vertex_id source_ = none;
 		bool has_begun_ = false;
 		friend struct detail::search_view_test_access;
@@ -388,7 +387,6 @@ namespace atl::graph {
 			predecessor_.clear();
 			touched_.clear();
 			sources_.clear();
-			source_staging_.clear();
 			source_ = none;
 			current_ = {none, none, 0};
 			exhausted_ = has_begun_ = true;
@@ -475,7 +473,7 @@ namespace atl::graph {
 			: g_(other.g_), distance_(std::move(other.distance_)), predecessor_(std::move(other.predecessor_)),
 			  settled_(std::move(other.settled_)), current_(other.current_), exhausted_(other.exhausted_), heap_(take_heap(other)),
 			  touched_(std::move(other.touched_)), dense_reset_(other.dense_reset_),
-			  sources_(std::move(other.sources_)), source_staging_(std::move(other.source_staging_)), source_(other.source_), has_begun_(other.has_begun_) {
+			  sources_(std::move(other.sources_)), source_(other.source_), has_begun_(other.has_begun_) {
 			other.clear_moved();
 		}
 
@@ -502,7 +500,6 @@ namespace atl::graph {
 				touched_ = std::move(other.touched_);
 				dense_reset_ = other.dense_reset_;
 				sources_ = std::move(other.sources_);
-				source_staging_ = std::move(other.source_staging_);
 				source_ = other.source_;
 				has_begun_ = other.has_begun_;
 				other.clear_moved();
@@ -560,15 +557,18 @@ namespace atl::graph {
 			return *this;
 		}
 
-		/** @brief Reseed with multiple sources in the same storage. */
+		/** @brief Reseed with multiple sources in the same storage.
+		 * Source collection failure leaves the search empty. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view &restart(Sources const &sources) {
-			detail::collect_sources(sources, source_staging_);
-			sources_.reserve(source_staging_.size());
-			restore_domain();
-			sources_.swap(source_staging_);
-			source_staging_.clear();
+			try {
+				detail::collect_sources(sources, sources_);
+				restore_domain();
+			} catch (...) {
+				clear_moved();
+				throw;
+			}
 			source_ = none;
 			reseed();
 			return *this;

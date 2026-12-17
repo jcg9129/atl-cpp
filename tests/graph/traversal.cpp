@@ -2421,21 +2421,45 @@ namespace traversal_reaudit {
 	};
 }
 
-TEST_CASE("traversal stages throwing source ranges before replacing a run", "[graph][reaudit]") {
+TEST_CASE("traversal source range failures leave consecutive starts empty", "[graph][reaudit]") {
 	std::vector<std::vector<g::vertex_id>> rows(3);
-	auto check = [](auto view) {
-		view.restart(0);
-		auto bad = std::views::iota(g::vertex_id(1), g::vertex_id(3))
-				 | std::views::transform([](g::vertex_id v) { if (v == 2) throw 7; return v; });
-		REQUIRE_THROWS_AS(view.restart(bad), int);
-		for (int attempt = 0; attempt < 2; ++attempt) {
-			auto cursor = view.begin();
-			REQUIRE(cursor != view.end());
-			REQUIRE((*cursor).vertex == 0);
+	auto bad = std::views::iota(g::vertex_id(1), g::vertex_id(3))
+			 | std::views::transform([](g::vertex_id v) { if (v == 2) throw 7; return v; });
+	auto check = [&](auto make) {
+		for (bool started : {false, true}) {
+			auto view = make();
+			if (started) view.finish();
+			REQUIRE_THROWS_AS(view.restart(bad), int);
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				REQUIRE(view.begin() == view.end());
+				for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE_FALSE(view.reachable(v));
+			}
+			REQUIRE(view.rest().empty());
+			view.restart(std::array<g::vertex_id, 1>{2}).finish();
+			REQUIRE(view.reachable(2));
+			view.restart(0).finish();
+			REQUIRE(view.reachable(0));
 		}
 	};
-	check(g::bfs(rows, 0));
-	check(g::dfs(rows, 0));
+	check([&] { return g::bfs(rows, 0); });
+	check([&] { return g::dfs(rows, std::array<g::vertex_id, 1>{0}); });
+	auto check_external = [&](auto make) {
+		g::dense_marker marks(rows.size());
+		auto view = make(marks);
+		view.finish();
+		REQUIRE_THROWS_AS(view.restart(bad), int);
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			REQUIRE(view.begin() == view.end());
+			for (g::vertex_id v = 0; v < rows.size(); ++v) {
+				REQUIRE(marks.visited(v) == (v == 0));
+				REQUIRE(view.reachable(v) == marks.visited(v));
+			}
+		}
+		view.restart(2).finish();
+		REQUIRE(marks.visited(2));
+	};
+	check_external([&](auto &marks) { return g::bfs(rows, 0, marks); });
+	check_external([&](auto &marks) { return g::dfs(rows, 0, marks); });
 }
 
 TEST_CASE("traversal sources follow standard range access in constructors and restarts", "[graph][reaudit]") {
@@ -2569,11 +2593,11 @@ TEST_CASE("DFS initializes owned marks on a large sparsely reached domain", "[gr
 	REQUIRE(count == 1);
 }
 
-TEST_CASE("traversal source staging allocation failures preserve the saved search", "[graph][reaudit]") {
+TEST_CASE("traversal source collection allocation failures empty the saved search", "[graph][reaudit]") {
 	std::vector<std::vector<g::vertex_id>> rows(4);
 	std::array<g::vertex_id, 3> sources{1, 2, 3};
 	auto check = [&](auto make) {
-		for (std::size_t allocation = 0; allocation < 4; ++allocation) {
+		for (std::size_t allocation = 0; allocation < 3; ++allocation) {
 			auto view = make();
 			view.finish();
 			REQUIRE_THROWS_AS(([&] {
@@ -2581,10 +2605,11 @@ TEST_CASE("traversal source staging allocation failures preserve the saved searc
 								  view.restart(sources);
 							  }()),
 							  std::bad_alloc);
+			REQUIRE_FALSE(view.reachable(0));
 			for (int attempt = 0; attempt < 2; ++attempt) {
 				auto cursor = view.begin();
-				REQUIRE(cursor != view.end());
-				REQUIRE((*cursor).vertex == 0);
+				REQUIRE(cursor == view.end());
+				for (g::vertex_id v = 0; v < rows.size(); ++v) REQUIRE_FALSE(view.reachable(v));
 			}
 			view.restart(sources).finish();
 			REQUIRE(view.reachable(3));
@@ -2592,4 +2617,32 @@ TEST_CASE("traversal source staging allocation failures preserve the saved searc
 	};
 	check([&] { return g::bfs(rows, 0); });
 	check([&] { return g::dfs(rows, 0); });
+}
+
+TEST_CASE("traversal source allocation failures preserve caller marks", "[graph][reaudit]") {
+	std::vector<std::vector<g::vertex_id>> rows(4);
+	std::array<g::vertex_id, 3> sources{1, 2, 3};
+	auto check = [&](auto make) {
+		for (std::size_t allocation = 0; allocation < 3; ++allocation) {
+			g::dense_marker marks(rows.size());
+			auto view = make(marks);
+			view.finish();
+			REQUIRE_THROWS_AS(([&] {
+								  graph_copy_test::allocations_before_failure = allocation;
+								  view.restart(sources);
+							  }()),
+							  std::bad_alloc);
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				REQUIRE(view.begin() == view.end());
+				for (g::vertex_id v = 0; v < rows.size(); ++v) {
+					REQUIRE(marks.visited(v) == (v == 0));
+					REQUIRE(view.reachable(v) == marks.visited(v));
+				}
+			}
+			view.restart(sources).finish();
+			REQUIRE(marks.visited(3));
+		}
+	};
+	check([&](auto &marks) { return g::bfs(rows, 0, marks); });
+	check([&](auto &marks) { return g::dfs(rows, 0, marks); });
 }

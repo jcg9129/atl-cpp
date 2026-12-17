@@ -1182,18 +1182,33 @@ namespace dijkstra_reaudit {
 	};
 }
 
-TEST_CASE("Dijkstra stages throwing source ranges before replacing a run", "[graph][reaudit]") {
+TEST_CASE("Dijkstra source range failures leave consecutive starts empty", "[graph][reaudit]") {
 	std::vector<std::vector<g::edge<int>>> rows(3);
-	auto view = g::dijkstra(rows, 0);
-	view.restart(0);
 	auto bad = std::views::iota(g::vertex_id(1), g::vertex_id(3))
 			 | std::views::transform([](g::vertex_id v) { if (v == 2) throw 7; return v; });
-	REQUIRE_THROWS_AS(view.restart(bad), int);
-	for (int attempt = 0; attempt < 2; ++attempt) {
-		auto cursor = view.begin();
-		REQUIRE(cursor != view.end());
-		REQUIRE((*cursor).vertex == 0);
-	}
+	auto check = [&](auto make) {
+		for (bool started : {false, true}) {
+			auto view = make();
+			if (started) view.finish();
+			REQUIRE_THROWS_AS(view.restart(bad), int);
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				REQUIRE(view.begin() == view.end());
+				for (g::vertex_id v = 0; v < rows.size(); ++v) {
+					REQUIRE_FALSE(view.reachable(v));
+					REQUIRE(view.distance(v) == (std::numeric_limits<int>::max)());
+					REQUIRE(view.parent(v) == g::none);
+					REQUIRE(view.path_to(v).empty());
+				}
+			}
+			REQUIRE(view.rest().empty());
+			view.restart(std::array<g::vertex_id, 1>{2}).finish();
+			REQUIRE(view.distance(2) == 0);
+			view.restart(0).finish();
+			REQUIRE(view.distance(0) == 0);
+		}
+	};
+	check([&] { return g::dijkstra(rows, 0); });
+	check([&] { return g::dijkstra(rows, std::array<g::vertex_id, 1>{0}, atl::indexed_d_ary_heap<int>{}); });
 }
 
 TEST_CASE("Dijkstra sources follow standard range access in constructors and restarts", "[graph][reaudit]") {
@@ -1252,10 +1267,10 @@ TEST_CASE("Dijkstra recovers when moving a queue throws after stealing its front
 	REQUIRE(source.distance(1) == 0);
 }
 
-TEST_CASE("Dijkstra source staging allocation failures preserve the saved search", "[graph][reaudit]") {
+TEST_CASE("Dijkstra source collection allocation failures empty the saved search", "[graph][reaudit]") {
 	std::vector<std::vector<g::edge<int>>> rows(4);
 	std::array<g::vertex_id, 3> sources{1, 2, 3};
-	for (std::size_t allocation = 0; allocation < 4; ++allocation) {
+	for (std::size_t allocation = 0; allocation < 3; ++allocation) {
 		auto view = g::dijkstra(rows, 0);
 		view.finish();
 		REQUIRE_THROWS_AS(([&] {
@@ -1263,10 +1278,16 @@ TEST_CASE("Dijkstra source staging allocation failures preserve the saved search
 							  view.restart(sources);
 						  }()),
 						  std::bad_alloc);
+		REQUIRE_FALSE(view.reachable(0));
 		for (int attempt = 0; attempt < 2; ++attempt) {
 			auto cursor = view.begin();
-			REQUIRE(cursor != view.end());
-			REQUIRE((*cursor).vertex == 0);
+			REQUIRE(cursor == view.end());
+			for (g::vertex_id v = 0; v < rows.size(); ++v) {
+				REQUIRE_FALSE(view.reachable(v));
+				REQUIRE(view.distance(v) == (std::numeric_limits<int>::max)());
+				REQUIRE(view.parent(v) == g::none);
+				REQUIRE(view.path_to(v).empty());
+			}
 		}
 		view.restart(sources).finish();
 		REQUIRE(view.reachable(3));

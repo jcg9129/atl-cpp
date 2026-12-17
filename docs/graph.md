@@ -279,9 +279,12 @@ adapt the original traversal while retaining access to its queries.
 
 Growth, `begin()` and `restart(...)` provide the basic exception guarantee: marker or
 allocation failures leave a valid view, possibly with an empty traversal.
-A subsequent successful `begin()` or `restart(...)` clears all owned marks from
-the failed run and behaves like a fresh traversal. Caller-owned marks remain persistent, including
-marks set before an exception; clear them or advance their epoch before retrying
+If collecting replacement sources throws (including allocation failure), the view
+has no sources or owned marks, and every subsequent `begin()` is empty until a
+successful `restart(...)`. Collection does not change caller-owned marks.
+After other failures, a subsequent successful `begin()` or `restart(...)` clears
+all owned marks from the failed run and behaves like a fresh traversal.
+Caller-owned marks remain persistent, including marks set before an exception; clear them or advance their epoch before retrying
 when a fresh external-marker run is needed.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all

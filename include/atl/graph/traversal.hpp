@@ -21,7 +21,7 @@
 
 namespace atl::graph {
 	namespace detail {
-		/** @brief Stage source ids using the standard range access protocol. */
+		/** @brief Collect source ids using the standard range access protocol. */
 		template<typename Sources>
 		constexpr void collect_sources(Sources const &sources, std::vector<vertex_id> &result) {
 			result.clear();
@@ -870,7 +870,6 @@ namespace atl::graph {
 		Graph const *g_;
 		/** @brief The seeds of a multi-source view; empty for a single source. */
 		std::vector<vertex_id> sources_;
-		std::vector<vertex_id> source_staging_; ///< Reusable temporary for transactional source replacement.
 		/** @brief The seed of a single-source view, held inline: no allocation per view. */
 		vertex_id source_ = none;
 		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
@@ -934,7 +933,6 @@ namespace atl::graph {
 		constexpr void clear_moved() {
 			state_.reset();
 			sources_.clear();
-			source_staging_.clear();
 			source_ = none;
 			has_begun_ = false;
 		}
@@ -1195,7 +1193,7 @@ namespace atl::graph {
 
 		/** @brief Transfer storage. @pre No private iterator is live. */
 		constexpr bfs_view(bfs_view &&other) noexcept(std::is_nothrow_move_constructible_v<state>)
-			: state_(move_state(other)), g_(other.g_), sources_(std::move(other.sources_)), source_staging_(std::move(other.source_staging_)),
+			: state_(move_state(other)), g_(other.g_), sources_(std::move(other.sources_)),
 			  source_(other.source_), marker_(other.marker_), has_begun_(other.has_begun_) { other.clear_moved(); }
 
 		/** @brief Transfer storage and invalidate affected iterators.
@@ -1209,7 +1207,6 @@ namespace atl::graph {
 				g_ = other.g_;
 				source_ = other.source_;
 				sources_ = std::move(other.sources_);
-				source_staging_ = std::move(other.source_staging_);
 				marker_ = other.marker_;
 				has_begun_ = other.has_begun_;
 				other.clear_moved();
@@ -1304,15 +1301,19 @@ namespace atl::graph {
 			return *this;
 		}
 
-		/** @brief Replace the sources, retaining storage and external marks. */
+		/** @brief Replace the sources, retaining storage and external marks.
+		 * Source collection failure leaves the view empty; caller marks are unchanged. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr bfs_view &restart(Sources const &sources) {
 			atl_assert(!state_ || !state_->active_);
-			detail::collect_sources(sources, source_staging_);
-			sources_.reserve(source_staging_.size());
-			sources_.swap(source_staging_);
-			source_staging_.clear();
+			try {
+				detail::collect_sources(sources, sources_);
+			} catch (...) {
+				++run_;
+				clear_moved();
+				throw;
+			}
 			source_ = none;
 			if (state_) {
 				++run_;
@@ -1758,7 +1759,6 @@ namespace atl::graph {
 		Graph const *g_;
 		vertex_id source_ = none;
 		std::vector<vertex_id> sources_;
-		std::vector<vertex_id> source_staging_; ///< Reusable temporary for transactional source replacement.
 		[[no_unique_address]] std::conditional_t<owns_marks, detail::nothing, Marker *> marker_{};
 		bool has_begun_ = false; ///< Whether the next begin resets the run.
 		friend struct detail::search_view_test_access;
@@ -1798,7 +1798,6 @@ namespace atl::graph {
 		constexpr void clear_moved() {
 			state_.reset();
 			sources_.clear();
-			source_staging_.clear();
 			source_ = none;
 			has_begun_ = false;
 		}
@@ -2119,7 +2118,7 @@ namespace atl::graph {
 
 		/** @brief Transfer storage. @pre No private iterator is live. */
 		constexpr dfs_view(dfs_view &&other)
-			: state_(move_state(other)), g_(other.g_), source_(other.source_), sources_(std::move(other.sources_)), source_staging_(std::move(other.source_staging_)),
+			: state_(move_state(other)), g_(other.g_), source_(other.source_), sources_(std::move(other.sources_)),
 			  marker_(other.marker_), has_begun_(other.has_begun_) { other.clear_moved(); }
 
 		/** @brief Transfer storage and invalidate affected iterators.
@@ -2132,7 +2131,6 @@ namespace atl::graph {
 				g_ = other.g_;
 				source_ = other.source_;
 				sources_ = std::move(other.sources_);
-				source_staging_ = std::move(other.source_staging_);
 				marker_ = other.marker_;
 				has_begun_ = other.has_begun_;
 				other.clear_moved();
@@ -2227,15 +2225,19 @@ namespace atl::graph {
 			return *this;
 		}
 
-		/** @brief Replace the sources, retaining storage and external marks. */
+		/** @brief Replace the sources, retaining storage and external marks.
+		 * Source collection failure leaves the view empty; caller marks are unchanged. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dfs_view &restart(Sources const &sources) {
 			atl_assert(!state_ || !state_->active_);
-			detail::collect_sources(sources, source_staging_);
-			sources_.reserve(source_staging_.size());
-			sources_.swap(source_staging_);
-			source_staging_.clear();
+			try {
+				detail::collect_sources(sources, sources_);
+			} catch (...) {
+				++run_;
+				clear_moved();
+				throw;
+			}
 			source_ = none;
 			if (state_) {
 				++run_;
