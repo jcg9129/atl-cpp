@@ -26,6 +26,43 @@ namespace atl::graph {
 		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty after move
 		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()`
 
+		/** @brief Empty groups with an initial zero offset. */
+		constexpr vertex_groups() = default;
+
+		/** @brief Own the flat group arrays, which obey the offsets invariant. */
+		constexpr vertex_groups(std::vector<uint32> group_offsets, std::vector<vertex_id> group_members)
+			: offsets(std::move(group_offsets)), members(std::move(group_members)) {}
+
+		/** @brief Independent copy of both arrays. */
+		constexpr vertex_groups(vertex_groups const &) = default;
+
+		/** @brief Transfer the arrays, leaving the source empty. */
+		constexpr vertex_groups(vertex_groups &&other) noexcept
+			: offsets(std::move(other.offsets)), members(std::move(other.members)) {
+			other.offsets.clear();
+			other.members.clear();
+		}
+
+		/** @brief Copy all storage before committing; a failed copy leaves the old groups. */
+		constexpr vertex_groups &operator=(vertex_groups const &other) {
+			if (this == std::addressof(other)) return *this;
+			auto copied_offsets = other.offsets;
+			auto copied_members = other.members;
+			offsets.swap(copied_offsets);
+			members.swap(copied_members);
+			return *this;
+		}
+
+		/** @brief Transfer the storage, leaving both source arrays empty. */
+		constexpr vertex_groups &operator=(vertex_groups &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			offsets = std::move(other.offsets);
+			members = std::move(other.members);
+			other.offsets.clear();
+			other.members.clear();
+			return *this;
+		}
+
 		/** @brief Number of groups. */
 		[[nodiscard]] constexpr std::size_t count() const noexcept { return offsets.empty() ? 0 : offsets.size() - 1; }
 
@@ -156,7 +193,13 @@ namespace atl::graph {
 			: component(std::move(other.component)), count_(std::exchange(other.count_, 0)) { other.component.clear(); }
 
 		/** @brief Copy with the strong exception guarantee. */
-		constexpr vertex_partition &operator=(vertex_partition const &) = default;
+		constexpr vertex_partition &operator=(vertex_partition const &other) {
+			if (this == std::addressof(other)) return *this;
+			auto copied_component = other.component;
+			component.swap(copied_component);
+			count_ = other.count_;
+			return *this;
+		}
 
 		/** @brief Transfer ownership, leaving the source empty. */
 		constexpr vertex_partition &operator=(vertex_partition &&other) noexcept {

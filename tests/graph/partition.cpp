@@ -5,6 +5,7 @@
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 
 namespace g = atl::graph;
 using atl::uint32;
@@ -110,4 +111,40 @@ TEST_CASE("vertex groups and partitions: moved sources report empty", "[graph]")
 	REQUIRE(partition.groups().empty());
 	partition = std::move(owned);
 	REQUIRE(owned.count() == 0);
+}
+
+TEST_CASE("vertex groups and partitions: failed allocation preserves old storage", "[graph]") {
+	g::vertex_partition const source(std::vector<uint32>(1024, 1), 2);
+	for (std::size_t failure : {std::size_t(0), std::size_t(1)}) {
+		auto destination = g::vertex_partition({0}, 1).groups();
+		auto incoming = source.groups();
+		graph_copy_test::allocations_before_failure = failure;
+		bool threw = false;
+		try {
+			destination = incoming;
+		} catch (std::bad_alloc const &) {
+			threw = true;
+		}
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE(threw);
+		REQUIRE(destination.offsets == std::vector<uint32>{0, 1});
+		REQUIRE(destination.members == std::vector<g::vertex_id>{0});
+		REQUIRE(destination[0][0] == 0);
+	}
+	g::vertex_partition destination({0}, 1);
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(threw);
+	REQUIRE(destination.component == std::vector<uint32>{0});
+	REQUIRE(destination.count() == 1);
+	REQUIRE(destination.groups()[0].size() == 1);
+	destination = source;
+	REQUIRE(destination.count() == 2);
+	REQUIRE(destination.component == source.component);
 }

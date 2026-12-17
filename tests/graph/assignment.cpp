@@ -452,3 +452,89 @@ TEST_CASE("assignment: signed range sizes remain valid before dimension narrowin
 	REQUIRE_FALSE(g::detail::assignment_size_fits(-1));
 	REQUIRE_FALSE(g::detail::assignment_size_equal(-1, 1));
 }
+
+namespace assignment_refix {
+	struct const_row {
+		unsigned short mutable_data[1]{};
+		int actual_data[1]{-1};
+
+		auto begin() { return mutable_data; }
+
+		auto end() { return mutable_data + 1; }
+
+		auto begin() const { return actual_data; }
+
+		auto end() const { return actual_data + 1; }
+
+		int operator[](std::size_t i) const { return actual_data[i]; }
+	};
+
+	struct matrix {
+		std::array<int, 1> rows[2]{{{5}}, {{2}}};
+
+		auto begin() const { return rows; }
+
+		auto end() const { return rows + 2; }
+
+		int const *operator[](std::size_t i) const { return rows[i].data(); }
+	};
+
+	struct sentinel {
+		static inline unsigned copies = 0;
+		int const *p{};
+		std::vector<int> state{0};
+		sentinel() = default;
+
+		explicit sentinel(int const *q) : p(q) {}
+
+		sentinel(sentinel const &other) : p(other.p), state(other.state) { ++copies; }
+
+		sentinel(sentinel &&) = default;
+		sentinel &operator=(sentinel const &) = default;
+
+		friend bool operator==(int const *it, sentinel const &last) { return it == last.p; }
+	};
+
+	struct row {
+		int data[8]{};
+
+		auto begin() const { return data; }
+
+		auto end() const { return sentinel(data + 8); }
+
+		std::size_t size() const { return 8; }
+
+		int operator[](std::size_t i) const { return data[i]; }
+	};
+}
+
+TEST_CASE("assignment: costs and indexing follow the const iterator interface", "[graph]") {
+	assignment_refix::const_row rows[1];
+	STATIC_REQUIRE(g::cost_matrix<decltype(rows)>);
+	REQUIRE(g::assignment<long long>(rows).cost == -1);
+	REQUIRE(g::assignment(rows).cost == -1);
+	assignment_refix::matrix matrix;
+	STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+	auto result = g::assignment(matrix);
+	REQUIRE(result.cost == 2);
+	REQUIRE(result.row_to_col == std::vector<uint32>{g::none, 0});
+}
+
+TEST_CASE("assignment: flattening does not copy allocating sentinels", "[graph]") {
+	assignment_refix::row rows[8];
+	assignment_refix::sentinel::copies = 0;
+	auto result = g::assignment(rows);
+	REQUIRE(result.cost == 0);
+	REQUIRE(assignment_refix::sentinel::copies == 0);
+}
+
+TEST_CASE("assignment: empty columns retain row-sized results and Monge uncrossing improves cost", "[graph]") {
+	std::vector<std::vector<int>> empty(16);
+	auto result = g::assignment(empty);
+	REQUIRE(result.row_to_col.size() == 16);
+	REQUIRE(result.row_potential.size() == 16);
+	REQUIRE(result.col_to_row.empty());
+	int costs[2][2]{{0, 1}, {1, 0}};
+	REQUIRE(g::assignment(costs).cost == costs[0][0] + costs[1][1]);
+	REQUIRE(costs[0][0] + costs[1][1] < costs[0][1] + costs[1][0]);
+}

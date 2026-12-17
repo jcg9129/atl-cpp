@@ -58,7 +58,8 @@ satisfying assignment is promised. Zero variables give an empty assignment.
 ## Complexity and preconditions
 
 The constructor takes O(1). Fixed-size helpers take amortized O(1).
-`at_most_one` takes O(k) time, O(1) temporary storage, and uses k−1 internal prefix
+`at_most_one` takes amortized O(k) time, O(1) temporary storage excluding
+vector reallocation, and uses k−1 internal prefix
 variables and at most 3k−4 clauses for k≥2; k=0 or 1 adds no constraints.
 Solving takes O(n + m) time and storage for all
 n variables, including auxiliaries, and m binary clauses. Each solve builds one

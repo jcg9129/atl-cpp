@@ -357,3 +357,108 @@ TEST_CASE("graph accessors: enum and extended integer bit-fields are values", "[
 	REQUIRE(wide_result->cost == 4);
 #endif
 }
+
+namespace concepts_refix {
+	struct rows {
+		static inline bool fail_copy = false;
+		g::vertex_id destination;
+
+		explicit rows(g::vertex_id to) : destination(to) {}
+
+		rows(rows const &other) : destination(other.destination) {
+			if (fail_copy) throw 1;
+		}
+
+		rows(rows &&) = default;
+
+		rows &operator=(rows const &) { throw 2; }
+
+		rows &operator=(rows &&) = delete;
+
+		std::array<g::vertex_id, 1> operator()(g::vertex_id) const { return {destination}; }
+	};
+
+	struct throwing_move_rows : rows {
+		using rows::rows;
+		throwing_move_rows(throwing_move_rows const &) = default;
+
+		throwing_move_rows(throwing_move_rows &&other) noexcept(false) : rows(std::move(other)) {}
+	};
+
+	struct const_weighted_row {
+		g::vertex_id plain[1]{0};
+		g::edge<int> weighted[1]{{0, 7}};
+
+		auto begin() { return plain; }
+
+		auto end() { return plain + 1; }
+
+		auto begin() const { return weighted; }
+
+		auto end() const { return weighted + 1; }
+	};
+}
+
+TEST_CASE("implicit graph: callable reconstruction commits the matching domain", "[graph]") {
+	auto exercise = []<typename Rows>() {
+		g::implicit_graph destination(2, Rows{1}), source(1, Rows{0});
+		concepts_refix::rows::fail_copy = true;
+		bool threw = false;
+		try {
+			destination = source;
+		} catch (int) {
+			threw = true;
+		}
+		concepts_refix::rows::fail_copy = false;
+		REQUIRE(threw);
+		REQUIRE(destination.vertex_count() == 2);
+		REQUIRE(destination.out_edges(0)[0] == 1);
+		destination = source;
+		REQUIRE(destination.vertex_count() == 1);
+		REQUIRE(destination.out_edges(0)[0] == 0);
+		source = std::move(destination);
+		REQUIRE(source.vertex_count() == 1);
+		REQUIRE(source.out_edges(0)[0] == 0);
+		REQUIRE(destination.vertex_count() == 0);
+		destination = source;
+		REQUIRE(destination.out_edges(0)[0] == 0);
+	};
+	exercise.operator()<concepts_refix::rows>();
+	exercise.operator()<concepts_refix::throwing_move_rows>();
+
+	auto neighbors = [to = 0U](g::vertex_id) { return std::array{to}; };
+	g::implicit_graph source(1, neighbors), destination(2, neighbors);
+	STATIC_REQUIRE(std::is_move_assignable_v<decltype(source)>);
+	destination = std::move(source);
+	REQUIRE(destination.vertex_count() == 1);
+	REQUIRE(source.vertex_count() == 0);
+}
+
+TEST_CASE("graph concepts: edge types follow const row iteration", "[graph]") {
+	using graph_type = std::array<concepts_refix::const_weighted_row, 1>;
+	STATIC_REQUIRE(g::adjacency_graph<graph_type>);
+	STATIC_REQUIRE(g::weighted_adjacency_graph<graph_type>);
+	STATIC_REQUIRE(std::same_as<g::edge_t<graph_type>, g::edge<int>>);
+	graph_type graph;
+	auto reversed = g::reversed_csr(graph);
+	REQUIRE(reversed.out_edges(0)[0].weight == 7);
+}
+
+TEST_CASE("vertex representability: comparisons retain the input width", "[graph]") {
+#if defined(__SIZEOF_INT128__) && !defined(__STRICT_ANSI__) && !defined(ATL_NO_INT128)
+	using wide = atl::uint128;
+	STATIC_REQUIRE(std::integral<wide>);
+	REQUIRE_FALSE(g::detail::fits_vertex_id(wide(1) << 64));
+#endif
+	REQUIRE(g::detail::fits_vertex_id(g::none));
+	REQUIRE_FALSE(g::detail::fits_vertex_id(atl::uint64(1) << 32));
+}
+
+static_assert([] {
+	auto neighbors = [to = 0U](g::vertex_id) { return std::array{to}; };
+	g::implicit_graph source(1, neighbors), destination(2, neighbors);
+	destination = source;
+	if (destination.vertex_count() != 1 || destination.out_edges(0)[0] != 0) return false;
+	source = std::move(destination);
+	return source.vertex_count() == 1 && destination.vertex_count() == 0;
+}());

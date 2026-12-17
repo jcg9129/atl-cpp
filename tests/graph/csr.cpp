@@ -2,6 +2,7 @@
 #include <atl/graph/csr.hpp>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <memory>
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -178,7 +179,7 @@ TEST_CASE("csr: preserve named endpoints and projection conversions", "[graph]")
 		unsigned to = 0;
 	};
 
-	g::csr<tagged_edge> tagged(2, arcs);
+	g::csr<tagged_edge> tagged(2, arcs, [](auto const &a) { return tagged_edge{19, a.to}; });
 	REQUIRE(tagged.out_edges(0)[0].to == 1);
 	REQUIRE(tagged.out_edges(0)[0].tag == 19);
 	g::arc<int> weighted_arcs[]{{0, 1, 7}};
@@ -192,7 +193,7 @@ TEST_CASE("csr: preserve named endpoints and projection conversions", "[graph]")
 		unsigned to = 0;
 	};
 
-	g::csr<weight_first> reordered(2, weighted_arcs);
+	g::csr<weight_first> reordered(2, weighted_arcs, [](auto const &a) { return weight_first{a.weight, a.to}; });
 	REQUIRE(reordered.out_edges(0)[0].to == 1);
 	REQUIRE(reordered.out_edges(0)[0].weight == 7);
 	csr_audit::conversion_derived derived;
@@ -252,10 +253,13 @@ TEST_CASE("csr: adapted list-edge storage receives both endpoints", "[graph]") {
 	REQUIRE(g::target(both.out_edges(1)[0]) == 0);
 }
 
-TEST_CASE("csr: named endpoint conversion must preserve the target", "[graph]") {
+TEST_CASE("csr: endpoint constructors must preserve the target", "[graph]") {
 	struct narrow_edge {
 		unsigned tag = 0;
 		atl::uint16 to = 0;
+		narrow_edge() = default;
+
+		explicit narrow_edge(g::vertex_id target) : to(atl::uint16(target)) {}
 	};
 
 	g::arc<> arcs[]{{0, 1}};
@@ -281,4 +285,103 @@ TEST_CASE("csr rejects a target that a narrow named field would truncate", "[gra
 	std::vector<g::arc<>> const truncated{{0, 256}};
 	REQUIRE(atl_test::aborts([&] { (void)g::csr<csr_narrow_field::narrow_edge>(257, truncated); }));
 #endif
+}
+
+namespace csr_refix {
+	struct stored_weight {
+		g::vertex_id to;
+		int payload{};
+		int weight{};
+	};
+
+	struct stored_source {
+		g::vertex_id payload;
+		g::vertex_id to;
+		g::vertex_id from{};
+	};
+
+	struct move_only_edge {
+		g::vertex_id to;
+		std::unique_ptr<int> extra{};
+	};
+
+	struct mutable_endpoints {
+		g::vertex_id from{}, to{};
+		mutable_endpoints() = default;
+
+		mutable_endpoints(g::vertex_id &u, g::vertex_id &v) : from(u), to(v) {}
+	};
+
+	struct mutable_weighted_endpoints {
+		g::vertex_id from{}, to{};
+		int weight{};
+		mutable_weighted_endpoints() = default;
+
+		mutable_weighted_endpoints(g::vertex_id &u, g::vertex_id &v, int w) : from(u), to(v), weight(w) {}
+	};
+
+	struct counted_arc {};
+
+	inline unsigned endpoint_calls = 0;
+}
+
+template<>
+struct atl::graph::graph_traits<csr_refix::stored_weight> {
+	static int weight(csr_refix::stored_weight const &e) { return e.payload; }
+};
+
+template<>
+struct atl::graph::graph_traits<csr_refix::stored_source> {
+	static g::vertex_id source(csr_refix::stored_source const &e) { return e.payload; }
+};
+
+template<>
+struct atl::graph::graph_traits<csr_refix::counted_arc> {
+	static g::vertex_id source(csr_refix::counted_arc const &) {
+		++csr_refix::endpoint_calls;
+		return 0;
+	}
+
+	static g::vertex_id target(csr_refix::counted_arc const &) {
+		++csr_refix::endpoint_calls;
+		return 1;
+	}
+};
+
+TEST_CASE("csr: list initialization preserves authoritative traits and movable edges", "[graph]") {
+	g::arc<int> weighted[]{{0, 1, 7}};
+	g::csr<csr_refix::stored_weight> weighted_graph(2, weighted);
+	REQUIRE(g::weight(weighted_graph.out_edges(0)[0]) == 7);
+	g::arc<> plain[]{{0, 1}};
+	auto sources = g::csr<csr_refix::stored_source>::undirected(2, plain);
+	REQUIRE(g::source(sources.out_edges(0)[0]) == 0);
+	REQUIRE(g::source(sources.out_edges(1)[0]) == 1);
+	REQUIRE(g::target(sources.out_edges(1)[0]) == 0);
+	g::csr<csr_refix::move_only_edge> moved(2, plain);
+	REQUIRE(moved.out_edges(0)[0].to == 1);
+	REQUIRE_FALSE(moved.out_edges(0)[0].extra);
+	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<g::edge<unsigned short>, g::arc<int>>);
+	STATIC_REQUIRE_FALSE(g::detail::adjacent_buildable<g::arc<unsigned short>, g::arc<int>>);
+	STATIC_REQUIRE(g::detail::adjacent_buildable<csr_refix::mutable_endpoints, g::arc<>>);
+	g::csr<csr_refix::mutable_endpoints> mutable_graph(2, plain);
+	REQUIRE(mutable_graph.out_edges(0)[0].to == 1);
+	g::csr<csr_refix::mutable_weighted_endpoints> mutable_weighted(2, weighted);
+	REQUIRE(mutable_weighted.out_edges(0)[0].weight == 7);
+}
+
+TEST_CASE("csr: adjacency-only storage does not extract an unused source", "[graph]") {
+	std::vector<csr_refix::counted_arc> arcs(16);
+	csr_refix::endpoint_calls = 0;
+	g::csr<g::vertex_id> integral(2, arcs);
+	auto const directed_calls = csr_refix::endpoint_calls;
+	csr_refix::endpoint_calls = 0;
+	g::csr<g::edge<>> adjacent(2, arcs);
+	REQUIRE(csr_refix::endpoint_calls == directed_calls);
+	csr_refix::endpoint_calls = 0;
+	auto integral_both = g::csr<g::vertex_id>::undirected(2, arcs);
+	auto const undirected_calls = csr_refix::endpoint_calls;
+	csr_refix::endpoint_calls = 0;
+	auto adjacent_both = g::csr<g::edge<>>::undirected(2, arcs);
+	REQUIRE(csr_refix::endpoint_calls == undirected_calls);
+	REQUIRE(adjacent_both.edge_count() == integral_both.edge_count());
 }

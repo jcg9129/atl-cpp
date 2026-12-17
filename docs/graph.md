@@ -100,7 +100,13 @@ avoiding iterators that would dangle when a frame moves.
 
 For `template<adjacency_edge Edge> class csr`, `value_type` is `Edge`.
 Constructors additionally require a default-initializable movable stored
-edge and a compatible conversion from the list element.
+edge and a compatible conversion from the list element. For class edge types,
+implicit conversion uses non-narrowing list initialization: `Edge{to}` or `Edge{to, weight}` for adjacency
+storage, `Edge{from, to}` or `Edge{from, to, weight}` for list-edge storage.
+Aggregates with named list-edge fields can use designated initialization.
+When traits customize an edge, constructed targets, sources and weights must
+round-trip through their accessors (asserted). Use an explicit projection for a different
+field layout or an intentional narrowing conversion.
 
 | Signature | Result / semantics | Complexity |
 |---|---|---|
@@ -144,7 +150,10 @@ and empty; their counts are zero, and empty groups have equal begin/end iterator
 `constexpr decltype(auto) out_edges(vertex_id u) const` calls `neighbors(u)`.
 The callable must be constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
 range of adjacency edges. Construction and vertex count add O(1) work;
-row cost and lifetime follow the callable. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
+row cost and lifetime follow the callable. Copy assignment copies the callable
+before replacing anything, so a throwing copy leaves the graph unchanged. A callable
+whose move constructor can throw is held in an `std::optional`: if moving it throws,
+the graph is left valid and empty. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
 Repeated generation must preserve adjacency order during a traversal. For a
 grid, generating four moves can avoid loading a materialized edge array.
 
@@ -227,7 +236,8 @@ it invalidates affected cursors. The view must outlive its iterators.
 
 Moved-from views are valid and empty (`begin() == end()`); `restart(...)`
 makes them usable again with the same graph and marker. Moved-from owned
-markers are valid and empty. Range adaptor pipelines must move a named view
+markers are valid and empty. A moved-from view borrowing a caller marker still
+reports that marker's marks through `reachable()`. Range adaptor pipelines must move a named view
 (`std::move(view) | std::views::take(k)`) or explicitly clone it
 (`view.clone() | std::views::take(k)`). Use `std::ranges::ref_view(view)` to
 adapt the original traversal while retaining access to its queries.

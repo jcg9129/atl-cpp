@@ -719,3 +719,47 @@ TEST_CASE("functional graph: failed walk-index assignment leaves consistent meta
 	destination = source;
 	REQUIRE(destination.walk(0, 2).fold == 3);
 }
+
+namespace functional_refix {
+	struct throwing_move_add {
+		static inline bool fail = false;
+		throwing_move_add() = default;
+		throwing_move_add(throwing_move_add const &) = default;
+		throwing_move_add(throwing_move_add &&) = default;
+		throwing_move_add &operator=(throwing_move_add const &) = default;
+
+		throwing_move_add &operator=(throwing_move_add &&) {
+			if (fail) throw 1;
+			return *this;
+		}
+
+		int operator()(int a, int b) const { return a + b; }
+	};
+}
+
+TEST_CASE("functional graph: failed move commit clears the entire walk index", "[graph]") {
+	auto exercise = []<bool Prefix>() {
+		using index_type = g::detail::functional_graph_walk_engine<int, functional_refix::throwing_move_add, Prefix>;
+		index_type destination(std::vector<int>{0, 1}, std::vector<int>{7, 13}, 0, {});
+		index_type source(std::vector<int>{1, 0}, std::vector<int>{100, 200}, 0, {});
+		functional_refix::throwing_move_add::fail = true;
+		bool threw = false;
+		try {
+			destination = std::move(source);
+		} catch (int) {
+			threw = true;
+		}
+		functional_refix::throwing_move_add::fail = false;
+		REQUIRE(threw);
+		REQUIRE(destination.size() == 0);
+		REQUIRE(destination.decomposition().cycles.empty());
+		REQUIRE(destination.decomposition().depth_to_cycle.empty());
+		REQUIRE(source.size() == 0);
+		source = index_type(std::vector<int>{1, 0}, std::vector<int>{100, 200}, 0, {});
+		destination = source;
+		REQUIRE(destination.walk(0, 2).fold == 300);
+		REQUIRE(source.walk(0, 2).fold == 300);
+	};
+	exercise.operator()<false>();
+	exercise.operator()<true>();
+}

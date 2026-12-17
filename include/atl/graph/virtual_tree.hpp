@@ -180,10 +180,15 @@ namespace atl::graph {
 				if (k <= stack_key_capacity) {
 					std::array<uint64, stack_key_capacity> sorted{};
 					std::size_t i = 0;
-					for (auto &&key : std::ranges::subrange(std::ranges::begin(keys), std::ranges::end(keys))) {
-						vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
-						atl_assert(v < n);
-						sorted[i++] = uint64(tree.entry_time(v)) << 32 | v;
+					{
+						auto keys_it = std::ranges::begin(keys);
+						auto keys_last = std::ranges::end(keys);
+						for (; keys_it != keys_last; ++keys_it) {
+							auto &&key = *keys_it;
+							vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
+							atl_assert(v < n);
+							sorted[i++] = uint64(tree.entry_time(v)) << 32 | v;
+						}
 					}
 					std::ranges::sort(sorted.begin(), sorted.begin() + std::ptrdiff_t(k));
 					detail::virtual_tree_sweep(tree, std::span<uint64 const>(sorted.data(), k), s.stack, false, out);
@@ -192,10 +197,15 @@ namespace atl::graph {
 			}
 			s.sorted.clear();
 			if constexpr (std::ranges::sized_range<R>) s.sorted.reserve(std::size_t(std::ranges::size(keys)));
-			for (auto &&key : std::ranges::subrange(std::ranges::begin(keys), std::ranges::end(keys))) {
-				vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
-				atl_assert(v < n);
-				s.sorted.push_back(uint64(tree.entry_time(v)) << 32 | v);
+			{
+				auto keys_it = std::ranges::begin(keys);
+				auto keys_last = std::ranges::end(keys);
+				for (; keys_it != keys_last; ++keys_it) {
+					auto &&key = *keys_it;
+					vertex_id const v = detail::tree_vertex_id(std::forward<decltype(key)>(key));
+					atl_assert(v < n);
+					s.sorted.push_back(uint64(tree.entry_time(v)) << 32 | v);
+				}
 			}
 			std::size_t const k = s.sorted.size();
 			atl_assert(k < std::size_t(1) << 31);

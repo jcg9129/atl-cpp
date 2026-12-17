@@ -408,3 +408,105 @@ TEST_CASE("lca: failed copy assignment preserves complete preprocessing", "[grap
 	REQUIRE(destination.order().empty());
 	REQUIRE(moved.ancestor(5, 4) == 1);
 }
+
+namespace lca_refix {
+	struct query : std::pair<unsigned, unsigned> {};
+
+	// Deliberately disagree with std::get: the graph protocol specifies the latter.
+	template<std::size_t I>
+	unsigned const &get(query const &q) { return q.second; }
+
+	enum id : unsigned { zero,
+						 one };
+
+	template<std::size_t I>
+	constexpr id const &get(std::pair<id, id> const &q) { return q.first; }
+
+	struct sentinel {
+		static inline unsigned copies = 0;
+		unsigned const *p{};
+		sentinel() = default;
+
+		explicit sentinel(unsigned const *q) : p(q) {}
+
+		sentinel(sentinel const &other) : p(other.p) { ++copies; }
+
+		sentinel &operator=(sentinel const &) = default;
+
+		friend bool operator==(unsigned const *it, sentinel const &last) { return it == last.p; }
+	};
+
+	struct parents {
+		unsigned data[4]{0, 0, 1, 1};
+
+		auto begin() const { return data; }
+
+		auto end() const { return sentinel(data + 4); }
+
+		std::size_t size() const { return 4; }
+	};
+}
+
+template<>
+struct std::tuple_size<lca_refix::query> : std::tuple_size<std::pair<unsigned, unsigned>> {};
+
+template<std::size_t I>
+struct std::tuple_element<I, lca_refix::query> : std::tuple_element<I, std::pair<unsigned, unsigned>> {};
+
+TEST_CASE("offline lca: both query passes use qualified tuple access", "[graph]") {
+	std::vector<std::vector<unsigned>> graph{{1}, {0}, {}};
+	std::array queries{lca_refix::query{{0U, 1U}}, lca_refix::query{{0U, 2U}}};
+	REQUIRE(g::offline_lca(graph, 0, queries) == std::vector<g::vertex_id>{0, g::none});
+	REQUIRE(g::offline_lca(graph, queries) == std::vector<g::vertex_id>{0, g::none});
+	std::array enum_queries{std::pair{lca_refix::one, lca_refix::zero}};
+	REQUIRE(g::offline_lca(graph, 0, enum_queries) == std::vector<g::vertex_id>{0});
+	REQUIRE(g::offline_lca(graph, enum_queries) == std::vector<g::vertex_id>{0});
+}
+
+TEST_CASE("lca: parent ingestion does not copy sentinels", "[graph]") {
+	lca_refix::parents parents;
+	lca_refix::sentinel::copies = 0;
+	g::lca index(parents);
+	REQUIRE(lca_refix::sentinel::copies == 0);
+	REQUIRE(index.size() == 4);
+	REQUIRE(index(2, 3) == 1);
+}
+
+TEST_CASE("offline lca: adversarial directed-union query order remains correct", "[graph]") {
+	for (unsigned height : {0U, 4U, 8U}) {
+		unsigned const count = 1U << height;
+		std::vector<std::vector<unsigned>> graph;
+		std::vector<unsigned> leaves(count), expected;
+		std::vector<std::pair<unsigned, unsigned>> queries;
+		auto node = [&] {
+			auto const vertex = unsigned(graph.size());
+			graph.emplace_back();
+			return vertex;
+		};
+		auto link = [&](unsigned u, unsigned v) {
+			graph[u].push_back(v);
+			graph[v].push_back(u);
+		};
+		auto build = [&](auto &&self, unsigned level, unsigned i, unsigned stride) -> unsigned {
+			auto const root = node(), child = node();
+			link(root, child);
+			if (level == 0)
+				leaves[i] = child;
+			else {
+				link(child, self(self, level - 1, i, 2 * stride));
+				link(root, self(self, level - 1, i + stride, 2 * stride));
+			}
+			return root;
+		};
+		auto root = build(build, height, 0, 1);
+		for (unsigned i = 0; i < count; ++i) {
+			auto const ancestor = node(), sibling = node();
+			link(ancestor, root);
+			link(ancestor, sibling);
+			root = ancestor;
+			queries.emplace_back(leaves[i], sibling);
+			expected.push_back(ancestor);
+		}
+		REQUIRE(g::offline_lca(graph, root, queries) == expected);
+	}
+}

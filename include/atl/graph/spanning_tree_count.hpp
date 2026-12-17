@@ -50,14 +50,19 @@ namespace atl::graph {
 			auto const sub_adjacency = [&](vertex_id u, vertex_id v) {
 				if (u != root && v != root) laplacian(u - uint32(u > root), v - uint32(v > root)) -= one;
 			};
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				vertex_id const u = graph::source(e), v = graph::target(e);
-				atl_assert(u < vertex_count && v < vertex_count);
-				if (u == v) continue;
-				if constexpr (Kind != laplacian_kind::out_degree) add_degree(v);
-				if constexpr (Kind != laplacian_kind::in_degree) add_degree(u);
-				sub_adjacency(u, v);
-				if constexpr (Kind == laplacian_kind::undirected) sub_adjacency(v, u);
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					vertex_id const u = graph::source(e), v = graph::target(e);
+					atl_assert(u < vertex_count && v < vertex_count);
+					if (u == v) continue;
+					if constexpr (Kind != laplacian_kind::out_degree) add_degree(v);
+					if constexpr (Kind != laplacian_kind::in_degree) add_degree(u);
+					sub_adjacency(u, v);
+					if constexpr (Kind == laplacian_kind::undirected) sub_adjacency(v, u);
+				}
 			}
 			return laplacian;
 		}

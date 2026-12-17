@@ -71,11 +71,16 @@ namespace atl::graph {
 				if (!marks.try_visit(s)) continue;
 				std::size_t head = tail;
 				order[tail++] = s;
-				for (; head < tail; ++head)
-					for (auto &&e_row = graph::out_edges(g, order[head]); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
+				for (; head < tail; ++head) {
+					auto &&e_row = graph::out_edges(g, order[head]);
+					auto e_row_it = std::ranges::begin(e_row);
+					auto e_row_last = std::ranges::end(e_row);
+					for (; e_row_it != e_row_last; ++e_row_it) {
+						auto const &e = *e_row_it;
 						uint32 const w = graph::target(e);
 						if (marks.try_visit(w)) order[tail++] = w;
 					}
+				}
 			}
 			return order;
 		}
@@ -127,10 +132,16 @@ namespace atl::graph {
 			for (std::size_t i = n; i-- > 0;) {
 				uint32 const v = order[i];
 				uint32 used = 0, duplicated = 0;
-				for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-					uint32 const m = mask[graph::target(e)]; // parent still 0: no-op
-					duplicated |= used & m;
-					used |= m;
+				{
+					auto &&e_row = graph::out_edges(g, v);
+					auto e_row_it = std::ranges::begin(e_row);
+					auto e_row_last = std::ranges::end(e_row);
+					for (; e_row_it != e_row_last; ++e_row_it) {
+						auto const &e = *e_row_it;
+						uint32 const m = mask[graph::target(e)]; // parent still 0: no-op
+						duplicated |= used & m;
+						used |= m;
+					}
 				}
 				uint32 const one_hot = detail::next_rank(used, duplicated);
 				label[v] = one_hot;
@@ -220,28 +231,40 @@ namespace atl::graph {
 			std::size_t count = 0;
 			scratch[count++] = {c, none, 0, none};
 			uint32 branch = 0;
-			for (auto &&e_row = graph::out_edges(g, c); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-				uint32 const seed = graph::target(e);
-				if (label[seed] >= label[c]) continue;
-				if constexpr (wants_edges) edge_scratch[count] = e; // center -> seed
-				stack.push_back(uint32(count));
-				scratch[count++] = {seed, c, 1, branch};
-				while (!stack.empty()) {
-					auto const [v, p, depth, br] = scratch[stack.back()];
-					stack.pop_back();
-					// each sweep that reaches v is a stronger separator;
-					// sweeping strongest-first, the last one preceding v's own
-					// event is the weakest — v's centroid parent
-					parent_center[v] = c;
-					for (auto &&e2_row = graph::out_edges(g, v); auto const &e2 : std::ranges::subrange(std::ranges::begin(e2_row), std::ranges::end(e2_row))) {
-						uint32 const w = graph::target(e2);
-						if (w == p || label[w] >= label[c]) continue;
-						if constexpr (wants_edges) edge_scratch[count] = e2; // v -> w
-						stack.push_back(uint32(count));
-						scratch[count++] = {w, v, depth + 1, br};
+			{
+				auto &&e_row = graph::out_edges(g, c);
+				auto e_row_it = std::ranges::begin(e_row);
+				auto e_row_last = std::ranges::end(e_row);
+				for (; e_row_it != e_row_last; ++e_row_it) {
+					auto const &e = *e_row_it;
+					uint32 const seed = graph::target(e);
+					if (label[seed] >= label[c]) continue;
+					if constexpr (wants_edges) edge_scratch[count] = e; // center -> seed
+					stack.push_back(uint32(count));
+					scratch[count++] = {seed, c, 1, branch};
+					while (!stack.empty()) {
+						auto const [v, p, depth, br] = scratch[stack.back()];
+						stack.pop_back();
+						// each sweep that reaches v is a stronger separator;
+						// sweeping strongest-first, the last one preceding v's own
+						// event is the weakest — v's centroid parent
+						parent_center[v] = c;
+						{
+							auto &&e2_row = graph::out_edges(g, v);
+							auto e2_row_it = std::ranges::begin(e2_row);
+							auto e2_row_last = std::ranges::end(e2_row);
+							for (; e2_row_it != e2_row_last; ++e2_row_it) {
+								auto const &e2 = *e2_row_it;
+								uint32 const w = graph::target(e2);
+								if (w == p || label[w] >= label[c]) continue;
+								if constexpr (wants_edges) edge_scratch[count] = e2; // v -> w
+								stack.push_back(uint32(count));
+								scratch[count++] = {w, v, depth + 1, br};
+							}
+						}
 					}
+					++branch;
 				}
-				++branch;
 			}
 			std::span<centroid_vertex const> const comp(scratch.data(), count);
 			if constexpr (wants_edges)
@@ -307,25 +330,37 @@ namespace atl::graph {
 		for (std::size_t i = n; i-- > 0;) {
 			uint32 const v = order[i];
 			uint32 used = 0, duplicated = 0;
-			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-				uint32 const m = mask[graph::target(e)];
-				duplicated |= used & m;
-				used |= m;
+			{
+				auto &&e_row = graph::out_edges(g, v);
+				auto e_row_it = std::ranges::begin(e_row);
+				auto e_row_last = std::ranges::end(e_row);
+				for (; e_row_it != e_row_last; ++e_row_it) {
+					auto const &e = *e_row_it;
+					uint32 const m = mask[graph::target(e)];
+					duplicated |= used & m;
+					used |= m;
+				}
 			}
 			uint32 const one_hot = detail::next_rank(used, duplicated);
 			label[v] = one_hot;
 			mask[v] = (used | one_hot) & (~one_hot + 1);
 			vertex_id merged = none;
 			bool has_parent = false;
-			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-				vertex_id x = graph::target(e);
-				if (label[x] == 0) { // the BFS parent, not processed yet
-					has_parent = true;
-					continue;
+			{
+				auto &&e_row = graph::out_edges(g, v);
+				auto e_row_it = std::ranges::begin(e_row);
+				auto e_row_last = std::ranges::end(e_row);
+				for (; e_row_it != e_row_last; ++e_row_it) {
+					auto const &e = *e_row_it;
+					vertex_id x = graph::target(e);
+					if (label[x] == 0) { // the BFS parent, not processed yet
+						has_parent = true;
+						continue;
+					}
+					for (; x != none && label[x] < one_hot; x = next[x])
+						parent[x] = next[x] != none && label[next[x]] < one_hot ? next[x] : v;
+					merged = merge(merged, x);
 				}
-				for (; x != none && label[x] < one_hot; x = next[x])
-					parent[x] = next[x] != none && label[next[x]] < one_hot ? next[x] : v;
-				merged = merge(merged, x);
 			}
 			next[v] = merged;
 			if (!has_parent) // a tree root: nothing above, each links to the next

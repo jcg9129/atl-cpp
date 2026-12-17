@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 
 namespace g = atl::graph;
 using atl::int64;
@@ -207,4 +208,33 @@ TEST_CASE("bounded flow: representable shortcut and supply limits", "[graph]") {
 	auto const flow = g::feasible_flow(2, plain, std::vector<int64>{std::numeric_limits<int64>::max(), -std::numeric_limits<int64>::max()});
 	REQUIRE(flow);
 	REQUIRE((*flow)[0] == std::numeric_limits<int64>::max());
+}
+
+TEST_CASE("feasible flow: unbalanced supplies reject without allocating a network", "[graph]") {
+	std::vector<g::bounded_flow_arc<int64, int64>> edges(1024, {0, 1, 0, 1, 2});
+	for (bool costed : {false, true}) {
+		std::vector<int64> supplies{1, 0};
+		graph_copy_test::allocations_before_failure = 0;
+		bool threw = false, feasible = true;
+		try {
+			if (costed)
+				feasible = bool(g::min_cost_feasible_flow(2, edges, std::move(supplies)));
+			else
+				feasible = bool(g::feasible_flow(2, edges, std::move(supplies)));
+		} catch (std::bad_alloc const &) {
+			threw = true;
+		}
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE_FALSE(threw);
+		REQUIRE_FALSE(feasible);
+	}
+}
+
+TEST_CASE("feasible flow: early imbalance rejection still validates edges under assertions", "[graph]") {
+	std::vector<g::bounded_flow_arc<int, int>> invalid{{0, 2, 0, 1, 0}};
+	REQUIRE(atl_test::aborts([&] { (void)g::feasible_flow(2, invalid, std::vector<int>{1, 0}); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::min_cost_feasible_flow(2, invalid, std::vector<int>{1, 0}); }));
+	invalid[0] = {0, 1, 2, 1, 0};
+	REQUIRE(atl_test::aborts([&] { (void)g::feasible_flow(2, invalid, std::vector<int>{1, 0}); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::min_cost_feasible_flow(2, invalid, std::vector<int>{1, 0}); }));
 }

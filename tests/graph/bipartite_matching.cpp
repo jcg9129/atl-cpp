@@ -331,3 +331,10 @@ TEST_CASE("bipartite matching asserts id and DAG bounds", "[graph]") {
 	REQUIRE(atl_test::aborts([&] { (void)g::minimum_path_cover(2, cycle); }));
 	REQUIRE(atl_test::aborts([&] { (void)g::minimum_chain_cover(2, cycle); }));
 }
+
+TEST_CASE("path cover documentation: cyclic input can still admit acyclic matched successors", "[graph]") {
+	std::vector<g::arc<>> edges{{0, 1}, {1, 2}, {2, 1}};
+	auto matching = g::bipartite_matching(3, 3, edges);
+	REQUIRE(matching.size == 2);
+	REQUIRE(matching.left_pair == std::vector<g::vertex_id>{1, 2, g::none});
+}

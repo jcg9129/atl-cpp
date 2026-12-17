@@ -180,3 +180,35 @@ TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]")
 	REQUIRE(moved.solve()->empty());
 	REQUIRE(destination.solve()->size() == 2);
 }
+
+TEST_CASE("two_sat: allocation failure preserves an unsatisfiable formula", "[graph]") {
+	g::two_sat destination(1), source(2);
+	destination.force({0, true});
+	destination.force({0, false});
+	for (unsigned i = 0; i < 1024; ++i) source.force({1, true});
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(threw);
+	REQUIRE_FALSE(destination.solve());
+	destination = source;
+	REQUIRE(destination.solve()->size() == 2);
+}
+
+TEST_CASE("two_sat: at_most_one preserves constraints as clause storage grows", "[graph]") {
+	for (unsigned clauses : {8U, 64U, 512U, 4096U}) {
+		g::two_sat formula(2);
+		for (unsigned i = 0; i < clauses; ++i) formula.force({0, true});
+		formula.at_most_one(std::array{lit{0, true}, lit{1, true}});
+		auto answer = formula.solve();
+		REQUIRE(answer);
+		REQUIRE(*answer == g::two_sat::assignment{1, 0});
+		formula.force({1, true});
+		REQUIRE_FALSE(formula.solve());
+	}
+}

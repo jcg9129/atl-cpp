@@ -110,14 +110,19 @@ namespace atl::graph {
 					f.parent.push_back(0);
 					if constexpr (WantEdges) f.parent_edge.push_back(Edge{});
 					seen.try_visit(s);
-					for (std::size_t i = 0; i < f.vertices.size(); ++i)
-						for (auto &&e_row = graph::out_edges(g, f.vertices[i]); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
+					for (std::size_t i = 0; i < f.vertices.size(); ++i) {
+						auto &&e_row = graph::out_edges(g, f.vertices[i]);
+						auto e_row_it = std::ranges::begin(e_row);
+						auto e_row_last = std::ranges::end(e_row);
+						for (; e_row_it != e_row_last; ++e_row_it) {
+							auto const &e = *e_row_it;
 							uint32 const w = graph::target(e);
 							if (!seen.try_visit(w)) continue;
 							f.vertices.push_back(w);
 							f.parent.push_back(uint32(i));
 							if constexpr (WantEdges) f.parent_edge.emplace_back(e);
 						}
+					}
 					stack.push_back(std::move(f));
 				}
 			}

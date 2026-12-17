@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -191,14 +192,14 @@ namespace atl::graph {
 
 		/**
 		 * @brief Whether @p id fits the `vertex_id` representation, including `none`:
-		 *        nonnegative and at most the largest `vertex_id`. Compared in
-		 *        64 bits to avoid narrowing during the check.
+		 *        nonnegative and at most the largest `vertex_id`. Compared without narrowing the input.
 		 */
 		template<std::integral Id>
 		[[nodiscard]] constexpr bool fits_vertex_id(Id id) noexcept {
 			if constexpr (std::is_signed_v<Id>)
 				if (id < 0) return false;
-			return uint64(id) <= (std::numeric_limits<vertex_id>::max)();
+			using Check = std::common_type_t<Id, uint64>;
+			return Check(id) <= Check((std::numeric_limits<vertex_id>::max)());
 		}
 	}
 
@@ -365,9 +366,9 @@ namespace atl::graph {
 			return std::ranges::begin(g)[u];
 	}
 
-	/** @brief The out-edge range type of graph @p Graph (cv-ref stripped). */
+	/** @brief The out-edge range type returned by a const graph, preserving const qualification. */
 	template<typename Graph>
-	using out_edges_t = std::remove_cvref_t<decltype(graph::out_edges(std::declval<Graph const &>(), vertex_id{}))>;
+	using out_edges_t = std::remove_reference_t<decltype(graph::out_edges(std::declval<Graph const &>(), vertex_id{}))>;
 
 	/** @brief The adjacency element type of graph @p Graph. */
 	template<typename Graph>
@@ -400,7 +401,7 @@ namespace atl::graph {
 	concept adjacency_graph = requires(Graph const &g, vertex_id u) {
 		{ graph::vertex_count(g) } -> std::convertible_to<std::size_t>;
 		{ graph::out_edges(g, u) } -> std::ranges::input_range;
-		requires adjacency_edge<std::ranges::range_value_t<std::remove_cvref_t<decltype(graph::out_edges(g, u))>>>;
+		requires adjacency_edge<std::ranges::range_value_t<decltype(graph::out_edges(g, u))>>;
 		requires adjacency_edge<std::remove_cvref_t<std::ranges::range_reference_t<decltype(graph::out_edges(g, u))>>>;
 	};
 
@@ -428,8 +429,7 @@ namespace atl::graph {
 	/**
 	 * @brief A batch of vertex pairs (LCA queries and friends): a sized forward
 	 * range of tuple-like two-vertex elements — `std::pair`, two-element
-	 * tuples, `std::array<vertex_id, 2>`. Tuple-likeness is what the
-	 * structured bindings consuming these require.
+	 * tuples, `std::array<vertex_id, 2>`, accessed through `std::get`.
 	 */
 	template<typename R>
 	concept vertex_pair_range =
@@ -519,39 +519,78 @@ namespace atl::graph {
 			requires adjacency_edge<std::ranges::range_value_t<std::invoke_result_t<Neighbors const &, vertex_id>>>;
 		}
 	class implicit_graph {
+		// Nothrow-movable generators (lambdas, std::function) are rebuilt in place
+		// and commit without throwing. A generator whose move can throw lives in an
+		// optional: a failed rebuild leaves it empty with n_ = 0, a valid empty graph.
+		static constexpr bool inline_generator = std::is_nothrow_move_constructible_v<Neighbors>;
+		using storage_type = std::conditional_t<inline_generator, Neighbors, std::optional<Neighbors>>;
+
 		std::size_t n_;
-		[[no_unique_address]] Neighbors neighbors_;
+		storage_type neighbors_;
+
+		[[nodiscard]] static constexpr storage_type store(Neighbors &&neighbors) {
+			if constexpr (inline_generator)
+				return Neighbors(std::move(neighbors));
+			else
+				return storage_type(std::in_place, std::move(neighbors));
+		}
+
+		[[nodiscard]] static constexpr storage_type copy_storage(storage_type const &neighbors)
+			requires std::is_copy_constructible_v<Neighbors>
+		{
+			return storage_type(neighbors);
+		}
+
+		constexpr void commit(implicit_graph &&other) noexcept(inline_generator) {
+			if constexpr (inline_generator) {
+				auto *location = std::addressof(neighbors_);
+				std::destroy_at(location);
+				std::construct_at(location, std::move(other.neighbors_));
+			} else {
+				n_ = 0; // valid and empty if the rebuild below throws
+				neighbors_.reset();
+				if (other.neighbors_) neighbors_.emplace(std::move(*other.neighbors_));
+			}
+			n_ = std::exchange(other.n_, 0);
+		}
 
 	public:
 		/**
-		 * @brief The graph on vertices `[0, n)` whose out-edges of `u` are
-		 *        `neighbors(u)`.
+		 * @brief Own the graph on `[0, n)` with out-edges `neighbors(u)`.
 		 * @param n Number of vertices.
 		 * @param neighbors Row generator, moved into the graph.
-		 * @pre `n <= 2^32 - 1`: every vertex must be a `vertex_id` (asserted).
+		 * @pre `n <= 2^32 - 1` (asserted).
 		 */
 		constexpr implicit_graph(std::size_t n, Neighbors neighbors)
 			requires std::constructible_from<Neighbors, Neighbors &&>
-			: n_(n), neighbors_(std::move(neighbors)) {
+			: n_(n), neighbors_(store(std::move(neighbors))) {
 			atl_assert(n <= (std::numeric_limits<vertex_id>::max)());
 		}
 
-		/** @brief Copy the generated domain and callable. */
-		constexpr implicit_graph(implicit_graph const &) = default;
-		/** @brief Copy the generated domain and callable. */
-		constexpr implicit_graph &operator=(implicit_graph const &) = default;
+		/** @brief Independent copy of the domain and callable. */
+		constexpr implicit_graph(implicit_graph const &other)
+			requires std::is_copy_constructible_v<Neighbors>
+			: n_(other.n_), neighbors_(copy_storage(other.neighbors_)) {}
 
-		/** @brief Transfer the callable, leaving an empty source domain. */
-		constexpr implicit_graph(implicit_graph &&other) noexcept(std::is_nothrow_move_constructible_v<Neighbors>)
-			: n_(std::exchange(other.n_, 0)), neighbors_(std::move(other.neighbors_)) {}
-
-		/** @brief Transfer the callable, leaving an empty source domain. */
-		constexpr implicit_graph &operator=(implicit_graph &&other) noexcept(std::is_nothrow_move_assignable_v<Neighbors>)
-			requires std::is_move_assignable_v<Neighbors>
+		/** @brief Copy assignment: strong guarantee for nothrow-movable generators,
+		 * otherwise basic (a failed commit leaves a valid empty graph). */
+		constexpr implicit_graph &operator=(implicit_graph const &other)
+			requires std::is_copy_constructible_v<Neighbors>
 		{
 			if (this == std::addressof(other)) return *this;
-			neighbors_ = std::move(other.neighbors_);
-			n_ = std::exchange(other.n_, 0);
+			implicit_graph copy(other);
+			commit(std::move(copy));
+			return *this;
+		}
+
+		/** @brief Transfer the callable, leaving an empty source domain. */
+		constexpr implicit_graph(implicit_graph &&other) noexcept(inline_generator)
+			: n_(std::exchange(other.n_, 0)), neighbors_(std::move(other.neighbors_)) {}
+
+		/** @brief Transfer the callable, including nonassignable generators. */
+		constexpr implicit_graph &operator=(implicit_graph &&other) noexcept(inline_generator) {
+			if (this == std::addressof(other)) return *this;
+			commit(std::move(other));
 			return *this;
 		}
 
@@ -563,7 +602,10 @@ namespace atl::graph {
 		 */
 		[[nodiscard]] constexpr decltype(auto) out_edges(vertex_id u) const {
 			atl_assert(u < n_);
-			return neighbors_(std::move(u));
+			if constexpr (inline_generator)
+				return neighbors_(std::move(u));
+			else
+				return std::as_const(*neighbors_)(std::move(u));
 		}
 	};
 }

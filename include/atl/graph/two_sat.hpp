@@ -70,7 +70,9 @@ namespace atl::graph {
 
 		/** @brief Copy with the strong exception guarantee. */
 		constexpr two_sat &operator=(two_sat const &other) {
-			clauses_ = other.clauses_;
+			if (this == std::addressof(other)) return *this;
+			auto copied_clauses = other.clauses_;
+			clauses_.swap(copied_clauses);
 			variables_ = other.variables_;
 			total_variables_ = other.total_variables_;
 			return *this;
@@ -111,7 +113,8 @@ namespace atl::graph {
 		 * Uses k-1 auxiliary prefix variables and at most 3k-4 binary clauses
 		 * (Sinz sequential encoding); k=0 or 1 adds no constraints.
 		 * @pre Every literal names a user variable (asserted). Duplicates count separately.
-		 * @complexity O(k) time and stored clauses/auxiliaries, O(1) temporary storage.
+		 * @complexity Amortized O(k) time and O(k) stored clauses/auxiliaries; O(m+k) worst-case
+		 * time when the existing m clauses need reallocation. O(1) temporary storage excludes reallocation.
 		 */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<std::ranges::range_reference_t<R>, literal>

@@ -289,14 +289,20 @@ namespace atl::graph {
 			order_.push_back(r);
 			for (; head < order_.size(); ++head) {
 				uint32 const u = order_[head];
-				for (auto &&e_row = graph::out_edges(g, u); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-					vertex_id const w = graph::target(e);
-					atl_assert(w < n);
-					if (root_[w] != none) continue;
-					root_[w] = r;
-					parent_[w] = u;
-					depth_[w] = depth_[u] + 1;
-					order_.push_back(w);
+				{
+					auto &&e_row = graph::out_edges(g, u);
+					auto e_row_it = std::ranges::begin(e_row);
+					auto e_row_last = std::ranges::end(e_row);
+					for (; e_row_it != e_row_last; ++e_row_it) {
+						auto const &e = *e_row_it;
+						vertex_id const w = graph::target(e);
+						atl_assert(w < n);
+						if (root_[w] != none) continue;
+						root_[w] = r;
+						parent_[w] = u;
+						depth_[w] = depth_[u] + 1;
+						order_.push_back(w);
+					}
 				}
 			}
 		}
@@ -409,7 +415,14 @@ namespace atl::graph {
 		template<typename Parents>
 			requires vertex_range<Parents const> && std::convertible_to<std::ranges::range_reference_t<Parents const>, vertex_id>
 		constexpr explicit lca(Parents const &parents) {
-			for (auto &&p : std::ranges::subrange(std::ranges::begin(parents), std::ranges::end(parents))) parent_.push_back(detail::tree_vertex_id(std::forward<decltype(p)>(p)));
+			{
+				auto parents_it = std::ranges::begin(parents);
+				auto parents_last = std::ranges::end(parents);
+				for (; parents_it != parents_last; ++parents_it) {
+					auto &&p = *parents_it;
+					parent_.push_back(detail::tree_vertex_id(std::forward<decltype(p)>(p)));
+				}
+			}
 			std::size_t const n = parent_.size();
 			atl_assert(n > 0 && n < std::size_t(1) << 31);
 			for (std::size_t v = 0; v < n; ++v)
@@ -610,23 +623,33 @@ namespace atl::graph {
 					   && m <= none / 2);
 
 			std::vector<uint32> offset(n + 1, 0), slot(2 * m), which(2 * m);
-			for (auto const &[first, second] : std::ranges::subrange(std::ranges::begin(queries), std::ranges::end(queries))) {
-				vertex_id const u = detail::tree_vertex_id(first), v = detail::tree_vertex_id(second);
-				atl_assert(u < n && v < n);
-				++offset[u + 1];
-				++offset[v + 1];
+			{
+				auto queries_it = std::ranges::begin(queries);
+				auto queries_last = std::ranges::end(queries);
+				for (; queries_it != queries_last; ++queries_it) {
+					auto const &query = *queries_it;
+					vertex_id const u = detail::tree_vertex_id(std::get<0>(query)), v = detail::tree_vertex_id(std::get<1>(query));
+					atl_assert(u < n && v < n);
+					++offset[u + 1];
+					++offset[v + 1];
+				}
 			}
 			for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
 			{
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				uint32 i = 0;
-				for (auto const &[first, second] : std::ranges::subrange(std::ranges::begin(queries), std::ranges::end(queries))) {
-					vertex_id const u = detail::tree_vertex_id(first), v = detail::tree_vertex_id(second);
-					slot[cursor[u]] = v;
-					which[cursor[u]++] = i;
-					slot[cursor[v]] = u;
-					which[cursor[v]++] = i;
-					++i;
+				{
+					auto queries_it = std::ranges::begin(queries);
+					auto queries_last = std::ranges::end(queries);
+					for (; queries_it != queries_last; ++queries_it) {
+						auto const &query = *queries_it;
+						vertex_id const u = detail::tree_vertex_id(std::get<0>(query)), v = detail::tree_vertex_id(std::get<1>(query));
+						slot[cursor[u]] = v;
+						which[cursor[u]++] = i;
+						slot[cursor[v]] = u;
+						which[cursor[v]++] = i;
+						++i;
+					}
 				}
 			}
 

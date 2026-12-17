@@ -65,7 +65,7 @@ the negated values.
 
 ## Complexity
 
-For k=min(rows,columns), l=max(rows,columns), time is O(k²l+rows*columns)
+For k=min(rows,columns), l=max(rows,columns), time is O(k²l+rows*columns+rows+columns)
 in the worst case. Square Monge and anti-Monge inputs take O(n²), including
 the detection scan. Working storage is O(rows*columns+rows+columns), retaining
 the input element type for the flat matrix. The tall path transposes in

@@ -42,38 +42,33 @@ namespace atl::graph {
 		using list_reference_t = std::add_lvalue_reference_t<std::add_const_t<
 			std::remove_reference_t<std::ranges::range_reference_t<R const>>>>;
 
-		/**
-		 * @brief Whether aggregate members can be filled by name from list edge @p A.
-		 */
+		/** @brief Named list-edge initialization, with traits left to the constructor contract. */
 		template<typename Edge, typename A>
-		concept adjacent_member_buildable = std::is_aggregate_v<Edge> && !traits_target<Edge> && member_target<Edge>
-										 && requires(Edge &e, A const &a, vertex_id v) {
-												e.to = decltype(e.to)(v);
-												requires(!list_edge<Edge> || requires { e.from = decltype(e.from)(v); });
-												requires(!weighted_adjacency_edge<Edge> || requires { e.weight = decltype(e.weight)(graph::weight(a)); });
-											};
+		concept adjacent_list_member_buildable = std::is_aggregate_v<Edge> && list_edge<Edge>
+											  && !traits_target<Edge> && !traits_source<Edge> && !traits_weight<Edge>
+											  && (weighted_adjacency_edge<Edge>
+													  ? requires(A const &a, vertex_id from, vertex_id to) { Edge{.from = from, .to = to, .weight = graph::weight(a)}; }
+													  : requires(vertex_id from, vertex_id to) { Edge{.from = from, .to = to}; });
 
-		/** @brief Stored edges use named aggregate fields or the endpoint/weight constructor contract.
-		 * List-edge storage receives the source before the target in constructor form.
-		 */
+		/** @brief Stored edges use non-narrowing list initialization. Traits must round-trip. */
 		template<typename Edge, typename A>
 		concept adjacent_buildable = adjacency_edge<Edge> && std::default_initializable<Edge>
 								  && std::movable<Edge> && list_edge<A>
-								  && (std::integral<Edge> || adjacent_member_buildable<Edge, A>
+								  && (std::integral<Edge> || adjacent_list_member_buildable<Edge, A>
 									  || (list_edge<Edge>
 											  ? (weighted_adjacency_edge<Edge>
-													 ? requires(A const &a, vertex_id v) { Edge{v, v, graph::weight(a)}; }
-													 : requires(vertex_id v) { Edge{v, v}; })
+													 ? requires(A const &a, vertex_id from, vertex_id to) { Edge{from, to, graph::weight(a)}; }
+													 : requires(vertex_id from, vertex_id to) { Edge{from, to}; })
 											  : (weighted_adjacency_edge<Edge>
-													 ? requires(A const &a, vertex_id v) { Edge{v, graph::weight(a)}; }
-													 : requires(vertex_id v) { Edge{v}; })));
+													 ? requires(A const &a, vertex_id to) { Edge{to, graph::weight(a)}; }
+													 : requires(vertex_id to) { Edge{to}; })))
+								  && (!(traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>)
+									  || !weighted_adjacency_edge<Edge>
+									  || requires(Edge const &e, A const &a) { { graph::weight(e) == graph::weight(a) } -> std::convertible_to<bool>; });
 
 		/**
-		 * @brief The adjacency element @p Edge pointing at @p to and carrying
-		 *        list edge @p a's weight when @p Edge is weighted (see
-		 *        `adjacent_buildable`). Undirected builds pass the source
-		 *        here for the reverse direction, so no reversed copy of @p a is
-		 *        ever made.
+		 * @brief Construct an adjacency element with target @p to and the input weight.
+		 * List-edge storage also retains the source; undirected builds reverse the endpoints.
 		 */
 		template<typename Edge, list_edge A>
 			requires adjacent_buildable<Edge, A>
@@ -81,44 +76,35 @@ namespace atl::graph {
 			if constexpr (std::integral<Edge>) {
 				atl_assert(uint64(to) <= uint64((std::numeric_limits<Edge>::max)()));
 				return Edge(to);
-			} else if constexpr (adjacent_member_buildable<Edge, A>) {
-				[[maybe_unused]] vertex_id const from = to == graph::target(a) ? graph::source(a) : graph::target(a);
-				// named fields, so member order does not matter; designated initialization keeps
-				// direct payload construction where the aggregate allows it
-				Edge const result = [&]() -> Edge {
-					if constexpr (list_edge<Edge> && weighted_adjacency_edge<Edge>
-								  && requires { Edge{.from = from, .to = to, .weight = graph::weight(a)}; })
-						return Edge{.from = from, .to = to, .weight = graph::weight(a)};
-					else if constexpr (list_edge<Edge> && !weighted_adjacency_edge<Edge>
-									   && requires { Edge{.from = from, .to = to}; })
-						return Edge{.from = from, .to = to};
-					else if constexpr (!list_edge<Edge> && weighted_adjacency_edge<Edge>
-									   && requires { Edge{.to = to, .weight = graph::weight(a)}; })
-						return Edge{.to = to, .weight = graph::weight(a)};
-					else if constexpr (!list_edge<Edge> && !weighted_adjacency_edge<Edge> && requires { Edge{.to = to}; })
-						return Edge{.to = to};
-					else {
-						Edge e{};
-						e.to = decltype(e.to)(to);
-						if constexpr (list_edge<Edge>) e.from = decltype(e.from)(from);
-						if constexpr (weighted_adjacency_edge<Edge>) e.weight = decltype(e.weight)(graph::weight(a));
-						return e;
-					}
-				}();
-				// a narrow target or source field would truncate silently
-				atl_assert(graph::target(result) == to);
-				if constexpr (list_edge<Edge>) atl_assert(graph::source(result) == from);
-				return result;
 			} else if constexpr (list_edge<Edge>) {
-				vertex_id const from = to == graph::target(a) ? graph::source(a) : graph::target(a);
-				if constexpr (weighted_adjacency_edge<Edge>)
-					return Edge{from, to, graph::weight(a)};
-				else
-					return Edge{from, to};
-			} else if constexpr (weighted_adjacency_edge<Edge>)
-				return Edge{to, graph::weight(a)};
-			else
-				return Edge{to};
+				vertex_id from = to == graph::target(a) ? graph::source(a) : graph::target(a);
+				Edge result = [&]() -> Edge {
+					if constexpr (adjacent_list_member_buildable<Edge, A>) {
+						if constexpr (weighted_adjacency_edge<Edge>)
+							return Edge{.from = from, .to = to, .weight = graph::weight(a)};
+						else
+							return Edge{.from = from, .to = to};
+					} else if constexpr (weighted_adjacency_edge<Edge>)
+						return Edge{from, to, graph::weight(a)};
+					else
+						return Edge{from, to};
+				}();
+				atl_assert(graph::target(result) == to && graph::source(result) == from);
+				if constexpr ((traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>) && weighted_adjacency_edge<Edge>)
+					atl_assert(static_cast<bool>(graph::weight(result) == graph::weight(a)));
+				return result;
+			} else {
+				Edge result = [&]() -> Edge {
+					if constexpr (weighted_adjacency_edge<Edge>)
+						return Edge{to, graph::weight(a)};
+					else
+						return Edge{to};
+				}();
+				atl_assert(graph::target(result) == to);
+				if constexpr ((traits_target<Edge> || traits_source<Edge> || traits_weight<Edge>) && weighted_adjacency_edge<Edge>)
+					atl_assert(static_cast<bool>(graph::weight(result) == graph::weight(a)));
+				return result;
+			}
 		}
 
 		template<typename Edge, list_edge A>
@@ -162,12 +148,17 @@ namespace atl::graph {
 			atl_assert(n <= (std::numeric_limits<vertex_id>::max)() && n < (std::numeric_limits<std::size_t>::max)());
 			offset_.assign(n + 1, 0);
 			[[maybe_unused]] std::size_t stored = 0;
-			for (auto const &a : std::ranges::subrange(std::ranges::begin(arcs), std::ranges::end(arcs))) {
-				atl_assert(graph::source(a) < n && graph::target(a) < n);
-				atl_assert(stored <= (std::numeric_limits<uint32>::max)() - (HasBothDirections ? 2U : 1U));
-				++offset_[graph::source(a) + 1];
-				if constexpr (HasBothDirections) ++offset_[graph::target(a) + 1];
-				stored += HasBothDirections ? 2 : 1;
+			{
+				auto arcs_it = std::ranges::begin(arcs);
+				auto arcs_last = std::ranges::end(arcs);
+				for (; arcs_it != arcs_last; ++arcs_it) {
+					auto const &a = *arcs_it;
+					atl_assert(graph::source(a) < n && graph::target(a) < n);
+					atl_assert(stored <= (std::numeric_limits<uint32>::max)() - (HasBothDirections ? 2U : 1U));
+					++offset_[graph::source(a) + 1];
+					if constexpr (HasBothDirections) ++offset_[graph::target(a) + 1];
+					stored += HasBothDirections ? 2 : 1;
+				}
 			}
 			atl_assert(stored <= (std::numeric_limits<uint32>::max)());
 			std::partial_sum(offset_.begin(), offset_.end(), offset_.begin());
@@ -175,10 +166,15 @@ namespace atl::graph {
 			// offset_[u] doubles as u's write cursor, ending at u's slice end =
 			// the start of u + 1; one shift right restores the starts (cheaper
 			// than a separate cursor copy, measured in benchmarks/graph/csr.cpp)
-			for (auto const &a : std::ranges::subrange(std::ranges::begin(arcs), std::ranges::end(arcs))) {
-				vertex_id const s = graph::source(a), t = graph::target(a);
-				edges_[offset_[s]++] = std::invoke(proj, a, t);
-				if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+			{
+				auto arcs_it = std::ranges::begin(arcs);
+				auto arcs_last = std::ranges::end(arcs);
+				for (; arcs_it != arcs_last; ++arcs_it) {
+					auto const &a = *arcs_it;
+					vertex_id const s = graph::source(a), t = graph::target(a);
+					edges_[offset_[s]++] = std::invoke(proj, a, t);
+					if constexpr (HasBothDirections) edges_[offset_[t]++] = std::invoke(proj, a, s);
+				}
 			}
 			std::ranges::copy_backward(offset_.begin(), offset_.end() - 1, offset_.end());
 			offset_[0] = 0;

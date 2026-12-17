@@ -37,7 +37,9 @@ namespace atl::graph {
 				return uint64(std::ranges::size(row));
 			else {
 				uint64 count = 0;
-				for (auto it = std::ranges::begin(row); it != std::ranges::end(row); ++it) {
+				auto it = std::ranges::begin(row);
+				auto last = std::ranges::end(row);
+				for (; it != last; ++it) {
 					++count;
 					if (count > (std::numeric_limits<uint32>::max)()) break;
 				}
