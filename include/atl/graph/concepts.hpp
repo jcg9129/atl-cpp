@@ -114,6 +114,7 @@ namespace atl::graph {
 	 */
 	template<typename Edge>
 	struct graph_traits {
+		/** @brief Marks the primary template; user specializations omit it. */
 		using unspecialized = graph_traits;
 	};
 
