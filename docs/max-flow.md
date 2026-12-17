@@ -138,8 +138,8 @@ its native graph from the same arcs and terminals inside timing, as the library
 rows build their residual graph, including the optional DTU input. Each
 external result must match the library's flow value. Every timed row also
 prints an untimed peak extra live allocation census and allocation count,
-including the native or residual graph built by the row. Server comparison numbers will come from
-the CI record. ACL is not wired into the benchmark build or image.
+including the native or residual graph built by the row. The standard-family
+tables below include these external rows. ACL is not wired into the benchmark build or image.
 
 ### Standard families
 
@@ -196,37 +196,50 @@ slowest retained solver exceeds 0.5 s: pilot library/value times are
 AC is the intentional dense exception to the vertex target. No generated sparse
 standard family falls below 2^17 vertices, and no per-case sample overrides are used.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off. Standard families: 2026-12-07,
-commit 5ce13b1; DTU super-resolution: 2026-12-08, commit 2fa639f.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain), `-march=native -O2 -g -DNDEBUG -std=c++23`
-(native column). Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
-The fastest value in each row is bold; n/a marks a contender omitted on that family.
+Intel Xeon Platinum 8168 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-17, commit 3186f4a. Flags: `-O2 -g -DNDEBUG -std=c++23`.
+Minimum of the per-run means, milliseconds; 3 runs of 10 samples per row.
+The fastest value in each row is bold; n/a marks a contender omitted on that family
+(by the pilot cutoff, or not run for that family).
 
-| family | library | library value | by dinic | by capacity scaling dinic | by isap | native library ms |
-|---|---:|---:|---:|---:|---:|---:|
-| GENRMF-Long | 1120 | **883** | n/a | n/a | n/a | 1116 |
-| GENRMF-Wide | 1522 | **1453** | n/a | n/a | n/a | 1471 |
-| RLG-Long | 503 | **343** | n/a | n/a | n/a | 503 |
-| RLG-Wide | 1453 | **1373** | n/a | n/a | n/a | 1486 |
-| Line-Moderate | 755 | **551** | 2474 | n/a | 1194 | 772 |
-| Dinic killer | 1268 | 935 | n/a | **749** | n/a | 1345 |
-| Goldberg killer | 1644 | **1199** | n/a | n/a | n/a | 1730 |
-| AK | **6910** | 6915 | n/a | n/a | n/a | 6881 |
-| AC | 138 | 103 | **89.1** | n/a | 275 | 138 |
-| DTU super-resolution | 19.8 | **13.3** | 63.7 | 270 | 38.6 | 29.8 |
+| family | library | library value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 1478 | **1139** | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| GENRMF-Wide | 2285 | **2132** | n/a | n/a | n/a | n/a | n/a | n/a | 4135 |
+| RLG-Long | 578 | **410** | n/a | n/a | n/a | n/a | 2260 | n/a | 1056 |
+| RLG-Wide | 2210 | **2067** | n/a | n/a | n/a | n/a | n/a | n/a | 3211 |
+| Line-Moderate | 709 | **601** | 4029 | n/a | 2241 | 728 | 1702 | n/a | 974 |
+| Dinic killer | 1569 | 1456 | n/a | **1140** | n/a | 1643 | n/a | n/a | 1890 |
+| Goldberg killer | 1944 | **1794** | n/a | n/a | n/a | n/a | n/a | n/a | 2295 |
+| AK | **56.7** | **56.7** | n/a | n/a | n/a | 1534 | n/a | n/a | n/a |
+| AC | 223 | **186** | 198 | n/a | 514 | 1395 | 349 | 435 | 224 |
+| DTU super-resolution | 42.6 | **27.2** | 116 | 485 | 62.4 | 164 | 110 | 104 | 51.5 |
 
-Observations. Among the complete solvers retained on each family, the default
-`library` is the fastest on every standard family except two: on the Dinic killer
-capacity-scaling Dinic takes 749 ms against 1268 ms, and on AC Dinic takes 89.1 ms
-against 138 ms. On DTU super-resolution `library` (19.8 ms) is the fastest complete
-solver, ahead of ISAP (38.6 ms), Dinic (63.7 ms) and capacity-scaling Dinic (270 ms).
-The value-only phase (`library value`) is faster than `library` on every family
-except AK, where the two are within 0.1% (6910 and 6915 ms). The native build is
-slower than the plain build on DTU: `library` takes 29.8 ms against 19.8 ms,
-`library value` 17.6 against 13.3 ms, Dinic 73.3 against 63.7 ms, capacity-scaling
-Dinic 313 against 270 ms and ISAP 41.1 against 38.6 ms. On the other families the
-native `library` time is within 7% of the plain time, in either direction.
+Peak extra live memory of the same rows, MB (untimed census, including the
+graph each row builds):
+
+| family | library | library value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 238.5 | 234.3 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| GENRMF-Wide | 59.2 | 58.1 | n/a | n/a | n/a | n/a | n/a | n/a | 40.9 |
+| RLG-Long | 163.6 | 163.6 | n/a | n/a | n/a | n/a | 353.4 | n/a | 116.1 |
+| RLG-Wide | 81.5 | 81.5 | n/a | n/a | n/a | n/a | n/a | n/a | 57.9 |
+| Line-Moderate | 525.8 | 435.1 | 526.3 | n/a | 526.3 | 430.4 | 874.5 | n/a | 290.9 |
+| Dinic killer | 1006.7 | 1006.7 | n/a | 914.4 | n/a | 991.0 | n/a | n/a | 791.7 |
+| Goldberg killer | 1208.0 | 1208.0 | n/a | n/a | n/a | n/a | n/a | n/a | 1045.0 |
+| AK | 13.4 | 13.4 | n/a | n/a | n/a | 12.6 | n/a | n/a | n/a |
+| AC | 92.3 | 75.6 | 92.3 | n/a | 92.3 | 75.5 | 151.2 | 151.0 | 50.4 |
+| DTU super-resolution | 33.2 | 28.8 | 33.4 | 33.4 | 33.4 | 27.3 | 58.7 | 55.1 | 19.6 |
+
+Observations. The default `library` (full witness and cut) is faster than every
+external solver on every family where one runs; on AC it ties OR-Tools (223 against 224 ms), and on
+Line-Moderate it leads LEMON by 3% (709 against 728 ms). The value-only phase
+(`library value`) is the fastest row on every family except the Dinic killer, where
+capacity-scaling Dinic takes 1140 ms against 1456 ms, and AK, where `library` and
+`library value` tie. Among the in-house solvers, `library` is the fastest complete
+solver except on the Dinic killer and on AC (Dinic 198 against 223 ms). OR-Tools
+uses the least memory on every family it runs: its static graph stores fewer
+per-arc fields than the library's residual network.
 
 GENRMF follows Goldfarb and Grigoriadis (1988), with Tamas Badics's 1991
 construction: square frames with bidirectional grid arcs of fixed capacity
@@ -264,33 +277,50 @@ skips cleanly when the variable is unset or the file is missing/unreadable.
 The reader preserves zero capacities and parallel arcs, translates 1-based
 ids, accepts the DTU files' `a u v cap reverse_cap` lines (a nonzero reverse
 capacity becomes its own arc; the header counts arc lines), and rejects malformed input. Data is not redistributed in the repository.
-Existing recorded tables follow.
+The tables below cover the older microbenchmark shapes.
 
 ### Plain -O2
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+Intel Xeon Platinum 8168 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-17, commit 3186f4a. Flags: `-O2 -g -DNDEBUG -std=c++23`.
+Minimum of the per-run means, milliseconds; 3 runs of 10 samples per row.
 
 | contender | random 1e5 / 5e5 | bipartite 2e4+2e4 | grid 300×300 | dense 2e3 / 4e5 | layered 200×50 |
 |---|---|---|---|---|---|
-| by dinic | 169 | 26.3 | 3120 | 21.9 | 0.987 |
-| by capacity scaling dinic | 439 | 28 | 7290 | 244 | 1.2 |
-| by isap | 43.7 | 22.5 | 1080 | 16.5 | 0.991 |
-| library | 105 | 18.8 | 129 | 24.6 | 1.8 |
-| library value | 66.8 | 15.8 | 122 | 12.8 | 1.1 |
-| by discharge order capacity first | 65.6 | — | — | 12.3 | — |
-| by discharge order direct debit | 66.3 | — | — | 13.4 | — |
-| by discharge order height first | 62.8 | — | — | 7 | — |
-| by discharge order direct debit height first | 61 | — | — | 6.7 | — |
-| residual library | 6.8 | — | — | 2.7 | 0.291 |
-| residual by bucket grouping | 12.6 | — | — | 8.1 | 0.54 |
+| by dinic | 165 | 38.4 | 3387 | 34.3 | 1.7 |
+| by capacity scaling dinic | 414 | 40.9 | 8269 | 275 | 1.8 |
+| by isap | 64.7 | 34.5 | 1295 | 28.2 | 1.7 |
+| library | 122 | 27.6 | 175 | 25.1 | 1.9 |
+| library value | 74.4 | 23.9 | 167 | 18.1 | 1.7 |
+| by discharge order capacity first | 78.5 | 23.4 | 156 | 23.7 | 1.7 |
+| by discharge order direct debit | 79.1 | 24.0 | 157 | 23.6 | 1.7 |
+| by discharge order height first | 72.5 | 23.1 | 159 | 17.1 | 1.7 |
+| by discharge order direct debit height first | 70.5 | 23.2 | 155 | 17.3 | 1.7 |
+| residual library | 29.5 | 2.4 | 1.9 | 15.5 | 0.657 |
+| residual by bucket grouping | 27.1 | 2.9 | 3.7 | 15.9 | 1.1 |
+
+HLPP takes 175 ms on the grid versus ISAP's 1295 and Dinic's 3387 ms. The
+library loses sparse random input to ISAP (122 versus 64.7 ms; the value-only
+phase takes 74.4 ms) and layered input to Dinic and ISAP (1.9 versus 1.7 ms). It
+wins bipartite (27.6 versus ISAP's 34.5 ms) and dense input (25.1 versus 28.2 ms).
+Value-only HLPP saves the second phase and witness construction. Capacity scaling
+wins none of these shapes; Dinic's phase bound is already independent of capacity values.
+
+The discharge-order variants sit within a few percent of each other on the grid
+(155 to 159 ms); height-first BFS tests are faster than capacity-first on dense input
+(17.1 versus 23.7 ms). Bucket grouping loses to library scatter on the grid (3.7
+versus 1.9 ms) and on bipartite input (2.9 versus 2.4 ms). The random residual-scatter
+row varies between runs (1.57x spread), so its ranking against bucket grouping is
+not established. Sorting adjacency by target adds construction work without an
+established end-to-end win here.
+
+The native table below is an earlier record on a different machine (AMD EPYC-Milan,
+4 dedicated vCPU, 2026-11-22, 5 runs of 25 samples); compare its rows with each other,
+not with the plain table above.
 
 ### -O2 -march=native
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -309,24 +339,6 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by discharge order direct debit height first | 82 | 21.4 | 130 | 9.2 | 1.1 |
 | residual library | 12.3 | 0.866 | 1.3 | 6.6 | 0.338 |
 | residual by bucket grouping | 14.3 | 1.3 | 2.2 | 11 | 0.639 |
-
-HLPP takes 129/148 ms on the grid versus ISAP's 1080/1640 and Dinic's
-3120/4250 ms. The library loses sparse random to ISAP (105/152 versus
-43.7/51.7 ms), dense input to ISAP (24.6/38.1 versus 16.5/20.2 ms),
-and layered input to Dinic (1.8/1.9 versus 0.987/0.999 ms). Value-only HLPP saves the second
-phase and witness construction. Capacity scaling wins none of these shapes;
-Dinic's phase bound is already independent of capacity values.
-
-The micro comparisons favor height-first over capacity-first on the
-native grid (130 versus 134 ms), and direct debit takes 135 ms there.
-Bucket grouping loses to library scatter (2.2 versus 1.3 ms on that grid).
-Sorting adjacency by target adds construction
-work without an established end-to-end win here.
-
-The native ISAP grid, complete library dense and complete library layered
-rows vary between runs (1.30x, 1.31x and 1.37x spread); those minima alone
-do not establish stable rankings. The plain random residual-scatter row
-also varies (1.80x).
 
 ## Pitfalls and notes
 
