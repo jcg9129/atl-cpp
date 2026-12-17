@@ -426,11 +426,12 @@ namespace {
 
 	void compare_chain_covers(std::size_t n, std::vector<g::arc<>> const &edges, bool brute = false) {
 		auto const reach = dag_reachability(n, edges);
-		auto const old = g::minimum_chain_cover(n, edges);
-		auto const want = brute ? brute_width(reach) : old.count;
-		certify_chain_cover(reach, old, want);
+		auto const closure = g::detail::minimum_chain_cover_by_closure(n, edges);
+		auto const want = brute ? brute_width(reach) : closure.count;
+		certify_chain_cover(reach, closure, want);
+		certify_chain_cover(reach, g::minimum_chain_cover(n, edges), want);
 		certify_chain_cover(reach, ex::minimum_chain_cover_by_bounded_flow(n, edges), want);
-		certify_chain_cover(reach, ex::minimum_chain_cover_by_cancellation(n, edges), want);
+		certify_chain_cover(reach, g::detail::minimum_chain_cover_by_cancellation(n, edges), want);
 	}
 }
 
@@ -487,27 +488,52 @@ TEST_CASE("chain cover: random relabeled and canonical DAGs", "[graph][chain_cov
 	compare_chain_covers(5, {{0, 2}, {1, 2}, {2, 3}, {2, 4}}, true);
 }
 
+TEST_CASE("chain cover: dispatch density and closure-id boundaries", "[graph][chain_cover]") {
+	// Perfect-square n makes the density boundary exact, with legal simple DAGs
+	// immediately on either side. The oracle checks links and both certificates.
+	uint32 constexpr n = 196;
+	std::size_t constexpr threshold = 16464;
+	static_assert(!g::detail::chain_cover_use_closure(n, threshold - 1));
+	static_assert(g::detail::chain_cover_use_closure(n, threshold));
+	static_assert(!g::detail::chain_cover_use_closure(0, 0));
+	static_assert(g::detail::chain_cover_use_closure(20000, std::size_t(20000) * 19999 / 2));
+	static_assert(g::detail::chain_cover_use_closure(92682, std::size_t(92682) * 92681 / 2));
+	static_assert(!g::detail::chain_cover_use_closure(92683, g::none)); // closure edge ids would overflow uint32
+	static_assert(!g::detail::chain_cover_use_closure(g::none - 1, g::none));
+	std::vector<g::arc<>> edges;
+	for (uint32 u = 0; u < n; ++u)
+		for (uint32 v = u + 1; v < n; ++v) edges.push_back({n - 1 - u, n - 1 - v});
+	std::mt19937 rng(1234);
+	std::ranges::shuffle(edges, rng);
+	edges.resize(threshold);
+	compare_chain_covers(n, edges);
+	edges.pop_back();
+	compare_chain_covers(n, edges);
+}
+
 TEST_CASE("chain cover: bounded flow rejects cyclic and invalid inputs", "[graph][chain_cover]") {
 	std::vector<g::arc<>> const cycle{{0, 1}, {1, 0}};
 	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_bounded_flow(2, cycle); }));
-	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_cancellation(2, cycle); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::detail::minimum_chain_cover_by_cancellation(2, cycle); }));
 	std::vector<g::arc<>> const invalid{{0, 2}};
 	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_bounded_flow(2, invalid); }));
-	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_cancellation(2, invalid); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::detail::minimum_chain_cover_by_cancellation(2, invalid); }));
 }
 
 TEST_CASE("chain cover: flow contenders support constexpr and forward ranges", "[graph][chain_cover]") {
 	static_assert([] {
 		std::array<g::arc<>, 4> const edges{{{0, 2}, {1, 2}, {2, 3}, {2, 4}}};
 		auto const bounded = ex::minimum_chain_cover_by_bounded_flow(5, edges);
-		auto const cancellation = ex::minimum_chain_cover_by_cancellation(5, edges);
+		auto const cancellation = g::minimum_chain_cover(5, edges);
+		auto const closure = g::detail::minimum_chain_cover_by_closure(5, edges);
 		return bounded.count == 2 && bounded.chains().size() == 2
-			&& cancellation.count == 2 && cancellation.chains().size() == 2;
+			&& cancellation.count == 2 && cancellation.chains().size() == 2
+			&& closure.count == 2 && closure.chains().size() == 2;
 	}());
 	std::forward_list<g::arc<>> const edges{{4, 2}, {3, 2}, {2, 1}, {2, 0}, {2, 0}};
 	auto const reach = dag_reachability(5, {{4, 2}, {3, 2}, {2, 1}, {2, 0}});
 	certify_chain_cover(reach, ex::minimum_chain_cover_by_bounded_flow(5, edges), 2);
-	certify_chain_cover(reach, ex::minimum_chain_cover_by_cancellation(5, edges), 2);
+	certify_chain_cover(reach, g::minimum_chain_cover(5, edges), 2);
 }
 
 TEST_CASE("chain cover: flow contenders on large chains and antichains", "[graph][chain_cover]") {
@@ -527,8 +553,8 @@ TEST_CASE("chain cover: flow contenders on large chains and antichains", "[graph
 		REQUIRE(cover.chains().size() == cover.count);
 	};
 	certify_large_cover(ex::minimum_chain_cover_by_bounded_flow(n, edges), true);
-	certify_large_cover(ex::minimum_chain_cover_by_cancellation(n, edges), true);
+	certify_large_cover(g::minimum_chain_cover(n, edges), true);
 	edges.clear();
 	certify_large_cover(ex::minimum_chain_cover_by_bounded_flow(n, edges), false);
-	certify_large_cover(ex::minimum_chain_cover_by_cancellation(n, edges), false);
+	certify_large_cover(g::minimum_chain_cover(n, edges), false);
 }

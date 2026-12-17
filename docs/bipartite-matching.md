@@ -77,9 +77,10 @@ struct chain_cover {
 `next` and `prev` are successor and predecessor links, with `none` at the ends.
 `paths()` and `chains()` reconstruct owning lists in increasing start-vertex
 order, each start to end. Path links use input edges; chain links may skip
-vertices through reachability. The chain-cover function computes transitive
-closure internally. Its antichain mask contains exactly `count` vertices and
-certifies optimality by Dilworth equality.
+vertices through reachability. Chain cover chooses between cancellation on the
+original DAG and matching on its transitive closure. Its antichain mask contains
+exactly `count` vertices and certifies optimality by Dilworth equality. Choices
+among optimal partitions and antichains are unspecified on both branches.
 
 \include bipartite-matching/dag.cpp
 
@@ -97,24 +98,34 @@ does not claim the tighter bound of auction algorithms that cap their bidding ph
 The three matching companions take O(L + R + m) time and storage. Path cover
 has matching's bound with L=R=n. Reconstruction takes O(n) time and storage.
 
-Chain cover takes conservative O(n + m + (n+m) ceil(n/64) + n²(n+q)) time and
-O(n ceil(n/64) + m + q) storage. Materializing q closure edges is part of the
-cost, even when the bitset computation is cheap. Matching stores both CSR
+Chain cover dispatches using only the vertex and input edge counts. Closure
+is selected when the average degree reaches a fixed multiple of the square
+root of the vertex count and every possible closure edge id fits 32 bits.
+Otherwise it uses cancellation. At those densities the closure's storage stays
+within a square-root factor of the input, while cancellation's flow network
+needs more memory than the closure on dense inputs. Checking the counts takes O(1) time for sized
+ranges and O(m) otherwise; it does not build the closure to select a branch.
+
+The cancellation branch takes O(n² sqrt(m+n) + n(m+n)) conservative time and
+O(n+m) heap storage. This includes O(m+n²) time for flow decomposition. It
+avoids storing reachability, so a long chain still uses linear storage.
+
+The closure branch takes conservative
+O(n + m + (n+m) ceil(n/64) + n²(n+q)) time and
+O(n ceil(n/64) + m + q) heap storage. Materializing q closure edges is part of
+the cost, even when the bitset computation is cheap. Matching stores both CSR
 directions, with two uint32 targets per closure edge; the closure bitset is
-released before constructing the transpose. Use this for modest n: a chain
-has quadratic closure. All graph searches use heap queues or explicit
-stacks, with O(1) call stack on million-vertex paths. Allocation failures propagate.
+released before constructing the transpose. The dispatch keeps long chains,
+whose closure is quadratic in a sparse input, on the cancellation branch. All graph searches
+use heap queues or explicit stacks, with O(1) call stack on million-vertex
+paths. Allocation failures propagate.
 
 The experimental header `atl/experimental/graph/chain_cover_variants.hpp`
-provides `minimum_chain_cover_by_bounded_flow` and
-`minimum_chain_cover_by_cancellation` for comparison in
-`benchmarks/graph/dag_cover.cpp`. Both use lower-bounded flow on the original
-DAG and O(n+m) storage, returning a chain partition and maximum antichain.
-The first uses `bounded_min_flow`; the second starts from singleton paths
-and cancels flow in one `max_flow` call. Their conservative time bound is
-O(n² sqrt(m+n) + n(m+n)), including O(m+n²) path decomposition. They have
-stricter flow-network size bounds documented in that header. These contenders
-do not change the public function's closure-based implementation or bounds.
+retains `minimum_chain_cover_by_bounded_flow` for comparison in
+`benchmarks/graph/dag_cover.cpp`. It uses `bounded_min_flow` on the original
+DAG, returning the same partition and antichain contract with O(n+m) storage
+and the cancellation branch's conservative time bound. Its stricter network
+size bounds are documented in that header.
 
 ## Preconditions
 
@@ -128,8 +139,10 @@ Asserted under `ATL_ASSERT`:
 - Edge roles require L+R+2 < UINT32_MAX and m+L+R < UINT32_MAX for their
   alternating residual CSR, including its source and sink.
 - DAG covers require n < UINT32_MAX, m <= UINT32_MAX and valid endpoints.
-  Kahn's algorithm checks acyclicity. Chain cover additionally checks that
-  `n * ceil(n/64)` fits `vector<uint64>::max_size()` and q <= UINT32_MAX.
+  Kahn's algorithm checks acyclicity. The cancellation branch of chain cover
+  additionally requires n < 2^30-1 and m+3n <= UINT32_MAX/2 for its split flow
+  network. The closure branch runs only when n(n-1)/2, the most closure edges
+  a DAG can have, fits its uint32 edge ids.
 
 Documented only: iteration remains stable through a call, and a supplied
 matching is valid, mutually consistent and maximum for that graph. Its size
@@ -230,7 +243,7 @@ Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
 Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
-| chain cover, plain / native ms | library | by arc lists |
+| chain cover, plain / native ms | closure method | by arc lists |
 |---|---:|---:|
 | sparse n=2000 m=10000 | 3.8 / 3.6 | 4.7 / 4.6 |
 | dense n=2000 m=200000 | 14.3 / 13.9 | 21.4 / 21.3 |
@@ -306,12 +319,20 @@ the alternating residual graph with source/sink arcs for free vertices. An
 edge can change status exactly when its endpoints share an SCC; otherwise
 its status is fixed by the supplied maximum matching.
 
-DAG covers split each vertex into a left and right copy. A matching becomes
-successor/predecessor links with n-matching.size paths. Chain cover applies
-that construction to transitive closure: bitset rows fill in reverse
-topological order, skipping edges to targets already reached, then emit a
-CSR shared by matching and cover. Vertices with both split copies outside
-the cover form the maximum antichain. No graph traversal recurses per vertex.
+Path cover splits each vertex into a left and right copy. A matching becomes
+successor/predecessor links with n-matching.size paths. The closure branch of
+chain cover applies that construction to transitive closure: bitset rows fill
+in reverse topological order, skipping edges to targets already reached, then
+emit a CSR shared by matching and cover. Vertices with both split copies
+outside the cover form the maximum antichain.
+
+The cancellation branch splits every vertex into an input and output copy,
+with lower bound one on the split edge. Singleton paths give a feasible
+covering flow. One `max_flow` call cancels flow from sink to source to minimize
+the cover size. Decomposing the resulting integral flow into paths and keeping
+each vertex on its first path gives a chain partition; skipped occurrences
+preserve reachability. The minimum-flow cut's forward split edges give the
+maximum antichain. No graph traversal recurses per vertex.
 
 References: König (1931), “Graphen und Matrizen”; Dilworth (1950), “A
 Decomposition Theorem for Partially Ordered Sets”; Hopcroft and Karp (1973),
