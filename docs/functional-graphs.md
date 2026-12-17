@@ -58,7 +58,8 @@ functional_graph_decomposition_of(Successors &&successors);
 `successor_range` accepts sized input ranges of integral ids, excluding bool and character
 types. The `values` range has exactly `Value` as its range value type. Successor and query references must convert to their range value types; proxies are supported.
 Both input ranges are consumed once; values move only from owning rvalues, and copy from spans and views.
-Moved-from indices are valid and empty. Copy and move assignment provide the basic exception
+Moved-from indices are valid and empty; plain result records follow the
+[graph result contract](graph.md#representations). Copy and move assignment provide the basic exception
 guarantee: a failed walk-index commit leaves an empty index, whose
 metadata queries remain valid.
 

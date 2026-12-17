@@ -187,11 +187,12 @@ The move-only search remains a ranges view. `clone()` snapshots its result
 state and independently copies its queue; cursors still belong to the original
 search. Range adaptor pipelines on named views need `std::move(search)` or
 `search.clone()`. Use `std::ranges::ref_view(search)` when queries must observe
-the original search. Moved-from searches are valid and empty; `restart(...)`
+the original search. Moved-from searches are valid and empty under the
+[graph view contract](graph.md#representations); `restart(...)`
 restores their vertex storage and starts a new run on the same graph.
 Reseeding and beginning provide the basic exception guarantee: the search stays
-valid after an allocation or queue exception, and a successful `restart(...)`
-restores the same state as a fresh search.
+valid after an allocation or queue exception, and a successful `begin()` or
+`restart(...)` restores the same state as a fresh search.
 Fully consuming `std::ranges::ref_view(search) | std::views::take(k)` performs
 an increment after the k-th yield, so it may settle one additional vertex; `take(0)` can still settle a root.
 

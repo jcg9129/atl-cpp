@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 #include "search_view_test_access.hpp"
 
 namespace g = atl::graph;
@@ -1754,12 +1755,13 @@ TEST_CASE("DFS frame growth failure preserves ownership and the current yield", 
 				REQUIRE_THROWS_AS(++it, dfs_allocation_failure);
 				REQUIRE_FALSE(dfs_fail_array);
 				REQUIRE((*it).vertex == 15);
-				REQUIRE(view.reachable(16)); // Marking precedes allocation, as for the original vector path.
+				REQUIRE_FALSE(view.reachable(16)); // Growth now precedes caller-owned marking.
 				if (!shared) REQUIRE(atl_test::aborts([&] { (void)view.rest(); }));
 				auto copy = it;
 				REQUIRE((*view.rest().begin()).vertex == 15);
 				++copy;
-				REQUIRE(copy == view.end());
+				REQUIRE((*copy).vertex == 16);
+				while (copy != view.end()) ++copy;
 			};
 			if (shared) {
 				auto copy = cursor;
@@ -2236,4 +2238,358 @@ TEST_CASE("traversal clones keep an independent multi-source list", "[graph]") {
 	};
 	check(g::bfs(rows, roots));
 	check(g::dfs(rows, roots));
+}
+
+// Re-audit 3-1.8.
+namespace reaudit_traversal_8 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<V>>;
+	using N = std::remove_cv_t<decltype(ag::skip)>;
+
+	namespace user {
+		int calls = 0;
+
+		struct Enter {
+			void operator()(V, V, V, V) const { ++calls; }
+		};
+
+		void dfs_visit(G const &, V, ag::dense_marker &,
+					   Enter, N, N) {}
+
+		void dfs_visit(G const &, V, Enter, N, N) {}
+
+		void dfs_visit(G const &, ag::dense_marker &, Enter, N, N) {}
+
+		void dfs_visit(G const &, Enter, N, N) {}
+
+		struct Init {
+			int operator()(ag::visit) const { return 1; }
+		};
+
+		struct Fold {
+			void operator()(int &, int, ag::visit,
+							ag::visit, V const &) const {}
+		};
+
+		int dfs_fold(G const &, V, Init, Fold,
+					 ag::detail::fold_no_finalize) {
+			return -1;
+		}
+	}
+
+}
+
+TEST_CASE("DFS event and fold forwarding resists ADL", "[graph][reaudit]") {
+	using namespace reaudit_traversal_8;
+
+	G rows(1);
+	user::calls = 0;
+	ag::dfs_visit(rows, V{0}, user::Enter{}, ag::skip, ag::skip);
+	int result = ag::dfs_fold(rows, V{0}, user::Init{}, user::Fold{});
+
+	REQUIRE(user::calls == 1);
+	REQUIRE(result == 1);
+	ag::dfs_visit(rows, user::Enter{}, ag::skip, ag::skip);
+	ag::dfs_visit(rows, V{0}, ag::events(user::Enter{}));
+	ag::dense_marker marks(1);
+	ag::dfs_visit(rows, V{0}, marks, ag::events(user::Enter{}));
+	ag::dfs_visit(rows, ag::events(user::Enter{}));
+	marks.reset();
+	ag::dfs_visit(rows, marks, ag::events(user::Enter{}));
+	REQUIRE(user::calls == 6);
+}
+
+// Re-audit 3-1.14.
+namespace reaudit_traversal_14 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+
+	struct Init {
+		Init() = default;
+		explicit Init(Init &&) = default;
+		Init(Init const &) = delete;
+
+		int operator()(ag::visit) const { return 1; }
+	};
+
+	static_assert(std::constructible_from<Init, Init &&>);
+
+}
+
+TEST_CASE("DFS folds forward explicitly movable callbacks", "[graph][reaudit]") {
+	using namespace reaudit_traversal_14;
+
+	std::vector<std::vector<V>> rows(1);
+
+	auto fold = [](int &, int, ag::visit,
+				   ag::visit, V const &) {};
+
+	int x = ag::dfs_fold(rows, V{0}, Init{}, fold);
+	REQUIRE(x == 1);
+}
+
+// Re-audit 3-1.15.
+namespace reaudit_traversal_15 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+
+	struct Marker {
+		bool try_visit(V) { return false; }
+
+		bool visited(V) const { return true; }
+
+		bool visited(V) = delete;
+	};
+
+	static_assert(ag::visit_marker<Marker>);
+
+}
+
+TEST_CASE("traversal reachability calls const marker queries", "[graph][reaudit]") {
+	using namespace reaudit_traversal_15;
+
+	std::vector<std::vector<V>> rows(1);
+	Marker m;
+	auto s = ag::bfs(rows, V{0}, m);
+
+	static_assert(requires { s.reachable(0); });
+	REQUIRE(s.reachable(0));
+	auto d = ag::dfs(rows, V{0}, m);
+	REQUIRE(d.reachable(0));
+	s.finish();
+	d.finish();
+	REQUIRE(s.reachable(0));
+	REQUIRE(d.reachable(0));
+}
+
+namespace traversal_reaudit {
+	using V = g::vertex_id;
+
+	// Standard ranges access rejects these member iterators and uses the ADL range.
+	struct roots {
+		V data[1]{1};
+
+		struct cursor {
+			V value;
+
+			V operator*() const { return value; }
+
+			void operator++() { ++value; }
+
+			bool operator==(cursor const &) const = default;
+		};
+
+		cursor begin() const { return {0}; }
+
+		cursor end() const { return {1}; }
+
+		friend V const *begin(roots const &r) { return r.data; }
+
+		friend V const *end(roots const &r) { return r.data + 1; }
+	};
+
+	static_assert(std::ranges::input_range<roots const>);
+
+	struct marker : g::dense_marker {
+		marker() : g::dense_marker(3) {}
+	};
+
+	using graph = std::vector<std::vector<V>>;
+	using breadth = g::bfs_view<graph, marker>;
+	using depth = g::dfs_view<graph, marker>;
+	inline breadth *fake_breadth = nullptr;
+	inline depth *fake_depth = nullptr;
+
+	breadth *operator&(breadth &) { return fake_breadth; }
+
+	depth *operator&(depth &) { return fake_depth; }
+
+	struct row : std::array<V, 1> {
+		row() = default;
+		row(row &&) = delete;
+		row &operator=(row &&) = default;
+	};
+
+	struct generated {
+		std::size_t vertex_count() const { return 1; }
+
+		row out_edges(V) const { return {}; }
+	};
+}
+
+TEST_CASE("traversal stages throwing source ranges before replacing a run", "[graph][reaudit]") {
+	std::vector<std::vector<g::vertex_id>> rows(3);
+	auto check = [](auto view) {
+		view.restart(0);
+		auto bad = std::views::iota(g::vertex_id(1), g::vertex_id(3))
+				 | std::views::transform([](g::vertex_id v) { if (v == 2) throw 7; return v; });
+		REQUIRE_THROWS_AS(view.restart(bad), int);
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			auto cursor = view.begin();
+			REQUIRE(cursor != view.end());
+			REQUIRE((*cursor).vertex == 0);
+		}
+	};
+	check(g::bfs(rows, 0));
+	check(g::dfs(rows, 0));
+}
+
+TEST_CASE("traversal sources follow standard range access in constructors and restarts", "[graph][reaudit]") {
+	traversal_reaudit::graph rows(3);
+	traversal_reaudit::roots sources;
+	auto check = [&](auto view) {
+		{
+			auto cursor = view.begin();
+			REQUIRE((*cursor).vertex == 1);
+		}
+		view.restart(sources);
+		REQUIRE((*view.begin()).vertex == 1);
+	};
+	check(g::bfs(rows, sources));
+	check(g::dfs(rows, sources));
+	g::epoch_marker breadth_marks(3), depth_marks(3);
+	auto check_external = [&](auto view, auto &marks) {
+		{
+			auto cursor = view.begin();
+			REQUIRE((*cursor).vertex == 1);
+		}
+		marks.next_run();
+		view.restart(sources);
+		REQUIRE((*view.begin()).vertex == 1);
+	};
+	check_external(g::bfs(rows, sources, breadth_marks), breadth_marks);
+	check_external(g::dfs(rows, sources, depth_marks), depth_marks);
+}
+
+TEST_CASE("traversal address-of overloads cannot intercept view or iterator operations", "[graph][reaudit]") {
+	traversal_reaudit::graph rows(3);
+	traversal_reaudit::marker breadth_marks, depth_marks;
+	auto check = [](auto &a, auto &b, auto &fake) {
+		fake = std::addressof(a);
+		a = std::move(b);
+		fake = nullptr;
+		{
+			auto cursor = a.begin();
+			REQUIRE((*cursor).vertex == 1);
+			auto moved = std::move(cursor);
+			auto copied = moved;
+			cursor = copied;
+			moved = std::move(cursor);
+			REQUIRE((*moved).vertex == 1);
+		}
+		fake = nullptr;
+	};
+	auto breadth = g::bfs(rows, 0, breadth_marks);
+	auto other_breadth = g::bfs(rows, 1, breadth_marks);
+	check(breadth, other_breadth, traversal_reaudit::fake_breadth);
+	auto depth = g::dfs(rows, 0, depth_marks);
+	auto other_depth = g::dfs(rows, 1, depth_marks);
+	check(depth, other_depth, traversal_reaudit::fake_depth);
+}
+
+TEST_CASE("DFS moves a retained row with a deleted move constructor", "[graph][reaudit]") {
+	traversal_reaudit::generated graph;
+	auto view = g::dfs(graph, 0);
+	view.restart(0);
+	auto moved = std::move(view);
+	REQUIRE(moved.reachable(0));
+	moved.finish();
+	REQUIRE(moved.reachable(0));
+	view = std::move(moved);
+	view.finish();
+	REQUIRE(view.reachable(0));
+}
+
+TEST_CASE("BFS failed external queue growth abandons a coherent run", "[graph][reaudit]") {
+	std::vector<std::vector<g::vertex_id>> rows{{1}, {}};
+	for (bool shared : {false, true}) {
+		g::dense_marker marks(2);
+		auto view = g::bfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			auto fail = [&](auto &position) {
+				dfs_fail_array = true;
+				REQUIRE_THROWS_AS(++position, dfs_allocation_failure);
+				REQUIRE(position == view.end());
+			};
+			if (shared) {
+				auto copy = cursor;
+				fail(copy);
+			} else
+				fail(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		REQUIRE(marks.visited(0));
+		REQUIRE(marks.visited(1));
+		marks.reset();
+		std::vector<g::vertex_id> order;
+		for (auto node : view) order.push_back(node.vertex);
+		REQUIRE(order == std::vector<g::vertex_id>{0, 1});
+	}
+}
+
+TEST_CASE("DFS growth failure leaves no orphaned owned discovery", "[graph][reaudit]") {
+	std::vector<std::vector<g::vertex_id>> rows{{1}, {2}, {}};
+	for (bool shared : {false, true}) {
+		auto view = g::dfs(rows, 0);
+		{
+			auto cursor = view.begin();
+			auto fail = [&](auto &position) {
+				dfs_fail_array = true;
+				REQUIRE_THROWS_AS(++position, dfs_allocation_failure);
+				REQUIRE_FALSE(view.reachable(1));
+			};
+			if (shared) {
+				auto copy = cursor;
+				fail(copy);
+			} else
+				fail(cursor);
+		}
+		view.finish();
+		REQUIRE(view.reachable(1));
+		REQUIRE(view.reachable(2));
+		std::vector<g::vertex_id> order;
+		for (auto node : view) order.push_back(node.vertex);
+		REQUIRE(order == std::vector<g::vertex_id>{0, 1, 2});
+	}
+}
+
+TEST_CASE("DFS initializes owned marks on a large sparsely reached domain", "[graph][reaudit]") {
+	auto graph = g::implicit_graph(1048576, [](g::vertex_id) { return std::array<g::vertex_id, 0>{}; });
+	auto view = g::dfs(graph, 0);
+	view.finish();
+	REQUIRE(view.reachable(0));
+	REQUIRE_FALSE(view.reachable(1048575));
+	std::size_t count = 0;
+	for ([[maybe_unused]] auto node : view) ++count;
+	REQUIRE(count == 1);
+}
+
+TEST_CASE("traversal source staging allocation failures preserve the saved search", "[graph][reaudit]") {
+	std::vector<std::vector<g::vertex_id>> rows(4);
+	std::array<g::vertex_id, 3> sources{1, 2, 3};
+	auto check = [&](auto make) {
+		for (std::size_t allocation = 0; allocation < 4; ++allocation) {
+			auto view = make();
+			view.finish();
+			REQUIRE_THROWS_AS(([&] {
+								  graph_copy_test::allocations_before_failure = allocation;
+								  view.restart(sources);
+							  }()),
+							  std::bad_alloc);
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				auto cursor = view.begin();
+				REQUIRE(cursor != view.end());
+				REQUIRE((*cursor).vertex == 0);
+			}
+			view.restart(sources).finish();
+			REQUIRE(view.reachable(3));
+		}
+	};
+	check([&] { return g::bfs(rows, 0); });
+	check([&] { return g::dfs(rows, 0); });
 }

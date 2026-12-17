@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 #include "search_view_test_access.hpp"
 
 namespace dijkstra_traits_fixture {
@@ -840,6 +841,13 @@ TEST_CASE("Dijkstra moved-from views are empty and restartable", "[graph][dijkst
 		auto moved = std::move(view);
 		REQUIRE(view.begin() == view.end());
 		REQUIRE(view.rest().empty());
+		for (g::vertex_id v = 0; v < 3; ++v) {
+			REQUIRE_FALSE(view.reachable(v));
+			REQUIRE(view.distance(v) == (std::numeric_limits<int>::max)());
+			REQUIRE(view.parent(v) == g::none);
+			REQUIRE(view.path_to(v).empty());
+			REQUIRE(view.edges_to(v).empty());
+		}
 		view.finish();
 		moved.finish();
 		view.restart(0).finish();
@@ -877,8 +885,390 @@ TEST_CASE("Dijkstra recovers from a queue reset allocation failure", "[graph][di
 	view.finish();
 	heap.fail_reset = true;
 	REQUIRE_THROWS_AS(view.restart(1), std::bad_alloc);
-	REQUIRE((*view.begin()).vertex == 0);
+	REQUIRE((*view.begin()).vertex == 1); // The new source was committed before reseeding.
 	view.restart(1).finish();
 	REQUIRE_FALSE(view.reachable(0));
 	REQUIRE(view.distance(1) == 0);
+}
+
+// Re-audit 3-1.1.
+namespace reaudit_dijkstra_1 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<ag::edge<int>>>;
+
+}
+
+TEST_CASE("Dijkstra moved-from result queries report unreached vertices", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_1;
+
+	G rows(1);
+	auto a = ag::dijkstra(rows, V{0});
+	a.finish();
+	auto b = std::move(a);
+	REQUIRE(b.reachable(0));
+
+	REQUIRE(a.begin() == a.end());
+	REQUIRE(!a.reachable(0));
+	REQUIRE(a.distance(0) == (std::numeric_limits<int>::max)());
+	REQUIRE(a.path_to(0).empty());
+	REQUIRE(a.parent(0) == ag::none);
+	REQUIRE(a.edges_to(0).empty());
+	REQUIRE(atl_test::aborts([&] { (void)a.reachable(1); }));
+}
+
+// Re-audit 3-1.2.
+namespace reaudit_dijkstra_2 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<ag::edge<int>>>;
+
+	struct Q {
+		using key_type = int;
+		atl::radix_heap<int, V> h;
+
+		Q() = default;
+		Q(Q &&) = default;
+
+		Q &operator=(Q &&) { throw 7; }
+
+		void reset(std::size_t n) { h.reset(n); }
+
+		void push(int d, V v) { h.push(d, v); }
+
+		auto pop() { return h.pop(); }
+
+		bool empty() const { return h.empty(); }
+	};
+
+}
+
+TEST_CASE("Dijkstra recovers from throwing queue move assignment", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_2;
+
+	G rows(128);
+	auto a = ag::dijkstra(rows, V{0}, Q{});
+	auto b = ag::dijkstra(rows, V{1}, Q{});
+
+	REQUIRE_THROWS_AS(a = std::move(b), int);
+
+	a.restart(V{1});
+	auto it = a.begin();
+	REQUIRE(it != a.end());
+	REQUIRE((*it).vertex == 1);
+}
+
+// Re-audit 3-1.3.
+namespace reaudit_dijkstra_3 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<ag::edge<int>>>;
+
+	struct Q {
+		using key_type = int;
+		atl::radix_heap<int, V> h;
+		bool fail = false;
+
+		void reset(std::size_t n) { h.reset(n); }
+
+		bool empty() const { return h.empty(); }
+
+		auto pop() { return h.pop(); }
+
+		void push(int d, V v) {
+			if (v == 1 && std::exchange(fail, false))
+				throw 7;
+			h.push(d, v);
+		}
+	};
+
+}
+
+TEST_CASE("Dijkstra retries every source after a failed reseed push", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_3;
+
+	G rows(2);
+	std::vector<V> roots{0, 1};
+	Q q;
+	auto s = ag::dijkstra(rows, roots, q);
+	s.finish();
+
+	q.fail = true;
+	REQUIRE_THROWS_AS(s.begin(), int);
+
+	int count = 0;
+	for ([[maybe_unused]] auto x : s) ++count;
+	REQUIRE(count == 2);
+}
+
+// Re-audit 3-1.9.
+namespace reaudit_dijkstra_9 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<ag::edge<int>>>;
+
+	namespace user {
+		struct Q {
+			using key_type = int;
+			atl::radix_heap<int, V> h;
+
+			void reset(std::size_t n) { h.reset(n); }
+
+			void push(int d, V v) { h.push(d, v); }
+
+			auto pop() { return h.pop(); }
+
+			bool empty() const { return h.empty(); }
+		};
+
+		int dijkstra(G const &, V, Q &) { return 42; }
+	}
+
+}
+
+TEST_CASE("Dijkstra explicit-distance forwarding resists ADL", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_9;
+
+	G rows(1);
+	user::Q q;
+	auto s = ag::dijkstra<int>(rows, V{0}, q);
+	STATIC_REQUIRE_FALSE(std::is_same_v<decltype(s), int>);
+}
+
+// Re-audit 3-1.11.
+namespace reaudit_dijkstra_11 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+	using G = std::vector<std::vector<ag::edge<int>>>;
+
+	namespace user {
+		struct Q {
+			using key_type = int;
+			atl::radix_heap<int, V> h;
+
+			void reset(std::size_t n) { h.reset(n); }
+
+			void push(int d, V v) { h.push(d, v); }
+
+			auto pop() { return h.pop(); }
+
+			bool empty() const { return h.empty(); }
+		};
+
+		using Search = ag::dijkstra_view<G, int, Q &>;
+
+		Search *operator&(Search &) noexcept {
+			return nullptr;
+		}
+	}
+
+}
+
+TEST_CASE("Dijkstra iterator binding ignores overloaded address-of", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_11;
+
+	G rows(1);
+	user::Q q;
+	auto s = ag::dijkstra(rows, V{0}, q);
+	auto it = s.begin();
+
+	REQUIRE(it != s.end());
+}
+
+// Re-audit 3-1.12.
+namespace reaudit_dijkstra_12 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+
+	struct Result {
+		bool value;
+
+		operator bool() const { return value; }
+
+		bool operator!() const { return false; }
+	};
+
+	struct Q {
+		using key_type = int;
+		atl::radix_heap<int, V> h;
+
+		void reset(std::size_t n) { h.reset(n); }
+
+		void push(int d, V v) { h.push(d, v); }
+
+		auto pop() { return h.pop(); }
+
+		Result empty() const { return {h.empty()}; }
+	};
+
+	static_assert(ag::dijkstra_queue<Q>);
+
+}
+
+TEST_CASE("Dijkstra converts queue empty results to bool before negating", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_12;
+
+	std::vector<std::vector<ag::edge<int>>> rows(1);
+	Q q;
+	auto s = ag::dijkstra(rows, V{0}, q);
+	REQUIRE(s.begin() != s.end());
+}
+
+// Re-audit 3-1.13.
+namespace reaudit_dijkstra_13 {
+
+	namespace ag = atl::graph;
+	using V = decltype(ag::visit::vertex);
+
+	struct Q {
+		using key_type = long;
+		atl::radix_heap<long, V> h;
+
+		void reset(std::size_t n) { h.reset(n); }
+
+		void push(int d, V v) { h.push(d, v); }
+
+		void push(long const &d, V v) { h.push(d, v); }
+
+		void push(long &&, V) = delete;
+
+		auto pop() { return h.pop(); }
+
+		bool empty() const { return h.empty(); }
+	};
+
+	static_assert(ag::dijkstra_queue<Q>);
+
+}
+
+TEST_CASE("Dijkstra seeds queues that accept only lvalue distance keys", "[graph][reaudit]") {
+	using namespace reaudit_dijkstra_13;
+
+	std::vector<std::vector<ag::edge<int>>> rows(1);
+	Q q;
+	auto s = ag::dijkstra(rows, V{0}, q);
+	REQUIRE(s.begin() != s.end());
+}
+
+namespace dijkstra_reaudit {
+	using V = g::vertex_id;
+
+	struct roots {
+		V data[1]{1};
+
+		struct cursor {
+			V value;
+
+			V operator*() const { return value; }
+
+			void operator++() { ++value; }
+
+			bool operator==(cursor const &) const = default;
+		};
+
+		cursor begin() const { return {0}; }
+
+		cursor end() const { return {1}; }
+
+		friend V const *begin(roots const &r) { return r.data; }
+
+		friend V const *end(roots const &r) { return r.data + 1; }
+	};
+}
+
+TEST_CASE("Dijkstra stages throwing source ranges before replacing a run", "[graph][reaudit]") {
+	std::vector<std::vector<g::edge<int>>> rows(3);
+	auto view = g::dijkstra(rows, 0);
+	view.restart(0);
+	auto bad = std::views::iota(g::vertex_id(1), g::vertex_id(3))
+			 | std::views::transform([](g::vertex_id v) { if (v == 2) throw 7; return v; });
+	REQUIRE_THROWS_AS(view.restart(bad), int);
+	for (int attempt = 0; attempt < 2; ++attempt) {
+		auto cursor = view.begin();
+		REQUIRE(cursor != view.end());
+		REQUIRE((*cursor).vertex == 0);
+	}
+}
+
+TEST_CASE("Dijkstra sources follow standard range access in constructors and restarts", "[graph][reaudit]") {
+	std::vector<std::vector<g::edge<int>>> rows(3);
+	dijkstra_reaudit::roots sources;
+	auto view = g::dijkstra(rows, sources);
+	REQUIRE((*view.begin()).vertex == 1);
+	view.restart(sources);
+	REQUIRE((*view.begin()).vertex == 1);
+}
+
+namespace dijkstra_reaudit {
+	struct throwing_move_queue {
+		using key_type = int;
+		atl::radix_heap<int, V> heap;
+		inline static bool fail_move = false;
+		throwing_move_queue() = default;
+
+		throwing_move_queue(throwing_move_queue &&other) : heap(std::move(other.heap)) {
+			if (std::exchange(fail_move, false)) throw 7;
+		}
+
+		throwing_move_queue &operator=(throwing_move_queue &&other) {
+			heap = std::move(other.heap);
+			if (std::exchange(fail_move, false)) throw 7;
+			return *this;
+		}
+
+		void reset(std::size_t n) { heap.reset(n); }
+
+		void push(int d, V v) { heap.push(d, v); }
+
+		auto pop() { return heap.pop(); }
+
+		bool empty() const { return heap.empty(); }
+	};
+}
+
+TEST_CASE("Dijkstra recovers when moving a queue throws after stealing its frontier", "[graph][reaudit]") {
+	std::vector<std::vector<g::edge<int>>> rows(128), smaller(1);
+	using queue = dijkstra_reaudit::throwing_move_queue;
+	auto source = g::dijkstra(rows, 1, queue{});
+	REQUIRE_THROWS_AS(([&] { queue::fail_move = true; auto moved = std::move(source); }()), int);
+	REQUIRE_FALSE(source.reachable(1));
+	REQUIRE(source.begin() == source.end());
+	source.restart(1).finish();
+	REQUIRE(source.distance(1) == 0);
+	auto destination = g::dijkstra(smaller, 0, queue{});
+	queue::fail_move = true;
+	REQUIRE_THROWS_AS(destination = std::move(source), int);
+	REQUIRE_FALSE(destination.reachable(0));
+	REQUIRE_FALSE(source.reachable(1));
+	destination.restart(0).finish();
+	source.restart(1).finish();
+	REQUIRE(destination.distance(0) == 0);
+	REQUIRE(source.distance(1) == 0);
+}
+
+TEST_CASE("Dijkstra source staging allocation failures preserve the saved search", "[graph][reaudit]") {
+	std::vector<std::vector<g::edge<int>>> rows(4);
+	std::array<g::vertex_id, 3> sources{1, 2, 3};
+	for (std::size_t allocation = 0; allocation < 4; ++allocation) {
+		auto view = g::dijkstra(rows, 0);
+		view.finish();
+		REQUIRE_THROWS_AS(([&] {
+							  graph_copy_test::allocations_before_failure = allocation;
+							  view.restart(sources);
+						  }()),
+						  std::bad_alloc);
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			auto cursor = view.begin();
+			REQUIRE(cursor != view.end());
+			REQUIRE((*cursor).vertex == 0);
+		}
+		view.restart(sources).finish();
+		REQUIRE(view.reachable(3));
+	}
 }
