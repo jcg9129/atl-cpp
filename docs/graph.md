@@ -42,8 +42,11 @@ available only when its expression is valid. `lower` has no fallback accessor
 for an absent field. Cost and path weight are separate fields.
 
 A `graph_traits<Edge>` specialization supplies static accessors for types
-whose fields cannot follow these names. Positional pairs are not edges unless
-adapted explicitly. Boolean, character and floating endpoints are rejected by
+whose fields cannot follow these names. Do not specialize `graph_traits` for
+plain integral vertex types recognized by `detail::vertex_integral` (non-character,
+non-boolean integers). `target`, `source`, `weight` and `adjacency_edge` reject
+those combinations. Character types may still be adapted with traits. Positional
+pairs are not edges unless adapted explicitly. Boolean, character and floating endpoints are rejected by
 the integral/member tiers; strong wrappers implicitly converting to `vertex_id`
 are accepted as members. Traits explicitly control their own endpoint types.
 
@@ -99,7 +102,8 @@ avoiding iterators that would dangle when a frame moves.
 
 ### CSR API
 
-For `template<adjacency_edge Edge> class csr`, `value_type` is `Edge`.
+For `csr<Edge>`, `value_type` is `Edge`. Storage requires an unqualified object
+type satisfying `adjacency_edge`, other than `bool`.
 Constructors additionally require a default-initializable movable stored
 edge and a compatible conversion from the list element. Ordinary integral storage
 without graph-traits accessor customizations uses the target alone. Compact integral
@@ -110,8 +114,9 @@ optional `.from`/`.weight`. Other class or union types use non-narrowing list in
 `Edge{vertex_id(to)}` or `Edge{vertex_id(to), weight}`, and the corresponding
 list-edge forms with `vertex_id(from)`. Endpoints are prvalues; implicit construction
 must produce self-contained endpoint storage. Borrowing representations require
-an explicit projection with a suitable lifetime. The input weight is read once and
-used as a const lvalue in both the constraint and construction.
+an explicit projection with a suitable lifetime. The input weight is read once
+per constructed stored edge (twice per undirected input arc) and used as a const
+lvalue in both the constraint and construction.
 Constructed targets and sources must round-trip through their accessors (checked
 in assert builds only, including member and bit-field storage). Weight comparisons
 are restricted to scalar types (arithmetic, enum or pointer) on both sides, when

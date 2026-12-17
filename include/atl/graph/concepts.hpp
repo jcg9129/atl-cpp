@@ -106,11 +106,16 @@ namespace atl::graph {
 	 *        conventions (`.to` / `.from` / `.weight`): specialize and provide
 	 *        the matching static accessors (`target(e)`, and `source(e)` /
 	 *        `weight(e)` where applicable); capacity, lower and cost follow the same rule. A specialization overrides member
-	 *        detection and plain integral interpretation — explicit beats convention.
+	 *        detection. Do not specialize for plain integral vertex types (the
+	 *        non-character, non-bool types recognized by `detail::vertex_integral`);
+	 *        such combinations are rejected by the endpoint and weight accessors.
+	 *        Character types may be adapted with traits.
 	 * @tparam Edge Adapted element type.
 	 */
 	template<typename Edge>
-	struct graph_traits {};
+	struct graph_traits {
+		using unspecialized = graph_traits;
+	};
 
 	namespace detail {
 		template<typename T>
@@ -129,6 +134,15 @@ namespace atl::graph {
 		template<typename T>
 		concept vertex_integral =
 			std::integral<T> && !std::same_as<std::remove_cv_t<T>, bool> && !character_type<T>;
+
+		/** @brief Plain integral vertices must retain their ordinary interpretation. */
+		template<typename Edge>
+		concept compatible_edge_traits = !vertex_integral<std::remove_cvref_t<Edge>>
+									  || requires {
+											 requires std::same_as<typename graph_traits<Edge>::unspecialized, graph_traits<Edge>>;
+											 requires std::same_as<typename graph_traits<std::remove_cvref_t<Edge>>::unspecialized,
+																   graph_traits<std::remove_cvref_t<Edge>>>;
+										 };
 
 		/**
 		 * @brief A member endpoint type that can name a vertex: a
@@ -204,23 +218,24 @@ namespace atl::graph {
 	}
 
 	/**
-	 * @brief Target vertex of an edge: `graph_traits<Edge>::target` takes precedence,
-	 * followed by the value itself for integral edges, then `.to` by convention. An integral id outside
+	 * @brief Target vertex of an edge: the value itself for integral edges,
+	 * then `graph_traits<Edge>::target`, then `.to` by convention. An integral id outside
 	 * `[0, 2^32)` violates an asserted precondition. `none` is representable
 	 * but cannot name a vertex. Traits returning integral ids receive the same check.
 	 * @pre Integral endpoints fit `vertex_id`; other endpoint conversions preserve their value.
 	 * @return The endpoint, converted to `vertex_id`. @complexity O(1) plus trait/conversion costs.
 	 */
 	template<typename Edge>
-		requires(detail::vertex_integral<Edge> || detail::traits_target<Edge> || detail::member_target<Edge>)
+		requires detail::compatible_edge_traits<Edge>
+			  && (detail::vertex_integral<Edge> || detail::traits_target<Edge> || detail::member_target<Edge>)
 	[[nodiscard]] constexpr vertex_id target(Edge const &e) {
-		if constexpr (detail::traits_target<Edge>) {
+		if constexpr (detail::vertex_integral<Edge>) {
+			atl_assert(detail::fits_vertex_id(e));
+			return vertex_id(e);
+		} else if constexpr (detail::traits_target<Edge>) {
 			decltype(auto) id = graph_traits<Edge>::target(e);
 			if constexpr (std::integral<std::remove_cvref_t<decltype(id)>>) atl_assert(detail::fits_vertex_id(id));
 			return vertex_id(std::forward<decltype(id)>(id));
-		} else if constexpr (detail::vertex_integral<Edge>) {
-			atl_assert(detail::fits_vertex_id(e));
-			return vertex_id(e);
 		} else {
 			if constexpr (std::integral<std::remove_cvref_t<decltype(e.to)>>) atl_assert(detail::fits_vertex_id(e.to));
 			return vertex_id(e.to);
@@ -234,7 +249,8 @@ namespace atl::graph {
 	 * @return The source, converted to `vertex_id`. @complexity O(1) plus trait/conversion costs.
 	 */
 	template<typename Edge>
-		requires(detail::traits_source<Edge> || detail::member_source<Edge>)
+		requires detail::compatible_edge_traits<Edge>
+			  && (detail::traits_source<Edge> || detail::member_source<Edge>)
 	[[nodiscard]] constexpr vertex_id source(Edge const &e) {
 		if constexpr (detail::traits_source<Edge>) {
 			decltype(auto) id = graph_traits<Edge>::source(e);
@@ -252,7 +268,8 @@ namespace atl::graph {
 	 * Plain integral edges are unweighted — algorithms that want unit weights say so explicitly.
 	 */
 	template<typename Edge>
-		requires(detail::traits_weight<Edge> || detail::member_weight<Edge>)
+		requires detail::compatible_edge_traits<Edge>
+			  && (detail::traits_weight<Edge> || detail::member_weight<Edge>)
 	[[nodiscard]] constexpr decltype(auto) weight(Edge const &e) {
 		if constexpr (detail::traits_weight<Edge>)
 			return graph_traits<Edge>::weight(e);
@@ -309,7 +326,14 @@ namespace atl::graph {
 
 	/** @brief An element usable inside an adjacency range: `target(e)` is valid. */
 	template<typename Edge>
-	concept adjacency_edge = requires(Edge const &e) { graph::target(e); };
+	concept adjacency_edge = detail::compatible_edge_traits<Edge> && requires(Edge const &e) { graph::target(e); };
+
+	namespace detail {
+		/** @brief Unqualified object storage backing CSR's contiguous rows. */
+		template<typename Edge>
+		concept csr_edge = adjacency_edge<Edge> && std::is_object_v<Edge>
+						&& std::same_as<Edge, std::remove_cv_t<Edge>> && !std::same_as<Edge, bool>;
+	}
 
 	/** @brief An adjacency element that also carries a weight. */
 	template<typename Edge>

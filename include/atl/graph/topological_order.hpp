@@ -14,8 +14,7 @@
 #include <vector>
 
 namespace atl::graph {
-	template<adjacency_edge Edge>
-		requires(!std::same_as<std::remove_cv_t<Edge>, bool>)
+	template<detail::csr_edge Edge>
 	class csr;
 
 	/** @brief Either a complete DAG order or one directed cycle. */

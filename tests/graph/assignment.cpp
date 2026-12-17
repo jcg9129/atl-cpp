@@ -13,6 +13,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -735,4 +736,161 @@ TEST_CASE("assignment: flat construction directly emplaces cost values", "[graph
 	cost::moves = 0;
 	REQUIRE(g::assignment<long long>(matrix).cost == 3);
 	REQUIRE(cost::moves == 0);
+}
+
+namespace assignment_shared_cells {
+	struct shared_cost {
+		int x;
+
+		shared_cost(int v = 0) : x(v) {}
+
+		shared_cost(shared_cost const &) = default;
+
+		shared_cost(shared_cost &&other) noexcept
+			: x(std::exchange(other.x, 0)) {}
+
+		shared_cost &operator=(shared_cost const &) = default;
+		shared_cost &operator=(shared_cost &&) = default;
+
+		operator long long() const { return x; }
+	};
+
+}
+
+template<>
+struct std::numeric_limits<assignment_shared_cells::shared_cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: rvalue references to shared cells preserve the input in both shapes", "[graph]") {
+	using cost = assignment_shared_cells::shared_cost;
+	for (int n : {2, 3, 65}) {
+		cost cells[]{1, 9};
+		auto row = std::views::transform(cells, [](cost &cell) -> cost && { return std::move(cell); });
+		std::vector<decltype(row)> matrix(std::size_t(n), row);
+		STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+		REQUIRE(g::assignment<long long>(matrix).cost == 10);
+		REQUIRE(cells[0].x == 1);
+		REQUIRE(cells[1].x == 9);
+	}
+}
+
+namespace assignment_immovable_proxy {
+	struct proxy;
+
+	struct cost {
+		int x;
+
+		cost(int v = 1) : x(v) {}
+
+		explicit cost(proxy);
+
+		operator long long() const { return x; }
+	};
+
+	struct proxy : cost {
+		proxy() = default;
+
+		proxy(proxy &&) = delete;
+	};
+
+	cost::cost(proxy p) : x(p.x) {}
+
+	struct iterator {
+		using value_type = cost;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using D = difference_type;
+
+		D p{};
+
+		proxy operator*() const { return proxy{}; }
+
+		proxy operator[](D) const { return proxy{}; }
+
+		auto operator<=>(iterator const &) const = default;
+
+		iterator &operator+=(D d) {
+			p += d;
+			return *this;
+		}
+
+		iterator &operator-=(D d) {
+			p -= d;
+			return *this;
+		}
+
+		iterator &operator++() { return *this += 1; }
+
+		iterator &operator--() { return *this -= 1; }
+
+		iterator operator++(int) {
+			auto a = *this;
+			++*this;
+			return a;
+		}
+
+		iterator operator--(int) {
+			auto a = *this;
+			--*this;
+			return a;
+		}
+
+		friend iterator operator+(iterator a, D d) { return a += d; }
+
+		friend iterator operator+(D d, iterator a) { return a += d; }
+
+		friend iterator operator-(iterator a, D d) { return a -= d; }
+
+		friend D operator-(iterator a, iterator b) { return a.p - b.p; }
+	};
+
+}
+
+template<>
+struct std::numeric_limits<assignment_immovable_proxy::cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: immovable prvalue proxies use direct cost construction in both shapes", "[graph]") {
+	using iterator = assignment_immovable_proxy::iterator;
+	STATIC_REQUIRE(std::random_access_iterator<iterator>);
+	STATIC_REQUIRE_FALSE(std::is_move_constructible_v<assignment_immovable_proxy::proxy>);
+	for (int n : {1, 8, 32, 33, 128}) {
+		auto row = std::ranges::subrange(iterator{0}, iterator{n});
+		std::array wide{row};
+		STATIC_REQUIRE(g::cost_matrix<decltype(wide)>);
+		REQUIRE(g::assignment<long long>(wide).cost == 1);
+		std::vector<decltype(row)> tall(std::size_t(n + 1), row);
+		REQUIRE(g::assignment<long long>(tall).cost == n);
+	}
+}
+
+namespace assignment_stored_conversion {
+	struct rvalue_cost {
+		int x{};
+
+		operator long long() && { return x; }
+	};
+
+	struct explicit_cost {
+		int x{};
+
+		explicit operator long long() const & { return x; }
+	};
+
+	template<typename Matrix>
+	concept admitted = requires(Matrix const &matrix) { g::assignment<long long>(matrix); };
+}
+
+template<>
+struct std::numeric_limits<assignment_stored_conversion::rvalue_cost> : std::numeric_limits<int> {};
+
+template<>
+struct std::numeric_limits<assignment_stored_conversion::explicit_cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: sum conversion checks the stored const cost", "[graph]") {
+	using namespace assignment_stored_conversion;
+	STATIC_REQUIRE(g::cost_matrix<rvalue_cost[1][1]>);
+	STATIC_REQUIRE_FALSE(g::detail::assignment_cost<rvalue_cost, long long>);
+	STATIC_REQUIRE_FALSE(admitted<rvalue_cost[1][1]>);
+	STATIC_REQUIRE(g::detail::assignment_cost<explicit_cost, long long>);
+	explicit_cost matrix[2][2]{{{1}, {9}}, {{9}, {2}}};
+	REQUIRE(g::assignment<long long>(matrix).cost == 3);
 }

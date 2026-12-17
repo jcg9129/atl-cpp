@@ -82,6 +82,19 @@ namespace atl::graph {
 								  && ((std::integral<Edge> && ordinary_edge_storage<Edge>)
 									  || ((std::is_class_v<Edge> || std::is_union_v<Edge>) && (std::is_aggregate_v<Edge> && ordinary_edge_storage<Edge> ? adjacent_member_buildable<Edge, A> : adjacent_constructor_buildable<Edge, A>)));
 
+#ifdef ATL_ASSERT
+		/** @brief Compare already admitted scalar weights without signedness conversions. */
+		template<typename Actual, typename Expected>
+		constexpr void assert_adjacent_weight_equal(Actual const &actual, Expected const &expected) {
+			if constexpr (std::integral<Actual> && std::integral<Expected>
+						  && !std::same_as<Actual, bool> && !std::same_as<Expected, bool>)
+				// Promotion also admits character weights to cmp_equal.
+				atl_assert(std::cmp_equal(+actual, +expected));
+			else
+				atl_assert(static_cast<bool>(actual == expected));
+		}
+#endif
+
 		/** @brief Build from already extracted endpoints, reading the input weight once. */
 		template<typename Edge, list_edge A>
 			requires adjacent_buildable<Edge, A>
@@ -108,35 +121,28 @@ namespace atl::graph {
 							return Edge{vertex_id(to), weight...};
 					};
 #ifdef ATL_ASSERT
-					auto checked_initialize = [&]() -> Edge {
-						Edge result = initialize();
-						atl_assert(graph::target(result) == to);
-						if constexpr (list_edge<Edge>) atl_assert(graph::source(result) == from);
-						return result;
-					};
-					if constexpr (weighted_adjacency_edge<Edge>) {
-						using InputWeight = std::remove_cvref_t<decltype((weight, ...))>;
-						using StoredWeight = edge_weight_t<Edge>;
-						// Restrict diagnostics to scalar weights: an equality declaration
-						// for a container need not have an instantiable body.
-						if constexpr ((std::is_arithmetic_v<InputWeight> || std::is_enum_v<InputWeight> || std::is_pointer_v<InputWeight>)
-									  && (std::is_arithmetic_v<StoredWeight> || std::is_enum_v<StoredWeight> || std::is_pointer_v<StoredWeight>)) {
-							InputWeight const snapshot((weight, ...));
-							Edge result = checked_initialize();
-							auto validate_weight = []<typename Actual, typename Expected>(Actual const &actual, Expected const &expected) {
-								if constexpr (std::integral<Actual> && std::integral<Expected>
-											  && !std::same_as<std::remove_cv_t<Actual>, bool> && !std::same_as<std::remove_cv_t<Expected>, bool>)
-									// Promotion also admits character weights to cmp_equal.
-									atl_assert(std::cmp_equal(+actual, +expected));
-								else if constexpr (requires { static_cast<bool>(actual == expected); })
-									atl_assert(static_cast<bool>(actual == expected));
-							};
-							validate_weight(graph::weight(result), snapshot);
-							return result;
+					// Capture a scalar snapshot before endpoint accessors can change it.
+					auto validate_weight = [&] {
+						if constexpr (weighted_adjacency_edge<Edge>) {
+							using InputWeight = std::remove_cvref_t<decltype((weight, ...))>;
+							using StoredWeight = edge_weight_t<Edge>;
+							// Decide from types before evaluating the stored accessor.
+							if constexpr ((std::is_arithmetic_v<InputWeight> || std::is_enum_v<InputWeight> || std::is_pointer_v<InputWeight>)
+										  && (std::is_arithmetic_v<StoredWeight> || std::is_enum_v<StoredWeight> || std::is_pointer_v<StoredWeight>)
+										  && requires(StoredWeight const &actual, InputWeight const &expected) { static_cast<bool>(actual == expected); }) {
+								return [snapshot = InputWeight((weight, ...))]<typename Stored>(Stored const &result) {
+									detail::assert_adjacent_weight_equal(graph::weight(result), snapshot);
+								};
+							} else
+								return []([[maybe_unused]] Edge const &result) {};
 						} else
-							return checked_initialize();
-					} else
-						return checked_initialize();
+							return []([[maybe_unused]] Edge const &result) {};
+					}();
+					Edge result = initialize();
+					atl_assert(graph::target(result) == to);
+					if constexpr (list_edge<Edge>) atl_assert(graph::source(result) == from);
+					validate_weight(result);
+					return result;
 #else
 					return initialize();
 #endif
@@ -186,8 +192,7 @@ namespace atl::graph {
 	 * @tparam Edge The stored adjacency element (`vertex_id`, `edge<W>`, or any
 	 *           @ref atl::graph::adjacency_edge).
 	 */
-	template<adjacency_edge Edge>
-		requires(!std::same_as<std::remove_cv_t<Edge>, bool>)
+	template<detail::csr_edge Edge>
 	class csr {
 		/** @brief `n + 1` entries; the edges of `u` live in `[offset_[u], offset_[u + 1])`. */
 		std::vector<uint32> offset_;

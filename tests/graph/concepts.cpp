@@ -605,17 +605,6 @@ namespace concepts_refix3 {
 	};
 }
 
-template<>
-struct atl::graph::graph_traits<unsigned short> {
-	static unsigned target(unsigned short e) { return unsigned(e) ^ 1U; }
-};
-
-TEST_CASE("graph accessors: integral traits override the plain endpoint interpretation", "[graph]") {
-	auto graph = g::csr<unsigned short>::adopt({0, 1, 1}, {0});
-	REQUIRE(g::target(graph.out_edges(0)[0]) == 1);
-	REQUIRE(g::target(static_cast<unsigned short>(1)) == 0);
-}
-
 TEST_CASE("out_edges: range indexing uses the iterator difference type", "[graph]") {
 	using iterator = concepts_refix3::indexed_rows;
 	concepts_refix3::Row rows[]{{1}, {0}};

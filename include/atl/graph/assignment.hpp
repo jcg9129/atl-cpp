@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <ranges>
@@ -62,7 +63,38 @@ namespace atl::graph {
 		 *        counts) and converting to it.
 		 */
 		template<typename C, typename Sum>
-		concept assignment_cost = std::numeric_limits<C>::is_specialized && std::convertible_to<C, Sum>;
+		concept assignment_cost = std::numeric_limits<C>::is_specialized && requires(C const &cost) { Sum(cost); };
+
+		/** @brief Preserve the exact dereference or indexed expression, including proxy prvalues. */
+		template<typename Iterator, bool Indexed = false>
+		struct assignment_reader {
+			Iterator &it;
+			std::iter_difference_t<Iterator> index{};
+
+			constexpr decltype(auto) operator()() const {
+				if constexpr (Indexed)
+					return it[index];
+				else
+					return *it;
+			}
+		};
+
+		template<typename C, typename Read>
+		concept assignment_cell_reference = std::is_reference_v<std::invoke_result_t<Read &>>
+										 && std::same_as<C, std::remove_cvref_t<std::invoke_result_t<Read &>>>;
+
+		/** @brief Copy existing cells as const lvalues; directly convert prvalue proxies. */
+		template<typename C, typename Read>
+			requires((assignment_cell_reference<C, Read>
+					  && requires(std::remove_reference_t<std::invoke_result_t<Read &>> &cell) { C(std::as_const(cell)); })
+					 || (!assignment_cell_reference<C, Read> && requires(Read &read) { C(read()); }))
+		constexpr decltype(auto) materialize_assignment_cost(Read read) {
+			if constexpr (assignment_cell_reference<C, Read>) {
+				auto &&cell = read();
+				return std::as_const(cell);
+			} else
+				return C(read());
+		}
 
 		/**
 		 * @brief Dense LAP solver on a flat row-major matrix, rows <= cols.
@@ -328,7 +360,9 @@ namespace atl::graph {
 		&& std::numeric_limits<detail::assignment_cost_t<Matrix>>::is_specialized
 		&& std::semiregular<detail::assignment_cost_t<Matrix>>
 		&& requires(std::ranges::iterator_t<detail::assignment_row_t<Matrix>> it) {
-			   detail::assignment_cost_t<Matrix>(*it);
+			   detail::materialize_assignment_cost<detail::assignment_cost_t<Matrix>>(detail::assignment_reader{it});
+			   detail::materialize_assignment_cost<detail::assignment_cost_t<Matrix>>(
+				   detail::assignment_reader<decltype(it), true>{it});
 		   };
 
 	namespace detail {
@@ -433,7 +467,13 @@ namespace atl::graph {
 					{
 						auto row_it = std::ranges::begin(row);
 						auto row_last = std::ranges::end(row);
-						for (; row_it != row_last; ++row_it) flat.emplace_back(*row_it);
+						for (; row_it != row_last; ++row_it) {
+							auto read = detail::assignment_reader{row_it};
+							if constexpr (detail::assignment_cell_reference<C, decltype(read)>)
+								flat.emplace_back(detail::materialize_assignment_cost<C>(read));
+							else
+								flat.push_back(detail::materialize_assignment_cost<C>(read));
+						}
 					}
 				}
 			}
@@ -456,10 +496,11 @@ namespace atl::graph {
 			for (std::size_t j0 = 0; j0 < cols; j0 += (std::min)(tile, cols - j0))
 				for (std::size_t i = i0; i < i0 + (std::min)(tile, rows - i0); ++i) {
 					auto &&row = rows_it[RowsDifference(i)];
-					auto const columns_it = std::ranges::begin(row);
+					auto columns_it = std::ranges::begin(row);
 					using D = std::ranges::range_difference_t<decltype(row)>;
 					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j)
-						flat[j * rows + i] = C(columns_it[D(j)]);
+						flat[j * rows + i] = detail::materialize_assignment_cost<C>(
+							detail::assignment_reader<decltype(columns_it), true>{columns_it, D(j)});
 				}
 		auto r = detail::dense_assignment<S>(cols, rows, flat, false);
 		std::swap(r.row_to_col, r.col_to_row);

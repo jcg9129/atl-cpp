@@ -577,11 +577,6 @@ struct atl::graph::graph_traits<csr_refix3::output> {
 	}
 };
 
-template<>
-struct atl::graph::graph_traits<bool> {
-	static unsigned target(bool e) { return unsigned(e); }
-};
-
 TEST_CASE("csr: scalar weight validation snapshots accessor scratch storage", "[graph]") {
 	csr_refix3::input arcs[]{{0, 0, 7}};
 	g::csr<csr_refix3::output> graph(1, arcs);
@@ -592,7 +587,7 @@ TEST_CASE("csr: scalar weight validation snapshots accessor scratch storage", "[
 }
 
 TEST_CASE("csr: union storage builds and boolean storage is rejected", "[graph]") {
-	STATIC_REQUIRE(g::adjacency_edge<bool>);
+	STATIC_REQUIRE_FALSE(g::adjacency_edge<bool>);
 	STATIC_REQUIRE_FALSE(csr_refix3::admitted<bool>);
 	g::arc<> arcs[]{{0, 1}};
 	STATIC_REQUIRE(std::constructible_from<g::csr<csr_refix3::union_edge>, std::size_t, decltype(arcs) const &>);
@@ -648,4 +643,58 @@ TEST_CASE("csr: character enum pointer and boolean scalar weights remain usable"
 	int value = 7;
 	exercise(&value);
 	exercise(true);
+}
+
+TEST_CASE("csr: storage must be an unqualified object type", "[graph]") {
+	STATIC_REQUIRE_FALSE(csr_refix3::admitted<int const>);
+	STATIC_REQUIRE_FALSE(csr_refix3::admitted<int volatile>);
+	STATIC_REQUIRE_FALSE(csr_refix3::admitted<int &>);
+	STATIC_REQUIRE_FALSE(csr_refix3::admitted<int &&>);
+	STATIC_REQUIRE(csr_refix3::admitted<int>);
+	STATIC_REQUIRE(csr_refix3::admitted<unsigned short>);
+}
+
+namespace csr_refix4 {
+	enum class weight_type : int { seven = 7 };
+
+	struct stored_edge {
+		static inline int reads = 0;
+		static inline int moves = 0;
+
+		g::vertex_id to{};
+		weight_type w{};
+
+		stored_edge() = default;
+
+		stored_edge(g::vertex_id v, int x) : to(v), w(weight_type(x)) {}
+
+		stored_edge(stored_edge &&e) noexcept : to(e.to), w(e.w) {
+			++moves;
+		}
+
+		stored_edge &operator=(stored_edge &&) = default;
+	};
+
+}
+
+template<>
+struct atl::graph::graph_traits<csr_refix4::stored_edge> {
+	static csr_refix4::weight_type weight(csr_refix4::stored_edge const &e) {
+		++csr_refix4::stored_edge::reads;
+		return e.w;
+	}
+};
+
+TEST_CASE("csr: incomparable scalar weights skip stored access and add at most one move", "[graph]") {
+	using edge = csr_refix4::stored_edge;
+	for (int n : {1, 8, 64}) {
+		std::vector<g::arc<int>> arcs(std::size_t(n), {0, 0, 7});
+		edge::reads = edge::moves = 0;
+		g::csr<edge> graph(1, arcs);
+		REQUIRE(graph.edge_count() == std::size_t(n));
+		REQUIRE(edge::reads == 0);
+		REQUIRE(edge::moves <= n);
+		REQUIRE(arcs[0].weight == 7);
+		REQUIRE(graph.out_edges(0)[0].w == csr_refix4::weight_type::seven);
+	}
 }
