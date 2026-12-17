@@ -18,11 +18,16 @@ namespace atl::graph {
 			graph::detail::cost_residual<F, C> net(n, empty);
 			auto const m = graph::detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 			std::vector<uint32> forward_count(n, 0);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
-				++net.offset[n - graph::source(e)];
-				++net.offset[n - graph::target(e)];
-				++forward_count[n - 1 - graph::source(e)];
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
+					++net.offset[n - graph::source(e)];
+					++net.offset[n - graph::target(e)];
+					++forward_count[n - 1 - graph::source(e)];
+				}
 			}
 			for (std::size_t v = 0; v < n; ++v) net.offset[v + 1] += net.offset[v];
 			net.head.resize(2 * m);
@@ -32,13 +37,19 @@ namespace atl::graph {
 			net.input_arc.resize(m);
 			std::vector<uint32> forward(net.offset.begin(), net.offset.end() - 1), backward(n);
 			for (uint32 v = 0; v < n; ++v) backward[v] = net.offset[v] + forward_count[v];
-			for (std::size_t i = 0; auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				uint32 const a = forward[n - 1 - graph::source(e)]++;
-				net.head[a] = uint32(n - 1 - graph::target(e));
-				net.cost[a] = C(graph::cost(e));
-				atl_assert(net.cost[a] != std::numeric_limits<C>::lowest());
-				net.capacity[a] = F(graph::capacity(e));
-				net.input_arc[i++] = a;
+			{
+				std::size_t i = 0;
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					uint32 const a = forward[n - 1 - graph::source(e)]++;
+					net.head[a] = uint32(n - 1 - graph::target(e));
+					net.cost[a] = C(graph::cost(e));
+					atl_assert(net.cost[a] != std::numeric_limits<C>::lowest());
+					net.capacity[a] = F(graph::capacity(e));
+					net.input_arc[i++] = a;
+				}
 			}
 			for (uint32 v = 0; v < n; ++v)
 				for (uint32 a = net.offset[v] + forward_count[v]; a-- > net.offset[v];) {
@@ -130,8 +141,14 @@ namespace atl::graph {
 		{
 			std::vector<graph::flow_arc<F>> plain;
 			plain.reserve(net.input_arc.size() + 1);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges)))
-				plain.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e))});
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					plain.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e))});
+				}
+			}
 			plain.push_back({uint32(n), source, limit});
 			if (broad_supply || largest == C(0)) {
 				auto feasible = graph::max_flow(n + 1, plain, uint32(n), sink);
@@ -423,8 +440,15 @@ namespace atl::graph {
 			epsilon = (std::max)(C(1), C(epsilon / alpha));
 		}
 		result.edge_flow = graph::detail::edge_flows(net);
-		for (std::size_t i = 0; auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges)))
-			graph::detail::add_flow(result.cost, graph::detail::cost_product(C(result.edge_flow[i++]), C(graph::cost(e))));
+		{
+			std::size_t i = 0;
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				graph::detail::add_flow(result.cost, graph::detail::cost_product(C(result.edge_flow[i++]), C(graph::cost(e))));
+			}
+		}
 		return result;
 	}
 

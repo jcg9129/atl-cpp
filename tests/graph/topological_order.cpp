@@ -369,3 +369,34 @@ TEST_CASE("topological order: unsized row counts do not wrap the iterator differ
 	std::vector<topological_count_audit::row> graph(1);
 	REQUIRE(g::detail::topological_order_small_degrees(graph));
 }
+
+namespace topological_refix {
+	struct sentinel {
+		unsigned const *p;
+
+		friend bool operator==(unsigned const *it, sentinel const &last) { return it == last.p; }
+	};
+
+	struct row {
+		unsigned const *first;
+		unsigned const *last;
+		static inline unsigned end_calls = 0;
+
+		auto begin() const { return first; }
+
+		auto end() const {
+			++end_calls;
+			return sentinel{last};
+		}
+	};
+}
+
+TEST_CASE("topological order: unsized precount obtains the sentinel once", "[graph]") {
+	unsigned edges[1024]{};
+	for (unsigned count : {0U, 1U, 16U, 1024U}) {
+		topological_refix::row row{edges, edges + count};
+		topological_refix::row::end_calls = 0;
+		REQUIRE(atl::graph::detail::topological_order_row_size(row) == count);
+		REQUIRE(topological_refix::row::end_calls == 1);
+	}
+}

@@ -156,7 +156,7 @@ TEST_CASE("two_sat: mixed helpers and repeated auxiliary encodings against enume
 	}
 }
 
-TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]") {
+TEST_CASE("two_sat: failed copy assignment preserves the formula and permits reuse", "[graph]") {
 	g::two_sat destination(2);
 	destination.force({1, true});
 	g::two_sat source(1);
@@ -174,9 +174,56 @@ TEST_CASE("two_sat: failed copy assignment preserves formula counts", "[graph]")
 	REQUIRE(answer);
 	REQUIRE(answer->size() == 2);
 	REQUIRE((*answer)[1] == 1);
+	destination = source;
+	REQUIRE(destination.solve()->size() == 1);
+	REQUIRE((*destination.solve())[0] == 1);
 	auto moved = std::move(destination);
 	REQUIRE(destination.solve()->empty());
 	destination = std::move(moved);
 	REQUIRE(moved.solve()->empty());
+	REQUIRE(destination.solve()->size() == 1);
+}
+
+TEST_CASE("two_sat: allocation failure keeps the destination formula", "[graph]") {
+	g::two_sat destination(1), source(2);
+	destination.force({0, true});
+	destination.force({0, false});
+	for (unsigned i = 0; i < 1024; ++i) source.force({1, true});
+	graph_copy_test::allocations_before_failure = 0;
+	bool threw = false;
+	try {
+		destination = source;
+	} catch (std::bad_alloc const &) {
+		threw = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(threw);
+	REQUIRE_FALSE(destination.solve());
+	destination = source;
 	REQUIRE(destination.solve()->size() == 2);
+}
+
+TEST_CASE("two_sat: at_most_one preserves constraints as clause storage grows", "[graph]") {
+	for (unsigned clauses : {8U, 64U, 512U, 4096U}) {
+		g::two_sat formula(2);
+		for (unsigned i = 0; i < clauses; ++i) formula.force({0, true});
+		formula.at_most_one(std::array{lit{0, true}, lit{1, true}});
+		auto answer = formula.solve();
+		REQUIRE(answer);
+		REQUIRE(*answer == g::two_sat::assignment{1, 0});
+		formula.force({1, true});
+		REQUIRE_FALSE(formula.solve());
+	}
+}
+
+TEST_CASE("two_sat: copy assignment copies auxiliary counts", "[graph]") {
+	g::two_sat destination(3), source(3);
+	for (unsigned i = 0; i < 8; ++i) destination.force({0, false});
+	source.at_most_one(std::array{lit{0, true}, lit{1, true}, lit{2, true}});
+	destination = source;
+	REQUIRE(destination.solve()->size() == 3);
+	destination.force({0, true});
+	destination.force({1, true});
+	REQUIRE_FALSE(destination.solve());
+	REQUIRE(source.solve());
 }

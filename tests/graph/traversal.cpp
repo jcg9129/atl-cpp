@@ -2198,7 +2198,9 @@ TEST_CASE("traversal views keep borrowed marker semantics across clones and move
 		REQUIRE(view.reachable(1));
 		auto moved = std::move(view);
 		REQUIRE(view.begin() == view.end());
+		REQUIRE(view.reachable(1));
 		marks.next_run();
+		REQUIRE_FALSE(view.reachable(1));
 		view.restart(0).finish();
 		REQUIRE(view.reachable(1));
 	};

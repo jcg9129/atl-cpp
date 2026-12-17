@@ -59,17 +59,22 @@ namespace atl::graph {
 			atl_assert(std::ranges::size(edges) < arcs.max_size());
 			arcs.reserve(std::ranges::size(edges) + 1);
 		}
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
-			arcs.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e)), C(graph::cost(e))});
-			atl_assert(arcs.size() < (std::numeric_limits<uint32>::max)() / 2);
-			C const c = arcs.back().cost;
-			atl_assert(c != std::numeric_limits<C>::lowest());
-			has_negative = has_negative || c < C(0);
-			largest = (std::max)(largest, c < C(0) ? C(-c) : c);
-			top = (std::max)(top, arcs.back().capacity);
-			if (arcs.back().from == source && arcs.back().to != source)
-				out = arcs.back().capacity > limit - out ? limit : F(out + arcs.back().capacity);
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
+				arcs.push_back({graph::vertex_id(graph::source(e)), graph::vertex_id(graph::target(e)), F(graph::capacity(e)), C(graph::cost(e))});
+				atl_assert(arcs.size() < (std::numeric_limits<uint32>::max)() / 2);
+				C const c = arcs.back().cost;
+				atl_assert(c != std::numeric_limits<C>::lowest());
+				has_negative = has_negative || c < C(0);
+				largest = (std::max)(largest, c < C(0) ? C(-c) : c);
+				top = (std::max)(top, arcs.back().capacity);
+				if (arcs.back().from == source && arcs.back().to != source)
+					out = arcs.back().capacity > limit - out ? limit : F(out + arcs.back().capacity);
+			}
 		}
 		if constexpr (std::numeric_limits<C>::is_integer && std::numeric_limits<C>::digits < std::numeric_limits<std::size_t>::digits)
 			atl_assert(n < std::size_t((std::numeric_limits<C>::max)()));

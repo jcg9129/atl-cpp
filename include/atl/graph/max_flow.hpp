@@ -128,11 +128,16 @@ namespace atl::graph {
 				auto const m = detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 				atl_assert(n < (std::size_t(1) << 31) && m <= (std::numeric_limits<uint32>::max)() / 2);
 				offset.assign(n + 1, 0);
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-					atl_assert(graph::source(e) < n && graph::target(e) < n
-							   && graph::capacity(e) >= 0);
-					++offset[graph::source(e) + 1];
-					++offset[graph::target(e) + 1];
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						atl_assert(graph::source(e) < n && graph::target(e) < n
+								   && graph::capacity(e) >= 0);
+						++offset[graph::source(e) + 1];
+						++offset[graph::target(e) + 1];
+					}
 				}
 				for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
 				// sized by construction, not resize: GCC misreads resize's relocation loop (stringop-overflow)
@@ -142,16 +147,21 @@ namespace atl::graph {
 				input_arc = raw_vector<uint32>(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-					uint32 const a = cursor[graph::source(e)]++;
-					uint32 const b = cursor[graph::target(e)]++;
-					head[a] = graph::target(e);
-					capacity[a] = Flow(graph::capacity(e));
-					head[b] = graph::source(e);
-					capacity[b] = 0;
-					mate[a] = b;
-					mate[b] = a;
-					input_arc[i++] = b;
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						uint32 const a = cursor[graph::source(e)]++;
+						uint32 const b = cursor[graph::target(e)]++;
+						head[a] = graph::target(e);
+						capacity[a] = Flow(graph::capacity(e));
+						head[b] = graph::source(e);
+						capacity[b] = 0;
+						mate[a] = b;
+						mate[b] = a;
+						input_arc[i++] = b;
+					}
 				}
 			}
 
@@ -578,24 +588,41 @@ namespace atl::graph {
 		std::vector<F> supply = std::move(b);
 		F total = 0;
 		for (auto const s : supply) detail::add_flow(total, s);
+		if (total != 0) {
+#ifdef ATL_ASSERT
+			auto it = std::ranges::begin(edges);
+			auto last = std::ranges::end(edges);
+			for (; it != last; ++it) {
+				auto const &e = *it;
+				F const l = lower_of(e);
+				atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(graph::capacity(e)) >= l);
+			}
+#endif
+			return std::nullopt;
+		}
 		std::vector<flow_arc<F>> arcs;
 		if constexpr (std::ranges::sized_range<EdgeList const>) {
 			atl_assert(n <= arcs.max_size() && std::ranges::size(edges) <= arcs.max_size() - n);
 			arcs.reserve(std::ranges::size(edges) + n);
 		}
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			F const l = lower_of(e);
-			atl_assert(graph::source(e) < n && graph::target(e) < n);
-			F const c = F(graph::capacity(e));
-			atl_assert(l >= 0 && c >= l);
-			arcs.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)),
-							F(c - l)});
-			if (graph::source(e) != graph::target(e)) {
-				detail::add_flow(supply[graph::source(e)], F(-l));
-				detail::add_flow(supply[graph::target(e)], l);
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				F const l = lower_of(e);
+				vertex_id const from = graph::source(e), to = graph::target(e);
+				atl_assert(from < n && to < n);
+				F const c = F(graph::capacity(e));
+				atl_assert(l >= 0 && c >= l);
+				arcs.push_back({vertex_id(from), vertex_id(to),
+								F(c - l)});
+				if (from != to) {
+					detail::add_flow(supply[from], F(-l));
+					detail::add_flow(supply[to], l);
+				}
 			}
 		}
-		if (total != 0) return std::nullopt;
 		std::size_t const m = arcs.size();
 		uint32 const super_s = uint32(n), super_t = uint32(n) + 1;
 		F need = 0;
@@ -613,7 +640,14 @@ namespace atl::graph {
 		if (feasible.value != need) return std::nullopt;
 		feasible.edge_flow.resize(m);
 		std::size_t i = 0;
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) feasible.edge_flow[i++] += lower_of(e);
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				feasible.edge_flow[i++] += lower_of(e);
+			}
+		}
 		return std::move(feasible.edge_flow);
 	}
 
@@ -639,14 +673,19 @@ namespace atl::graph {
 				closed.reserve(std::ranges::size(edges) + 2);
 			}
 			F wide = 1;
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				F l = 0;
-				if constexpr (bounded_capacitated_edge<std::remove_cvref_t<decltype(e)>>)
-					l = F(graph::lower(e));
-				closed.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)), l,
-								  F(graph::capacity(e))});
-				atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(graph::capacity(e)) >= l);
-				detail::add_flow(wide, F(graph::capacity(e)));
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					F l = 0;
+					if constexpr (bounded_capacitated_edge<std::remove_cvref_t<decltype(e)>>)
+						l = F(graph::lower(e));
+					closed.push_back({vertex_id(graph::source(e)), vertex_id(graph::target(e)), l,
+									  F(graph::capacity(e))});
+					atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(graph::capacity(e)) >= l);
+					detail::add_flow(wide, F(graph::capacity(e)));
+				}
 			}
 			std::size_t const m = closed.size();
 			closed.push_back({sink, source, 0, wide});

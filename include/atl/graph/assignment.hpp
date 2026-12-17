@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <ranges>
@@ -62,7 +63,38 @@ namespace atl::graph {
 		 *        counts) and converting to it.
 		 */
 		template<typename C, typename Sum>
-		concept assignment_cost = std::numeric_limits<C>::is_specialized && std::convertible_to<C, Sum>;
+		concept assignment_cost = std::numeric_limits<C>::is_specialized && requires(C const &cost) { Sum(cost); };
+
+		/** @brief Preserve the exact dereference or indexed expression, including proxy prvalues. */
+		template<typename Iterator, bool Indexed = false>
+		struct assignment_reader {
+			Iterator &it;
+			std::iter_difference_t<Iterator> index{};
+
+			constexpr decltype(auto) operator()() const {
+				if constexpr (Indexed)
+					return it[index];
+				else
+					return *it;
+			}
+		};
+
+		template<typename C, typename Read>
+		concept assignment_cell_reference = std::is_reference_v<std::invoke_result_t<Read &>>
+										 && std::same_as<C, std::remove_cvref_t<std::invoke_result_t<Read &>>>;
+
+		/** @brief Copy existing cells as const lvalues; directly convert prvalue proxies. */
+		template<typename C, typename Read>
+			requires((assignment_cell_reference<C, Read>
+					  && requires(std::remove_reference_t<std::invoke_result_t<Read &>> &cell) { C(std::as_const(cell)); })
+					 || (!assignment_cell_reference<C, Read> && requires(Read &read) { C(read()); }))
+		constexpr decltype(auto) materialize_assignment_cost(Read read) {
+			if constexpr (assignment_cell_reference<C, Read>) {
+				auto &&cell = read();
+				return std::as_const(cell);
+			} else
+				return C(read());
+		}
 
 		/**
 		 * @brief Dense LAP solver on a flat row-major matrix, rows <= cols.
@@ -96,7 +128,7 @@ namespace atl::graph {
 		 * so unmatched columns retain the zero potentials required by the dual.
 		 * @pre `rows <= cols`, `cost.size() == rows * cols` (asserted);
 		 *      @p should_reduce only when `rows == cols`
-		 * @complexity O(rows² · cols) worst case
+		 * @complexity O(rows² · cols + rows + cols) worst case
 		 */
 		template<assignment_sum Sum, assignment_cost<Sum> C>
 		[[nodiscard]] constexpr assignment_result<Sum> dense_assignment(std::size_t rows, std::size_t cols,
@@ -250,7 +282,7 @@ namespace atl::graph {
 		 * @brief Adjacent-2x2 Monge test (adjacent inequalities imply the full
 		 *        property): `c[i][j] + c[i+1][j+1] <= c[i][j+1] + c[i+1][j]`
 		 *        everywhere means the identity permutation is optimal — the
-		 *        classic exchange argument, uncrossing never helps. `+1` =
+		 *        classic exchange argument, uncrossing never increases the cost. `+1` =
 		 *        Monge, `-1` = anti-Monge (reversed permutation optimal), `0` =
 		 *        neither.
 		 * @pre @p cost is a square `n x n` row-major matrix
@@ -306,22 +338,31 @@ namespace atl::graph {
 		}
 	}
 
+	namespace detail {
+		template<typename Matrix>
+		using assignment_row_t = std::ranges::range_reference_t<Matrix const>;
+
+		template<typename Matrix>
+		using assignment_cost_t = std::ranges::range_value_t<assignment_row_t<Matrix>>;
+	}
+
 	/**
 	 * @brief The dense cost matrices @ref atl::graph::assignment accepts: a sized
 	 *        random-access range of equally sized, sized random-access rows
 	 *        of a common arithmetic cost type (iterated as `Matrix const`).
-	 * @tparam Matrix Const-indexable dense numeric matrix.
+	 * @tparam Matrix Const-iterable dense numeric matrix.
 	 */
 	template<typename Matrix>
 	concept cost_matrix =
 		std::ranges::random_access_range<Matrix const> && std::ranges::sized_range<Matrix const>
 		&& std::ranges::random_access_range<std::ranges::range_reference_t<Matrix const>>
 		&& std::ranges::sized_range<std::ranges::range_reference_t<Matrix const>>
-		&& std::numeric_limits<std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>>::is_specialized
-		&& std::semiregular<std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>>
-		&& requires(Matrix const &matrix) {
-			   matrix[std::size_t(0)];
-			   { matrix[std::size_t(0)][std::size_t(0)] } -> std::convertible_to<std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>>;
+		&& std::numeric_limits<detail::assignment_cost_t<Matrix>>::is_specialized
+		&& std::semiregular<detail::assignment_cost_t<Matrix>>
+		&& requires(std::ranges::iterator_t<detail::assignment_row_t<Matrix>> it) {
+			   detail::materialize_assignment_cost<detail::assignment_cost_t<Matrix>>(detail::assignment_reader{it});
+			   detail::materialize_assignment_cost<detail::assignment_cost_t<Matrix>>(
+				   detail::assignment_reader<decltype(it), true>{it});
 		   };
 
 	namespace detail {
@@ -345,7 +386,7 @@ namespace atl::graph {
 		template<typename Sum, typename Matrix>
 		using sum_t = std::conditional_t<
 			std::is_void_v<Sum>,
-			std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>, Sum>;
+			detail::assignment_cost_t<Matrix>, Sum>;
 	}
 
 	/**
@@ -387,24 +428,26 @@ namespace atl::graph {
 	 * @pre Both dimensions are below none, and their product fits vector max_size
 	 * (asserted). All rows have equal size (asserted). Arithmetic obeys the bound above.
 	 * @return Owned matching and exact dual certificate; ties have no fixed order.
-	 * @complexity O(k² l + rows cols) time and O(rows cols + rows + cols) heap storage,
+	 * @complexity O(k² l + rows cols + rows + cols) time and O(rows cols + rows + cols) heap storage,
 	 * where k=min(rows,cols), l=max(rows,cols); O(n²) for square Monge input.
 	 * O(1) call stack; allocation failures propagate.
 	 */
 	template<typename Sum = void, cost_matrix Matrix>
 		requires(assignment_sum<detail::sum_t<Sum, Matrix>>
-				 && detail::assignment_cost<std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>,
+				 && detail::assignment_cost<detail::assignment_cost_t<Matrix>,
 											detail::sum_t<Sum, Matrix>>)
 	[[nodiscard]] constexpr auto assignment(Matrix const &costs) {
-		using C = std::ranges::range_value_t<std::ranges::range_value_t<Matrix>>;
+		using C = detail::assignment_cost_t<Matrix>;
 		using S = detail::sum_t<Sum, Matrix>;
 		auto const raw_rows = std::ranges::size(costs);
 		atl_assert(detail::assignment_size_fits(raw_rows));
 		std::size_t const rows = std::size_t(raw_rows);
+		using RowsDifference = std::ranges::range_difference_t<Matrix const>;
+		auto rows_it = std::ranges::begin(costs);
 		// a named row: libc++ rejects ranges::size on a proxy row prvalue
 		auto const raw_cols = [&]() -> std::size_t {
 			if (rows == 0) return 0;
-			auto &&first = costs[0];
+			auto &&first = rows_it[RowsDifference(0)];
 			auto const size = std::ranges::size(first);
 			atl_assert(detail::assignment_size_fits(size));
 			return std::size_t(size);
@@ -416,9 +459,23 @@ namespace atl::graph {
 		flat.reserve(rows * cols);
 		bool const should_flip = rows > cols;
 		if (!should_flip) {
-			for (auto &&row : std::ranges::subrange(std::ranges::begin(costs), std::ranges::end(costs))) {
-				atl_assert(detail::assignment_size_equal(std::ranges::size(row), cols));
-				for (auto const &x : std::ranges::subrange(std::ranges::begin(row), std::ranges::end(row))) flat.push_back(x);
+			{
+				auto costs_last = std::ranges::end(costs);
+				for (; rows_it != costs_last; ++rows_it) {
+					auto &&row = *rows_it;
+					atl_assert(detail::assignment_size_equal(std::ranges::size(row), cols));
+					{
+						auto row_it = std::ranges::begin(row);
+						auto row_last = std::ranges::end(row);
+						for (; row_it != row_last; ++row_it) {
+							auto read = detail::assignment_reader{row_it};
+							if constexpr (detail::assignment_cell_reference<C, decltype(read)>)
+								flat.emplace_back(detail::materialize_assignment_cost<C>(read));
+							else
+								flat.push_back(detail::materialize_assignment_cost<C>(read));
+						}
+					}
+				}
 			}
 			if (rows == cols && rows > 0)
 				if (int const kind = detail::monge_kind<S>(rows, flat); kind != 0)
@@ -428,7 +485,7 @@ namespace atl::graph {
 		flat.resize(rows * cols);
 		for (std::size_t i = 0; i < rows; ++i)
 			atl_assert([&] {
-				auto &&row = costs[i];
+				auto &&row = rows_it[RowsDifference(i)];
 				return detail::assignment_size_equal(std::ranges::size(row), cols);
 			}());
 		// transpose in 32x32 tiles: a row-order scatter keeps `cols` write
@@ -437,8 +494,14 @@ namespace atl::graph {
 		std::size_t constexpr tile = 32;
 		for (std::size_t i0 = 0; i0 < rows; i0 += (std::min)(tile, rows - i0))
 			for (std::size_t j0 = 0; j0 < cols; j0 += (std::min)(tile, cols - j0))
-				for (std::size_t i = i0; i < i0 + (std::min)(tile, rows - i0); ++i)
-					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j) flat[j * rows + i] = costs[i][j];
+				for (std::size_t i = i0; i < i0 + (std::min)(tile, rows - i0); ++i) {
+					auto &&row = rows_it[RowsDifference(i)];
+					auto columns_it = std::ranges::begin(row);
+					using D = std::ranges::range_difference_t<decltype(row)>;
+					for (std::size_t j = j0; j < j0 + (std::min)(tile, cols - j0); ++j)
+						flat[j * rows + i] = detail::materialize_assignment_cost<C>(
+							detail::assignment_reader<decltype(columns_it), true>{columns_it, D(j)});
+				}
 		auto r = detail::dense_assignment<S>(cols, rows, flat, false);
 		std::swap(r.row_to_col, r.col_to_row);
 		std::swap(r.row_potential, r.col_potential);

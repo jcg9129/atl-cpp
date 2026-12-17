@@ -719,3 +719,65 @@ TEST_CASE("functional graph: failed walk-index assignment leaves consistent meta
 	destination = source;
 	REQUIRE(destination.walk(0, 2).fold == 3);
 }
+
+namespace functional_refix {
+	struct throwing_move_add {
+		static inline bool fail = false;
+		throwing_move_add() = default;
+		throwing_move_add(throwing_move_add const &) = default;
+		throwing_move_add(throwing_move_add &&) = default;
+		throwing_move_add &operator=(throwing_move_add const &) = default;
+
+		throwing_move_add &operator=(throwing_move_add &&) {
+			if (fail) throw 1;
+			return *this;
+		}
+
+		int operator()(int a, int b) const { return a + b; }
+	};
+}
+
+TEST_CASE("functional graph: failed move commit clears the entire walk index", "[graph]") {
+	auto exercise = []<bool Prefix>() {
+		using index_type = g::detail::functional_graph_walk_engine<int, functional_refix::throwing_move_add, Prefix>;
+		index_type destination(std::vector<int>{0, 1}, std::vector<int>{7, 13}, 0, {});
+		index_type source(std::vector<int>{1, 0}, std::vector<int>{100, 200}, 0, {});
+		functional_refix::throwing_move_add::fail = true;
+		bool threw = false;
+		try {
+			destination = std::move(source);
+		} catch (int) {
+			threw = true;
+		}
+		functional_refix::throwing_move_add::fail = false;
+		REQUIRE(threw);
+		REQUIRE(destination.size() == 0);
+		REQUIRE(destination.decomposition().cycles.empty());
+		REQUIRE(destination.decomposition().depth_to_cycle.empty());
+		REQUIRE(source.size() == 0);
+		source = index_type(std::vector<int>{1, 0}, std::vector<int>{100, 200}, 0, {});
+		destination = source;
+		REQUIRE(destination.walk(0, 2).fold == 300);
+		REQUIRE(source.walk(0, 2).fold == 300);
+	};
+	exercise.operator()<false>();
+	exercise.operator()<true>();
+}
+
+static_assert(std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<unsigned, std::plus<unsigned>>>);
+static_assert(!std::is_nothrow_move_assignable_v<g::functional_graph_walk_index<int, functional_refix::throwing_move_add>>);
+static_assert(std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<unsigned, std::plus<unsigned>, true>>);
+static_assert(!std::is_nothrow_move_assignable_v<g::detail::functional_graph_walk_engine<int, functional_refix::throwing_move_add, true>>);
+
+namespace functional_refix3 {
+	template<typename Operation>
+	concept admitted = requires { typename g::detail::functional_graph_walk_engine<int, Operation, false>; };
+}
+
+TEST_CASE("functional graph: nonassignable operations are rejected before move assignment", "[graph]") {
+	[[maybe_unused]] auto operation = [bias = 0](int a, int b) { return a + b + bias; };
+	STATIC_REQUIRE_FALSE(std::is_move_assignable_v<decltype(operation)>);
+	STATIC_REQUIRE_FALSE(functional_refix3::admitted<decltype(operation)>);
+	STATIC_REQUIRE(functional_refix3::admitted<std::plus<int>>);
+	STATIC_REQUIRE(std::is_move_assignable_v<g::detail::functional_graph_walk_engine<int, std::plus<int>, false>>);
+}

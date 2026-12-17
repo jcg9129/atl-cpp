@@ -1,7 +1,9 @@
 #include <atl/graph/centroid_decomposition.hpp>
 #include <atl/graph/csr.hpp>
+#include <atl/graph/lca.hpp>
 #include <atl/graph/ternarization.hpp>
 #include <atl/graph/traversal.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
@@ -10,6 +12,7 @@
 #include <span>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "copy_failure_test_support.hpp"
 
 namespace g = atl::graph;
 using atl::int64;
@@ -184,4 +187,51 @@ TEST_CASE("ternarization: moved metadata describes an empty source tree", "[grap
 	source = std::move(destination);
 	REQUIRE(destination.tree.vertex_count() == 0);
 	REQUIRE_FALSE(destination.is_real(0));
+}
+
+TEST_CASE("ternarization: failed tree copy preserves its matching metadata", "[graph]") {
+	auto destination = g::ternarization_of(std::vector<std::vector<unsigned>>{{1}, {0}}, 1);
+	auto source = g::ternarization_of(std::vector<std::vector<unsigned>>{{1, 2}, {0}, {0}}, 0);
+	for (std::size_t failure : {std::size_t(0), std::size_t(1)}) {
+		graph_copy_test::allocations_before_failure = failure;
+		bool threw = false;
+		try {
+			destination = source;
+		} catch (std::bad_alloc const &) {
+			threw = true;
+		}
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE(threw);
+		REQUIRE(destination.root == 1);
+		REQUIRE(destination.real_count == 2);
+		REQUIRE(destination.tree.vertex_count() == 2);
+		REQUIRE(destination.tree.out_edges(0)[0].to == 1);
+	}
+	destination = source;
+	REQUIRE(destination.root == 0);
+	REQUIRE(destination.real_count == 3);
+}
+
+TEST_CASE("ternarization: weighted prefix splits can have unequal operands", "[graph]") {
+	constexpr unsigned m = 8;
+	std::vector<std::vector<unsigned>> graph(2 * m + 1);
+	auto link = [&](unsigned u, unsigned v) {
+		graph[u].push_back(v);
+		graph[v].push_back(u);
+	};
+	link(0, 1);
+	link(0, 2);
+	link(0, 3);
+	for (unsigned i = 4; i <= m + 1; ++i) link(1, i);
+	for (unsigned i = m + 2; i <= 2 * m; ++i) link(2, i);
+	auto result = g::ternarization_of(graph, 0);
+	g::lca index(result.tree, 0);
+	std::vector<unsigned> counts;
+	for (auto const &e : result.tree.out_edges(0)) {
+		unsigned count = 0;
+		for (unsigned v = 1; v <= 2 * m; ++v) count += unsigned(index.is_ancestor(e.to, v));
+		counts.push_back(count);
+	}
+	std::ranges::sort(counts);
+	REQUIRE(counts == std::vector<unsigned>{1, 2 * m - 1});
 }

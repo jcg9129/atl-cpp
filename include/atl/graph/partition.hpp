@@ -20,11 +20,55 @@ namespace atl::graph {
 	 *        @ref atl::graph::csr row table, minus the graph interface — at most two allocations
 	 *        independent of the number of groups.
 	 * @pre Public arrays preserve the stated offsets invariant; group slices
-	 * are invalidated by changes to members storage or destruction of its owner.
+	 * are invalidated by copy assignment, reallocation or destruction of members storage,
+	 * and mutations that destroy or replace their elements, even if the allocation is reused.
 	 */
 	struct vertex_groups {
-		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty after move
-		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()`
+		std::vector<uint32> offsets{0}; ///< `count() + 1` non-decreasing entries starting at 0; empty allowed only with empty members
+		std::vector<vertex_id> members; ///< all groups back to back; `offsets.back() == members.size()` when offsets is nonempty
+
+		/** @brief Empty groups with an initial zero offset. */
+		constexpr vertex_groups() = default;
+
+		/** @brief Own the flat group arrays, which obey the offsets invariant. */
+		constexpr vertex_groups(std::vector<uint32> group_offsets, std::vector<vertex_id> group_members)
+			: offsets(std::move(group_offsets)), members(std::move(group_members)) {}
+
+		/** @brief Independent copy of both arrays. */
+		constexpr vertex_groups(vertex_groups const &) = default;
+
+		/** @brief Transfer the arrays, leaving the source empty. */
+		constexpr vertex_groups(vertex_groups &&other) noexcept
+			: offsets(std::move(other.offsets)), members(std::move(other.members)) {
+			other.offsets.clear();
+			other.members.clear();
+		}
+
+		/** @brief Copy with the basic exception guarantee; failure leaves empty groups.
+		 * Invalidates spans into members, even when its allocation is reused.
+		 */
+		constexpr vertex_groups &operator=(vertex_groups const &other) {
+			if (this == std::addressof(other)) return *this;
+			try {
+				offsets = other.offsets;
+				members = other.members;
+			} catch (...) {
+				offsets.clear();
+				members.clear();
+				throw;
+			}
+			return *this;
+		}
+
+		/** @brief Transfer the storage, leaving both source arrays empty. */
+		constexpr vertex_groups &operator=(vertex_groups &&other) noexcept {
+			if (this == std::addressof(other)) return *this;
+			offsets = std::move(other.offsets);
+			members = std::move(other.members);
+			other.offsets.clear();
+			other.members.clear();
+			return *this;
+		}
 
 		/** @brief Number of groups. */
 		[[nodiscard]] constexpr std::size_t count() const noexcept { return offsets.empty() ? 0 : offsets.size() - 1; }
@@ -155,8 +199,19 @@ namespace atl::graph {
 		constexpr vertex_partition(vertex_partition &&other) noexcept
 			: component(std::move(other.component)), count_(std::exchange(other.count_, 0)) { other.component.clear(); }
 
-		/** @brief Copy with the strong exception guarantee. */
-		constexpr vertex_partition &operator=(vertex_partition const &) = default;
+		/** @brief Copy with the basic exception guarantee; failure leaves an empty partition. */
+		constexpr vertex_partition &operator=(vertex_partition const &other) {
+			if (this == std::addressof(other)) return *this;
+			try {
+				component = other.component;
+				count_ = other.count_;
+			} catch (...) {
+				component.clear();
+				count_ = 0;
+				throw;
+			}
+			return *this;
+		}
 
 		/** @brief Transfer ownership, leaving the source empty. */
 		constexpr vertex_partition &operator=(vertex_partition &&other) noexcept {

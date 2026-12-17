@@ -42,15 +42,19 @@ available only when its expression is valid. `lower` has no fallback accessor
 for an absent field. Cost and path weight are separate fields.
 
 A `graph_traits<Edge>` specialization supplies static accessors for types
-whose fields cannot follow these names. Positional pairs are not edges unless
-adapted explicitly. Boolean, character and floating endpoints are rejected by
+whose fields cannot follow these names. Do not specialize `graph_traits` for
+plain integral vertex types recognized by `detail::vertex_integral` (non-character,
+non-boolean integers). `target`, `source`, `weight` and `adjacency_edge` reject
+those combinations. Character types may still be adapted with traits. Positional
+pairs are not edges unless adapted explicitly. Boolean, character and floating endpoints are rejected by
 the integral/member tiers; strong wrappers implicitly converting to `vertex_id`
 are accepted as members. Traits explicitly control their own endpoint types.
 
 `vertex_count(Graph const &g)` returns `std::size_t` and
 `out_edges(Graph const &g, vertex_id u)` returns `decltype(auto)`.
 Both prefer the member pair `g.vertex_count()` / `g.out_edges(u)`; otherwise a
-const sized random-access range of edge ranges uses its size and indexed row.
+const sized random-access range of edge ranges uses its size and the iterator's
+indexed result, preserving its value category: reference, proxy or value.
 
 | Concepts | Checked requirement |
 |---|---|
@@ -98,9 +102,32 @@ avoiding iterators that would dangle when a frame moves.
 
 ### CSR API
 
-For `template<adjacency_edge Edge> class csr`, `value_type` is `Edge`.
+For `csr<Edge>`, `value_type` is `Edge`. Storage requires an unqualified object
+type satisfying `adjacency_edge`, other than `bool`.
 Constructors additionally require a default-initializable movable stored
-edge and a compatible conversion from the list element.
+edge and a compatible conversion from the list element. Ordinary integral storage
+without graph-traits accessor customizations uses the target alone. Compact integral
+storage, such as `unsigned short`, must represent every target; this conversion is
+checked in assert builds only and can truncate when assertions are disabled.
+Ordinary aggregates with named fields use designated initialization of `.to` and
+optional `.from`/`.weight`. Other class or union types use non-narrowing list initialization:
+`Edge{vertex_id(to)}` or `Edge{vertex_id(to), weight}`, and the corresponding
+list-edge forms with `vertex_id(from)`. Endpoints are prvalues; implicit construction
+must produce self-contained endpoint storage. Borrowing representations require
+an explicit projection with a suitable lifetime. The input weight is read once
+per constructed stored edge (twice per undirected input arc) and used as a const
+lvalue in both the constraint and construction.
+Constructed targets and sources must round-trip through their accessors (checked
+in assert builds only, including member and bit-field storage). Weight comparisons
+are restricted to scalar types (arithmetic, enum or pointer) on both sides, when
+equality is available. Assert builds snapshot the input scalar weight before
+construction, so later accessor calls cannot change the expected value. Non-bool
+integral comparisons use `std::cmp_equal`; other scalar comparisons use ordinary
+C++ equality, which can round integers in mixed integer/floating comparisons.
+Non-scalar weights are not compared, even if they declare equality. Equality is
+not an admission requirement. Boolean CSR storage is excluded because
+`std::vector<bool>` cannot back contiguous spans. Use an explicit
+projection for a different field layout or an intentional narrowing conversion.
 
 | Signature | Result / semantics | Complexity |
 |---|---|---|
@@ -114,7 +141,7 @@ edge and a compatible conversion from the list element.
 | `constexpr std::span<Edge const> out_edges(vertex_id u) const` | read-only row | O(1) |
 | `constexpr std::size_t out_degree(vertex_id u) const` | row length | O(1) |
 
-Integral storage uses the target alone. Member-convention aggregates initialize
+Ordinary integral storage uses the target alone. Member-convention aggregates initialize
 `.to` and optional `.from`/`.weight` by name. Other types use `Edge{target}` or
 `Edge{target, weight}`; list-edge storage uses `Edge{source, target}` or
 `Edge{source, target, weight}`. The reverse direction uses `source(a)` directly,
@@ -136,15 +163,20 @@ or assigned over; moving the owning vectors transfers the storage.
 Moved-from CSR graphs are valid empty graphs. Copy assignment preserves the original
 graph if copying throws. Moved-from vertex groups and partitions are also valid
 and empty; their counts are zero, and empty groups have equal begin/end iterators.
+Their copy assignments reuse storage and provide the basic exception guarantee:
+a failure clears every destination array and count.
 
 ### Generated graph API
 
 `constexpr implicit_graph(std::size_t n, Neighbors neighbors)` owns its callable;
 `constexpr std::size_t vertex_count() const noexcept` returns `n`, and
 `constexpr decltype(auto) out_edges(vertex_id u) const` calls `neighbors(u)`.
-The callable must be constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
-range of adjacency edges. Construction and vertex count add O(1) work;
-row cost and lifetime follow the callable. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
+The callable type must be an unqualified object type, constructible from its rvalue, be const-callable with a `vertex_id` value and return an input
+range whose value and reference types model adjacency edges. Construction and vertex count add O(1) work;
+row cost and lifetime follow the callable. Copy assignment copies the callable
+before replacing anything, so a throwing copy leaves the graph unchanged. A callable
+whose move constructor can throw is held in an `std::optional`: if moving it throws,
+both graphs are left valid and empty. Moving leaves an empty source domain. Asserted: `n <= none` and `u < n`.
 Repeated generation must preserve adjacency order during a traversal. For a
 grid, generating four moves can avoid loading a materialized edge array.
 
@@ -227,7 +259,8 @@ it invalidates affected cursors. The view must outlive its iterators.
 
 Moved-from views are valid and empty (`begin() == end()`); `restart(...)`
 makes them usable again with the same graph and marker. Moved-from owned
-markers are valid and empty. Range adaptor pipelines must move a named view
+markers are valid and empty. A moved-from view borrowing a caller marker still
+reports that marker's marks through `reachable()`. Range adaptor pipelines must move a named view
 (`std::move(view) | std::views::take(k)`) or explicitly clone it
 (`view.clone() | std::views::take(k)`). Use `std::ranges::ref_view(view)` to
 adapt the original traversal while retaining access to its queries.
@@ -404,9 +437,13 @@ count. It is a constexpr random-access sized range of read-only spans, with
 Asserted for partitions: vertex/component counts fit `uint32`, `count() + 1`
 fits `size_t`, and each id is below `count()`. `same` asserts valid vertices;
 flat indexing asserts a valid group. Public array mutations must preserve the
-invariants: nonempty nondecreasing offsets starting at zero and ending at
-`members.size()`, and valid component ids. Spans are invalidated when their
-members storage is destroyed or reallocated. Results of `groups()` own independent storage.
+invariants: nonempty nondecreasing offsets start at zero, and
+`offsets.back() == members.size()` when offsets is nonempty. Empty offsets are
+allowed only with empty members, including copies of moved-from groups. Component
+ids remain valid. Spans into `members` are invalidated by copy assignment, by
+storage destruction or reallocation, and by any mutation that destroys or replaces
+their elements, even when the allocation is reused. Results of `groups()` own
+independent storage.
 
 Historical benchmark tables below retain the former names: `groups()` meant
 nested vectors and `grouped()` meant the flat storage now returned by `groups()`.

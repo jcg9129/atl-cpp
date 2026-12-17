@@ -100,11 +100,16 @@ namespace atl::graph {
 			auto const n = std::size_t(raw_size);
 			std::vector<vertex_id> result;
 			result.reserve(n);
-			for (std::ranges::range_value_t<Successors> const raw : std::ranges::subrange(std::ranges::begin(successors), std::ranges::end(successors))) {
-				atl_assert(detail::fits_vertex_id(raw));
-				atl_assert(std::cmp_less(raw, n));
-				atl_assert(result.size() < n);
-				result.push_back(graph::target(raw));
+			{
+				auto successors_it = std::ranges::begin(successors);
+				auto successors_last = std::ranges::end(successors);
+				for (; successors_it != successors_last; ++successors_it) {
+					std::ranges::range_value_t<Successors> const raw = *successors_it;
+					atl_assert(detail::fits_vertex_id(raw));
+					atl_assert(std::cmp_less(raw, n));
+					atl_assert(result.size() < n);
+					result.push_back(graph::target(raw));
+				}
 			}
 			atl_assert(result.size() == n);
 			return result;
@@ -193,10 +198,30 @@ namespace atl::graph {
 
 			/** @brief Independent owned topology. */
 			constexpr functional_graph_topology(functional_graph_topology const &) = default;
+
 			/** @brief Transfer topology, leaving no source vertices. */
-			constexpr functional_graph_topology(functional_graph_topology &&) noexcept = default;
+			constexpr functional_graph_topology(functional_graph_topology &&other) noexcept
+				: decomposition(std::move(other.decomposition)), forest(std::move(other.forest)) { other.clear(); }
+
 			/** @brief Transfer the owned arrays. */
-			constexpr functional_graph_topology &operator=(functional_graph_topology &&) noexcept = default;
+			constexpr functional_graph_topology &operator=(functional_graph_topology &&other) noexcept {
+				if (this == std::addressof(other)) return *this;
+				decomposition = std::move(other.decomposition);
+				forest = std::move(other.forest);
+				other.clear();
+				return *this;
+			}
+
+			/** @brief Release all metadata without allocating. */
+			constexpr void clear() noexcept {
+				decomposition.cycle_id.clear();
+				decomposition.cycle_position.clear();
+				decomposition.depth_to_cycle.clear();
+				decomposition.cycle_root.clear();
+				decomposition.cycles.offsets.clear();
+				decomposition.cycles.members.clear();
+				forest.reset();
+			}
 
 			/** @brief Copy all preprocessing before replacing it. */
 			constexpr functional_graph_topology &operator=(functional_graph_topology const &other) {
@@ -230,9 +255,14 @@ namespace atl::graph {
 			atl_assert(std::ranges::size(values) == n);
 			std::vector<Value> result;
 			result.reserve(n);
-			for (auto &&value : std::ranges::subrange(std::ranges::begin(values), std::ranges::end(values))) {
-				atl_assert(result.size() < n);
-				result.emplace_back(atl::detail::forward_element<Values>(std::forward<decltype(value)>(value)));
+			{
+				auto values_it = std::ranges::begin(values);
+				auto values_last = std::ranges::end(values);
+				for (; values_it != values_last; ++values_it) {
+					auto &&value = *values_it;
+					atl_assert(result.size() < n);
+					result.emplace_back(atl::detail::forward_element<Values>(std::forward<decltype(value)>(value)));
+				}
 			}
 			atl_assert(result.size() == n);
 			return result;
@@ -352,6 +382,15 @@ namespace atl::graph {
 			std::vector<vertex_id> head_;															  ///< Derived heavy-chain heads in prefix mode.
 			std::vector<Value> prefix_;																  ///< Upward fold including the chain head in prefix mode.
 
+			static constexpr bool nothrow_move_assignment =
+				std::is_nothrow_move_assignable_v<decltype(topology_)>
+				&& std::is_nothrow_move_assignable_v<Value>
+				&& std::is_nothrow_move_assignable_v<Operation>
+				&& std::is_nothrow_move_assignable_v<decltype(cycles_)>
+				&& std::is_nothrow_move_assignable_v<decltype(upward_)>
+				&& std::is_nothrow_move_assignable_v<decltype(head_)>
+				&& std::is_nothrow_move_assignable_v<decltype(prefix_)>;
+
 			/** @brief Build from validated successors and values; O(n) time/space.
 			 * Both arrive by const reference: MSVC's constant evaluation misreads by-value vector
 			 * parameters of a delegated-to constructor.
@@ -383,6 +422,15 @@ namespace atl::graph {
 				upward_.emplace(std::move(upward_values), identity_, functional_graph_operation<Value, Operation>{operation_});
 			}
 
+			/** @brief Restore an empty index after a failed replacement, without allocating. */
+			constexpr void clear_preprocessing() noexcept {
+				topology_.clear();
+				cycles_.clear();
+				upward_.reset();
+				head_.clear();
+				prefix_.clear();
+			}
+
 			/** @brief Read successors and values in sequence, each exactly once, before delegating to the owned build. */
 			template<successor_range Successors, typename Values>
 				requires functional_graph_value_range<Values, Value>
@@ -402,31 +450,39 @@ namespace atl::graph {
 			constexpr functional_graph_walk_engine(functional_graph_walk_engine const &) = default;
 			/** @brief Transfer the preprocessing; the source has no vertices. */
 			constexpr functional_graph_walk_engine(functional_graph_walk_engine &&) = default;
-			/** @brief Transfer the owned preprocessing. */
-			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine &&) = default;
 
-			/** @brief Copy with the basic guarantee; a failed member assignment leaves no vertices. */
+			/** @brief Transfer preprocessing; a failed move leaves both indices empty. */
+			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine &&other) noexcept(nothrow_move_assignment) {
+				if (this == std::addressof(other)) return *this;
+				auto assign = [&] {
+					topology_ = std::move(other.topology_);
+					identity_ = std::move(other.identity_);
+					operation_ = std::move(other.operation_);
+					cycles_ = std::move(other.cycles_);
+					upward_ = std::move(other.upward_);
+					head_ = std::move(other.head_);
+					prefix_ = std::move(other.prefix_);
+				};
+				if constexpr (nothrow_move_assignment)
+					assign();
+				else {
+					try {
+						assign();
+					} catch (...) {
+						clear_preprocessing();
+						other.clear_preprocessing();
+						throw;
+					}
+				}
+				other.clear_preprocessing();
+				return *this;
+			}
+
+			/** @brief Copy with the basic guarantee; a failed commit leaves no vertices. */
 			constexpr functional_graph_walk_engine &operator=(functional_graph_walk_engine const &other) {
 				if (this == std::addressof(other)) return *this;
 				functional_graph_walk_engine copy(other);
-				try {
-					*this = std::move(copy);
-				} catch (...) {
-					auto &decomposition = topology_.decomposition;
-					decomposition.cycle_id.clear();
-					decomposition.cycle_position.clear();
-					decomposition.depth_to_cycle.clear();
-					decomposition.cycle_root.clear();
-					decomposition.cycles.offsets.clear();
-					decomposition.cycles.members.clear();
-					topology_.forest.reset();
-					cycles_.clear();
-					upward_.reset();
-					head_.clear();
-					prefix_.clear();
-					throw;
-				}
-				return *this;
+				return *this = std::move(copy);
 			}
 
 			/** @brief Own and preprocess inputs; asserted graph/value-count bounds match the public walk index. */
@@ -524,7 +580,7 @@ namespace atl::graph {
 	 * values[v] is the value of the step v -> successors[v]; walk(v,k) folds the k values of the
 	 * vertices it leaves (start included, endpoint excluded), in traversal order.
 	 * No inverse, commutativity or idempotence is required. Copies own independent storage.
-	 * Copy assignment gives the basic exception guarantee; a failed member assignment may leave an empty index.
+	 * Copy and move assignment give the basic exception guarantee; a failed commit leaves an empty index.
 	 * Moved-from indices are valid and empty.
 	 * @tparam Value Copyable outgoing-edge value.
 	 * @tparam Operation Copyable const-invocable binary operation returning a value convertible to Value.

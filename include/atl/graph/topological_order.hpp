@@ -9,11 +9,12 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace atl::graph {
-	template<adjacency_edge Edge>
+	template<detail::csr_edge Edge>
 	class csr;
 
 	/** @brief Either a complete DAG order or one directed cycle. */
@@ -37,7 +38,9 @@ namespace atl::graph {
 				return uint64(std::ranges::size(row));
 			else {
 				uint64 count = 0;
-				for (auto it = std::ranges::begin(row); it != std::ranges::end(row); ++it) {
+				auto it = std::ranges::begin(row);
+				auto last = std::ranges::end(row);
+				for (; it != last; ++it) {
 					++count;
 					if (count > (std::numeric_limits<uint32>::max)()) break;
 				}

@@ -90,11 +90,16 @@ namespace atl::graph {
 				auto const m = detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 				atl_assert(n < none - 1 && m <= (std::numeric_limits<uint32>::max)() / 2);
 				offset.assign(n + 1, 0);
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-					atl_assert(graph::source(e) < n && graph::target(e) < n
-							   && graph::capacity(e) >= 0);
-					++offset[graph::source(e) + 1];
-					++offset[graph::target(e) + 1];
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						atl_assert(graph::source(e) < n && graph::target(e) < n
+								   && graph::capacity(e) >= 0);
+						++offset[graph::source(e) + 1];
+						++offset[graph::target(e) + 1];
+					}
 				}
 				for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
 				head.resize(2 * m);
@@ -104,19 +109,24 @@ namespace atl::graph {
 				input_arc.resize(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-					uint32 const a = cursor[graph::source(e)]++;
-					uint32 const b = cursor[graph::target(e)]++;
-					head[a] = graph::target(e);
-					capacity[a] = Flow(graph::capacity(e));
-					cost[a] = Cost(graph::cost(e));
-					head[b] = graph::source(e);
-					capacity[b] = 0;
-					atl_assert(cost[a] != std::numeric_limits<Cost>::lowest());
-					cost[b] = Cost(-cost[a]);
-					mate[a] = b;
-					mate[b] = a;
-					input_arc[i++] = a;
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						uint32 const a = cursor[graph::source(e)]++;
+						uint32 const b = cursor[graph::target(e)]++;
+						head[a] = graph::target(e);
+						capacity[a] = Flow(graph::capacity(e));
+						cost[a] = Cost(graph::cost(e));
+						head[b] = graph::source(e);
+						capacity[b] = 0;
+						atl_assert(cost[a] != std::numeric_limits<Cost>::lowest());
+						cost[b] = Cost(-cost[a]);
+						mate[a] = b;
+						mate[b] = a;
+						input_arc[i++] = a;
+					}
 				}
 			}
 		};

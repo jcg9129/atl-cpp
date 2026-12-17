@@ -4,13 +4,16 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
+#include <compare>
 #include <cstddef>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -451,4 +454,443 @@ TEST_CASE("assignment: signed range sizes remain valid before dimension narrowin
 	REQUIRE(g::assignment(costs).cost == 3);
 	REQUIRE_FALSE(g::detail::assignment_size_fits(-1));
 	REQUIRE_FALSE(g::detail::assignment_size_equal(-1, 1));
+}
+
+namespace assignment_refix {
+	struct const_row {
+		unsigned short mutable_data[1]{};
+		int actual_data[1]{-1};
+
+		auto begin() { return mutable_data; }
+
+		auto end() { return mutable_data + 1; }
+
+		auto begin() const { return actual_data; }
+
+		auto end() const { return actual_data + 1; }
+
+		int operator[](std::size_t i) const { return actual_data[i]; }
+	};
+
+	struct matrix {
+		std::array<int, 1> rows[2]{{{5}}, {{2}}};
+
+		auto begin() const { return rows; }
+
+		auto end() const { return rows + 2; }
+
+		int const *operator[](std::size_t i) const { return rows[i].data(); }
+	};
+
+	struct sentinel {
+		static inline unsigned copies = 0;
+		int const *p{};
+		std::vector<int> state{0};
+		sentinel() = default;
+
+		explicit sentinel(int const *q) : p(q) {}
+
+		sentinel(sentinel const &other) : p(other.p), state(other.state) { ++copies; }
+
+		sentinel(sentinel &&) = default;
+		sentinel &operator=(sentinel const &) = default;
+
+		friend bool operator==(int const *it, sentinel const &last) { return it == last.p; }
+	};
+
+	struct row {
+		int data[8]{};
+
+		auto begin() const { return data; }
+
+		auto end() const { return sentinel(data + 8); }
+
+		std::size_t size() const { return 8; }
+
+		int operator[](std::size_t i) const { return data[i]; }
+	};
+}
+
+TEST_CASE("assignment: costs and indexing follow the const iterator interface", "[graph]") {
+	assignment_refix::const_row rows[1];
+	STATIC_REQUIRE(g::cost_matrix<decltype(rows)>);
+	REQUIRE(g::assignment<long long>(rows).cost == -1);
+	REQUIRE(g::assignment(rows).cost == -1);
+	assignment_refix::matrix matrix;
+	STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+	auto result = g::assignment(matrix);
+	REQUIRE(result.cost == 2);
+	REQUIRE(result.row_to_col == std::vector<uint32>{g::none, 0});
+}
+
+TEST_CASE("assignment: flattening does not copy allocating sentinels", "[graph]") {
+	assignment_refix::row rows[8];
+	assignment_refix::sentinel::copies = 0;
+	auto result = g::assignment(rows);
+	REQUIRE(result.cost == 0);
+	REQUIRE(assignment_refix::sentinel::copies == 0);
+}
+
+TEST_CASE("assignment: empty columns retain row-sized results and Monge uncrossing improves cost", "[graph]") {
+	std::vector<std::vector<int>> empty(16);
+	auto result = g::assignment(empty);
+	REQUIRE(result.row_to_col.size() == 16);
+	REQUIRE(result.row_potential.size() == 16);
+	REQUIRE(result.col_to_row.empty());
+	int costs[2][2]{{0, 1}, {1, 0}};
+	REQUIRE(g::assignment(costs).cost == costs[0][0] + costs[1][1]);
+	REQUIRE(costs[0][0] + costs[1][1] < costs[0][1] + costs[1][0]);
+}
+
+namespace assignment_refix2 {
+	struct cost_proxy {
+		operator int() && { return 7; }
+
+		operator int() const & { throw 1; }
+	};
+
+	struct cost_iterator {
+		using value_type = int;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+
+		difference_type p{};
+
+		cost_proxy operator*() const & { return {}; }
+
+		cost_proxy operator*() const && = delete;
+
+		cost_proxy operator[](difference_type) const { return {}; }
+
+		auto operator<=>(cost_iterator const &) const = default;
+
+		cost_iterator &operator+=(difference_type n) {
+			p += n;
+			return *this;
+		}
+
+		cost_iterator &operator-=(difference_type n) {
+			p -= n;
+			return *this;
+		}
+
+		cost_iterator &operator++() { return *this += 1; }
+
+		cost_iterator &operator--() { return *this -= 1; }
+
+		cost_iterator operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		cost_iterator operator--(int) {
+			auto x = *this;
+			--*this;
+			return x;
+		}
+
+		friend cost_iterator operator+(cost_iterator x, difference_type n) { return x += n; }
+
+		friend cost_iterator operator+(difference_type n, cost_iterator x) { return x += n; }
+
+		friend cost_iterator operator-(cost_iterator x, difference_type n) { return x -= n; }
+
+		friend difference_type operator-(cost_iterator a, cost_iterator b) {
+			return a.p - b.p;
+		}
+	};
+
+}
+
+TEST_CASE("assignment: proxy conversion uses the dereference value category in both shapes", "[graph]") {
+	using iterator = assignment_refix2::cost_iterator;
+	auto row = std::ranges::subrange(iterator{0}, iterator{1});
+	std::array square{row};
+	STATIC_REQUIRE(g::cost_matrix<decltype(square)>);
+	REQUIRE(g::assignment(square).cost == 7);
+	std::array tall{row, row};
+	STATIC_REQUIRE(g::cost_matrix<decltype(tall)>);
+	auto const result = g::assignment(tall);
+	REQUIRE(result.cost == 7);
+	REQUIRE(result.col_to_row.size() == 1);
+}
+
+namespace assignment_refix3 {
+	template<typename T>
+	struct indexed_iterator {
+		using value_type = T;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using D = difference_type;
+
+		static inline int increments = 0;
+		T const *p{};
+
+		T const &operator*() const { return *p; }
+
+		T const &operator[](D n) const { return p[n]; }
+
+		T const &operator[]([[maybe_unused]] std::size_t n) const { throw 1; }
+
+		auto operator<=>(indexed_iterator const &) const = default;
+
+		indexed_iterator &operator+=(D n) {
+			p += n;
+			return *this;
+		}
+
+		indexed_iterator &operator-=(D n) {
+			p -= n;
+			return *this;
+		}
+
+		indexed_iterator &operator++() {
+			++increments;
+			++p;
+			return *this;
+		}
+
+		indexed_iterator &operator--() {
+			--p;
+			return *this;
+		}
+
+		indexed_iterator operator++(int) {
+			auto x = *this;
+			++*this;
+			return x;
+		}
+
+		indexed_iterator operator--(int) {
+			auto x = *this;
+			--*this;
+			return x;
+		}
+
+		friend indexed_iterator operator+(indexed_iterator i, D n) { return i += n; }
+
+		friend indexed_iterator operator+(D n, indexed_iterator i) { return i += n; }
+
+		friend indexed_iterator operator-(indexed_iterator i, D n) { return i -= n; }
+
+		friend D operator-(indexed_iterator a, indexed_iterator b) { return a.p - b.p; }
+	};
+
+	struct cost {
+		static inline unsigned moves = 0;
+		int value = 0;
+		cost() = default;
+
+		explicit cost(int n) : value(n) {}
+
+		cost(cost const &) = default;
+
+		cost(cost &&other) noexcept : value(other.value) { ++moves; }
+
+		cost &operator=(cost const &) = default;
+		cost &operator=(cost &&) = default;
+
+		operator long long() const { return value; }
+	};
+}
+
+template<>
+struct std::numeric_limits<assignment_refix3::cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: tall transpose indexes rows without per-cell increments", "[graph]") {
+	using iterator = assignment_refix3::indexed_iterator<int>;
+	int values[]{1, 2};
+	auto row = std::ranges::subrange(iterator{values}, iterator{values + 2});
+	STATIC_REQUIRE(std::random_access_iterator<iterator>);
+	for (int n : {3, 6, 12, 24, 65}) {
+		std::vector<decltype(row)> matrix(std::size_t(n), row);
+		STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+		iterator::increments = 0;
+		REQUIRE(g::assignment(matrix).cost == 3);
+		REQUIRE(iterator::increments == 0);
+	}
+	// A second column tile must index from the beginning of the row too.
+	std::vector<int> values_wide(40, 1);
+	auto wide_row = std::ranges::subrange(iterator{values_wide.data()}, iterator{values_wide.data() + values_wide.size()});
+	std::vector<decltype(wide_row)> matrix(65, wide_row);
+	iterator::increments = 0;
+	REQUIRE(g::assignment(matrix).cost == 40);
+	REQUIRE(iterator::increments == 0);
+}
+
+TEST_CASE("assignment: outer indexing uses its iterator difference type in both shapes", "[graph]") {
+	using row = std::array<int, 2>;
+	using iterator = assignment_refix3::indexed_iterator<row>;
+	row rows[]{{1, 8}, {9, 2}, {7, 6}};
+	auto tall = std::ranges::subrange(iterator{rows}, iterator{rows + 3});
+	STATIC_REQUIRE(g::cost_matrix<decltype(tall)>);
+	REQUIRE(g::assignment(tall).cost == 3);
+	auto wide = std::ranges::subrange(iterator{rows}, iterator{rows + 1});
+	REQUIRE(g::assignment(wide).cost == 1);
+}
+
+TEST_CASE("assignment: flat construction directly emplaces cost values", "[graph]") {
+	using cost = assignment_refix3::cost;
+	cost matrix[2][3]{{cost(1), cost(5), cost(9)}, {cost(6), cost(2), cost(8)}};
+	cost::moves = 0;
+	REQUIRE(g::assignment<long long>(matrix).cost == 3);
+	REQUIRE(cost::moves == 0);
+}
+
+namespace assignment_shared_cells {
+	struct shared_cost {
+		int x;
+
+		shared_cost(int v = 0) : x(v) {}
+
+		shared_cost(shared_cost const &) = default;
+
+		shared_cost(shared_cost &&other) noexcept
+			: x(std::exchange(other.x, 0)) {}
+
+		shared_cost &operator=(shared_cost const &) = default;
+		shared_cost &operator=(shared_cost &&) = default;
+
+		operator long long() const { return x; }
+	};
+
+}
+
+template<>
+struct std::numeric_limits<assignment_shared_cells::shared_cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: rvalue references to shared cells preserve the input in both shapes", "[graph]") {
+	using cost = assignment_shared_cells::shared_cost;
+	for (int n : {2, 3, 65}) {
+		cost cells[]{1, 9};
+		auto row = std::views::transform(cells, [](cost &cell) -> cost && { return std::move(cell); });
+		std::vector<decltype(row)> matrix(std::size_t(n), row);
+		STATIC_REQUIRE(g::cost_matrix<decltype(matrix)>);
+		REQUIRE(g::assignment<long long>(matrix).cost == 10);
+		REQUIRE(cells[0].x == 1);
+		REQUIRE(cells[1].x == 9);
+	}
+}
+
+namespace assignment_immovable_proxy {
+	struct proxy;
+
+	struct cost {
+		int x;
+
+		cost(int v = 1) : x(v) {}
+
+		explicit cost(proxy);
+
+		operator long long() const { return x; }
+	};
+
+	struct proxy : cost {
+		proxy() = default;
+
+		proxy(proxy &&) = delete;
+	};
+
+	cost::cost(proxy p) : x(p.x) {}
+
+	struct iterator {
+		using value_type = cost;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using D = difference_type;
+
+		D p{};
+
+		proxy operator*() const { return proxy{}; }
+
+		proxy operator[](D) const { return proxy{}; }
+
+		auto operator<=>(iterator const &) const = default;
+
+		iterator &operator+=(D d) {
+			p += d;
+			return *this;
+		}
+
+		iterator &operator-=(D d) {
+			p -= d;
+			return *this;
+		}
+
+		iterator &operator++() { return *this += 1; }
+
+		iterator &operator--() { return *this -= 1; }
+
+		iterator operator++(int) {
+			auto a = *this;
+			++*this;
+			return a;
+		}
+
+		iterator operator--(int) {
+			auto a = *this;
+			--*this;
+			return a;
+		}
+
+		friend iterator operator+(iterator a, D d) { return a += d; }
+
+		friend iterator operator+(D d, iterator a) { return a += d; }
+
+		friend iterator operator-(iterator a, D d) { return a -= d; }
+
+		friend D operator-(iterator a, iterator b) { return a.p - b.p; }
+	};
+
+}
+
+template<>
+struct std::numeric_limits<assignment_immovable_proxy::cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: immovable prvalue proxies use direct cost construction in both shapes", "[graph]") {
+	using iterator = assignment_immovable_proxy::iterator;
+	STATIC_REQUIRE(std::random_access_iterator<iterator>);
+	STATIC_REQUIRE_FALSE(std::is_move_constructible_v<assignment_immovable_proxy::proxy>);
+	for (int n : {1, 8, 32, 33, 128}) {
+		auto row = std::ranges::subrange(iterator{0}, iterator{n});
+		std::array wide{row};
+		STATIC_REQUIRE(g::cost_matrix<decltype(wide)>);
+		REQUIRE(g::assignment<long long>(wide).cost == 1);
+		std::vector<decltype(row)> tall(std::size_t(n + 1), row);
+		REQUIRE(g::assignment<long long>(tall).cost == n);
+	}
+}
+
+namespace assignment_stored_conversion {
+	struct rvalue_cost {
+		int x{};
+
+		operator long long() && { return x; }
+	};
+
+	struct explicit_cost {
+		int x{};
+
+		explicit operator long long() const & { return x; }
+	};
+
+	template<typename Matrix>
+	concept admitted = requires(Matrix const &matrix) { g::assignment<long long>(matrix); };
+}
+
+template<>
+struct std::numeric_limits<assignment_stored_conversion::rvalue_cost> : std::numeric_limits<int> {};
+
+template<>
+struct std::numeric_limits<assignment_stored_conversion::explicit_cost> : std::numeric_limits<int> {};
+
+TEST_CASE("assignment: sum conversion checks the stored const cost", "[graph]") {
+	using namespace assignment_stored_conversion;
+	STATIC_REQUIRE(g::cost_matrix<rvalue_cost[1][1]>);
+	STATIC_REQUIRE_FALSE(g::detail::assignment_cost<rvalue_cost, long long>);
+	STATIC_REQUIRE_FALSE(admitted<rvalue_cost[1][1]>);
+	STATIC_REQUIRE(g::detail::assignment_cost<explicit_cost, long long>);
+	explicit_cost matrix[2][2]{{{1}, {9}}, {{9}, {2}}};
+	REQUIRE(g::assignment<long long>(matrix).cost == 3);
 }

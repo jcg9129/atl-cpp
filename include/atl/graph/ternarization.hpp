@@ -96,10 +96,11 @@ namespace atl::graph {
 	/**
 	 * @brief The ternarization of the tree @p g rooted at @p root: return a
 	 *        distance-preserving tree of maximum degree three (see @ref atl::graph::ternarization). Extra children are fanned through a **size-balanced**
-	 *        binary tree of fake vertices, so each convolution / merge up the
-	 *        tree combines comparable-size operands — the property that keeps a
-	 *        binary convolution tree at O(n log n) rather than degrading on
-	 *        high-degree vertices.
+	 *        binary tree of fake vertices. Splits follow subtree-weighted prefix
+	 *        midpoints; indivisible child subtrees can make the two operands
+	 *        unequal in size. The weighted depth bound gives O(n log n) for the sum of
+	 *        operand sizes at fake-vertex merges, even at high-degree vertices;
+	 *        convolution work depends on the cost of each merge.
 	 *
 	 * `Weight` defaults to the graph's edge weight (unit `int` hops when
 	 * unweighted); fake structural edges get weight 0. Real vertices keep their
@@ -147,18 +148,24 @@ namespace atl::graph {
 		[[maybe_unused]] std::size_t rejected = 0;
 		for (std::size_t at = 0; at < order.size(); ++at) {
 			uint32 const v = order[at];
-			for (auto &&e_row = graph::out_edges(g, v); auto const &e : std::ranges::subrange(std::ranges::begin(e_row), std::ranges::end(e_row))) {
-				uint32 const w = graph::target(e);
-				if (!seen.try_visit(w)) {
-					atl_assert(++rejected < n); // see @pre: acyclic
-					continue;
+			{
+				auto &&e_row = graph::out_edges(g, v);
+				auto e_row_it = std::ranges::begin(e_row);
+				auto e_row_last = std::ranges::end(e_row);
+				for (; e_row_it != e_row_last; ++e_row_it) {
+					auto const &e = *e_row_it;
+					uint32 const w = graph::target(e);
+					if (!seen.try_visit(w)) {
+						atl_assert(++rejected < n); // see @pre: acyclic
+						continue;
+					}
+					parent[w] = v;
+					if constexpr (weighted_adjacency_graph<Graph>)
+						parent_weight[w] = W(graph::weight(e));
+					else
+						parent_weight[w] = W(1);
+					order.push_back(w);
 				}
-				parent[w] = v;
-				if constexpr (weighted_adjacency_graph<Graph>)
-					parent_weight[w] = W(graph::weight(e));
-				else
-					parent_weight[w] = W(1);
-				order.push_back(w);
 			}
 		}
 		atl_assert(order.size() == n && rejected == n - 1); // see @pre: connected, acyclic

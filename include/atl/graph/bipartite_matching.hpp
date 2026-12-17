@@ -206,18 +206,28 @@ namespace atl::graph {
 		auto const m = detail::checked_edge_count(edges, none);
 		atl_assert(left < none && right < none && m <= none);
 		std::vector<uint32> left_offset(left + 1, 0), left_target(m), right_offset(right + 1, 0), right_target(m);
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			atl_assert(graph::source(e) < left && graph::target(e) < right);
-			++left_offset[graph::source(e) + 1];
-			++right_offset[graph::target(e) + 1];
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				atl_assert(graph::source(e) < left && graph::target(e) < right);
+				++left_offset[graph::source(e) + 1];
+				++right_offset[graph::target(e) + 1];
+			}
 		}
 		for (std::size_t v = 0; v < left; ++v) left_offset[v + 1] += left_offset[v];
 		for (std::size_t v = 0; v < right; ++v) right_offset[v + 1] += right_offset[v];
 		{
 			std::vector<uint32> cl(left_offset.begin(), left_offset.end() - 1), cr(right_offset.begin(), right_offset.end() - 1);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				left_target[cl[graph::source(e)]++] = graph::target(e);
-				right_target[cr[graph::target(e)]++] = graph::source(e);
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					left_target[cl[graph::source(e)]++] = graph::target(e);
+					right_target[cr[graph::target(e)]++] = graph::source(e);
+				}
 			}
 		}
 		return detail::bipartite_matching_csr(left, right, left_offset, left_target, right_offset, right_target);
@@ -298,14 +308,26 @@ namespace atl::graph {
 		auto const m = detail::checked_edge_count(edges, none);
 		atl_assert(left < none && right < none && m <= none);
 		std::vector<uint32> offset(left + 1, 0), to(m);
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			atl_assert(graph::source(e) < left && graph::target(e) < right);
-			++offset[graph::source(e) + 1];
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				atl_assert(graph::source(e) < left && graph::target(e) < right);
+				++offset[graph::source(e) + 1];
+			}
 		}
 		for (std::size_t v = 0; v < left; ++v) offset[v + 1] += offset[v];
 		{
 			std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) to[cursor[graph::source(e)]++] = graph::target(e);
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					to[cursor[graph::source(e)]++] = graph::target(e);
+				}
+			}
 		}
 		return detail::vertex_cover_csr(left, right, offset, to, matching);
 	}
@@ -347,15 +369,27 @@ namespace atl::graph {
 			atl_assert(n < none && m <= none);
 			std::vector<uint32> offset(n + 1, 0), to(m);
 			std::vector<uint32> indegree(n, 0);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				atl_assert(graph::source(e) < n && graph::target(e) < n);
-				++offset[graph::source(e) + 1];
-				++indegree[graph::target(e)];
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					atl_assert(graph::source(e) < n && graph::target(e) < n);
+					++offset[graph::source(e) + 1];
+					++indegree[graph::target(e)];
+				}
 			}
 			for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
 			{
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) to[cursor[graph::source(e)]++] = graph::target(e);
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						to[cursor[graph::source(e)]++] = graph::target(e);
+					}
+				}
 			}
 			std::vector<uint32> queue;
 			queue.reserve(n);
@@ -383,15 +417,27 @@ namespace atl::graph {
 			atl_assert(n < none && m <= none);
 			std::vector<uint32> offset(n + 1, 0), to(m);
 			std::vector<uint32> indegree(n, 0);
-			for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				atl_assert(graph::source(e) < n && graph::target(e) < n);
-				++offset[graph::source(e) + 1];
-				++indegree[graph::target(e)];
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &e = *edges_it;
+					atl_assert(graph::source(e) < n && graph::target(e) < n);
+					++offset[graph::source(e) + 1];
+					++indegree[graph::target(e)];
+				}
 			}
 			for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
 			{
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
-				for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) to[cursor[graph::source(e)]++] = graph::target(e);
+				{
+					auto edges_it = std::ranges::begin(edges);
+					auto edges_last = std::ranges::end(edges);
+					for (; edges_it != edges_last; ++edges_it) {
+						auto const &e = *edges_it;
+						to[cursor[graph::source(e)]++] = graph::target(e);
+					}
+				}
 			}
 			std::vector<uint32> topo;
 			topo.reserve(n);
@@ -462,8 +508,8 @@ namespace atl::graph {
 	 *        predecessor/successor copies, match, and each vertex's matched
 	 *        right is its path successor; `n - matching` paths by König.
 	 * @pre @p edges form a DAG (assert-checked in debug builds; on a cyclic
-	 * input the matched successors close into cycles and no path cover
-	 * exists).
+	 * input matched successors may contain cycles, so the result need not be
+	 * a path cover).
 	 * @tparam EdgeList Const forward edge range.
 	 * @param n Number of vertices, less than `none`.
 	 * @param edges Stable DAG edges, at most `none`, with endpoints in `[0, n)`.
@@ -593,14 +639,19 @@ namespace atl::graph {
 		std::vector<arc<>> arcs;
 		arcs.reserve(m + left + right);
 		std::vector<uint8> matched_copy(left, 0); // one copy per pair plays the matched role
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			atl_assert(graph::source(e) < left && graph::target(e) < right);
-			uint32 const l = graph::source(e), r = uint32(left) + graph::target(e);
-			if (matching.left_pair[l] == graph::target(e) && !matched_copy[l]) {
-				matched_copy[l] = 1;
-				arcs.push_back({r, l});
-			} else {
-				arcs.push_back({l, r});
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				atl_assert(graph::source(e) < left && graph::target(e) < right);
+				uint32 const l = graph::source(e), r = uint32(left) + graph::target(e);
+				if (matching.left_pair[l] == graph::target(e) && !matched_copy[l]) {
+					matched_copy[l] = 1;
+					arcs.push_back({r, l});
+				} else {
+					arcs.push_back({l, r});
+				}
 			}
 		}
 		for (uint32 l = 0; l < left; ++l)
@@ -612,15 +663,20 @@ namespace atl::graph {
 		auto const components = graph::scc(csr(left + right + 2, arcs));
 		std::vector<matching_edge> kind(m);
 		std::size_t i = 0;
-		for (auto const &e : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-			uint32 const l = graph::source(e), r = uint32(left) + graph::target(e);
-			if (components.same(l, r))
-				kind[i] = matching_edge::allowed;
-			else if (matching.left_pair[l] == graph::target(e))
-				kind[i] = matching_edge::mandatory;
-			else
-				kind[i] = matching_edge::forbidden;
-			++i;
+		{
+			auto edges_it = std::ranges::begin(edges);
+			auto edges_last = std::ranges::end(edges);
+			for (; edges_it != edges_last; ++edges_it) {
+				auto const &e = *edges_it;
+				uint32 const l = graph::source(e), r = uint32(left) + graph::target(e);
+				if (components.same(l, r))
+					kind[i] = matching_edge::allowed;
+				else if (matching.left_pair[l] == graph::target(e))
+					kind[i] = matching_edge::mandatory;
+				else
+					kind[i] = matching_edge::forbidden;
+				++i;
+			}
 		}
 		return kind;
 	}
