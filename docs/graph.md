@@ -215,13 +215,29 @@ BFS and DFS iterators follow the STL single-pass input-iterator convention.
 Copying an iterator shares its position; moving transfers it. An unshared
 iterator keeps its working cursor locally and writes it back on destruction, so
 `break` saves the current yield. Before calling `rest()`, `finish()`,
-`begin()`, `restart()`, or copying, moving or assigning the view, destroy that
+`begin()`, `restart()`, or cloning, moving or assigning the view, destroy that
 iterator or copy it to enable shared iteration (asserted). Thus nested
 resumption requires an iterator copy first. `begin()` and `restart()`
 invalidate all existing iterators; destroying an invalidated iterator is
-harmless. Copying the view copies its published position. Moving or assigning
+harmless. The views are move-only. `clone()` explicitly copies the published position,
+sources, frontier and owned marks; external markers remain borrowed. Cloning
+costs linear time and storage in the retained state. Moving or assigning
 it invalidates affected cursors. The view must outlive its iterators.
 `reachable()` is valid during iteration.
+
+Moved-from views are valid and empty (`begin() == end()`); `restart(...)`
+makes them usable again with the same graph and marker. Moved-from owned
+markers are valid and empty. Range adaptor pipelines must move a named view
+(`std::move(view) | std::views::take(k)`) or explicitly clone it
+(`view.clone() | std::views::take(k)`). Use `std::ranges::ref_view(view)` to
+adapt the original traversal while retaining access to its queries.
+
+`begin()` and `restart(...)` provide the basic exception guarantee: marker or
+allocation failures leave a valid view, possibly with an empty traversal.
+A subsequent successful restart clears all owned marks from the failed run and
+behaves like a fresh traversal. Caller-owned marks remain persistent, including
+marks set before an exception; clear them or advance their epoch before retrying
+when a fresh external-marker run is needed.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs
@@ -302,10 +318,10 @@ O(K + r + e) traversal time. Its view stores O(K + r) copied source ids,
 pending seeds and queue ids. With an owned marker, the view reserves O(n)
 queue capacity; with an external marker it grows with the reached set.
 Single-source BFS stores vertex ids; depths follow from level boundaries,
-and the scanning vertex supplies the parent. DFS holds O(depth) frames and
-O(min(r, n/1024)) touched ids with owned marks (plus O(K) source and pending
-ids for a forest); parents and
-depths follow from the stack. `dfs_fold` also has O(depth) live
+and the scanning vertex supplies the parent. Multi-source DFS takes
+O(K + r + e) time, including duplicate sources. DFS holds O(K + depth) source
+and pending ids and frames, plus O(min(r, n/1024)) touched ids with owned marks;
+parents and depths follow from the stack. `dfs_fold` also has O(depth) live
 accumulators **plus** its O(n / 64 + 1) dense marker. Generating a row repeatedly adds its generation cost; callbacks add their own cost.
 `operator++` scans only until the next discovery, so a view permits early
 exit without expanding an entire adjacency row at each yield. One increment
@@ -325,8 +341,7 @@ outlive iteration; callbacks must not mutate adjacency order or invalidate rows.
 Dereferencing either view returns a `visit` value. Use `auto` or `auto const &`
 in range-for loops; `auto &` cannot bind to the returned value. Retaining a
 visit value (including one bound to a local const reference) is safe across increments.
-A cursor may outlive its originating view object,
-but it still borrows the graph and any external marker.
+The view must outlive all its cursors, which also borrow the graph and any external marker.
 
 ## Markers
 
