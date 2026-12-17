@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <type_traits>
@@ -49,6 +51,51 @@ namespace atl::graph {
 		}
 
 		/**
+		 * @brief Allocator whose element construction default-initializes, so
+		 *        resizing a vector of trivial elements that are about to be
+		 *        overwritten skips the zero fill. Constant evaluation
+		 *        value-initializes instead.
+		 * @tparam T Element type.
+		 */
+		template<typename T>
+		struct default_init_allocator : std::allocator<T> {
+			using value_type = T; ///< Element type.
+
+			/** @brief Rebinding keeps the default-initializing behavior. */
+			template<typename U>
+			struct rebind {
+				using other = default_init_allocator<U>; ///< Allocator for U.
+			};
+
+			constexpr default_init_allocator() noexcept = default;
+
+			/** @brief Converting constructor, as required of rebindable allocators. */
+			template<typename U>
+			// NOLINTNEXTLINE(google-explicit-constructor): allocators convert implicitly, like std::allocator
+			constexpr default_init_allocator(default_init_allocator<U> const &) noexcept {}
+
+			/** @brief Default-initializes at @p p (value-initializes during constant evaluation). */
+			template<typename U>
+			constexpr void construct(U *p) noexcept(std::is_nothrow_default_constructible_v<U>) {
+				if consteval {
+					std::construct_at(p);
+				} else {
+					::new (static_cast<void *>(p)) U;
+				}
+			}
+
+			/** @brief Any other construction forwards to std::construct_at. */
+			template<typename U, typename... Args>
+			constexpr void construct(U *p, Args &&...args) {
+				std::construct_at(p, std::forward<Args>(args)...);
+			}
+		};
+
+		/** @brief A vector whose sized construction leaves trivial elements uninitialized. */
+		template<typename T>
+		using raw_vector = std::vector<T, default_init_allocator<T>>;
+
+		/**
 		 * @brief Residual network in scan-friendly CSR order: `head`/`capacity`
 		 *        of vertex v's arcs are contiguous in `[offset[v], offset[v + 1])`
 		 *        — the hot loops of every algorithm read them sequentially,
@@ -60,8 +107,9 @@ namespace atl::graph {
 		 */
 		template<flow_value Flow>
 		struct residual {
-			std::vector<uint32> offset, head, mate, input_arc;
-			std::vector<Flow> capacity;
+			std::vector<uint32> offset;
+			raw_vector<uint32> head, mate, input_arc;
+			raw_vector<Flow> capacity;
 
 			/** @brief An empty network, filled in by hand. */
 			constexpr residual() = default;
@@ -87,10 +135,11 @@ namespace atl::graph {
 					++offset[graph::target(e) + 1];
 				}
 				for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
-				head.resize(2 * m);
-				capacity.resize(2 * m);
-				mate.resize(2 * m);
-				input_arc.resize(m);
+				// sized by construction, not resize: GCC misreads resize's relocation loop (stringop-overflow)
+				head = raw_vector<uint32>(2 * m);
+				capacity = raw_vector<Flow>(2 * m);
+				mate = raw_vector<uint32>(2 * m);
+				input_arc = raw_vector<uint32>(m);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				std::size_t i = 0;
 				for (auto const &e : edges) {
@@ -170,8 +219,9 @@ namespace atl::graph {
 										  vertex_id still_b) {
 			auto const n = uint32(net.offset.size() - 1);
 			std::vector<uint32> height(n, n), it(net.offset.begin(), net.offset.end() - 1);
-			std::vector<uint32> bucket_head(n, none), bucket_next(n);
-			std::vector<uint32> gap_next(std::size_t(2) * n), gap_prev(std::size_t(2) * n);
+			std::vector<uint32> bucket_head(n, none);
+			// written before every read: entries on insertion, list heads by global_relabel
+			raw_vector<uint32> bucket_next(n), gap_next(std::size_t(2) * n), gap_prev(std::size_t(2) * n);
 			uint32 hi = 0, gap_highest = 0;
 
 			auto const enqueue = [&](uint32 v) {
@@ -210,7 +260,8 @@ namespace atl::graph {
 					uint32 const w = queue[at];
 					for (uint32 a = net.offset[w]; a < net.offset[w + 1]; ++a) {
 						uint32 const x = net.head[a]; // mate[a] is the arc x -> w
-						if (net.capacity[net.mate[a]] > 0 && height[x] == n && x != root) {
+						// the cheap label test first spares the scattered mate lookup
+						if (height[x] == n && x != root && net.capacity[net.mate[a]] > 0) {
 							height[x] = height[w] + 1;
 							queue.push_back(x);
 						}
@@ -366,9 +417,9 @@ namespace atl::graph {
 			for (uint32 i = 0; i < r; ++i)
 				sub.offset[i + 1] = sub.offset[i] + (net.offset[region[i] + 1] - net.offset[region[i]]);
 			sub.offset[r + 1] = sub.offset[r];
-			sub.head.resize(sub.offset[r]);
-			sub.mate.resize(sub.offset[r]);
-			sub.capacity.resize(sub.offset[r]);
+			sub.head = raw_vector<uint32>(sub.offset[r]);
+			sub.mate = raw_vector<uint32>(sub.offset[r]);
+			sub.capacity = raw_vector<F>(sub.offset[r]);
 			for (uint32 i = 0; i < r; ++i) {
 				for (uint32 a = net.offset[region[i]], b = sub.offset[i]; b < sub.offset[i + 1]; ++a, ++b) {
 					uint32 const w = local[net.head[a]];
