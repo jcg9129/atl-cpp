@@ -135,11 +135,11 @@ namespace atl::graph {
 	 * Iterators must not outlive or be used after moving the search.
 	 * Views are move-only; clone() copies results and owns an independent queue.
 	 * A moved-from view is empty and restartable on the same graph. Beginning and
-	 * reseeding provide the basic exception guarantee; a successful restart clears
-	 * all state from a failed run. After an iteration exception, queries remain
-	 * consistent with yielded settlements, but continuation may miss the failed
-	 * improvement. Use begin() or restart() for a correct search. Throwing copies
-	 * of owned predecessor edges leave the run unspecified.
+	 * reseeding provide the basic exception guarantee; a successful begin() or
+	 * restart() clears all state from a failed run. After an iteration exception,
+	 * continuing that run and its queries are unspecified until then. Custom queues
+	 * must leave their contents unchanged when push or pop throws; copies of owned
+	 * predecessor edges must not throw.
 	 *
 	 * The graph and adjacency storage must remain alive and unchanged. Incoming
 	 * edges are borrowed when scans yield storage lvalues (including CSR spans),

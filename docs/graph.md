@@ -277,13 +277,11 @@ reports that marker's marks through `reachable()`. Range adaptor pipelines must 
 (`view.clone() | std::views::take(k)`). Use `std::ranges::ref_view(view)` to
 adapt the original traversal while retaining access to its queries.
 
-Growth, `begin()` and `restart(...)` provide the basic exception guarantee: marker or
-allocation failures leave a valid view, possibly with an empty traversal.
-An exception while advancing BFS ends the current traversal; `rest()` is empty.
-DFS also ends the current traversal if growth fails after a caller marker accepts
-an unyielded child, or if starting a subsequent root fails. Owned DFS marks for
-an unyielded child or root are rolled back; child growth failures can retain the
-previous visit for resumption.
+Growth, `begin()` and `restart(...)` provide the basic exception guarantee: after a
+marker, row, allocation or graph scan exception the view stays valid and can be
+destroyed, moved, begun again or restarted. Continuing the interrupted traversal
+(incrementing, copying its iterators, `rest()`) and its queries are unspecified
+until a successful `begin()` or `restart(...)`.
 If collecting replacement sources throws (including allocation failure), the view
 has no sources or owned marks, and every subsequent `begin()` is empty until a
 successful `restart(...)`. Collection does not change caller-owned marks.
