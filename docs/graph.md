@@ -279,6 +279,11 @@ adapt the original traversal while retaining access to its queries.
 
 Growth, `begin()` and `restart(...)` provide the basic exception guarantee: marker or
 allocation failures leave a valid view, possibly with an empty traversal.
+An exception while advancing BFS ends the current traversal; `rest()` is empty.
+DFS also ends the current traversal if growth fails after a caller marker accepts
+an unyielded child, or if starting a subsequent root fails. Owned DFS marks for
+an unyielded child or root are rolled back; child growth failures can retain the
+previous visit for resumption.
 If collecting replacement sources throws (including allocation failure), the view
 has no sources or owned marks, and every subsequent `begin()` is empty until a
 successful `restart(...)`. Collection does not change caller-owned marks.
@@ -286,6 +291,9 @@ After other failures, a subsequent successful `begin()` or `restart(...)` clears
 all owned marks from the failed run and behaves like a fresh traversal.
 Caller-owned marks remain persistent, including marks set before an exception; clear them or advance their epoch before retrying
 when a fresh external-marker run is needed.
+A replacement source range passed to `restart(sources)` must not read the view
+being restarted. Materialize sources derived from that view before calling
+`restart`. This precondition also applies to Dijkstra searches.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs

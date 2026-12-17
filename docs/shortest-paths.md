@@ -190,11 +190,15 @@ search. Range adaptor pipelines on named views need `std::move(search)` or
 the original search. Moved-from searches are valid and empty under the
 [graph view contract](graph.md#representations); `restart(...)`
 restores their vertex storage and starts a new run on the same graph.
-Reseeding and beginning provide the basic exception guarantee: the search stays
-valid after an allocation or queue exception. If collecting replacement sources
+Reseeding, beginning and advancement provide the basic exception guarantee: the
+search stays valid after an allocation, queue, graph scan or predecessor edge
+copy exception. Failed advancement abandons the current run: `rest()` is empty,
+all vertices are unsettled, and distance and path queries report no results. If collecting replacement sources
 throws, the search has no sources or reached vertices, and every subsequent
 `begin()` is empty until a successful `restart(...)`. After other failures, a
 successful `begin()` or `restart(...)` restores the same state as a fresh search.
+A replacement source range passed to `restart(sources)` must not read the search
+being restarted; materialize any sources derived from it beforehand.
 Fully consuming `std::ranges::ref_view(search) | std::views::take(k)` performs
 an increment after the k-th yield, so it may settle one additional vertex; `take(0)` can still settle a root.
 

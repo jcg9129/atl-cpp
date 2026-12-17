@@ -362,12 +362,29 @@ namespace atl::graph {
 			advance_run<Finishes, true>();
 		}
 
+		/** @brief Discard partial relaxations without consulting a possibly failed queue. */
+#if defined(__GNUC__)
+		[[gnu::noinline, gnu::cold]]
+#endif
+		constexpr void abandon() {
+			std::ranges::fill(distance_, (std::numeric_limits<Dist>::max)());
+			if constexpr (!uses_heap_marks) settled_.reset();
+			dense_reset_ = true;
+			current_ = {none, none, 0};
+			exhausted_ = has_begun_ = true;
+		}
+
 		template<bool Finishes>
 		ATL_ALWAYS_INLINE constexpr void advance() {
-			if (dense_reset_) [[likely]]
-				advance_run<Finishes, false>();
-			else
-				advance_sparse<Finishes>();
+			try {
+				if (dense_reset_) [[likely]]
+					advance_run<Finishes, false>();
+				else
+					advance_sparse<Finishes>();
+			} catch (...) {
+				abandon();
+				throw;
+			}
 		}
 
 		/** @brief Snapshot state and copy the queue, including when the source borrows it. */
@@ -558,7 +575,8 @@ namespace atl::graph {
 		}
 
 		/** @brief Reseed with multiple sources in the same storage.
-		 * Source collection failure leaves the search empty. */
+		 * Source collection failure leaves the search empty.
+		 * @pre The replacement range must not read this view while it is being restarted. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dijkstra_view &restart(Sources const &sources) {

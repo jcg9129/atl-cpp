@@ -1111,41 +1111,60 @@ namespace atl::graph {
 				work.order_.data_[work.order_.size_++] = v;
 			}
 
-			ATL_ALWAYS_INLINE static constexpr vertex_id advance(cursor &work, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
-				if (work.seeding_) [[unlikely]] {
-					while (!retained.pending_.empty()) [[unlikely]] {
-						vertex_id const s = retained.pending_.back();
-						retained.pending_.pop_back();
-						if (marks.try_visit(s)) {
-							append(work, retained, primary, s);
-							return s;
-						}
-					}
-					work.seeding_ = false;
-					work.depth_ = 1;
-					work.level_end_ = uint32(work.order_.size());
+			/** @brief Publish a terminal cursor after a marker or scan exception. */
+#if defined(__GNUC__)
+			[[gnu::noinline, gnu::cold]]
+#endif
+			static constexpr void abandon(cursor &work, state &retained, bool &primary) {
+				work.is_done_ = true;
+				if (primary) {
+					static_cast<cursor &>(retained).take(std::move(work));
+					primary = false;
 				}
-				for (;;) {
-					while (work.edges_.exhausted()) {
-						if (++work.scan_ == work.order_.size()) {
-							work.is_done_ = true;
-							return 0;
+				retained.is_done_ = true;
+				retained.pending_.clear();
+			}
+
+			ATL_ALWAYS_INLINE static constexpr vertex_id advance(cursor &work, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
+				try {
+					if (work.seeding_) [[unlikely]] {
+						while (!retained.pending_.empty()) [[unlikely]] {
+							vertex_id const s = retained.pending_.back();
+							retained.pending_.pop_back();
+							if (marks.try_visit(s)) {
+								append(work, retained, primary, s);
+								return s;
+							}
 						}
-						if (work.scan_ == work.level_end_) {
-							++work.depth_;
-							work.level_end_ = uint32(work.order_.size());
+						work.seeding_ = false;
+						work.depth_ = 1;
+						work.level_end_ = uint32(work.order_.size());
+					}
+					for (;;) {
+						while (work.edges_.exhausted()) {
+							if (++work.scan_ == work.order_.size()) {
+								work.is_done_ = true;
+								return 0;
+							}
+							if (work.scan_ == work.level_end_) {
+								++work.depth_;
+								work.level_end_ = uint32(work.order_.size());
+							}
+							if constexpr (retains_row)
+								retained.reset_scan(work, work.order_[work.scan_]);
+							else
+								work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
 						}
-						if constexpr (retains_row)
-							retained.reset_scan(work, work.order_[work.scan_]);
-						else
-							work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
+						vertex_id const v = graph::target(retained.current_edge(work));
+						work.edges_.advance();
+						if (marks.try_visit(v)) {
+							append(work, retained, primary, v);
+							return v;
+						}
 					}
-					vertex_id const v = graph::target(retained.current_edge(work));
-					work.edges_.advance();
-					if (marks.try_visit(v)) {
-						append(work, retained, primary, v);
-						return v;
-					}
+				} catch (...) {
+					abandon(work, retained, primary);
+					throw;
 				}
 			}
 
@@ -1302,7 +1321,8 @@ namespace atl::graph {
 		}
 
 		/** @brief Replace the sources, retaining storage and external marks.
-		 * Source collection failure leaves the view empty; caller marks are unchanged. */
+		 * Source collection failure leaves the view empty; caller marks are unchanged.
+		 * @pre The replacement range must not read this view while it is being restarted. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr bfs_view &restart(Sources const &sources) {
@@ -1614,7 +1634,7 @@ namespace atl::graph {
 						throw;
 					}
 				}
-				if (track && v != none) record_touch(v);
+				if (track) record_touch(v);
 			}
 
 			/** @brief Result of cold preparation; an error never escapes its noexcept boundary. */
@@ -1644,11 +1664,19 @@ namespace atl::graph {
 					pending_.pop_back();
 					if (!static_cast<bool>(marks_.get().try_visit(v))) continue;
 					auto const length = work.size(storage_.get());
-					prepare(storage_.get(), length, allocated_, v, owns_marks && !dense_reset_);
-					work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
-					auto const at = saved_scan::initial(*g_, v);
-					*work.end_++ = {v, at};
-					reset_scan(scan, *g_, v, at);
+					try {
+						prepare(storage_.get(), length, allocated_, v, owns_marks && !dense_reset_);
+						work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
+						auto const at = saved_scan::initial(*g_, v);
+						*work.end_++ = {v, at};
+						reset_scan(scan, *g_, v, at);
+					} catch (...) {
+						if constexpr (owns_marks) marks_.get().reset(v);
+						work.bounds(storage_.get(), 0, allocated_);
+						pending_.clear();
+						needs_scan_ = false;
+						throw;
+					}
 					return;
 				}
 			}
@@ -1926,9 +1954,13 @@ namespace atl::graph {
 						work.bounds(result.data, length, result.capacity);
 						if (result.error) {
 							if constexpr (owns_marks) {
-								if (v != none) retained.marks_.get().reset(v);
+								retained.marks_.get().reset(v);
+								retained.needs_scan_ = true;
+							} else {
+								work.bounds(result.data, 0, result.capacity);
+								retained.pending_.clear();
+								retained.needs_scan_ = false;
 							}
-							retained.needs_scan_ = true;
 							if (primary) {
 								static_cast<cursor &>(retained) = work;
 								primary = false;
@@ -1958,10 +1990,7 @@ namespace atl::graph {
 			ATL_ALWAYS_INLINE static constexpr visit advance(cursor &work, scan_type &scan, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
 				for (;;) {
 					vertex_id v = none;
-					if (!scan.exhausted()) {
-						if constexpr (!owns_marks) prepare(work, retained, primary, none);
-						v = next_unmarked(scan, retained, marks);
-					}
+					if (!scan.exhausted()) v = next_unmarked(scan, retained, marks);
 					if (v == none) {
 						if (--work.end_ == retained.storage_.get()) {
 							if (retained.pending_.empty()) {
@@ -1992,7 +2021,7 @@ namespace atl::graph {
 						retained.reset_scan(scan, graph, parent.v, parent.at);
 						continue;
 					}
-					if constexpr (owns_marks) prepare(work, retained, primary, v);
+					prepare(work, retained, primary, v);
 					auto &parent = work.end_[-1];
 					parent.at = scan.pos();
 					auto const p = parent.v;
@@ -2226,7 +2255,8 @@ namespace atl::graph {
 		}
 
 		/** @brief Replace the sources, retaining storage and external marks.
-		 * Source collection failure leaves the view empty; caller marks are unchanged. */
+		 * Source collection failure leaves the view empty; caller marks are unchanged.
+		 * @pre The replacement range must not read this view while it is being restarted. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dfs_view &restart(Sources const &sources) {

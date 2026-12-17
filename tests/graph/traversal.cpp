@@ -1741,7 +1741,7 @@ void operator delete[](void *data) noexcept { ::operator delete(data); }
 
 void operator delete[](void *data, std::size_t) noexcept { ::operator delete(data); }
 
-TEST_CASE("DFS frame growth failure preserves ownership and the current yield", "[graph]") {
+TEST_CASE("DFS frame growth failure preserves ownership and ends external traversal", "[graph]") {
 	std::vector<std::vector<g::vertex_id>> rows(70);
 	for (g::vertex_id v = 0; v + 1 < rows.size(); ++v) rows[v] = {v, v + 1, v + 1};
 	for (bool shared : {false, true}) {
@@ -1754,14 +1754,12 @@ TEST_CASE("DFS frame growth failure preserves ownership and the current yield", 
 				dfs_fail_array = true;
 				REQUIRE_THROWS_AS(++it, dfs_allocation_failure);
 				REQUIRE_FALSE(dfs_fail_array);
-				REQUIRE((*it).vertex == 15);
-				REQUIRE_FALSE(view.reachable(16)); // Growth now precedes caller-owned marking.
+				REQUIRE(it == view.end());
+				REQUIRE(view.reachable(16)); // Caller marks survive the failed frame allocation.
 				if (!shared) REQUIRE(atl_test::aborts([&] { (void)view.rest(); }));
 				auto copy = it;
-				REQUIRE((*view.rest().begin()).vertex == 15);
-				++copy;
-				REQUIRE((*copy).vertex == 16);
-				while (copy != view.end()) ++copy;
+				REQUIRE(copy == view.end());
+				REQUIRE(view.rest().empty());
 			};
 			if (shared) {
 				auto copy = cursor;
@@ -2645,4 +2643,174 @@ TEST_CASE("traversal source allocation failures preserve caller marks", "[graph]
 	};
 	check([&](auto &marks) { return g::bfs(rows, 0, marks); });
 	check([&](auto &marks) { return g::dfs(rows, 0, marks); });
+}
+
+TEST_CASE("DFS marked neighbours do not prepare another stack frame", "[graph][reaudit-b3]") {
+	for (g::vertex_id n : {2u, 4u, 8u, 16u, 1024u, 65536u}) {
+		std::vector<std::vector<g::vertex_id>> rows(n);
+		for (g::vertex_id v = 0; v + 1 < n; ++v) rows[v].push_back(v + 1);
+		for (g::vertex_id v = 1; v < n; ++v) rows[v].push_back(v - 1);
+		g::dense_marker marks(n);
+		auto view = g::dfs(rows, 0, marks);
+		auto cursor = view.begin();
+		for (g::vertex_id v = 1; v < n; ++v) ++cursor;
+		dfs_fail_array = true;
+		++cursor;
+		bool const unused = std::exchange(dfs_fail_array, false);
+		REQUIRE(unused);
+		REQUIRE(cursor == view.end());
+	}
+}
+
+TEST_CASE("DFS next root recording failure rolls back its owned mark", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::vertex_id>> rows(2048);
+	for (bool shared : {false, true}) {
+		auto view = g::dfs(rows, std::array<g::vertex_id, 2>{0, 1});
+		{
+			auto cursor = view.begin();
+			auto fail = [&](auto &position) {
+				REQUIRE_THROWS_AS(([&] {
+									  graph_copy_test::allocations_before_failure = 0;
+									  ++position;
+								  }()),
+								  std::bad_alloc);
+				REQUIRE(position == view.end());
+				REQUIRE(view.reachable(0));
+				REQUIRE_FALSE(view.reachable(1));
+				[[maybe_unused]] auto copy = position;
+				REQUIRE(view.rest().empty());
+			};
+			if (shared) {
+				auto copy = cursor;
+				fail(copy);
+			} else
+				fail(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		for (int repeat = 0; repeat < 2; ++repeat) {
+			std::vector<g::vertex_id> order;
+			for (auto node : view) order.push_back(node.vertex);
+			REQUIRE(order == std::vector<g::vertex_id>{0, 1});
+		}
+	}
+}
+
+namespace {
+	struct advancing_throwing_marker {
+		std::vector<unsigned char> seen = std::vector<unsigned char>(3);
+		bool fail = true;
+		g::vertex_id fail_on = 2;
+
+		bool try_visit(g::vertex_id v) {
+			if (v == fail_on && std::exchange(fail, false)) throw std::bad_alloc{};
+			return !std::exchange(seen[v], 1);
+		}
+
+		bool visited(g::vertex_id v) const { return seen[v] != 0; }
+	};
+}
+
+TEST_CASE("BFS marker and scan failures abandon consistent visit metadata", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::vertex_id>> rows{{1, 2}, {}, {}};
+	for (bool shared : {false, true}) {
+		advancing_throwing_marker marks;
+		auto view = g::bfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			auto fail = [&](auto &position) {
+				++position;
+				REQUIRE((*position).vertex == 1);
+				REQUIRE_THROWS_AS(++position, std::bad_alloc);
+				REQUIRE(position == view.end());
+				[[maybe_unused]] auto copy = position;
+				REQUIRE(view.rest().empty());
+			};
+			if (shared) {
+				auto copy = cursor;
+				fail(copy);
+			} else
+				fail(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		REQUIRE(view.reachable(0));
+		REQUIRE(view.reachable(1));
+		REQUIRE_FALSE(view.reachable(2));
+		marks.seen.assign(3, 0);
+		std::vector<g::vertex_id> order;
+		for (auto node : view.restart(0)) order.push_back(node.vertex);
+		REQUIRE(order == std::vector<g::vertex_id>{0, 1, 2});
+	}
+
+	for (bool shared : {false, true}) {
+		bool fail = false;
+		auto graph = g::implicit_graph(3, [&](g::vertex_id v) {
+			if (v == 1 && std::exchange(fail, false)) throw 42;
+			return v == 0 ? std::vector<g::vertex_id>{1} : std::vector<g::vertex_id>{};
+		});
+		auto view = g::bfs(graph, 0);
+		{
+			auto cursor = view.begin();
+			++cursor;
+			fail = true;
+			auto check = [&](auto &position) {
+				REQUIRE_THROWS_AS(++position, int);
+				REQUIRE(position == view.end());
+			};
+			if (shared) {
+				auto copy = cursor;
+				check(copy);
+			} else
+				check(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		REQUIRE_FALSE(view.reachable(2));
+		view.restart(0).finish();
+		REQUIRE(view.reachable(1));
+	}
+}
+
+TEST_CASE("traversal replacement sources can be materialized before restart", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::vertex_id>> rows(3);
+	auto check = [&](auto view) {
+		auto ids = std::ranges::ref_view(view) | std::views::transform([](g::visit node) { return node.vertex; });
+		std::vector<g::vertex_id> sources;
+		for (auto v : ids) sources.push_back(v);
+		REQUIRE(sources == std::vector<g::vertex_id>{0, 1});
+		view.restart(sources);
+		std::vector<g::vertex_id> order;
+		for (auto node : view) order.push_back(node.vertex);
+		REQUIRE(order == sources);
+	};
+	check(g::bfs(rows, std::array<g::vertex_id, 2>{0, 1}));
+	check(g::dfs(rows, std::array<g::vertex_id, 2>{0, 1}));
+}
+
+TEST_CASE("BFS first child marker failure cannot change root metadata", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::vertex_id>> rows{{1}, {}};
+	for (bool shared : {false, true}) {
+		advancing_throwing_marker marks;
+		marks.fail_on = 1;
+		auto view = g::bfs(rows, 0, marks);
+		{
+			auto cursor = view.begin();
+			REQUIRE((*cursor).vertex == 0);
+			REQUIRE((*cursor).parent == 0);
+			REQUIRE((*cursor).depth == 0);
+			auto check = [&](auto &position) {
+				REQUIRE_THROWS_AS(++position, std::bad_alloc);
+				REQUIRE(position == view.end());
+			};
+			if (shared) {
+				auto copy = cursor;
+				check(copy);
+			} else
+				check(cursor);
+		}
+		REQUIRE(view.rest().empty());
+		REQUIRE_FALSE(view.reachable(1));
+		for (int repeat = 0; repeat < 2; ++repeat) REQUIRE(view.begin() == view.end());
+		marks.seen.assign(3, 0);
+		view.restart(0).finish();
+		REQUIRE(view.reachable(1));
+	}
 }

@@ -1293,3 +1293,124 @@ TEST_CASE("Dijkstra source collection allocation failures empty the saved search
 		REQUIRE(view.reachable(3));
 	}
 }
+
+namespace {
+	struct relaxation_failure_queue {
+		using key_type = int;
+		using entry = std::pair<int, g::vertex_id>;
+		std::vector<entry> data;
+		bool fail = false;
+
+		void reset(std::size_t) { data.clear(); }
+
+		bool empty() const { return data.empty(); }
+
+		void push(int key, g::vertex_id v) {
+			if (key == 1 && std::exchange(fail, false)) throw std::bad_alloc{};
+			data.emplace_back(key, v);
+		}
+
+		entry pop() {
+			auto at = std::ranges::min_element(data);
+			auto result = *at;
+			data.erase(at);
+			return result;
+		}
+	};
+
+	static_assert(g::dijkstra_queue<relaxation_failure_queue>);
+
+	struct relaxation_failure_edge {
+		g::vertex_id to;
+		int weight;
+		static inline bool fail = false;
+
+		relaxation_failure_edge(g::vertex_id v, int w) : to(v), weight(w) {}
+
+		relaxation_failure_edge(relaxation_failure_edge const &other) : to(other.to), weight(other.weight) {
+			if (weight == 1 && std::exchange(fail, false)) throw std::bad_alloc{};
+		}
+
+		relaxation_failure_edge(relaxation_failure_edge &&) = default;
+		relaxation_failure_edge &operator=(relaxation_failure_edge const &) = default;
+		relaxation_failure_edge &operator=(relaxation_failure_edge &&) = default;
+	};
+}
+
+TEST_CASE("Dijkstra failed improving queue insertion abandons all published distances", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::edge<int>>> rows{{{1, 7}, {1, 1}}, {}};
+	for (bool finishes : {false, true}) {
+		relaxation_failure_queue queue;
+		auto view = g::dijkstra(rows, 0, queue);
+		auto cursor = view.begin();
+		queue.fail = true;
+		if (finishes)
+			REQUIRE_THROWS_AS(view.finish(), std::bad_alloc);
+		else
+			REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
+		REQUIRE(cursor == view.end());
+		REQUIRE(view.rest().empty());
+		view.finish();
+		for (g::vertex_id v = 0; v < 2; ++v) {
+			REQUIRE_FALSE(view.reachable(v));
+			REQUIRE(view.distance(v) == (std::numeric_limits<int>::max)());
+			REQUIRE(view.parent(v) == g::none);
+			REQUIRE(view.path_to(v).empty());
+			REQUIRE(view.edges_to(v).empty());
+		}
+		for (int repeat = 0; repeat < 2; ++repeat) {
+			std::size_t count = 0;
+			for (auto node : view) {
+				REQUIRE(node.distance == view.distance(node.vertex));
+				++count;
+			}
+			REQUIRE(count == 2);
+			REQUIRE(view.distance(1) == 1);
+		}
+	}
+}
+
+TEST_CASE("Dijkstra failed predecessor edge copy abandons the run", "[graph][reaudit-b3]") {
+	auto graph = g::implicit_graph(2, [](g::vertex_id v) {
+		std::vector<relaxation_failure_edge> row;
+		if (v == 0) {
+			row.emplace_back(1, 7);
+			row.emplace_back(1, 1);
+		}
+		return row;
+	});
+	for (bool indexed : {false, true}) {
+		auto check = [&](auto queue) {
+			auto view = g::dijkstra(graph, 0, std::move(queue));
+			auto cursor = view.begin();
+			relaxation_failure_edge::fail = true;
+			REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
+			REQUIRE(cursor == view.end());
+			REQUIRE(view.rest().empty());
+			REQUIRE_FALSE(view.reachable(0));
+			REQUIRE_FALSE(view.reachable(1));
+			REQUIRE(view.distance(1) == (std::numeric_limits<int>::max)());
+			view.restart(0).finish();
+			REQUIRE(view.distance(1) == 1);
+			REQUIRE(view.edge_to(1).weight == 1);
+		};
+		if (indexed)
+			check(atl::indexed_d_ary_heap<int>{});
+		else
+			check(atl::radix_heap<int, g::vertex_id>{});
+	}
+}
+
+TEST_CASE("Dijkstra replacement sources can be materialized before restart", "[graph][reaudit-b3]") {
+	std::vector<std::vector<g::edge<int>>> rows(3);
+	auto view = g::dijkstra(rows, std::array<g::vertex_id, 2>{0, 1});
+	auto ids = std::ranges::ref_view(view) | std::views::transform([](g::settled<int> node) { return node.vertex; });
+	std::vector<g::vertex_id> sources;
+	for (auto v : ids) sources.push_back(v);
+	std::ranges::sort(sources);
+	REQUIRE(sources == std::vector<g::vertex_id>{0, 1});
+	view.restart(sources).finish();
+	REQUIRE(view.distance(0) == 0);
+	REQUIRE(view.distance(1) == 0);
+	REQUIRE_FALSE(view.reachable(2));
+}
