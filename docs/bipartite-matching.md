@@ -90,13 +90,31 @@ Expected stdout:
 ## Complexity
 
 Write L and R for the side counts, m for input edges, and q for closure edges.
-With V=L+R, the uncapped auction has a conservative O(V²(V+m)) worst-case
-bound; its layered finish is O(V + m sqrt(V)). Storage is O(V+m). Each finite
-bid increases one left level, global relabeling never lowers valid levels,
-and finite levels remain O(V), bounding bids by O(V²). This conservative bound
-does not claim the tighter bound of auction algorithms that cap their bidding phase.
+With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
+storage. The auction has a budget B=32(V+m): a bid costs its right row's
+edge count, and each global relabel reserves V+m units for its edge and
+vertex scans. A row or relabel that would exceed the remaining budget is
+skipped and the current matching passes to Hopcroft-Karp. The constant 32
+allows several inexpensive auction sweeps on ordinary inputs while bounding
+work on repeated bids and parallel edges. The auction also stops if a period
+of V auction iterations makes no cardinality increase. Its initial zero
+labels are already exact for an empty matching, so the initial global
+relabel is skipped.
+
+The auction costs O(V+m), including queue operations: every successful bid
+inspects an edge, and each right with an empty row is popped at most once.
+The HK finish costs O(V + m sqrt(V)). Each phase finds a maximal collection
+of vertex-disjoint **shortest** augmenting paths, so the shortest length
+strictly increases. After O(sqrt(V)) phases, each augmenting path uses
+Omega(sqrt(V)) vertices. The symmetric difference with a maximum matching
+then has only O(sqrt(V)) disjoint augmenting paths, so at most O(sqrt(V))
+more augmentations (and phases) remain. Current-edge cursors bound a phase's
+edge scans by O(m); isolated left vertices are excluded from
+phase initialization after O(V) setup. Starting from any valid partial
+matching preserves the usual HK bound and yields maximum cardinality.
 The three matching companions take O(L + R + m) time and storage. Path cover
-has matching's bound with L=R=n. Reconstruction takes O(n) time and storage.
+takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
+
 
 Chain cover dispatches using only the vertex and input edge counts. Closure
 is selected when the input has at least n²/9 edges (about two ninths of all
@@ -111,7 +129,7 @@ O(n+m) heap storage. This includes O(m+n²) time for flow decomposition. It
 avoids storing reachability, so a long chain still uses linear storage.
 
 The closure branch takes conservative
-O(n + m + (n+m) ceil(n/64) + n²(n+q)) time and
+O(n + m + (n+m) ceil(n/64) + q sqrt(n)) time and
 O(n ceil(n/64) + m + q) heap storage. Materializing q closure edges is part of
 the cost, even when the bitset computation is cheap. Matching stores both CSR
 directions, with two uint32 targets per closure edge; the closure bitset is
@@ -159,6 +177,7 @@ adjacency construction. The library uses auction bidding plus a Hopcroft-Karp
 finish; contenders use greedy Hopcroft-Karp, per-root Kuhn, pass-structured
 Kuhn, a full bid scan, a scan stopping at level zero, or a max_flow reduction.
 The max_flow comparison includes its network construction and certificate.
+The historical tables below predate the auction budget and shortest-layer finish.
 
 AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
@@ -301,16 +320,17 @@ library entry, with the same endpoint/count bounds and unspecified ties.
 They are runtime contenders, use explicit DFS stacks, and take O(L+R+m)
 storage. The Kuhn forms have O(L+R+Lm) worst-case time; the layered contender
 takes O(L+R+m sqrt(L+R)) time. Tests use an independent unit-capacity
-max_flow reduction as the cardinality oracle, certify pairs and covers,
-and classify edges by force/delete recomputation.
+max_flow reduction and a simple augmenting-path oracle for cardinality,
+certify pairs and covers, and classify edges by force/delete recomputation.
 
 ## How it works
 
 The auction phase queues free right vertices. Each bids for a minimum-level
 left neighbor, steals its partner and raises that left level by two. Exact
 levels are periodically rebuilt from free left vertices. Hopcroft-Karp then
-finishes from that partial matching, with full BFS labels and explicit-stack
-augmentations. Adjacencies are stable CSR arrays in both directions.
+finishes from that partial matching, stopping BFS at the shortest free-right
+layer and using explicit-stack augmentations restricted to that layer.
+Adjacencies are stable CSR arrays in both directions.
 
 An alternating BFS from free left vertices finds Z. The cover is L minus Z together
 with R intersect Z; its complement is independent. Equality of the cover and

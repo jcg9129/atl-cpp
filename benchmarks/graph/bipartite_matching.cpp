@@ -221,8 +221,8 @@ TEST_CASE("bipartite_matching contenders", "[bipartite_matching]") {
 		REQUIRE(lib.size == ex::bipartite_matching_by_hopcroft_karp(left, right, edges).size);
 		REQUIRE(lib.size == bipartite_matching_by_max_flow(left, right, edges));
 		REQUIRE(lib.size == ex::bipartite_matching_by_kuhn_passes(left, right, edges).size);
-		REQUIRE(lib.left_pair == bipartite_matching_by_bid_scan<false>(left, right, edges).left_pair);
-		REQUIRE(lib.left_pair == bipartite_matching_by_bid_scan<true>(left, right, edges).left_pair);
+		REQUIRE(lib.size == bipartite_matching_by_bid_scan<false>(left, right, edges).size);
+		REQUIRE(lib.size == bipartite_matching_by_bid_scan<true>(left, right, edges).size);
 
 		measure(std::string(name) + " | library", [&] { return g::bipartite_matching(left, right, edges).size; });
 		measure(std::string(name) + " | by bid scan full", [&] { return bipartite_matching_by_bid_scan<false>(left, right, edges).size; });
@@ -296,6 +296,21 @@ TEST_CASE("bipartite_matching contenders", "[bipartite_matching]") {
 			race(m == 1'000'000 ? "dense 3e3+3e3 m=1e6" : "dense 3e3+3e3 m=3e6", n, n, std::move(edges));
 		}
 	}
+
+	{
+		// Only left 0 has neighbors: parallel bids used to steal the same
+		// pair for a whole vertex-count period before the next relabel.
+		std::size_t const left = 40'000;
+		std::vector<g::arc<>> edges;
+		edges.reserve(2 * left);
+		for (std::size_t i = 0; i < left; ++i) {
+			edges.push_back({0, 0});
+			edges.push_back({0, 1});
+		}
+		REQUIRE(g::bipartite_matching(left, 2, edges).size == 1);
+		race("parallel star 4e4 to 2 m=8e4", left, 2, std::move(edges));
+	}
+
 	{
 		std::size_t const n = 2'000;
 		std::vector<g::arc<>> edges;

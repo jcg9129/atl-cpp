@@ -43,6 +43,38 @@ namespace {
 		REQUIRE(matched == r.size);
 	}
 
+	/** @brief Simple independent augmenting-path oracle for small active sides. */
+	[[nodiscard]] std::size_t augmenting_matching_size(std::size_t left, std::size_t right,
+													   std::vector<g::arc<>> const &edges) {
+		std::vector<std::vector<uint32>> adjacent(left);
+		for (auto const &e : edges) adjacent[e.from].push_back(e.to);
+		std::vector<uint32> owner(right, g::none);
+		std::vector<bool> seen(right);
+		auto const augment = [&](auto const &self, uint32 l) -> bool {
+			for (uint32 const w : adjacent[l]) {
+				if (seen[w]) continue;
+				seen[w] = true;
+				if (owner[w] == g::none || self(self, owner[w])) {
+					owner[w] = l;
+					return true;
+				}
+			}
+			return false;
+		};
+		std::size_t size = 0;
+		for (uint32 l = 0; l < left; ++l) {
+			std::ranges::fill(seen, false);
+			size += augment(augment, l);
+		}
+		return size;
+	}
+
+	void check_augmenting_oracle(std::size_t left, std::size_t right, std::vector<g::arc<>> const &edges) {
+		auto const matching = g::bipartite_matching(left, right, edges);
+		REQUIRE(matching.size == augmenting_matching_size(left, right, edges));
+		certify(left, right, edges, matching);
+	}
+
 	/** @brief Independent cardinality oracle via a unit-capacity flow reduction. */
 	[[nodiscard]] std::size_t flow_matching_size(std::size_t left, std::size_t right,
 												 std::vector<g::arc<>> const &edges) {
@@ -173,6 +205,129 @@ TEST_CASE("bipartite_matching: every contender on canonical and mid-size shapes"
 	}
 	std::ranges::shuffle(cycle, rng);
 	all(n, n, cycle);
+}
+
+TEST_CASE("bipartite_matching: parallel star and empty sides against augmenting paths", "[graph]") {
+	for (std::size_t const n : {std::size_t(1), std::size_t(4096), std::size_t(65536)}) {
+		CAPTURE(n);
+		std::vector<g::arc<>> edges;
+		for (std::size_t i = 0; i < n; ++i) {
+			edges.push_back({0, 0});
+			edges.push_back({0, 1});
+		}
+		check_augmenting_oracle(n, 2, edges);
+		for (auto &e : edges) std::swap(e.from, e.to);
+		check_augmenting_oracle(2, n, edges);
+	}
+	check_augmenting_oracle(0, 0, {});
+	check_augmenting_oracle(0, 100, {});
+	check_augmenting_oracle(100, 0, {});
+	check_augmenting_oracle(100, 200, {});
+}
+
+TEST_CASE("bipartite_matching: HK augments after a parallel bottleneck exhausts the auction", "[graph]") {
+	uint32 constexpr n = 256;
+	std::vector<g::arc<>> edges;
+	// This deficient component keeps one free right bidding on a costly
+	// row while the other component still needs a long augmentation.
+	for (int copy = 0; copy < 1024; ++copy) {
+		edges.push_back({0, 0});
+		edges.push_back({0, 1});
+	}
+	for (uint32 v = 0; v + 1 < n; ++v) {
+		edges.push_back({1 + v, 2 + v});
+		edges.push_back({1 + v, 3 + v});
+	}
+	edges.push_back({n, 2});
+	check_augmenting_oracle(n + 1, n + 2, edges);
+	REQUIRE(g::bipartite_matching(n + 1, n + 2, edges).size == n + 1);
+}
+
+TEST_CASE("bipartite_matching: HK finishes paths of different lengths", "[graph]") {
+	std::vector<g::arc<>> edges;
+	for (int copy = 0; copy < 4096; ++copy) {
+		edges.push_back({0, 0});
+		edges.push_back({0, 1});
+	}
+	uint32 left = 1, right = 2;
+	for (uint32 const length : {uint32(128), uint32(256), uint32(512)}) {
+		for (uint32 v = 0; v + 1 < length; ++v) {
+			edges.push_back({left + v, right + v});
+			edges.push_back({left + v, right + v + 1});
+		}
+		edges.push_back({left + length - 1, right});
+		left += length;
+		right += length;
+	}
+	check_augmenting_oracle(left, right, edges);
+	REQUIRE(g::bipartite_matching(left, right, edges).size == left);
+}
+
+TEST_CASE("bipartite_matching: exhaustive small graphs against augmenting paths", "[graph]") {
+	for (uint32 left = 0; left <= 3; ++left)
+		for (uint32 right = 0; right <= 3; ++right)
+			for (uint32 mask = 0; mask < (uint32(1) << (left * right)); ++mask) {
+				CAPTURE(left, right, mask);
+				std::vector<g::arc<>> edges;
+				for (uint32 l = 0; l < left; ++l)
+					for (uint32 w = 0; w < right; ++w)
+						if (mask & (uint32(1) << (l * right + w))) edges.push_back({l, w});
+				check_augmenting_oracle(left, right, edges);
+			}
+}
+
+TEST_CASE("bipartite_matching: adversarial families against augmenting paths", "[graph]") {
+	std::mt19937_64 rng(0x7a31);
+	for (int round = 0; round < 12; ++round) {
+		uint32 const n = 96 + uint32(rng() % 96);
+		std::vector<uint32> pl(n), pr(n);
+		for (uint32 v = 0; v < n; ++v) pl[v] = pr[v] = v;
+		std::ranges::shuffle(pl, rng);
+		std::ranges::shuffle(pr, rng);
+		for (int family = 0; family < 4; ++family) {
+			CAPTURE(round, family, n);
+			std::vector<g::arc<>> edges;
+			auto const add = [&](uint32 l, uint32 w) {
+				uint32 const copies = 1 + uint32(rng() % 4);
+				for (uint32 copy = 0; copy < copies; ++copy) edges.push_back({pl[l], pr[w]});
+			};
+			if (family == 0) {
+				// Nested neighborhoods stress bidding and relabeling with
+				// a unique perfect matching.
+				for (uint32 w = 0; w < n; ++w)
+					for (uint32 l = 0; l + w < n; ++l) add(l, w);
+			} else if (family == 1) {
+				// A long alternating cycle, with many parallel distractors.
+				for (uint32 v = 0; v < n; ++v) {
+					add(v, v);
+					add(v, (v + 1) % n);
+					if (rng() % 3 == 0) add(v, uint32(rng() % n));
+				}
+			} else if (family == 2) {
+				// Hall bottlenecks and isolated vertices on both sides.
+				for (uint32 v = 0; v < 8 * n; ++v) add(uint32(rng() % (n / 4)), uint32(rng() % (n - 3)));
+			} else {
+				// Disconnected blocks with opposite side imbalances.
+				for (uint32 v = 0; v < 8 * n; ++v) {
+					add(uint32(rng() % (n / 4)), uint32(rng() % (n / 2)));
+					add(n / 2 + uint32(rng() % (n / 2)), 3 * n / 4 + uint32(rng() % (n / 4)));
+				}
+			}
+			std::ranges::shuffle(edges, rng);
+			check_augmenting_oracle(n, n, edges);
+			// Repeat with a costly deficient component competing for the
+			// auction budget, so the finish also sees partial matchings.
+			for (auto &e : edges) {
+				++e.from;
+				e.to += 2;
+			}
+			for (uint32 copy = 0; copy < 4 * n; ++copy) {
+				edges.push_back({0, 0});
+				edges.push_back({0, 1});
+			}
+			check_augmenting_oracle(n + 1, n + 2, edges);
+		}
+	}
 }
 
 TEST_CASE("bipartite_matching: path cover and chain cover with antichain certificate", "[graph]") {

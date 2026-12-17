@@ -89,11 +89,27 @@ namespace atl::graph {
 			};
 
 			uint64 const period = uint64(left) + right;
+			uint64 const relabel_work = period + left_target.size();
+			// Allow several auction sweeps on ordinary inputs, but only linear
+			// work before HK. Charge complete bid rows and reserve V + m for
+			// each relabel (including its vertex scans), outside the edge loops.
+			uint64 budget = 32 * relabel_work;
 			uint64 ticks = 0;
+			std::size_t previous_size = 0;
+			// With an empty matching every left is free: lv is already exact.
 			while (live > 0 && size < lim) {
-				if (ticks == 0) global_relabel();
-				if (++ticks == period) ticks = 0;
+				if (ticks == period) {
+					if (size == previous_size || budget < relabel_work) break;
+					previous_size = size;
+					budget -= relabel_work;
+					global_relabel();
+					ticks = 0;
+				}
+				++ticks;
 				uint32 const w = pop();
+				uint64 const bid_work = right_offset[w + 1] - right_offset[w];
+				if (budget < bid_work) break; // leave the current matching intact
+				budget -= bid_work;
 				uint32 best = none;
 				uint64 best_lv = infinite_level;
 				for (uint32 k = right_offset[w]; k < right_offset[w + 1]; ++k)
@@ -114,34 +130,43 @@ namespace atl::graph {
 				lv[best] = best_lv + 2;
 			}
 
-			// Hopcroft-Karp finish: guarantees maximum cardinality. Phases label
-			// everything reachable (no first-free-level cutoff): full labels let
-			// the DFS harvest longer label-increasing paths too.
-			std::vector<uint32> dist(left), it(left), stack, chosen;
-			for (;;) {
-				std::ranges::fill(dist, none);
+			if (size == lim) {
+				r.size = size;
+				return r;
+			}
+
+			// Hopcroft-Karp: each phase blocks all shortest augmenting paths.
+			// Exclude isolated lefts so phase initialization costs O(m), even
+			// when V >> m; the one-time allocation/collection costs O(V).
+			std::vector<uint32> dist(left), it(left), stack, chosen, active;
+			for (uint32 l = 0; l < left; ++l)
+				if (left_offset[l] != left_offset[l + 1]) active.push_back(l);
+			while (size < lim) {
 				queue.clear();
-				for (uint32 l = 0; l < left; ++l)
+				for (uint32 const l : active) {
+					it[l] = left_offset[l];
+					dist[l] = none;
 					if (ml[l] == none) {
 						dist[l] = 0;
 						queue.push_back(l);
 					}
-				bool is_free_right_reachable = false;
+				}
+				uint32 shortest = none;
 				for (std::size_t at = 0; at < queue.size(); ++at) {
 					uint32 const l = queue[at];
+					if (dist[l] >= shortest) continue;
 					for (uint32 k = left_offset[l]; k < left_offset[l + 1]; ++k) {
 						uint32 const l2 = mr[left_target[k]];
 						if (l2 == none)
-							is_free_right_reachable = true;
-						else if (dist[l2] == none) {
+							shortest = dist[l] + 1;
+						else if (dist[l2] == none && dist[l] + 1 < shortest) {
 							dist[l2] = dist[l] + 1;
 							queue.push_back(l2);
 						}
 					}
 				}
-				if (!is_free_right_reachable) break;
-				std::ranges::copy(left_offset.begin(), left_offset.end() - 1, it.begin());
-				for (uint32 root = 0; root < left; ++root) {
+				if (shortest == none) break;
+				for (uint32 const root : active) {
 					if (ml[root] != none) continue;
 					stack.assign(1, root); // chosen[i] is the right vertex stack[i] picked
 					chosen.clear();
@@ -152,17 +177,19 @@ namespace atl::graph {
 							uint32 const w = left_target[it[l]++];
 							uint32 const l2 = mr[w];
 							if (l2 == none) {
+								if (dist[l] + 1 != shortest) continue;
 								chosen.push_back(w);
 								for (std::size_t i = stack.size(); i-- > 0;) {
 									ml[stack[i]] = chosen[i];
 									mr[chosen[i]] = stack[i];
 								}
+								++size;
 								stack.clear();
 								chosen.clear();
 								has_advanced = true;
 								break;
 							}
-							if (dist[l2] == dist[l] + 1) {
+							if (dist[l2] == dist[l] + 1 && dist[l2] < shortest) {
 								chosen.push_back(w);
 								stack.push_back(l2);
 								has_advanced = true;
@@ -177,7 +204,7 @@ namespace atl::graph {
 					}
 				}
 			}
-			for (uint32 l = 0; l < left; ++l) r.size += ml[l] != none;
+			r.size = size;
 			return r;
 		}
 	}
@@ -193,8 +220,8 @@ namespace atl::graph {
 	 * is preserved within adjacency rows; no input references are retained.
 	 * @pre Both side counts are less than `none`; the edge count is at most `none`
 	 * and endpoints are in range (asserted). Edge iteration is stable during the call.
-	 * @complexity O(V^2 (V + m)) conservative worst-case time for the uncapped
-	 * auction, V = left + right; the layered finish takes O(V + m sqrt(V)).
+	 * @complexity O(V + m sqrt(V)) worst-case time, V = left + right:
+	 * O(V + m) capped auction work plus O(V + m sqrt(V)) for Hopcroft-Karp.
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
 	 * million-vertex alternating paths. Auction levels and relabel periods use
@@ -518,7 +545,7 @@ namespace atl::graph {
 	 * @param edges Stable DAG edges, at most `none`, with endpoints in `[0, n)`.
 	 * @return Owning links and the minimum number of paths, `n - matching.size`.
 	 * @pre The size and endpoint bounds of bipartite_matching hold (asserted).
-	 * @complexity O(n^2 (n + m)) conservative time, O(n + m) heap storage, O(1) call stack.
+	 * @complexity O(n + m sqrt(n)) worst-case time, O(n + m) heap storage, O(1) call stack.
 	 */
 	template<edge_list EdgeList>
 	[[nodiscard]] constexpr path_cover minimum_path_cover(std::size_t n, EdgeList const &edges) {
@@ -706,7 +733,7 @@ namespace atl::graph {
 	 * (asserted). The closure branch runs only when every possible closure edge id fits uint32.
 	 * @complexity Cancellation: O(n^2 sqrt(m+n) + n(m+n)) time, O(n+m) heap
 	 * storage, including O(m+n^2) decomposition time. Closure:
-	 * O(n + m + (n+m) ceil(n/64) + n^2 (n+q)) conservative time,
+	 * O(n + m + (n+m) ceil(n/64) + q sqrt(n)) conservative time,
 	 * O(n ceil(n/64) + m + q) heap storage, where q is the closure edge count.
 	 * Dispatch uses O(1) time for sized ranges, O(m) otherwise. O(1) call stack.
 	 */
