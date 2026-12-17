@@ -1319,86 +1319,118 @@ namespace {
 	};
 
 	static_assert(g::dijkstra_queue<relaxation_failure_queue>);
-
-	struct relaxation_failure_edge {
-		g::vertex_id to;
-		int weight;
-		static inline bool fail = false;
-
-		relaxation_failure_edge(g::vertex_id v, int w) : to(v), weight(w) {}
-
-		relaxation_failure_edge(relaxation_failure_edge const &other) : to(other.to), weight(other.weight) {
-			if (weight == 1 && std::exchange(fail, false)) throw std::bad_alloc{};
-		}
-
-		relaxation_failure_edge(relaxation_failure_edge &&) = default;
-		relaxation_failure_edge &operator=(relaxation_failure_edge const &) = default;
-		relaxation_failure_edge &operator=(relaxation_failure_edge &&) = default;
-	};
 }
 
-TEST_CASE("Dijkstra failed improving queue insertion abandons all published distances", "[graph][reaudit-b3]") {
-	std::vector<std::vector<g::edge<int>>> rows{{{1, 7}, {1, 1}}, {}};
+TEST_CASE("Dijkstra failed improving queue insertion preserves published results", "[graph][reaudit-b4]") {
+	std::vector<std::vector<g::edge<int>>> rows{{{1, 0}}, {{2, 7}, {2, 1}}, {}};
 	for (bool finishes : {false, true}) {
 		relaxation_failure_queue queue;
 		auto view = g::dijkstra(rows, 0, queue);
 		auto cursor = view.begin();
+		if (!finishes) ++cursor;
+		auto const before = *cursor;
 		queue.fail = true;
 		if (finishes)
 			REQUIRE_THROWS_AS(view.finish(), std::bad_alloc);
 		else
 			REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
-		REQUIRE(cursor == view.end());
-		REQUIRE(view.rest().empty());
-		view.finish();
-		for (g::vertex_id v = 0; v < 2; ++v) {
-			REQUIRE_FALSE(view.reachable(v));
-			REQUIRE(view.distance(v) == (std::numeric_limits<int>::max)());
-			REQUIRE(view.parent(v) == g::none);
-			REQUIRE(view.path_to(v).empty());
-			REQUIRE(view.edges_to(v).empty());
+		REQUIRE(cursor != view.end());
+		REQUIRE((*cursor).vertex == before.vertex);
+		REQUIRE((*cursor).distance == view.distance(before.vertex));
+		REQUIRE((*cursor).parent == view.parent(before.vertex));
+		for (int repeat = 0; repeat < 2; ++repeat) {
+			REQUIRE(view.reachable(0));
+			REQUIRE(view.reachable(1));
+			REQUIRE(view.distance(0) == 0);
+			REQUIRE(view.distance(1) == 0);
+			REQUIRE(view.parent(1) == 0);
+			REQUIRE(&view.edge_to(1) == &rows[0][0]);
+			REQUIRE(view.path_to(1) == std::vector<g::vertex_id>{0, 1});
+			REQUIRE_FALSE(view.reachable(2));
+			REQUIRE(view.distance(2) == (std::numeric_limits<int>::max)());
+			REQUIRE(view.parent(2) == g::none);
+			REQUIRE(view.path_to(2).empty());
+			REQUIRE(view.edges_to(2).empty());
 		}
+		for (auto node : view.rest()) {
+			REQUIRE(node.distance == view.distance(node.vertex));
+			REQUIRE(node.parent == view.parent(node.vertex));
+		}
+		// finish() kept its frontier local: resumption can miss the failed improvement.
+		REQUIRE(view.distance(2) == (finishes ? 7 : 1));
+		REQUIRE(&view.edge_to(2) == &rows[1][finishes ? 0 : 1]);
+		REQUIRE(view.path_to(2) == std::vector<g::vertex_id>{0, 1, 2});
 		for (int repeat = 0; repeat < 2; ++repeat) {
 			std::size_t count = 0;
 			for (auto node : view) {
 				REQUIRE(node.distance == view.distance(node.vertex));
 				++count;
 			}
-			REQUIRE(count == 2);
-			REQUIRE(view.distance(1) == 1);
+			REQUIRE(count == 3);
+			REQUIRE(view.distance(2) == 1);
 		}
+		view.restart(0).finish();
+		REQUIRE(view.distance(2) == 1);
+		REQUIRE(&view.edge_to(2) == &rows[1][1]);
 	}
 }
 
-TEST_CASE("Dijkstra failed predecessor edge copy abandons the run", "[graph][reaudit-b3]") {
-	auto graph = g::implicit_graph(2, [](g::vertex_id v) {
-		std::vector<relaxation_failure_edge> row;
-		if (v == 0) {
-			row.emplace_back(1, 7);
-			row.emplace_back(1, 1);
+TEST_CASE("Dijkstra queue allocation failure preserves an untouched vertex", "[graph][reaudit-b4]") {
+	// Small domains use dense reset, so the injected allocation is in queue.push().
+	std::vector<std::vector<g::edge<int>>> rows{{{1, 7}, {2, 8}}, {}, {}};
+	auto check = [&](auto heap) {
+		auto view = g::dijkstra(rows, 0, std::move(heap));
+		auto cursor = view.begin();
+		graph_copy_test::allocations_before_failure = 0;
+		REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		for (int repeat = 0; repeat < 2; ++repeat) {
+			REQUIRE((*cursor).distance == view.distance(0));
+			REQUIRE(view.reachable(0));
+			REQUIRE_FALSE(view.reachable(2));
+			REQUIRE(view.distance(2) == (std::numeric_limits<int>::max)());
+			REQUIRE(view.parent(2) == g::none);
+			REQUIRE(view.path_to(2).empty());
 		}
-		return row;
-	});
-	for (bool indexed : {false, true}) {
-		auto check = [&](auto queue) {
-			auto view = g::dijkstra(graph, 0, std::move(queue));
-			auto cursor = view.begin();
-			relaxation_failure_edge::fail = true;
-			REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
-			REQUIRE(cursor == view.end());
-			REQUIRE(view.rest().empty());
-			REQUIRE_FALSE(view.reachable(0));
-			REQUIRE_FALSE(view.reachable(1));
-			REQUIRE(view.distance(1) == (std::numeric_limits<int>::max)());
-			view.restart(0).finish();
-			REQUIRE(view.distance(1) == 1);
-			REQUIRE(view.edge_to(1).weight == 1);
-		};
-		if (indexed)
-			check(atl::indexed_d_ary_heap<int>{});
-		else
-			check(atl::radix_heap<int, g::vertex_id>{});
-	}
+		for (auto node : view.rest()) REQUIRE(node.distance == view.distance(node.vertex));
+		REQUIRE(view.distance(1) == 7);
+		REQUIRE(view.distance(2) == 8);
+		view.restart(0).finish();
+		REQUIRE(view.distance(2) == 8);
+	};
+	check(atl::indexed_d_ary_heap<int>{});
+	check(atl::radix_heap<int, g::vertex_id>{});
+}
+
+TEST_CASE("Dijkstra sparse allocation failures keep touch reset consistent", "[graph][reaudit-b4]") {
+	std::vector<std::vector<g::edge<int>>> rows(256);
+	rows[0] = {{1, 7}, {2, 8}};
+	auto check = [&](auto heap, std::size_t successful_allocations) {
+		auto view = g::dijkstra(rows, 0, std::move(heap));
+		auto cursor = view.begin();
+		graph_copy_test::allocations_before_failure = successful_allocations;
+		REQUIRE_THROWS_AS(++cursor, std::bad_alloc);
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE((*cursor).distance == view.distance(0));
+		REQUIRE_FALSE(view.reachable(2));
+		REQUIRE(view.distance(2) == (std::numeric_limits<int>::max)());
+		REQUIRE(view.parent(2) == g::none);
+		if (successful_allocations != 0)
+			REQUIRE(g::detail::search_view_test_access::touched_size(view) > 1);
+		for (auto node : view) REQUIRE(node.distance == view.distance(node.vertex));
+		REQUIRE(view.distance(1) == 7);
+		REQUIRE(view.distance(2) == 8);
+		view.restart(3).finish();
+		REQUIRE(view.distance(3) == 0);
+		REQUIRE_FALSE(view.reachable(0));
+		REQUIRE_FALSE(view.reachable(1));
+		REQUIRE_FALSE(view.reachable(2));
+	};
+	// Fail touch-log growth, then queue insertion after a successful touch.
+	check(atl::indexed_d_ary_heap<int>{}, 0);
+	check(atl::indexed_d_ary_heap<int>{}, 2);
+	check(atl::radix_heap<int, g::vertex_id>{}, 0);
+	check(atl::radix_heap<int, g::vertex_id>{}, 1);
 }
 
 TEST_CASE("Dijkstra replacement sources can be materialized before restart", "[graph][reaudit-b3]") {

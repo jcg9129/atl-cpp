@@ -136,7 +136,10 @@ namespace atl::graph {
 	 * Views are move-only; clone() copies results and owns an independent queue.
 	 * A moved-from view is empty and restartable on the same graph. Beginning and
 	 * reseeding provide the basic exception guarantee; a successful restart clears
-	 * all state from a failed run.
+	 * all state from a failed run. After an iteration exception, queries remain
+	 * consistent with yielded settlements, but continuation may miss the failed
+	 * improvement. Use begin() or restart() for a correct search. Throwing copies
+	 * of owned predecessor edges leave the run unspecified.
 	 *
 	 * The graph and adjacency storage must remain alive and unchanged. Incoming
 	 * edges are borrowed when scans yield storage lvalues (including CSR spans),
@@ -310,7 +313,8 @@ namespace atl::graph {
 						if (next < distance[v]) {
 							if constexpr (RecordsTouches)
 								if (distance[v] == (std::numeric_limits<Dist>::max)()) record_touch(v);
-							distance[v] = next;
+							// Publish only after insertion succeeds; a spurious touch is harmless.
+							heap.push(next, v);
 							predecessors[v].parent = u;
 							if constexpr (indexes_edges)
 								predecessors[v].incoming = scan.index();
@@ -318,7 +322,7 @@ namespace atl::graph {
 								predecessors[v].incoming = std::addressof(e);
 							else
 								predecessors[v].incoming.emplace(std::forward<decltype(e)>(e));
-							heap.push(next, v);
+							distance[v] = next;
 						}
 					}
 				}
@@ -362,29 +366,12 @@ namespace atl::graph {
 			advance_run<Finishes, true>();
 		}
 
-		/** @brief Discard partial relaxations without consulting a possibly failed queue. */
-#if defined(__GNUC__)
-		[[gnu::noinline, gnu::cold]]
-#endif
-		constexpr void abandon() {
-			std::ranges::fill(distance_, (std::numeric_limits<Dist>::max)());
-			if constexpr (!uses_heap_marks) settled_.reset();
-			dense_reset_ = true;
-			current_ = {none, none, 0};
-			exhausted_ = has_begun_ = true;
-		}
-
 		template<bool Finishes>
 		ATL_ALWAYS_INLINE constexpr void advance() {
-			try {
-				if (dense_reset_) [[likely]]
-					advance_run<Finishes, false>();
-				else
-					advance_sparse<Finishes>();
-			} catch (...) {
-				abandon();
-				throw;
-			}
+			if (dense_reset_) [[likely]]
+				advance_run<Finishes, false>();
+			else
+				advance_sparse<Finishes>();
 		}
 
 		/** @brief Snapshot state and copy the queue, including when the source borrows it. */

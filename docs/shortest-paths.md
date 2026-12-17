@@ -191,9 +191,11 @@ the original search. Moved-from searches are valid and empty under the
 [graph view contract](graph.md#representations); `restart(...)`
 restores their vertex storage and starts a new run on the same graph.
 Reseeding, beginning and advancement provide the basic exception guarantee: the
-search stays valid after an allocation, queue, graph scan or predecessor edge
-copy exception. Failed advancement abandons the current run: `rest()` is empty,
-all vertices are unsettled, and distance and path queries report no results. If collecting replacement sources
+search stays valid after an allocation, queue or graph scan exception, and its
+queries agree with the settlements it yields. Continuing the same run may miss
+the failed improvement; use `begin()` again or `restart(...)` for a correct
+search. Copies of owned predecessor edges must not throw; a throwing edge copy
+leaves the run unspecified. If collecting replacement sources
 throws, the search has no sources or reached vertices, and every subsequent
 `begin()` is empty until a successful `restart(...)`. After other failures, a
 successful `begin()` or `restart(...)` restores the same state as a fresh search.
