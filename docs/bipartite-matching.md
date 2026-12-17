@@ -99,9 +99,22 @@ has matching's bound with L=R=n. Reconstruction takes O(n) time and storage.
 
 Chain cover takes conservative O(n + m + (n+m) ceil(n/64) + n²(n+q)) time and
 O(n ceil(n/64) + m + q) storage. Materializing q closure edges is part of the
-cost, even when the bitset computation is cheap. Use this for modest n: a
-chain has quadratic closure. All graph searches use heap queues or explicit
+cost, even when the bitset computation is cheap. Matching stores both CSR
+directions, with two uint32 targets per closure edge; the closure bitset is
+released before constructing the transpose. Use this for modest n: a chain
+has quadratic closure. All graph searches use heap queues or explicit
 stacks, with O(1) call stack on million-vertex paths. Allocation failures propagate.
+
+The experimental header `atl/experimental/graph/chain_cover_variants.hpp`
+provides `minimum_chain_cover_by_bounded_flow` and
+`minimum_chain_cover_by_cancellation` for comparison in
+`benchmarks/graph/dag_cover.cpp`. Both use lower-bounded flow on the original
+DAG and O(n+m) storage, returning a chain partition and maximum antichain.
+The first uses `bounded_min_flow`; the second starts from singleton paths
+and cancels flow in one `max_flow` call. Their conservative time bound is
+O(n² sqrt(m+n) + n(m+n)), including O(m+n²) path decomposition. They have
+stricter flow-network size bounds documented in that header. These contenders
+do not change the public function's closure-based implementation or bounds.
 
 ## Preconditions
 

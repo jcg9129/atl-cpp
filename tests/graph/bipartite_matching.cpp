@@ -1,9 +1,13 @@
 #include <atl/experimental/graph/bipartite_matching_variants.hpp>
+#include <atl/experimental/graph/chain_cover_variants.hpp>
 #include <atl/graph/bipartite_matching.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <catch2/catch.hpp>
 #include <cstddef>
+#include <forward_list>
 #include <limits>
 #include <random>
 #include <set>
@@ -50,7 +54,7 @@ namespace {
 }
 
 TEST_CASE("bipartite_matching: maximum and valid on random graphs", "[graph]") {
-	auto seed = GENERATE(take(10, random(uint64(0), std::numeric_limits<uint64>::max())));
+	auto seed = GENERATE(take(10, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	std::size_t const left = std::size_t(1 + rng() % 12), right = std::size_t(1 + rng() % 12);
 	std::size_t const m = std::size_t(rng() % 30);
@@ -170,7 +174,7 @@ TEST_CASE("bipartite_matching: every contender on canonical and mid-size shapes"
 }
 
 TEST_CASE("bipartite_matching: path cover and chain cover with antichain certificate", "[graph]") {
-	auto seed = GENERATE(take(10, random(uint64(0), std::numeric_limits<uint64>::max())));
+	auto seed = GENERATE(take(10, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	std::size_t const n = std::size_t(1 + rng() % 14);
 	std::vector reach(n, std::vector<bool>(n, false));
@@ -226,7 +230,7 @@ TEST_CASE("bipartite_matching: path cover and chain cover with antichain certifi
 }
 
 TEST_CASE("bipartite_matching: edge classification across all maximum matchings", "[graph]") {
-	auto seed = GENERATE(take(10, random(uint64(0), std::numeric_limits<uint64>::max())));
+	auto seed = GENERATE(take(10, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	std::size_t const left = std::size_t(1 + rng() % 8), right = std::size_t(1 + rng() % 8);
 	std::size_t const m = std::size_t(rng() % 18);
@@ -358,4 +362,173 @@ TEST_CASE("path cover documentation: cyclic input can still admit acyclic matche
 	auto matching = g::bipartite_matching(3, 3, edges);
 	REQUIRE(matching.size == 2);
 	REQUIRE(matching.left_pair == std::vector<g::vertex_id>{1, 2, g::none});
+}
+
+namespace {
+	using reach_matrix = std::vector<std::vector<uint8>>;
+
+	[[nodiscard]] reach_matrix dag_reachability(std::size_t n, std::vector<g::arc<>> const &edges) {
+		reach_matrix reach(n, std::vector<uint8>(n, 0));
+		for (auto const &edge : edges) reach[edge.from][edge.to] = 1;
+		for (std::size_t k = 0; k < n; ++k)
+			for (std::size_t u = 0; u < n; ++u)
+				for (std::size_t v = 0; v < n; ++v)
+					reach[u][v] |= reach[u][k] && reach[k][v];
+		return reach;
+	}
+
+	/** @brief Independent oracle: enumerate every vertex subset and maximize its incomparable size. */
+	[[nodiscard]] std::size_t brute_width(reach_matrix const &reach) {
+		std::size_t width = 0;
+		for (uint32 mask = 0; mask < (uint32(1) << reach.size()); ++mask) {
+			bool incomparable = true;
+			for (std::size_t u = 0; u < reach.size(); ++u)
+				for (std::size_t v = 0; v < reach.size(); ++v)
+					if ((mask >> u & 1) && (mask >> v & 1) && reach[u][v]) incomparable = false;
+			if (incomparable) width = (std::max)(width, std::size_t(std::popcount(mask)));
+		}
+		return width;
+	}
+
+	/** @brief Check full partition, mutual links, comparable neighbors and the Dilworth certificate. */
+	void certify_chain_cover(reach_matrix const &reach, g::chain_cover const &cover, std::size_t want) {
+		std::size_t const n = reach.size();
+		REQUIRE(cover.count == want);
+		REQUIRE(cover.next.size() == n);
+		REQUIRE(cover.prev.size() == n);
+		REQUIRE(cover.antichain.size() == n);
+		std::vector<uint8> seen(n, 0);
+		std::size_t starts = 0, antichain_size = 0;
+		for (uint32 v = 0; v < n; ++v) {
+			if (cover.prev[v] == g::none) {
+				++starts;
+				for (uint32 at = v; at != g::none; at = cover.next[at]) {
+					REQUIRE(at < n);
+					REQUIRE(!seen[at]); // also bounds traversal when malformed links contain a cycle
+					seen[at] = 1;
+					if (cover.next[at] != g::none) {
+						REQUIRE(cover.next[at] < n);
+						REQUIRE(cover.prev[cover.next[at]] == at);
+						REQUIRE(reach[at][cover.next[at]]);
+					}
+				}
+			}
+			REQUIRE(cover.antichain[v] <= 1);
+			antichain_size += cover.antichain[v];
+			for (uint32 u = 0; u < n; ++u)
+				if (cover.antichain[u] && cover.antichain[v]) REQUIRE(!reach[u][v]);
+		}
+		REQUIRE(starts == want);
+		REQUIRE(antichain_size == want);
+		REQUIRE(std::ranges::all_of(seen, [](uint8 value) { return value == 1; }));
+		REQUIRE(cover.chains().size() == want);
+	}
+
+	void compare_chain_covers(std::size_t n, std::vector<g::arc<>> const &edges, bool brute = false) {
+		auto const reach = dag_reachability(n, edges);
+		auto const old = g::minimum_chain_cover(n, edges);
+		auto const want = brute ? brute_width(reach) : old.count;
+		certify_chain_cover(reach, old, want);
+		certify_chain_cover(reach, ex::minimum_chain_cover_by_bounded_flow(n, edges), want);
+		certify_chain_cover(reach, ex::minimum_chain_cover_by_cancellation(n, edges), want);
+	}
+}
+
+TEST_CASE("chain cover: exhaustive DAGs through six vertices against subset oracle", "[graph][chain_cover]") {
+	// Every DAG has a topological numbering, so these include every DAG up to relabeling.
+	// Reverse the numbering on alternating inputs to exercise arbitrary vertex labels too.
+	for (uint32 n = 0; n <= 6; ++n) {
+		std::vector<g::arc<>> possible;
+		for (uint32 u = 0; u < n; ++u)
+			for (uint32 v = u + 1; v < n; ++v) possible.push_back({u, v});
+		for (uint32 mask = 0; mask < (uint32(1) << possible.size()); ++mask) {
+			CAPTURE(n, mask);
+			std::vector<g::arc<>> edges;
+			for (std::size_t i = 0; i < possible.size(); ++i)
+				if (mask >> i & 1) {
+					auto const edge = possible[i];
+					edges.push_back(mask % 2 ? g::arc<>{n - 1 - edge.from, n - 1 - edge.to} : edge);
+				}
+			compare_chain_covers(n, edges, true);
+		}
+	}
+}
+
+TEST_CASE("chain cover: random relabeled and canonical DAGs", "[graph][chain_cover]") {
+	std::mt19937 rng(9182);
+	for (uint32 n : {1U, 2U, 6U, 12U, 35U, 80U}) {
+		std::vector<g::arc<>> chain;
+		for (uint32 v = 1; v < n; ++v) chain.push_back({v, v - 1});
+		compare_chain_covers(n, chain, n <= 12);
+		compare_chain_covers(n, {}, n <= 12);
+		for (uint32 trial = 0; trial < 15; ++trial) {
+			std::vector<uint32> labels(n);
+			for (uint32 v = 0; v < n; ++v) labels[v] = v;
+			std::ranges::shuffle(labels, rng);
+			std::vector<g::arc<>> edges;
+			for (uint32 u = 0; u < n; ++u)
+				for (uint32 v = u + 1; v < n; ++v)
+					if (rng() % (trial % 3 + 2) == 0) {
+						edges.push_back({labels[u], labels[v]});
+						if (rng() % 4 == 0) edges.push_back(edges.back());
+					}
+			std::ranges::shuffle(edges, rng);
+			compare_chain_covers(n, edges, n <= 12);
+		}
+	}
+	for (uint32 width : {2U, 5U, 12U}) {
+		std::vector<g::arc<>> layered;
+		for (uint32 layer = 0; layer < 3; ++layer)
+			for (uint32 u = 0; u < width; ++u)
+				for (uint32 v = 0; v < width; ++v) layered.push_back({layer * width + u, (layer + 1) * width + v});
+		compare_chain_covers(4 * width, layered);
+	}
+	// Sharing the bottleneck is necessary: path cover has three paths, chain cover only two.
+	compare_chain_covers(5, {{0, 2}, {1, 2}, {2, 3}, {2, 4}}, true);
+}
+
+TEST_CASE("chain cover: bounded flow rejects cyclic and invalid inputs", "[graph][chain_cover]") {
+	std::vector<g::arc<>> const cycle{{0, 1}, {1, 0}};
+	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_bounded_flow(2, cycle); }));
+	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_cancellation(2, cycle); }));
+	std::vector<g::arc<>> const invalid{{0, 2}};
+	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_bounded_flow(2, invalid); }));
+	REQUIRE(atl_test::aborts([&] { (void)ex::minimum_chain_cover_by_cancellation(2, invalid); }));
+}
+
+TEST_CASE("chain cover: flow contenders support constexpr and forward ranges", "[graph][chain_cover]") {
+	static_assert([] {
+		std::array<g::arc<>, 4> const edges{{{0, 2}, {1, 2}, {2, 3}, {2, 4}}};
+		auto const bounded = ex::minimum_chain_cover_by_bounded_flow(5, edges);
+		auto const cancellation = ex::minimum_chain_cover_by_cancellation(5, edges);
+		return bounded.count == 2 && bounded.chains().size() == 2
+			&& cancellation.count == 2 && cancellation.chains().size() == 2;
+	}());
+	std::forward_list<g::arc<>> const edges{{4, 2}, {3, 2}, {2, 1}, {2, 0}, {2, 0}};
+	auto const reach = dag_reachability(5, {{4, 2}, {3, 2}, {2, 1}, {2, 0}});
+	certify_chain_cover(reach, ex::minimum_chain_cover_by_bounded_flow(5, edges), 2);
+	certify_chain_cover(reach, ex::minimum_chain_cover_by_cancellation(5, edges), 2);
+}
+
+TEST_CASE("chain cover: flow contenders on large chains and antichains", "[graph][chain_cover]") {
+	uint32 constexpr n = 50000;
+	std::vector<g::arc<>> edges;
+	for (uint32 v = 1; v < n; ++v) edges.push_back({v, v - 1});
+	auto const certify_large_cover = [](g::chain_cover const &cover, bool is_chain) {
+		REQUIRE(cover.count == (is_chain ? 1 : n));
+		std::size_t antichain_size = 0;
+		for (uint32 v = 0; v < n; ++v) {
+			REQUIRE(cover.next[v] == (is_chain && v > 0 ? v - 1 : g::none));
+			REQUIRE(cover.prev[v] == (is_chain && v + 1 < n ? v + 1 : g::none));
+			REQUIRE(cover.antichain[v] <= 1);
+			antichain_size += cover.antichain[v];
+		}
+		REQUIRE(antichain_size == cover.count);
+		REQUIRE(cover.chains().size() == cover.count);
+	};
+	certify_large_cover(ex::minimum_chain_cover_by_bounded_flow(n, edges), true);
+	certify_large_cover(ex::minimum_chain_cover_by_cancellation(n, edges), true);
+	edges.clear();
+	certify_large_cover(ex::minimum_chain_cover_by_bounded_flow(n, edges), false);
+	certify_large_cover(ex::minimum_chain_cover_by_cancellation(n, edges), false);
 }
