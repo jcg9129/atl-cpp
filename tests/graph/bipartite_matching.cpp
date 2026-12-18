@@ -552,8 +552,8 @@ TEST_CASE("chain cover: dispatch density and closure-id boundaries", "[graph][ch
 	static_assert(!g::detail::chain_cover_use_closure(n, threshold - 1));
 	static_assert(g::detail::chain_cover_use_closure(n, threshold));
 	static_assert(!g::detail::chain_cover_use_closure(0, 0));
-	static_assert(g::detail::chain_cover_use_closure(20000, std::size_t(20000) * 19999 / 2));
-	static_assert(g::detail::chain_cover_use_closure(92682, std::size_t(92682) * 92681 / 2));
+	static_assert(g::detail::chain_cover_use_closure(20000, std::size_t(uint64(20000) * 19999 / 2)));
+	static_assert(g::detail::chain_cover_use_closure(92682, std::size_t(uint64(92682) * 92681 / 2)));
 	static_assert(!g::detail::chain_cover_use_closure(92683, g::none)); // closure edge ids would overflow uint32
 	static_assert(!g::detail::chain_cover_use_closure(g::none - 1, g::none));
 	std::vector<g::arc<>> edges;

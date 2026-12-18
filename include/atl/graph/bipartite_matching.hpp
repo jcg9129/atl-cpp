@@ -626,9 +626,14 @@ namespace atl::graph {
 				arcs.push_back({2 * v, source, 1});
 				arcs.push_back({sink, 2 * v + 1, 1});
 			}
-			for (auto const &edge : std::ranges::subrange(std::ranges::begin(edges), std::ranges::end(edges))) {
-				atl_assert(graph::source(edge) < n && graph::target(edge) < n);
-				arcs.push_back({2 * graph::source(edge) + 1, 2 * graph::target(edge), wide});
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto const edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &edge = *edges_it;
+					atl_assert(graph::source(edge) < n && graph::target(edge) < n);
+					arcs.push_back({2 * graph::source(edge) + 1, 2 * graph::target(edge), wide});
+				}
 			}
 			// Check the cached original edges so debug validation does not walk
 			// the caller's range again. Dividing split endpoints restores the DAG.
