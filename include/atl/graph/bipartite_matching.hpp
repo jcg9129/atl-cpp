@@ -30,8 +30,81 @@ namespace atl::graph {
 	namespace detail {
 		// The default observer compiles away; tests pass optional hooks to
 		// count work, check shortest HK paths, and identify the scheduler winner.
+		// All internal observer hooks must return normally (must not throw).
 		struct matching_work_observer {
 			constexpr void operator()(bool, uint64) const noexcept {}
+		};
+
+		// Compact vertex ids/distances when every finite value is below uint16's
+		// sentinel. The wide representation keeps the full public vertex range.
+		struct matching_index_buffer {
+			bool narrow = false;
+			std::vector<uint16> compact;
+			std::vector<uint32> large;
+
+			struct reference {
+				matching_index_buffer &buffer;
+				std::size_t position;
+
+				constexpr operator uint32() const {
+					if (!buffer.narrow) return buffer.large[position];
+					uint32 const value = buffer.compact[position];
+					return value == (std::numeric_limits<uint16>::max)() ? none : value;
+				}
+
+				constexpr reference &operator=(uint32 value) {
+					if (buffer.narrow)
+						buffer.compact[position] = uint16(value);
+					else
+						buffer.large[position] = value;
+					return *this;
+				}
+			};
+
+			constexpr reference operator[](std::size_t position) { return {*this, position}; }
+
+			constexpr std::size_t size() const { return narrow ? compact.size() : large.size(); }
+
+			constexpr std::size_t capacity() const { return narrow ? compact.capacity() : large.capacity(); }
+
+			constexpr bool empty() const { return size() == 0; }
+
+			constexpr uint32 back() const { return narrow ? uint32(compact.back()) : large.back(); }
+
+			constexpr void reserve(std::size_t count) {
+				if (narrow)
+					compact.reserve(count);
+				else
+					large.reserve(count);
+			}
+
+			constexpr void resize(std::size_t count) {
+				if (narrow)
+					compact.resize(count);
+				else
+					large.resize(count);
+			}
+
+			constexpr void clear() {
+				if (narrow)
+					compact.clear();
+				else
+					large.clear();
+			}
+
+			constexpr void push_back(uint32 value) {
+				if (narrow)
+					compact.push_back(uint16(value));
+				else
+					large.push_back(value);
+			}
+
+			constexpr void pop_back() {
+				if (narrow)
+					compact.pop_back();
+				else
+					large.pop_back();
+			}
 		};
 
 		// Each engine owns its matching and scratch. A slice may end inside a
@@ -53,18 +126,20 @@ namespace atl::graph {
 				flip,
 				done
 			};
-			static constexpr uint64 infinite = (std::numeric_limits<uint64>::max)();
+			static constexpr uint32 infinite = none;
 			std::size_t left, right, limit;
 			std::vector<uint32> const &lo, &lt, &ro, &rt;
 			bool auction_first;
 			bipartite_matching_result result;
-			std::vector<uint64> level;
-			std::vector<uint32> queue, ring, dist, cursor, active;
+			// Half-distances: finite reachable labels are below left.
+			std::vector<uint32> level;
+			matching_index_buffer queue, dist;
+			std::vector<uint32> ring, cursor, active;
 			step state;
 			uint64 ticks = 0;
 			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0, active_count = 0;
 			uint32 edge = 0, vertex = 0, bidder = 0, best = none, shortest = none, chosen = none, root = 0;
-			uint64 best_level = infinite;
+			uint32 best_level = infinite;
 			bool row_open = false, initial_rights = true, all_left_active = false;
 
 			constexpr matching_engine(std::size_t l, std::size_t r, std::vector<uint32> const &left_offset,
@@ -74,11 +149,11 @@ namespace atl::graph {
 				: left(l), right(r), limit((std::min)({l, r, left_target.size(), cardinality_limit})), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
 				  auction_first(use_auction), result{0, std::vector<uint32>(l, none), std::vector<uint32>(r, none)},
 				  state(use_auction ? step::auction : step::greedy) {
+				queue.narrow = dist.narrow = left <= (std::numeric_limits<uint16>::max)();
 				if (limit == 0) {
 					state = step::done;
 				} else if (use_auction) {
 					level.resize(left);
-					queue.reserve(left);
 					ring.resize(right + 1);
 					for (uint32 w = 0; w < right; ++w) ring[w] = w;
 					tail = live = right;
@@ -96,8 +171,8 @@ namespace atl::graph {
 				++live;
 			}
 
-			// Main's right-first auction: identical bid order, tie selection and
-			// vertex-period relabels, with persistent state at slice boundaries.
+			// Main's FIFO right-first auction, discarding certified unreachable
+			// bidders at the half-distance cutoff; relabels keep the vertex period.
 			// Reserve whole rows outside the minimum-label edge loop.
 			template<typename ObserveWork>
 			constexpr void auction_slice(uint64 &allowance, ObserveWork &observe) {
@@ -109,6 +184,18 @@ namespace atl::graph {
 				auto local_ticks = ticks;
 				while (units != 0 && local_live != 0 && size != limit) {
 					if (local_ticks == period) {
+						// Reserve before touching relabel state; on failure all local
+						// auction progress must still be committed for resumption.
+						try {
+							queue.reserve(left);
+						} catch (...) {
+							head = local_head;
+							tail = local_tail;
+							live = local_live;
+							result.size = size;
+							ticks = local_ticks;
+							throw;
+						}
 						observe(true, period + lt.size());
 						if (units < 3 * uint64(left) + lt.size()) {
 							at = 0;
@@ -128,8 +215,8 @@ namespace atl::graph {
 							units -= 1 + uint64(lo[l + 1] - lo[l]);
 							for (uint32 k = lo[l]; k < lo[l + 1]; ++k) {
 								uint32 const u = mr[lt[k]];
-								if (u != none && level[u] > level[l] + 2) {
-									level[u] = level[l] + 2;
+								if (u != none && level[u] > level[l] + 1) {
+									level[u] = level[l] + 1;
 									queue.push_back(u);
 								}
 							}
@@ -140,7 +227,7 @@ namespace atl::graph {
 					if (initial_rights) {
 						// Original bidders are consecutive: reserve their entire
 						// affordable CSR prefix outside the bidder loop.
-						std::size_t end = right;
+						std::size_t end = local_head + std::size_t((std::min)(units, uint64(right - local_head)));
 						auto const cost = [&](std::size_t stop) {
 							return uint64(stop - local_head) + ro[stop] - ro[local_head];
 						};
@@ -160,7 +247,7 @@ namespace atl::graph {
 							uint32 const w = uint32(local_head++);
 							--local_live;
 							uint32 selected = none;
-							uint64 minimum_level = infinite;
+							uint32 minimum_level = uint32(left);
 							for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
 								if (level[rt[k]] < minimum_level) {
 									minimum_level = level[rt[k]];
@@ -177,7 +264,7 @@ namespace atl::graph {
 								++size;
 							ml[selected] = w;
 							mr[w] = selected;
-							level[selected] = minimum_level + 2;
+							level[selected] = minimum_level + 1;
 						}
 						uint64 const work = uint64(local_head - begin) + ro[local_head] - ro[begin];
 						units -= work;
@@ -199,7 +286,7 @@ namespace atl::graph {
 						if (++local_head == ring.size()) local_head = 0;
 						--local_live;
 						uint32 selected = none;
-						uint64 minimum_level = infinite;
+						uint32 minimum_level = uint32(left);
 						for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
 							if (level[rt[k]] < minimum_level) {
 								minimum_level = level[rt[k]];
@@ -216,7 +303,7 @@ namespace atl::graph {
 							++size;
 						ml[selected] = w;
 						mr[w] = selected;
-						level[selected] = minimum_level + 2;
+						level[selected] = minimum_level + 1;
 					}
 					units -= reserved - credit;
 					if (units == 0 || local_live == 0 || size == limit) break;
@@ -233,7 +320,7 @@ namespace atl::graph {
 					observe(true, work);
 					edge = ro[bidder];
 					best = none;
-					best_level = infinite;
+					best_level = uint32(left);
 					state = step::bid;
 					break;
 				}
@@ -291,7 +378,9 @@ namespace atl::graph {
 					state = step::done;
 				else if (pos == left) {
 					active_count = kept;
-					all_left_active = kept == left;
+					// Implicit ids also avoid an almost-full active list.
+					all_left_active = kept >= left - left / 2;
+					if (all_left_active) active_count = left;
 					if (!all_left_active) active.resize(kept);
 					queue.reserve(kept);
 					dist.resize(left);
@@ -316,7 +405,7 @@ namespace atl::graph {
 					case step::bid: {
 						uint32 const end = edge + uint32((std::min)(units, uint64(ro[bidder + 1] - edge)));
 						units -= end - edge;
-						uint64 minimum_level = best_level;
+						uint32 minimum_level = best_level;
 						uint32 selected = best;
 						for (uint32 k = edge; k < end; ++k)
 							if (level[rt[k]] < minimum_level) {
@@ -336,9 +425,9 @@ namespace atl::graph {
 								++result.size;
 							ml[best] = bidder;
 							mr[bidder] = best;
-							level[best] = best_level + 2;
+							level[best] = best_level + 1;
 						}
-						state = step::auction;
+						state = result.size == limit ? step::done : step::auction;
 						break;
 					}
 					case step::relabel_clear: {
@@ -384,8 +473,8 @@ namespace atl::graph {
 						units -= end - edge;
 						for (; edge < end; ++edge) {
 							uint32 const u = mr[lt[edge]];
-							if (u != none && level[u] > level[vertex] + 2) {
-								level[u] = level[vertex] + 2;
+							if (u != none && level[u] > level[vertex] + 1) {
+								level[u] = level[vertex] + 1;
 								queue.push_back(u);
 							}
 						}
@@ -426,7 +515,7 @@ namespace atl::graph {
 							uint32 const l = all_left_active ? uint32(at) : active[at];
 							dist[l] = none;
 							cursor[l] = lo[l];
-							if (ml[l] == none) {
+							if (ml[l] == none && lo[l] != lo[l + 1]) {
 								dist[l] = 0;
 								queue.push_back(l);
 							}
@@ -531,7 +620,7 @@ namespace atl::graph {
 						}
 						if (queue.empty()) {
 							++result.size;
-							state = step::roots;
+							state = result.size == limit ? step::done : step::roots;
 						}
 						break;
 					}
@@ -550,6 +639,8 @@ namespace atl::graph {
 		/**
 		 * @brief Maximum matching on two immutable CSR directions. Engines share
 		 * only adjacency, and B allocates its state after A's initial allowance.
+		 * Internal observer hooks must not throw. cardinality_limit must be a
+		 * proved upper bound on maximum cardinality.
 		 */
 		template<typename ObserveWork = matching_work_observer>
 		[[nodiscard]] constexpr bipartite_matching_result bipartite_matching_csr(std::size_t left, std::size_t right,
@@ -568,8 +659,8 @@ namespace atl::graph {
 			// At ratio r, total charged work is at most
 			// min((1 + 1/r) A + start, (r + 1) B + start), apart
 			// from one final slice. Geometric growth bounds that rounding
-			// by a constant fraction of work already performed. A preserves
-			// main's uncapped auction decisions. B alone supplies the
+			// by a constant fraction of work already performed. A keeps
+			// the auction uncapped. B alone supplies the
 			// O(V + m sqrt(V)) time bound; each engine uses O(V) scratch.
 			uint64 slice = 256;
 			bool finished = false, winner_a = false;
@@ -603,8 +694,8 @@ namespace atl::graph {
 	 * The greedy plus Hopcroft-Karp engine supplies the worst-case bound.
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
-	 * million-vertex alternating paths. Auction levels and relabel periods use
-	 * uint64: between relabels finite levels are below `4 * left + 2 * right + 2`.
+	 * million-vertex alternating paths. Auction labels use uint32 half-distances;
+	 * labels at least `left` prove unreachability. Relabel periods use uint64.
 	 * Allocation failures propagate.
 	 */
 	template<edge_list EdgeList>
@@ -643,6 +734,18 @@ namespace atl::graph {
 					right_target[cr[graph::target(e)]++] = graph::source(e);
 				}
 			}
+		}
+		if ((std::min)(active_left, active_right) == 1) {
+			// One edge attains the proven cardinality bound; no search is needed.
+			bipartite_matching_result result{1, std::vector<uint32>(left, none), std::vector<uint32>(right, none)};
+			for (uint32 l = 0; l < left; ++l)
+				if (left_offset[l] != left_offset[l + 1]) {
+					uint32 const w = left_target[left_offset[l]];
+					result.left_pair[l] = w;
+					result.right_pair[w] = l;
+					break;
+				}
+			return result;
 		}
 		return detail::bipartite_matching_csr(left, right, left_offset, left_target, right_offset, right_target,
 											  detail::matching_work_observer{}, (std::min)(active_left, active_right));

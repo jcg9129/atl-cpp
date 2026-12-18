@@ -93,8 +93,9 @@ Write L and R for the side counts, m for input edges, and q for closure edges.
 With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
 storage. Two independent resumable engines share the immutable CSR:
 
-- A uses main's uncapped right-first auction, with the same bidder order,
-  first-minimum tie selection and vertex-period global relabels.
+- A uses main's uncapped right-first auction, with FIFO bidder order,
+  first-minimum tie selection and vertex-period global relabels. Saturated
+  labels permit earlier discarding of proved unreachable bidders.
 - B uses left-first greedy initialization followed by textbook forward
   Hopcroft-Karp with a globally shortest free-right cutoff.
 
@@ -106,12 +107,16 @@ matching progress. The first engine to finish supplies the result; no matching
 or scratch is transferred between engines. B allocates its search scratch only
 if greedy initialization fails to reach the cardinality limit or match every
 nonisolated left. Its active-left list uses 32-bit vertex ids and is implicit
-when every left is nonisolated.
+when at least half the lefts are nonisolated; isolated rows are then skipped.
+The public CSR builder returns a single edge directly when its nonisolated
+counts prove a cardinality bound of one.
 
 A unit charges an edge inspection or a vertex, queue or stack operation,
 including relabel initialization. Long rows reserve chunks outside the edge
 loop. The first consecutive right bidders reserve an affordable CSR prefix
 using offset differences, with resumable state only for its boundary row.
+The reservation interval is bounded by the remaining units, so one-unit slices
+require constant reservation work.
 Every traversal and path flip has explicit persistent state and can
 pause within a row or an augmenting path. Completion checks that need no work
 are recognized before suspension. Allocation and initial array setup cost O(V),
@@ -119,7 +124,8 @@ separately from charged search work. The optional internal observer identifies
 whether B started, the winning engine and charged work per slice. Greedy work
 has its own hook; the legacy auction/relabel hook reports whole-row estimates,
 while `engine_work` reports actual charged work. The public API has no
-scheduler or algorithm policy parameters.
+scheduler or algorithm policy parameters. All internal observer hooks must
+return normally; throwing hooks do not have a recovery guarantee.
 
 Let A and B also denote the charged work each engine needs alone. Apart from
 initial array setup and final-slice rounding, total work is bounded by
@@ -132,16 +138,21 @@ B runs first within each pair of slices. If B finishes, A has received at most
 r times B's work plus its initial allowance. If A finishes, B is at most one
 slice ahead of its proportional share. The explicit rounding term is at most
 one final B slice; geometric growth bounds it by a constant fraction of prior
-work plus the first slice and integer rounding. Thus A preserves a comparison
-to main's auction on every graph, including families where both former capped
-racers needed many HK phases. This is a charged-work statement; instruction
-ratios also depend on each engine's cost per unit.
+work plus the first slice and integer rounding. Thus the race preserves a
+comparison to its standalone uncapped auction on every graph, including
+families where both former capped racers needed many HK phases. This is a
+charged-work statement; instruction comparisons with main also depend on
+saturation and each engine's cost per unit.
 
 A starts with exact zero labels, omitting the redundant relabel before any
 bid, and relabels after each vertex-count period of queue pops. There is no
-edge-work trigger, auction cap or HK handoff. Labels are nondecreasing lower
-bounds on alternating distance from free lefts; a finite stale label does not
-guarantee current reachability. Bidding selects only finite labels;
+edge-work trigger, auction cap or HK handoff. Between completed relabels and
+whenever bidding is enabled, labels are nondecreasing lower bounds on half the
+alternating distance from free lefts; a finite stale label does not guarantee
+current reachability. A shortest alternating path to a reachable left is simple
+and traverses at most L-1 matched edges. Thus a half-distance lower bound at
+least L proves unreachability. Labels use uint32, with L as a bidding cutoff
+and `none` for cleared unreachable labels. Bidding selects only labels below L;
 a free left keeps label zero. An unmatched right discarded because all its
 neighbors have infinite labels cannot reach a free left. When the free-right
 queue empties, no augmenting path remains. Reaching the minimum of the two
@@ -151,12 +162,15 @@ during its existing prefix sums and tightens that limit further. Closure
 matching obtains the same counts while building its transpose. An engine
 with a zero cardinality limit constructs only its result arrays. The terminal
 HK verification in main therefore needs no augmentations and is unnecessary
-here. Reusing the level, queue and ring
-buffers avoids allocations during the auction. A alone has main's conservative
-O(V²(V+m)) bound; the scheduler's worst-case bound comes from B.
+here. A reserves its left queue at the first relabel, before changing relabel
+state. Allocation failure preserves its completed bidding progress so that the
+engine can resume. Later relabels reuse the queue, level and ring buffers.
+A alone has main's conservative O(V²(V+m)) bound; the scheduler's worst-case
+bound comes from B.
 
 B counts nonisolated lefts during greedy and collects their ids only when
-isolated lefts require an explicit active list. It then runs forward BFS and
+fewer than half the lefts are nonisolated. Otherwise implicit ids scan at most
+twice the number of nonisolated lefts per phase. It then runs forward BFS and
 current-edge DFS. BFS stops at the globally shortest free-right layer, and DFS
 augments exclusively at that terminal layer. There is no permanent retirement
 or reverse reachability pass. Each phase finds a maximal collection of
@@ -169,12 +183,15 @@ m nonisolated lefts; isolated vertices cost only O(V) at setup. B consequently
 takes O(V + m sqrt(V)) time, including greedy initialization. Since B receives
 a fixed positive work share after a fixed prefix, the race has the same
 worst-case bound. Both engines use O(V) scratch beyond the shared CSR. A owns
-two pair arrays, 64-bit labels, a left queue and a right ring. B adds two independent pair arrays
-and, only when HK is necessary, 32-bit arrays for the queue/stack, distances
-and current edges. A 32-bit active-left list is added only when isolated lefts
-require it. The list and queue are sized for nonisolated lefts.
-There are no phase-dependent allocations. Searches and path flips use
-explicit heap stacks.
+two pair arrays, 32-bit half-distance labels, a deferred left queue and a right
+ring. B adds two independent pair arrays and, only when HK is necessary,
+arrays for the queue/stack, distances and current edges. Both engines use 16-bit queue entries when all left ids
+fit below the 16-bit sentinel; B then also uses 16-bit distances. Larger
+graphs retain 32-bit entries. Current-edge offsets remain 32-bit. A 32-bit
+active-left list is added only when fewer than half the lefts are nonisolated.
+B's list and queue are sized for nonisolated lefts. After the first relabel
+and HK setup, subsequent phases require no allocations. Searches and path
+flips use explicit heap stacks.
 
 The three matching companions take O(L + R + m) time and storage. Path cover
 takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
@@ -229,9 +246,9 @@ Documented only: iteration remains stable through a call, and a supplied
 matching is valid, mutually consistent and maximum for that graph. Its size
 field must agree with its pairs. The cover-size assertion detects a nonmaximum
 **valid** matching; it does not validate arbitrary malformed arrays. Reconstruct
-only unmodified links describing a partition. Auction levels and relabel
-periods use uint64; between relabels finite levels are below 4L+2R+2. No arithmetic
-assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
+only unmodified links describing a partition. Auction relabel periods use
+uint64; labels use uint32 half-distances and bidding ignores labels at least L.
+No arithmetic assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
 ## Measured performance
 
