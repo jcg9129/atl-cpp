@@ -2,6 +2,7 @@
 #include <atl/graph/concepts.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/detail/edge_count.hpp>
+#include <atl/graph/max_flow.hpp>
 #include <atl/graph/partition.hpp>
 #include <atl/graph/scc.hpp>
 #include <atl/graph/traversal.hpp>
@@ -407,13 +408,12 @@ namespace atl::graph {
 		 *        one bitset row per vertex, filled in reverse topological order
 		 *        so every edge to a not-yet-reached target costs n/64 word-ORs (an edge
 		 *        to a reached one is skipped: its row is already contained).
-		 * @pre @p edges form a DAG on `[0, n)` (both asserted)
+		 * @pre @p edges form a DAG on `[0, n)` (both asserted); @p m is the checked edge count.
 		 * @complexity O(n + m + (n + m) ceil(n/64) + q) time and O(n ceil(n/64) + m + q) storage, where q is the closure edge count
 		 */
 		template<edge_list EdgeList>
-		[[nodiscard]] constexpr std::pair<std::vector<uint32>, std::vector<uint32>> closure_csr(std::size_t n,
-																								EdgeList const &edges) {
-			auto const m = detail::checked_edge_count(edges, none);
+		[[nodiscard]] constexpr std::pair<std::vector<uint32>, std::vector<uint32>> closure_csr(
+			std::size_t n, EdgeList const &edges, std::size_t m) {
 			atl_assert(n < none && m <= none);
 			std::vector<uint32> offset(n + 1, 0), to(m);
 			std::vector<uint32> indegree(n, 0);
@@ -553,45 +553,169 @@ namespace atl::graph {
 		}
 	};
 
+	namespace detail {
+		/** @brief Decompose an integral covering flow, keeping each vertex on its first path. */
+		template<typename Arc, flow_value Flow>
+		[[nodiscard]] constexpr chain_cover chain_cover_from_flow(std::size_t n, std::vector<Arc> const &arcs,
+																  max_flow_result<Flow> flow) {
+			uint32 const source = uint32(2 * n), sink = source + 1;
+			chain_cover result{std::size_t(flow.value), std::vector<uint32>(n, none),
+							   std::vector<uint32>(n, none), std::vector<uint8>(n, 0)};
+			for (uint32 v = 0; v < n; ++v)
+				result.antichain[v] = flow.source_side[2 * v] && !flow.source_side[2 * v + 1];
+
+			std::vector<uint32> offset(2 * n + 3, 0), index(arcs.size());
+			for (auto const &arc : arcs) ++offset[arc.from + 1];
+			for (std::size_t v = 0; v < 2 * n + 2; ++v) offset[v + 1] += offset[v];
+			std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
+			for (uint32 i = 0; i < arcs.size(); ++i) index[cursor[arcs[i].from]++] = i;
+			cursor.assign(offset.begin(), offset.end() - 1);
+			std::vector<uint8> seen(n, 0);
+			for (std::size_t chain = 0; chain < result.count; ++chain) {
+				uint32 last = none;
+				for (uint32 at = source; at != sink;) {
+					if (at < source && at % 2 == 0 && !seen[at / 2]) {
+						uint32 const v = at / 2;
+						seen[v] = 1;
+						if (last != none) {
+							result.next[last] = v;
+							result.prev[v] = last;
+						}
+						last = v;
+					}
+					while (cursor[at] < offset[at + 1] && flow.edge_flow[index[cursor[at]]] == 0) ++cursor[at];
+					atl_assert(cursor[at] < offset[at + 1]);
+					uint32 const edge_index = index[cursor[at]];
+					--flow.edge_flow[edge_index];
+					at = arcs[edge_index].to;
+				}
+				atl_assert(last != none);
+			}
+			return result;
+		}
+
+		/**
+		 * @brief Minimum covering flow on the original DAG, starting from n singleton paths.
+		 *
+		 * Cancel as much flow as possible from sink to source in the singleton
+		 * cover's residual. Forward source/sink arcs can be omitted: they only
+		 * return to the cancellation source or leave its unreachable sink. Every
+		 * cancellation source edge has capacity one, so int32 arithmetic suffices.
+		 * The split edges have lower bound one; all other original capacities
+		 * are n+1, exceeding the cover size. Thus the minimum-flow cut's forward
+		 * split edges certify a maximum antichain. Decompose the integral flow
+		 * into paths, retaining each vertex only on its first path: skipping
+		 * repeated vertices preserves reachability. An empty path would imply
+		 * a smaller cover than the minimum flow, so every path yields a chain.
+		 * @pre Stable DAG edges with endpoints in [0,n), n < 2^30-1 and
+		 * m+3n <= UINT32_MAX/2 (asserted, as is acyclicity); m is the checked edge count.
+		 * @return Minimum partition and maximum antichain, with unspecified ties.
+		 * @complexity O(n^2 sqrt(m+n) + n(m+n)) time, O(n+m) heap storage,
+		 * O(1) call stack; decomposition takes O(m+n^2) time.
+		 */
+		template<edge_list EdgeList>
+		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_cancellation(std::size_t n, EdgeList const &edges, std::size_t m) {
+			atl_assert(n < (std::size_t(1) << 30) - 1);
+			atl_assert(uint64(2) * (uint64(m) + uint64(3) * n) <= none);
+			uint32 const source = uint32(2 * n), sink = source + 1;
+			int32 const wide = int32(n) + 1;
+			std::vector<graph::flow_arc<int32>> arcs;
+			arcs.reserve(m + 3 * n);
+			for (uint32 v = 0; v < n; ++v) {
+				arcs.push_back({2 * v, 2 * v + 1, wide - 1});
+				arcs.push_back({2 * v, source, 1});
+				arcs.push_back({sink, 2 * v + 1, 1});
+			}
+			{
+				auto edges_it = std::ranges::begin(edges);
+				auto const edges_last = std::ranges::end(edges);
+				for (; edges_it != edges_last; ++edges_it) {
+					auto const &edge = *edges_it;
+					atl_assert(graph::source(edge) < n && graph::target(edge) < n);
+					arcs.push_back({2 * graph::source(edge) + 1, 2 * graph::target(edge), wide});
+				}
+			}
+			// Check the cached original edges so debug validation does not walk
+			// the caller's range again. Dividing split endpoints restores the DAG.
+			atl_assert(detail::acyclic(n, arcs | std::views::drop(3 * n) | std::views::transform([](graph::flow_arc<int32> const &edge) {
+											  return graph::arc<>{edge.from / 2, edge.to / 2};
+										  })));
+			auto flow = graph::max_flow(2 * n + 2, arcs, sink, source);
+			flow.value = int32(n) - flow.value;
+			for (auto &side : flow.source_side) side = uint8(1 - side);
+			for (std::size_t v = 0; v < n; ++v) {
+				++flow.edge_flow[3 * v];
+				for (std::size_t const index : {3 * v + 1, 3 * v + 2}) {
+					flow.edge_flow[index] = 1 - flow.edge_flow[index];
+					std::swap(arcs[index].from, arcs[index].to);
+				}
+			}
+			return detail::chain_cover_from_flow(n, arcs, std::move(flow));
+		}
+
+		/** @brief Match the reachability closure and extract its Dilworth certificate. */
+		template<edge_list EdgeList>
+		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_closure(std::size_t n, EdgeList const &edges, std::size_t m) {
+			// one closure CSR serves the matching and the cover; only the right
+			// side's adjacency is derived (a transpose, already in left order)
+			auto const [offset, to] = detail::closure_csr(n, edges, m);
+			std::vector<uint32> in_offset(n + 1, 0), in_from(to.size());
+			for (auto const v : to) ++in_offset[v + 1];
+			for (std::size_t v = 0; v < n; ++v) in_offset[v + 1] += in_offset[v];
+			{
+				std::vector<uint32> cursor(in_offset.begin(), in_offset.end() - 1);
+				for (uint32 u = 0; u < n; ++u)
+					for (uint32 k = offset[u]; k < offset[u + 1]; ++k) in_from[cursor[to[k]]++] = u;
+			}
+			auto match = detail::bipartite_matching_csr(n, n, offset, to, in_offset, in_from);
+			// the antichain: both split copies outside the cover (König)
+			auto const cover = detail::vertex_cover_csr(n, n, offset, to, match);
+			chain_cover r{n - match.size, std::move(match.left_pair), std::move(match.right_pair),
+						  std::vector<uint8>(n, 0)};
+			for (uint32 v = 0; v < n; ++v) r.antichain[v] = !cover.left[v] && !cover.right[v];
+			return r;
+		}
+
+		/** @brief Choose the dense method using input counts only; m <= none. */
+		[[nodiscard]] constexpr bool chain_cover_use_closure(std::size_t n, std::size_t m) {
+			// closure edge ids are uint32: at most n (n - 1) / 2 closure edges must fit
+			if (n == 0 || uint64(n) * (n - 1) / 2 > none) return false;
+			// Measured crossover: closure wins once about two ninths of all vertex
+			// pairs are input edges, at every tested size. Its at most n^2 / 2
+			// closure edges then stay within a constant factor of the input, and
+			// cancellation's flow network needs more memory than the closure.
+			// n < 2^17 here and m <= none keep both products within uint64.
+			return 9 * uint64(m) >= uint64(n) * n;
+		}
+	}
+
 	/**
 	 * @brief Minimum chain cover and maximum antichain of a DAG's reachability
-	 *        poset — Dilworth's theorem, constructively: the transitive
-	 *        closure is computed internally (bitset rows in reverse
-	 *        topological order), the split-graph matching on the closure walks
-	 *        the chains, and the antichain is the vertices whose *both* split
-	 *        copies lie in the @ref atl::graph::maximum_independent_set of the closure's
-	 *        split graph (König). The two certify each other: any antichain is
-	 *        at most any chain cover's size, and these are equal.
+	 *        poset. Dense inputs use split-graph
+	 *        matching on the transitive closure; other inputs cancel a covering
+	 *        flow on the original DAG. Both construct owning partition links
+	 *        and a maximum antichain. The two certify each other by Dilworth's
+	 *        theorem: every antichain is at most every chain cover's size,
+	 *        and these are equal. Choices among optimal results are unspecified.
 	 * @pre @p edges form a DAG (assert-checked in debug builds).
 	 * @tparam EdgeList Const forward edge range.
 	 * @param n Number of vertices, less than `none`.
 	 * @param edges Stable DAG edges, at most `none`, with endpoints in `[0, n)`.
 	 * @return Owning chain links and a maximum-antichain mask of `count` vertices.
-	 * @pre The bitset allocation `n * ceil(n/64)` fits `vector<uint64>::max_size()`,
-	 * and the closure has at most `none` edges (asserted).
-	 * @complexity O(n + m + (n + m) ceil(n/64) + n^2 (n + q)) conservative time,
-	 * O(n ceil(n/64) + m + q) heap storage, O(1) call stack; q is the closure edge count.
+	 * @pre On the cancellation branch, n < 2^30-1 and m+3n <= UINT32_MAX/2
+	 * (asserted). The closure branch runs only when every possible closure edge id fits uint32.
+	 * @complexity Cancellation: O(n^2 sqrt(m+n) + n(m+n)) time, O(n+m) heap
+	 * storage, including O(m+n^2) decomposition time. Closure:
+	 * O(n + m + (n+m) ceil(n/64) + n^2 (n+q)) conservative time,
+	 * O(n ceil(n/64) + m + q) heap storage, where q is the closure edge count.
+	 * Dispatch uses O(1) time for sized ranges, O(m) otherwise. O(1) call stack.
 	 */
 	template<edge_list EdgeList>
 	[[nodiscard]] constexpr chain_cover minimum_chain_cover(std::size_t n, EdgeList const &edges) {
-		// one closure CSR serves the matching and the cover; only the right
-		// side's adjacency is derived (a transpose, already in left order)
-		auto const [offset, to] = detail::closure_csr(n, edges);
-		std::vector<uint32> in_offset(n + 1, 0), in_from(to.size());
-		for (auto const v : to) ++in_offset[v + 1];
-		for (std::size_t v = 0; v < n; ++v) in_offset[v + 1] += in_offset[v];
-		{
-			std::vector<uint32> cursor(in_offset.begin(), in_offset.end() - 1);
-			for (uint32 u = 0; u < n; ++u)
-				for (uint32 k = offset[u]; k < offset[u + 1]; ++k) in_from[cursor[to[k]]++] = u;
-		}
-		auto match = detail::bipartite_matching_csr(n, n, offset, to, in_offset, in_from);
-		// the antichain: both split copies outside the cover (König)
-		auto const cover = detail::vertex_cover_csr(n, n, offset, to, match);
-		chain_cover r{n - match.size, std::move(match.left_pair), std::move(match.right_pair),
-					  std::vector<uint8>(n, 0)};
-		for (uint32 v = 0; v < n; ++v) r.antichain[v] = !cover.left[v] && !cover.right[v];
-		return r;
+		auto const m = detail::checked_edge_count(edges, none);
+		atl_assert(n < none);
+		if (detail::chain_cover_use_closure(n, m)) return detail::minimum_chain_cover_by_closure(n, edges, m);
+		return detail::minimum_chain_cover_by_cancellation(n, edges, m);
 	}
 
 	/**

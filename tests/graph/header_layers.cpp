@@ -1,5 +1,13 @@
-#include <atl/graph/min_cost_flow_cost_scaling.hpp>
+#include <atl/graph/bipartite_matching.hpp>
 #include <array>
+
+// Instantiate chain cover before any other flow header is included directly.
+inline auto chain_cover_before_flow_extensions() {
+	std::array<atl::graph::arc<>, 4> const edges{{{0, 2}, {1, 2}, {2, 3}, {2, 4}}};
+	return atl::graph::minimum_chain_cover(5, edges);
+}
+
+#include <atl/graph/min_cost_flow_cost_scaling.hpp>
 #include <concepts>
 
 // Instantiate the public surface before the other solvers arrive.
@@ -22,4 +30,10 @@ TEST_CASE("min cost flow headers compose after early cost scaling instantiation"
 	REQUIRE(early.cost == simplex.cost);
 	REQUIRE(capacity.cost == simplex.cost);
 	REQUIRE(atl::graph::min_cost_flow_potentials(2, edges, early.edge_flow).size() == 2);
+}
+
+TEST_CASE("chain cover headers compose before flow extensions", "[graph][header_layers]") {
+	auto const cover = chain_cover_before_flow_extensions();
+	REQUIRE(cover.count == 2);
+	REQUIRE(cover.chains().size() == 2);
 }

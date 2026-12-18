@@ -3,7 +3,8 @@
  * @brief Races reverse-topological bitsets with arc or CSR output, reached-target
  * skipping and target ordering, Floyd-Warshall and per-source DFS; also races
  * scatter versus bucket CSR construction and complete chain covers with shared
- * CSR or materialized arcs. Measures complete-operation latency including
+ * CSR or materialized arcs, and lower-bounded flow on the original DAG.
+ * Measures complete-operation latency including
  * allocation on sparse, dense, chain and complete DAGs. Xeon Platinum 8280,
  * GCC 15.2, RelWithDebInfo, assertions off, 2026-10-15,
  * -O2 -g -DNDEBUG -std=c++23 (native adds -march=native): dense n=5000
@@ -11,6 +12,7 @@
  * chain cover 24.8 / 24.2 versus arc lists 80.7 / 72.8.
  * Full tables: docs/bipartite-matching.md.
  */
+#include <atl/experimental/graph/chain_cover_variants.hpp>
 #include <atl/graph/bipartite_matching.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/counting_sort.hpp>
@@ -195,7 +197,7 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 	auto phases = [&](std::string const &name, std::size_t n, std::vector<g::arc<>> const &edges) {
 		auto const a = transitive_closure_by_topological_bitsets<false, false>(n, edges);
 		{
-			auto const [offset, to] = g::detail::closure_csr(n, edges);
+			auto const [offset, to] = g::detail::closure_csr(n, edges, edges.size());
 			REQUIRE(to.size() == a.size());
 			for (uint32 u = 0, k = 0; u < n; ++u)
 				for (; k < offset[u + 1]; ++k) REQUIRE((a[k].from == u && a[k].to == to[k]));
@@ -205,7 +207,7 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 		};
 		REQUIRE(same(transitive_closure_by_topological_bitsets<true, false>(n, edges)));
 		REQUIRE(same(transitive_closure_by_topological_bitsets<true, true>(n, edges)));
-		measure(name + " | closure: library", [&] { return g::detail::closure_csr(n, edges).second.size(); });
+		measure(name + " | closure: library", [&] { return g::detail::closure_csr(n, edges, edges.size()).second.size(); });
 		measure(name + " | closure: by topological bitsets", [&] { return transitive_closure_by_topological_bitsets<false, false>(n, edges).size(); });
 		measure(name + " | closure: by topological bitsets skip", [&] { return transitive_closure_by_topological_bitsets<true, false>(n, edges).size(); });
 		measure(name + " | closure: by topological bitsets nearest first", [&] { return transitive_closure_by_topological_bitsets<true, true>(n, edges).size(); });
@@ -221,11 +223,16 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 		measure(name + " | phase: independent set on the closure", [&] { return g::maximum_independent_set(n, n, a, match).size; });
 		{
 			auto const cc = g::minimum_chain_cover(n, edges);
+			REQUIRE(atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count == cc.count);
+			REQUIRE(g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count == cc.count);
 			std::size_t antichain = 0;
 			for (auto const x : cc.antichain) antichain += x;
 			REQUIRE(cc.count + antichain == minimum_chain_cover_by_arc_lists(n, edges));
 		}
 		measure(name + " | minimum_chain_cover library", [&] { return g::minimum_chain_cover(n, edges).count; });
+		measure(name + " | minimum_chain_cover by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count; });
+		measure(name + " | minimum_chain_cover by bounded flow", [&] { return atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count; });
+		measure(name + " | minimum_chain_cover by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count; });
 		measure(name + " | minimum_chain_cover by arc lists", [&] { return minimum_chain_cover_by_arc_lists(n, edges); });
 	};
 
@@ -302,5 +309,56 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 		for (uint32 i = 0; i < n; ++i)
 			for (uint32 j = i + 1; j < n; ++j) edges.push_back({i, j});
 		phases("complete n=2e3", n, edges);
+	}
+}
+
+// Large closure-sensitive inputs are opt-in; run with a process memory limit.
+TEST_CASE("chain cover: original DAG flow contenders", "[chain_cover][.large]") {
+	std::mt19937 rng(1);
+	auto const race = [](std::string const &name, std::size_t n, std::vector<g::arc<>> const &edges, bool include_closure = true) {
+		auto const candidate = g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size());
+		REQUIRE(atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count == candidate.count);
+		if (include_closure) {
+			REQUIRE(g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count == candidate.count);
+			measure(name + " | by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count; });
+		}
+		measure(name + " | library", [&] { return g::minimum_chain_cover(n, edges).count; });
+		measure(name + " | by bounded flow", [&] { return atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count; });
+		measure(name + " | by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count; });
+	};
+	for (std::size_t n : {std::size_t(1000), std::size_t(5000), std::size_t(20000)}) {
+		rng.seed(1);
+		std::vector<g::arc<>> edges;
+		for (std::size_t i = 0; i < 4 * n; ++i) {
+			uint32 const u = uint32(rng() % (n - 1));
+			edges.push_back({u, u + 1 + uint32(rng() % (n - 1 - u))});
+		}
+		race("random n=" + std::to_string(n) + " m=4n", n, edges);
+	}
+	for (std::size_t n : {std::size_t(20000), std::size_t(50000)}) {
+		std::vector<g::arc<>> edges;
+		for (uint32 v = 0; v + 1 < n; ++v) edges.push_back({v, v + 1});
+		// The two closure CSR directions exceed the run budget at 50k.
+		race("chain n=" + std::to_string(n), n, edges, n < 50000);
+	}
+	{
+		uint32 constexpr width = 1000, layers = 20;
+		rng.seed(1);
+		std::vector<g::arc<>> edges;
+		for (uint32 layer = 0; layer + 1 < layers; ++layer)
+			for (uint32 u = 0; u < width; ++u)
+				for (uint32 i = 0; i < 8; ++i)
+					edges.push_back({layer * width + u, (layer + 1) * width + uint32(rng() % width)});
+		race("layered width=1000 layers=20 degree=8", width * layers, edges);
+	}
+	{
+		uint32 constexpr n = 2000;
+		rng.seed(1);
+		std::vector<g::arc<>> edges;
+		for (std::size_t i = 0; i < 1000000; ++i) {
+			uint32 const u = uint32(rng() % (n - 1));
+			edges.push_back({u, u + 1 + uint32(rng() % (n - 1 - u))});
+		}
+		race("dense n=2000 m=1000000", n, edges);
 	}
 }
