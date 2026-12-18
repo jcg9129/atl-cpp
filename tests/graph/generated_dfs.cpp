@@ -651,7 +651,7 @@ TEST_CASE("generated DFS rows: trivial arrays regenerate and vectors retain thei
 	g::implicit_graph const arrays(5, neighbors);
 	static_assert(!g::detail::retains_dfs_rows<decltype(arrays)>);
 	run(arrays);
-	REQUIRE(calls == (engine == 3 ? 10 : 9));
+	REQUIRE(calls == (engine == 3 ? std::size_t(10) : std::size_t(9)));
 	calls = 0;
 	g::implicit_graph const vectors(5, [&](g::vertex_id v) {
 		auto const row = neighbors(v);
@@ -659,7 +659,7 @@ TEST_CASE("generated DFS rows: trivial arrays regenerate and vectors retain thei
 	});
 	static_assert(g::detail::retains_dfs_rows<decltype(vectors)>);
 	run(vectors);
-	REQUIRE(calls == (engine == 3 ? 6 : 5));
+	REQUIRE(calls == (engine == 3 ? std::size_t(6) : std::size_t(5)));
 }
 
 TEST_CASE("generated dfs: clone regenerates rows instead of aliasing the original", "[graph]") {
