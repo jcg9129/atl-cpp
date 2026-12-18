@@ -22,7 +22,7 @@ env:
 jobs:
   linux:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +102,7 @@ jobs:
           retention-days: 5
   benchmarks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -135,7 +135,7 @@ jobs:
           retention-days: 5
   macos:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     defaults:
@@ -172,7 +172,7 @@ jobs:
           retention-days: 5
   linux32:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       # The full suite runs here like everywhere else; every published test must pass on every target.
       FULL_TESTS: 'ON'
@@ -214,7 +214,7 @@ jobs:
           retention-days: 5
   msvc:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -262,7 +262,7 @@ jobs:
           retention-days: 5
   format:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -287,7 +287,7 @@ jobs:
           retention-days: 5
   tidy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
