@@ -131,7 +131,11 @@ namespace atl::graph {
 	 * boundary past the parent, so they leave the block partition unchanged.
 	 * @complexity O(n + m) time and O(n) auxiliary storage, assuming O(1)
 	 * graph access, target extraction and iterator operations. Explicit heap stacks avoid recursion
-	 * proportional to path depth. Allocation failures propagate.
+	 * proportional to path depth. Pooled generated rows add
+	 * O(depth + sum of row storage on the current path) storage and O(n + m)
+	 * total generation when row construction is linear in row size. Trivial indexable and non-movable
+	 * rows regenerate on parent resumption, potentially O(sum(degree(u)^2)) generated
+	 * entries. Other graph access/generation costs are additional. Allocation failures propagate.
 	 */
 	template<detail::scannable_graph Graph>
 #if defined(__GNUC__)
@@ -167,6 +171,7 @@ namespace atl::graph {
 		};
 
 		std::vector<frame> frames;
+		detail::dfs_rows<Graph> rows;
 		uint32 timer = none - 1;
 		for (vertex_id s = 0; s < n; ++s) {
 			if (disc[s] != none) continue;
@@ -187,7 +192,7 @@ namespace atl::graph {
 				// and only save the compact resume position when descending.
 				bool has_descended = false;
 				if constexpr (rebuilds_rows) {
-					auto row = scan(g, v, frames.back().at);
+					auto row = rows.template scan<true>(g, v, frames.back().at, frames.size() - 1);
 					while (!row.exhausted()) {
 						vertex_id const w = graph::target(row.current());
 						atl_assert(w < n);
@@ -233,6 +238,7 @@ namespace atl::graph {
 				}
 				if (has_descended) continue;
 				frames.pop_back();
+				if constexpr (detail::retains_dfs_rows<Graph>) rows.trim(frames.size());
 				if (frames.empty()) {
 					disc[v] = none;
 					timer = none - 1;
@@ -268,7 +274,8 @@ namespace atl::graph {
 	/** @brief Owning convenience wrapper for @ref graph::biconnected_components(Graph const &, block_decomposition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
-	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 * @complexity O(n + m) time and O(n) auxiliary storage, plus the generated-row
+	 * costs and path storage documented on the reuse overload.
 	 */
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr block_decomposition biconnected_components(Graph const &g) {

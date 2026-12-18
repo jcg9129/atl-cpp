@@ -20,6 +20,7 @@
 #include <vector>
 #include "../memory.hpp"
 #include "forward_rows.hpp"
+#include "generated_rows.hpp"
 #include "workload_inputs.hpp"
 
 namespace g = atl::graph;
@@ -220,4 +221,14 @@ TEST_CASE("scc real graphs", "[workload][real]") {
 	auto file = GENERATE(from_range(atl_bench::real_graph_files));
 	auto input = atl_bench::real_graph(file);
 	race(file, input.vertex_count, std::move(input.arcs));
+}
+
+TEST_CASE("scc generated rows", "[generated]") {
+	atl_bench::generated_row_inputs(false, [](char const *name, auto const &stored, auto const &generated) {
+		auto const expected = g::scc(stored);
+		auto const actual = g::scc(generated);
+		REQUIRE(actual.component == expected.component);
+		atl_bench::measure(std::string(name) + " | library on csr", [&] { return g::scc(stored); });
+		atl_bench::measure(std::string(name) + " | library on generated vectors", [&] { return g::scc(generated); });
+	});
 }

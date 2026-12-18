@@ -1,3 +1,4 @@
+#include "generated_rows.hpp"
 #include "traversal_bench.hpp"
 #include "workload_inputs.hpp"
 
@@ -584,4 +585,28 @@ TEST_CASE("dfs real graphs", "[workload][real]") {
 	atl_bench::reaching_source_first(input);
 	g::csr<g::vertex_id> net(input.vertex_count, input.arcs);
 	traversal_rows(file, net, true);
+}
+
+TEST_CASE("dfs generated rows", "[graph][generated]") {
+	atl_bench::generated_row_inputs(false, [](char const *name, auto const &stored, auto const &generated) {
+		auto rows = [&](auto const &graph, std::string const &storage) {
+			auto const prefix = std::string(name) + " | " + storage;
+			uint64 const expected = uint64(g::vertex_count(graph)) * (g::vertex_count(graph) - 1) / 2;
+			measure(prefix + " | dfs view", expected, [&] {
+				uint64 sum = 0;
+				for (auto node : g::dfs(graph, 0)) sum += node.vertex;
+				return sum;
+			});
+			measure(prefix + " | dfs_visit", expected, [&] {
+				uint64 sum = 0;
+				g::dfs_visit(graph, 0, [&](auto v, auto, auto, auto) { sum += v; }, g::skip, g::skip);
+				return sum;
+			});
+			measure(prefix + " | dfs_fold", expected, [&] {
+				return g::dfs_fold(graph, 0, [](g::visit node) { return uint64(node.vertex); }, [](uint64 &sum, uint64 child, auto...) { sum += child; });
+			});
+		};
+		rows(stored, "csr");
+		rows(generated, "generated vectors");
+	});
 }

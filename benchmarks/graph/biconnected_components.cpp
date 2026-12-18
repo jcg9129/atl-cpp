@@ -21,6 +21,7 @@
 #include <vector>
 #include "../memory.hpp"
 #include "forward_rows.hpp"
+#include "generated_rows.hpp"
 #include "workload_inputs.hpp"
 
 namespace g = atl::graph;
@@ -254,4 +255,15 @@ TEST_CASE("biconnected_components real graphs", "[workload][real]") {
 	auto file = GENERATE(from_range(atl_bench::real_graph_files));
 	auto input = atl_bench::real_graph(file);
 	race(file, std::move(input.arcs), input.vertex_count, atl_bench::is_road(file));
+}
+
+TEST_CASE("biconnected_components generated rows", "[generated]") {
+	atl_bench::generated_row_inputs(true, [](char const *name, auto const &stored, auto const &generated) {
+		auto const expected = g::biconnected_components(stored);
+		auto const actual = g::biconnected_components(generated);
+		REQUIRE(actual.block == expected.block);
+		REQUIRE(actual.top_vertices == expected.top_vertices);
+		atl_bench::measure(std::string(name) + " | library on csr", [&] { return g::biconnected_components(stored); });
+		atl_bench::measure(std::string(name) + " | library on generated vectors", [&] { return g::biconnected_components(generated); });
+	});
 }

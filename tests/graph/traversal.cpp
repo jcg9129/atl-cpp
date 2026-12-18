@@ -2800,3 +2800,116 @@ TEST_CASE("BFS first child marker failure leaves a restartable view", "[graph][r
 		REQUIRE(view.reachable(1));
 	}
 }
+
+TEST_CASE("DFS generated child failures roll back owned marks before committing a frame", "[graph][generated][reaudit]") {
+	struct row {
+		std::array<g::vertex_id, 2> edges{};
+		bool *fail_size = nullptr;
+
+		~row() {}
+
+		auto begin() const { return edges.begin(); }
+
+		auto end() const { return edges.end(); }
+
+		auto size() const {
+			if (fail_size && std::exchange(*fail_size, false)) throw std::bad_alloc{};
+			return edges.size();
+		}
+	};
+
+	for (bool shared : {false, true})
+		for (bool size_failure : {false, true}) {
+			bool fail = false;
+			g::implicit_graph const graph(3, [&](g::vertex_id v) {
+				if (!size_failure && v == 1 && std::exchange(fail, false)) throw std::bad_alloc{};
+				return row{{v == 0 ? 1u : 0u, v == 0 ? 2u : 0u}, size_failure && v == 1 ? &fail : nullptr};
+			});
+			auto view = g::dfs(graph, 0);
+			{
+				auto cursor = view.begin();
+				auto check = [&](auto &position) {
+					fail = true;
+					REQUIRE_THROWS_AS(++position, std::bad_alloc);
+					REQUIRE_FALSE(view.reachable(1));
+				};
+				if (shared) {
+					auto copy = cursor;
+					check(copy);
+				} else
+					check(cursor);
+			}
+			view.finish();
+			REQUIRE(view.reachable(1));
+			REQUIRE(view.reachable(2));
+			std::vector<g::vertex_id> order;
+			for (auto node : view.restart(0)) order.push_back(node.vertex);
+			REQUIRE(order == std::vector<g::vertex_id>{0, 1, 2});
+		}
+}
+
+TEST_CASE("DFS failed generated row construction leaves caller marks and an empty frontier", "[graph][generated][reaudit]") {
+	for (bool shared : {false, true}) {
+		// Fail generation after discovery to isolate the row transaction.
+		bool fail = false;
+		g::implicit_graph const graph(3, [&](g::vertex_id v) {
+			if (fail && v == 1) throw std::bad_alloc{};
+			return std::vector<g::vertex_id>{v == 2 ? 0 : v + 1};
+		});
+		g::dense_marker marks(3);
+		auto view = g::dfs(graph, 0, marks);
+		{
+			auto cursor = view.begin();
+			auto check = [&](auto &position) {
+				fail = true;
+				REQUIRE_THROWS_AS(++position, std::bad_alloc);
+				REQUIRE(position == view.end());
+			};
+			if (shared) {
+				auto copy = cursor;
+				check(copy);
+			} else
+				check(cursor);
+		}
+		REQUIRE(marks.visited(0));
+		REQUIRE(marks.visited(1));
+		REQUIRE(view.rest().empty());
+		fail = false;
+		marks.reset();
+		view.restart(0).finish();
+		REQUIRE(marks.visited(2));
+	}
+}
+
+TEST_CASE("DFS pooled row allocation failure is transactional", "[graph][generated][reaudit]") {
+	for (bool shared : {false, true}) {
+		auto check = [&](auto view, auto &&marked, auto &&clear_marks) {
+			{
+				auto cursor = view.begin();
+				++cursor;
+				++cursor;
+				auto fail = [&](auto &position) {
+					// Three frames fit in capacity four. Row depth three starts a new pool block.
+					dfs_fail_array = true;
+					REQUIRE_THROWS_AS(++position, dfs_allocation_failure);
+					REQUIRE_FALSE(dfs_fail_array);
+					marked(view, position);
+				};
+				if (shared) {
+					auto copy = cursor;
+					fail(copy);
+				} else
+					fail(cursor);
+			}
+			clear_marks();
+			view.restart(0).finish();
+			REQUIRE(view.reachable(3));
+		};
+		g::implicit_graph const graph(4, [](g::vertex_id v) { return std::vector<g::vertex_id>{v == 3 ? 0 : v + 1}; });
+		check(g::dfs(graph, 0), [](auto &view, auto &) { REQUIRE_FALSE(view.reachable(3)); }, [] {});
+		g::dense_marker marks(4);
+		check(g::dfs(graph, 0, marks), [&](auto &view, auto &position) {
+			REQUIRE(marks.visited(3));
+			REQUIRE(position == view.end()); }, [&] { marks.reset(); });
+	}
+}

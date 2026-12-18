@@ -5,6 +5,8 @@
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <exception>
@@ -236,7 +238,7 @@ namespace atl::graph {
 		 *        adjacency_graph: reference-returning out_edges may be any
 		 *        forward range (iterator positions are stable);
 		 *        prvalue-returning out_edges must be random-access and sized
-		 *        (positions are indices into the frame's own copy).
+		 *        (positions are indices into retained row storage).
 		 */
 		template<typename Graph>
 		concept scannable_graph =
@@ -265,7 +267,7 @@ namespace atl::graph {
 		 * random-access and sized (see `has_indexable_edges`), a bare
 		 * index — and *any forward range* qualifies: `set`, `map`,
 		 * `list` adjacency all work. When it returns a prvalue, the range must
-		 * live in the frame and iterators into it would dangle on move
+		 * remain owned across pauses and iterators into it would dangle on move
 		 * (inline-storage ranges, self-referencing views) — the position is an
 		 * index, and the range must be random-access + sized.
 		 */
@@ -374,6 +376,157 @@ namespace atl::graph {
 			}
 
 			[[nodiscard]] constexpr position const &pos() const { return at; }
+		};
+
+		/** @brief Retain expensive generated rows; trivial indexable rows regenerate on resumption. */
+		template<scannable_graph Graph>
+		inline constexpr bool retains_dfs_rows = !has_edges_by_reference<Graph>
+											  && !std::ranges::borrowed_range<out_edges_t<Graph>>
+											  && std::is_move_constructible_v<out_edges_t<Graph>>
+											  && !(std::is_trivially_copyable_v<out_edges_t<Graph>> && has_indexable_edges<Graph>);
+
+		/** @brief Index into a separately owned generated row; never caches an iterator into inline storage. */
+		template<scannable_graph Graph>
+		struct generated_row_scan {
+			out_edges_t<Graph> const *edges;
+			uint32 at, last;
+
+			constexpr bool exhausted() const { return at == last; }
+
+			constexpr decltype(auto) current() const { return std::ranges::begin(*edges)[at]; }
+
+			constexpr uint32 index() const { return at; }
+
+			constexpr void advance() { ++at; }
+
+			constexpr uint32 pos() const { return at; }
+		};
+
+		/**
+		 * @brief Stable generated-row slots in geometric blocks, reused across siblings and runs.
+		 * Only path rows are live; allocated slot capacity is retained. Pool growth takes
+		 * O(log depth) allocations and never moves a live row. Stored/borrowed, trivial indexable and non-movable generated rows keep their original scans.
+		 */
+		template<scannable_graph Graph, bool Retains = retains_dfs_rows<Graph>>
+		struct dfs_rows {
+			constexpr void trim(std::size_t) {}
+
+			template<bool PrefersIndex = false>
+			constexpr auto scan(Graph const &g, vertex_id v, scan_position_t<Graph, PrefersIndex> at, std::size_t) {
+				return edge_scan<Graph, PrefersIndex>(g, v, at);
+			}
+		};
+
+		template<scannable_graph Graph>
+		struct dfs_rows<Graph, true> {
+			using row_type = out_edges_t<Graph>;
+
+			// A library wrapper constructs the row directly, without a move or a
+			// class-specific allocation function, including during constant evaluation.
+			struct owned_row {
+				row_type value;
+
+				constexpr owned_row(Graph const &g, vertex_id v) : value(graph::out_edges(g, v)) {}
+			};
+
+			struct entry {
+				std::optional<owned_row> row;
+				vertex_id v = none;
+				uint32 last = 0;
+			};
+
+			Graph const *graph = nullptr;
+			std::vector<std::unique_ptr<entry[]>> blocks;
+			std::size_t length = 0;
+			entry const *active = nullptr;
+
+			dfs_rows() = default;
+
+			constexpr dfs_rows(dfs_rows &&other) noexcept
+				: graph(other.graph), blocks(std::move(other.blocks)), length(std::exchange(other.length, 0)), active(std::exchange(other.active, nullptr)) {}
+
+			constexpr dfs_rows &operator=(dfs_rows &&other) noexcept {
+				blocks = std::move(other.blocks);
+				graph = other.graph;
+				length = std::exchange(other.length, 0);
+				active = std::exchange(other.active, nullptr);
+				return *this;
+			}
+
+			constexpr entry &slot(std::size_t depth) const {
+				auto const block = static_cast<std::size_t>(std::bit_width(depth + 1) - 1);
+				return blocks[block][depth + 1 - (std::size_t(1) << block)];
+			}
+
+#if defined(__GNUC__)
+			[[gnu::noinline, gnu::cold]]
+#endif
+			constexpr void add_block(std::size_t block) {
+				blocks.push_back(std::make_unique<entry[]>(std::size_t(1) << block));
+			}
+
+			ATL_ALWAYS_INLINE constexpr entry &acquire(std::size_t depth) {
+				auto const block = static_cast<std::size_t>(std::bit_width(depth + 1) - 1);
+				if (block == blocks.size()) add_block(block);
+				return slot(depth);
+			}
+
+			/**
+			 * @brief Snapshot by regenerating every path row. Copying a row is not enough:
+			 * copy traits can lie (vector<unique_ptr<T>>), and copied elements may still
+			 * point into the original row.
+			 */
+			constexpr dfs_rows(dfs_rows const &other) : graph(other.graph) {
+				for (; length < other.length; ++length) {
+					auto const &source = other.slot(length);
+					auto &destination = acquire(length);
+					destination.row.emplace(*graph, source.v);
+					destination.v = source.v;
+					destination.last = source.last;
+					active = std::addressof(destination);
+				}
+			}
+
+			ATL_ALWAYS_INLINE constexpr void trim(std::size_t count) {
+				if (length <= count) return;
+				if constexpr (std::is_trivially_destructible_v<row_type>)
+					length = count; // Trivial slot contents can be overwritten on reuse.
+				else
+					while (length > count) slot(--length).row.reset();
+				active = length ? std::addressof(slot(length - 1)) : nullptr;
+			}
+
+			ATL_ALWAYS_INLINE constexpr row_type const &get(Graph const &g, vertex_id v, std::size_t depth) {
+				graph = std::addressof(g);
+				trim(depth + 1);
+				atl_assert(depth <= length);
+				if (depth == length) {
+					auto &item = acquire(depth);
+					item.row.emplace(g, v);
+					try {
+						auto const count = std::ranges::size(std::as_const(item.row->value));
+						atl_assert(count <= none);
+						item.last = static_cast<uint32>(count);
+					} catch (...) {
+						item.row.reset();
+						throw;
+					}
+					item.v = v;
+					++length;
+					active = std::addressof(item);
+				}
+				return active->row->value;
+			}
+
+			constexpr row_type const &back() const { return active->row->value; }
+
+			constexpr uint32 back_size() const { return active->last; }
+
+			template<bool PrefersIndex = false>
+			constexpr auto scan(Graph const &g, vertex_id v, scan_position_t<Graph, PrefersIndex> at, std::size_t depth) {
+				auto const &row = get(g, v, depth);
+				return generated_row_scan<Graph>{std::addressof(row), at, back_size()};
+			}
 		};
 
 		/** @brief Stable contiguous rows can be paused using only a pointer pair. */
@@ -1387,6 +1540,12 @@ namespace atl::graph {
 	 * touched ids and marker storage. Reset clears discovered vertices or all bits after a dense run
 	 * when marks are owned; caller marks are never cleared. Multiple sources
 	 * root successive DFS trees in source order. Storage capacity is retained.
+	 * @complexity O(K + reached vertices + scanned edges), plus marker initialization
+	 * and row generation. Pooled generated rows are built once per
+	 * reached vertex and retained in stable owners: O(depth + sum of row storage on
+	 * the current path) extra storage. Linear row generation gives O(reached vertices
+	 * + scanned edges) total generation. Trivial indexable and non-movable rows regenerate on resumption,
+	 * potentially O(sum(degree(u)^2)) generated entries. Stored/borrowed scans are unchanged.
 	 * The view refers to the graph: a C++23 range-for over `dfs(temporary_graph, s)`
 	 * keeps that graph alive through the loop; storing the view beyond that
 	 * full-expression dangles. No call-stack recursion, including on a million-vertex path.
@@ -1400,6 +1559,8 @@ namespace atl::graph {
 	 * copy first. `begin()` and `restart()` invalidate all iterators; destroying
 	 * an invalidated iterator is harmless. `clone()` copies its published
 	 * position, sources, frontier and owned marks; external marks remain borrowed.
+	 * clone() regenerates retained rows on the current path instead of copying them.
+	 * Moving transfers row ownership without regeneration.
 	 * Views are move-only; moving or assigning invalidates affected iterators.
 	 * Moved-from views are empty and restartable on the same graph. Reseeding
 	 * provides the basic exception guarantee; a successful restart restores fresh
@@ -1421,7 +1582,8 @@ namespace atl::graph {
 		using saved_scan = detail::edge_scan<Graph, true>;
 		static constexpr bool retains_row = !detail::has_edges_by_reference<Graph>
 										 && !std::ranges::borrowed_range<out_edges_t<Graph>>;
-		using row_type = std::conditional_t<retains_row, out_edges_t<Graph>, detail::nothing>;
+		static constexpr bool caches_rows = detail::retains_dfs_rows<Graph>;
+		using row_type = std::conditional_t<retains_row && !caches_rows, out_edges_t<Graph>, detail::nothing>;
 
 		/** @brief Compact continuation for a vertex on the current path. */
 		struct frame {
@@ -1535,7 +1697,8 @@ namespace atl::graph {
 			Graph const *g_ = nullptr;							   ///< Borrowed graph.
 			scan_type scan_;									   ///< Scan used only by shared cursors or initial acquisition.
 			bool needs_scan_ = false;							   ///< Private cursor destruction resumes from the current frame.
-			[[no_unique_address]] row_type generated_{};		   ///< Stable owner of a generated row.
+			[[no_unique_address]] detail::dfs_rows<Graph> rows_;   ///< Stable generated rows on the current path.
+			[[no_unique_address]] row_type generated_{};		   ///< Fallback owner for non-movable generated rows.
 			std::unique_ptr<frame[]> storage_;					   ///< Owner of the geometric path allocation.
 			std::size_t allocated_ = 0;							   ///< Capacity, also while the descriptor is private.
 			[[no_unique_address]] detail::marks_of<Marker> marks_; ///< Owned or persistent marks.
@@ -1573,9 +1736,12 @@ namespace atl::graph {
 			}
 
 			/** @brief Replace the active row using an already computed saved position. */
-			ATL_ALWAYS_INLINE constexpr void reset_scan(scan_type &scan, Graph const &graph, vertex_id v, typename saved_scan::position at) {
+			ATL_ALWAYS_INLINE constexpr void reset_scan(scan_type &scan, Graph const &graph, vertex_id v, typename saved_scan::position at, [[maybe_unused]] std::size_t length) {
 				try {
-					if constexpr (retains_row) {
+					if constexpr (caches_rows) {
+						rows_.get(graph, v, length - 1);
+						scan = {at, rows_.back_size()};
+					} else if constexpr (retains_row) {
 						generated_ = graph::out_edges(graph, v);
 						atl_assert(std::ranges::size(generated_) <= none);
 						scan = {at, static_cast<uint32>(std::ranges::size(generated_))};
@@ -1590,7 +1756,9 @@ namespace atl::graph {
 
 			/** @brief Read an edge without placing generated storage in the working cursor. */
 			ATL_ALWAYS_INLINE constexpr decltype(auto) current_edge(scan_type const &scan) const {
-				if constexpr (retains_row)
+				if constexpr (caches_rows)
+					return std::ranges::begin(rows_.back())[scan.at];
+				else if constexpr (retains_row)
 					return std::ranges::begin(std::as_const(generated_))[scan.at];
 				else
 					return scan.current();
@@ -1650,10 +1818,11 @@ namespace atl::graph {
 						work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
 						auto const at = saved_scan::initial(*g_, v);
 						*work.end_++ = {v, at};
-						reset_scan(scan, *g_, v, at);
+						reset_scan(scan, *g_, v, at, work.size(storage_.get()));
 					} catch (...) {
 						if constexpr (owns_marks) marks_.get().reset(v);
 						work.bounds(storage_.get(), 0, allocated_);
+						rows_.trim(0);
 						pending_.clear();
 						needs_scan_ = false;
 						throw;
@@ -1674,7 +1843,7 @@ namespace atl::graph {
 					this->bounds(storage_.get(), 0, owns_marks && !dense_reset_ ? 0 : allocated_);
 					auto const at = saved_scan::initial(*g_, v);
 					*this->end_++ = {v, at};
-					reset_scan(scan_, *g_, v, at);
+					reset_scan(scan_, *g_, v, at, this->size(storage_.get()));
 				} else
 					next_seed(*this, scan_);
 			}
@@ -1693,6 +1862,7 @@ namespace atl::graph {
 				touched_.clear();
 				dense_reset_ = false;
 				this->bounds(storage_.get(), 0, allocated_);
+				rows_.trim(0);
 				seed(sources);
 				needs_scan_ = false;
 			}
@@ -1710,17 +1880,17 @@ namespace atl::graph {
 
 			/** @brief Copy published retained storage independently. */
 			constexpr state(state const &other)
-				: cursor(published(other)), g_(other.g_), marks_(other.marks_),
+				: cursor(published(other)), g_(other.g_), rows_(other.rows_), marks_(other.marks_),
 				  touched_(other.touched_), dense_reset_(other.dense_reset_), pending_(other.pending_) {
 				auto const length = other.size(other.storage_.get());
 				if (other.allocated_) reserve(other.storage_.get(), length, other.allocated_);
 				this->bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
-				if (this->size(storage_.get())) reset_scan(scan_, *g_, this->end_[-1].v, other.needs_scan_ ? this->end_[-1].at : other.scan_.pos());
+				if (this->size(storage_.get())) reset_scan(scan_, *g_, this->end_[-1].v, other.needs_scan_ ? this->end_[-1].at : other.scan_.pos(), length);
 			}
 
 			/** @brief Transfer storage and invalidate source cursors. */
 			constexpr state(state &&other)
-				: cursor(published(other)), g_(other.g_),
+				: cursor(published(other)), g_(other.g_), rows_(std::move(other.rows_)),
 				  storage_(std::move(other.storage_)), allocated_(other.allocated_), marks_(std::move(other.marks_)),
 				  touched_(std::move(other.touched_)), dense_reset_(other.dense_reset_), pending_(std::move(other.pending_)) {
 				needs_scan_ = true;
@@ -1744,6 +1914,7 @@ namespace atl::graph {
 			constexpr state &operator=(state &&other) {
 				atl_assert(!active_ && !other.active_);
 				if (this != std::addressof(other)) {
+					rows_ = std::move(other.rows_);
 					static_cast<cursor &>(*this) = published(other);
 					g_ = other.g_;
 					storage_ = std::move(other.storage_);
@@ -1868,7 +2039,7 @@ namespace atl::graph {
 				atl_assert(!retained.active_);
 				if (retained.needs_scan_ && retained.size(retained.storage_.get())) {
 					auto const &top = retained.end_[-1];
-					retained.reset_scan(retained.scan_, *graph_, top.v, top.at);
+					retained.reset_scan(retained.scan_, *graph_, top.v, top.at, retained.size(retained.storage_.get()));
 					retained.needs_scan_ = false;
 				}
 				if constexpr (local_cursor) {
@@ -1939,6 +2110,7 @@ namespace atl::graph {
 								retained.needs_scan_ = true;
 							} else {
 								work.bounds(result.data, 0, result.capacity);
+								retained.rows_.trim(0);
 								retained.pending_.clear();
 								retained.needs_scan_ = false;
 							}
@@ -1973,7 +2145,9 @@ namespace atl::graph {
 					vertex_id v = none;
 					if (!scan.exhausted()) v = next_unmarked(scan, retained, marks);
 					if (v == none) {
-						if (--work.end_ == retained.storage_.get()) {
+						--work.end_;
+						if constexpr (caches_rows) retained.rows_.trim(work.size(retained.storage_.get()));
+						if (work.end_ == retained.storage_.get()) {
 							if (retained.pending_.empty()) {
 								return {none, none, 0};
 							}
@@ -1999,10 +2173,31 @@ namespace atl::graph {
 							return work.end_ == retained.storage_.get() ? visit{none, none, 0} : work.read(retained.storage_.get());
 						}
 						auto const &parent = work.end_[-1];
-						retained.reset_scan(scan, graph, parent.v, parent.at);
+						retained.reset_scan(scan, graph, parent.v, parent.at, work.size(retained.storage_.get()));
 						continue;
 					}
 					prepare(work, retained, primary, v);
+					if constexpr (caches_rows) {
+						try {
+							// Acquire before committing the child frame or parent continuation.
+							retained.rows_.get(graph, v, work.size(retained.storage_.get()));
+						} catch (...) {
+							if constexpr (owns_marks)
+								marks.reset(v);
+							else {
+								work.bounds(retained.storage_.get(), 0, retained.allocated_);
+								retained.pending_.clear();
+								retained.rows_.trim(0);
+							}
+							retained.needs_scan_ = owns_marks;
+							if (primary) {
+								static_cast<cursor &>(retained) = work;
+								primary = false;
+								retained.shared_ = true;
+							}
+							throw;
+						}
+					}
 					auto &parent = work.end_[-1];
 					parent.at = scan.pos();
 					auto const p = parent.v;
@@ -2010,7 +2205,10 @@ namespace atl::graph {
 					// The parent frame guarantees non-null storage, including after growth.
 					auto const depth = static_cast<uint32>(work.end_ - retained.storage_.get());
 					*work.end_++ = {v, at};
-					retained.reset_scan(scan, graph, v, at);
+					if constexpr (caches_rows)
+						scan = {at, retained.rows_.back_size()};
+					else
+						retained.reset_scan(scan, graph, v, at, work.size(retained.storage_.get()));
 					return {v, p, depth};
 				}
 			}
@@ -2023,7 +2221,7 @@ namespace atl::graph {
 				bool primary = false;
 				if (retained.needs_scan_ && retained.size(retained.storage_.get())) {
 					auto const &top = retained.end_[-1];
-					retained.reset_scan(retained.scan_, *retained.g_, top.v, top.at);
+					retained.reset_scan(retained.scan_, *retained.g_, top.v, top.at, retained.size(retained.storage_.get()));
 					retained.needs_scan_ = false;
 				}
 				advance(retained, retained.scan_, retained, *retained.g_, retained.marks_.get(), primary);
@@ -2121,7 +2319,8 @@ namespace atl::graph {
 		constexpr dfs_view &operator=(dfs_view const &) = delete;
 
 		/** @brief Copy sources, owned marks and the published position; external marks remain borrowed.
-		 * @pre No private iterator is live (asserted). @complexity Linear in retained storage. */
+		 * @pre No private iterator is live (asserted). @complexity Linear in retained storage,
+		 * plus generating the retained rows on the current path. */
 		[[nodiscard]] constexpr dfs_view clone() const {
 			return dfs_view(*this, detail::nothing{});
 		}
@@ -2343,7 +2542,7 @@ namespace atl::graph {
 		};
 
 		/**
-		 * @brief The single iterative DFS engine behind dfs_visit: compact
+		 * @brief DFS for stored, borrowed and non-movable rows: compact
 		 *        resumable positions; depth is the active stack length (see
 		 *        edge_scan). Every edge fires exactly one event: enter for
 		 *        tree edges, seen_edge otherwise.
@@ -2421,6 +2620,52 @@ namespace atl::graph {
 				}
 			}
 		}
+
+		/** @brief Generated-row DFS with a pool shared by successive source trees. */
+		template<scannable_graph Graph, visit_marker Marker, dfs_enter_event Enter, dfs_seen_edge_event SeenEdge,
+				 dfs_exit_event Exit>
+#if defined(__GNUC__)
+		// Keep frame pushes and row construction in the traversal loop.
+		[[gnu::flatten]]
+#endif
+		constexpr void dfs_run_generated(Graph const &g, vertex_id s, Marker &marks, std::vector<dfs_frame<Graph>> &stack, dfs_rows<Graph> &rows, Enter &enter,
+										 SeenEdge &seen_edge, Exit &exit) {
+			using scan_type = edge_scan<Graph, true>;
+			enter(vertex_id{s}, vertex_id{s}, uint32{none}, uint32{0});
+			auto const root_at = scan_type::initial(g, s);
+			stack.push_back({s, root_at});
+			// Retain movable generated rows, resuming each parent by index.
+			for (;;) {
+				dfs_frame<Graph> &f = stack.back();
+				auto scan = rows.template scan<true>(g, f.v, f.at, stack.size() - 1);
+				bool has_child = false;
+				while (!scan.exhausted()) {
+					vertex_id const v = graph::target(scan.current());
+					uint32 const k = scan.index();
+					scan.advance();
+					if (!static_cast<bool>(marks.try_visit(v))) {
+						seen_edge(vertex_id{f.v}, uint32{k}, vertex_id{v});
+						continue;
+					}
+					f.at = scan.pos(); // write back before f can dangle
+					enter(vertex_id{v}, vertex_id{f.v}, uint32{k}, uint32(stack.size()));
+					stack.push_back({v, scan_type::initial(g, v)});
+					has_child = true;
+					break;
+				}
+				if (!has_child) {
+					vertex_id const v = f.v;
+					stack.pop_back();
+					rows.trim(stack.size());
+					if (stack.empty()) {
+						exit(vertex_id{v}, vertex_id{s});
+						return;
+					}
+					exit(vertex_id{v}, vertex_id{stack.back().v});
+				}
+			}
+		}
+
 	}
 
 	/**
@@ -2433,7 +2678,11 @@ namespace atl::graph {
 	 * slot takes a plain callable with the exact role signature — @ref atl::graph::skip
 	 * fills unused slots. A source already visited in a caller-owned marker
 	 * is skipped entirely.
-	 * @complexity O(reached vertices + scanned edges), plus owned-marker initialization where applicable
+	 * @complexity O(reached vertices + scanned edges), plus owned-marker initialization where applicable.
+	 * Pooled generated rows add one generation per reached vertex and O(depth + sum
+	 * of row storage on the current path) storage. Linear row construction gives
+	 * O(reached vertices + scanned edges) total generation. Trivial indexable and non-movable rows regenerate on
+	 * parent resumption, potentially O(sum(degree(u)^2)) generated entries.
 	 */
 	template<detail::scannable_graph Graph, visit_marker Marker, dfs_enter_event Enter,
 			 dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
@@ -2443,7 +2692,11 @@ namespace atl::graph {
 		atl_assert(source < graph::vertex_count(g));
 		if (!static_cast<bool>(marker.try_visit(source))) return;
 		std::vector<detail::dfs_frame<Graph>> stack;
-		detail::dfs_run(g, source, marker, stack, enter, seen_edge, exit);
+		if constexpr (detail::retains_dfs_rows<Graph>) {
+			detail::dfs_rows<Graph> rows;
+			detail::dfs_run_generated(g, source, marker, stack, rows, enter, seen_edge, exit);
+		} else
+			detail::dfs_run(g, source, marker, stack, enter, seen_edge, exit);
 	}
 
 	/** @brief dfs_visit with a fresh internal dense marker. */
@@ -2457,15 +2710,22 @@ namespace atl::graph {
 
 	/**
 	 * @brief Whole-graph dfs_visit against caller-owned visited state: every
-	 * yet-unvisited vertex roots a new tree. @complexity O(n + m)
+	 * yet-unvisited vertex roots a new tree. @complexity O(n + m), plus the
+	 * generated-row cost and path storage documented on the single-source overload.
 	 */
 	template<detail::scannable_graph Graph, visit_marker Marker, dfs_enter_event Enter,
 			 dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
 	constexpr void dfs_visit(Graph const &g, Marker &marker, Enter enter, SeenEdge seen_edge, Exit exit) {
 		atl_assert(graph::vertex_count(g) <= none);
 		std::vector<detail::dfs_frame<Graph>> stack;
-		for (vertex_id v = 0; v < graph::vertex_count(g); ++v)
-			if (marker.try_visit(v)) detail::dfs_run(g, v, marker, stack, enter, seen_edge, exit);
+		if constexpr (detail::retains_dfs_rows<Graph>) {
+			detail::dfs_rows<Graph> rows;
+			for (vertex_id v = 0; v < graph::vertex_count(g); ++v)
+				if (marker.try_visit(v)) detail::dfs_run_generated(g, v, marker, stack, rows, enter, seen_edge, exit);
+		} else {
+			for (vertex_id v = 0; v < graph::vertex_count(g); ++v)
+				if (marker.try_visit(v)) detail::dfs_run(g, v, marker, stack, enter, seen_edge, exit);
+		}
 	}
 
 	/** @brief Whole-graph dfs_visit with a fresh internal dense marker. */
@@ -2554,7 +2814,11 @@ namespace atl::graph {
 	 * @return The finalized root accumulator of the reachable DFS tree.
 	 * @complexity O(n / 64 + reached vertices + scanned edges) plus callback
 	 * costs; O(n / 64 + 1) marker words and O(depth) frames/accumulators.
-	 * Graph access costs are additional.
+	 * Pooled generated rows add one generation per reached vertex and O(depth + sum
+	 * of row storage on the current path) storage. Linear row construction gives
+	 * O(reached vertices + scanned edges) total generation. Trivial indexable and non-movable rows regenerate on
+	 * parent resumption, potentially O(sum(degree(u)^2)) generated entries.
+	 * Graph access and generation costs are additional.
 	 */
 	template<detail::scannable_graph Graph, typename Init, typename Fold, typename Finalize>
 		requires dfs_fold_callbacks<Graph, Init, Fold, Finalize>
@@ -2568,11 +2832,17 @@ namespace atl::graph {
 		dense_marker marks(graph::vertex_count(g));
 		marks.try_visit(root);
 		std::vector<detail::fold_frame<Graph, Acc>> stack;
+		detail::dfs_rows<Graph> rows;
 		stack.push_back({root, root, detail::edge_scan<Graph>::initial(g, root), 0,
 						 std::invoke(init, visit{root, root, 0}), Edge{}});
 		for (;;) {
 			auto &f = stack.back();
-			auto scan = detail::edge_scan<Graph>(g, f.v, f.at);
+			auto scan = [&] {
+				if constexpr (detail::retains_dfs_rows<Graph>)
+					return rows.scan(g, f.v, f.at, stack.size() - 1);
+				else
+					return detail::edge_scan<Graph>(g, f.v, f.at);
+			}();
 			bool has_descended = false;
 			while (!scan.exhausted()) {
 				auto &&e = scan.current();
@@ -2595,6 +2865,7 @@ namespace atl::graph {
 			auto &par = stack[stack.size() - 2];
 			std::invoke(fold, par.acc, std::move(top.acc), visit{par.v, par.parent, par.depth}, visit{un}, std::as_const(top.edge));
 			stack.pop_back();
+			if constexpr (detail::retains_dfs_rows<Graph>) rows.trim(stack.size());
 		}
 	}
 

@@ -100,6 +100,35 @@ const sized random-access ranges, default-initializable and assignable because
 the scan owns them. This admits CSR spans and generated `static_vector`s while
 avoiding iterators that would dangle when a frame moves.
 
+DFS (`dfs_view`, `dfs_visit`, `dfs_fold`, SCC, biconnected components and
+2-edge-connected components, including `bridges`) regenerates trivially copyable,
+sized random-access generated rows on parent resumption, jumping directly to the
+saved index. Other movable, non-borrowed generated rows are retained in a pool
+until their vertices leave the current DFS path and are generated once per
+discovered vertex; SCC's terminal-singleton scan may also generate a row once
+before the search. For retained rows, with O(1 + row size) generation,
+total row generation is O(n + m), or O(r + e) for a reached subgraph. Arbitrary
+generator costs are additional. Stable row owners and index continuations keep
+inline-storage rows valid through stack growth. Slot storage is proportional
+to the greatest path depth seen by the pool times the row object size, plus
+dynamic row storage on the current path. For vector rows the latter can be
+O(m), beyond the engines' usual frame and marker storage. Views retain pooled
+slot capacity across restarts. Slots grow in geometric blocks, taking
+O(log depth) pool allocations on the first run and none on a warmed run. Row
+contents may still allocate as part of generation. Finished row resources are released
+immediately, including when switching source trees; trivial slot contents may
+be overwritten on reuse. Stored rows and
+borrowed views over stable storage keep their existing iterator/index scans.
+
+A non-move-constructible generated row also uses the regeneration fallback: each
+parent resumption generates its row again. With linear row construction this
+can generate O(sum(degree(u)^2)) entries, including quadratic work on a star.
+Resuming a paused view can also regenerate its active fallback row. Cloning a
+DFS view regenerates every retained row on the current path rather than copying
+it: copy traits can accept move-only storage, and copied elements may still
+point into the original row. Moving a view transfers its row owners without
+regenerating them.
+
 ### CSR API
 
 For `csr<Edge>`, `value_type` is `Edge`. Storage requires an unqualified object
@@ -265,7 +294,8 @@ resumption requires an iterator copy first. `begin()` and `restart()`
 invalidate all existing iterators; destroying an invalidated iterator is
 harmless. The views are move-only. `clone()` explicitly copies the published position,
 sources, frontier and owned marks; external markers remain borrowed. Cloning
-costs linear time and storage in the retained state. Moving or assigning
+costs linear time and storage in the retained state, plus generating the
+retained DFS rows on the current path. Moving or assigning
 it invalidates affected cursors. The view must outlive its iterators.
 `reachable()` is valid during iteration.
 
@@ -376,7 +406,10 @@ and the scanning vertex supplies the parent. Multi-source DFS takes
 O(K + r + e) time, including duplicate sources. DFS holds O(K + depth) source
 and pending ids and frames, plus O(min(r, n/1024)) touched ids with owned marks;
 parents and depths follow from the stack. `dfs_fold` also has O(depth) live
-accumulators **plus** its O(n / 64 + 1) dense marker. Generating a row repeatedly adds its generation cost; callbacks add their own cost.
+accumulators **plus** its O(n / 64 + 1) dense marker. Retained generated rows add
+the path storage described above and are generated once per reached vertex;
+trivial indexable and non-movable rows use regeneration. Callbacks add their own
+cost.
 `operator++` scans only until the next discovery, so a view permits early
 exit without expanding an entire adjacency row at each yield. One increment
 can still scan many edges; O(1) worst-case increment is not promised.
@@ -429,7 +462,8 @@ vertices and the edges required by the interleaving.
 `bridges(g)` in `two_edge_connected_components.hpp` returns each bridge once as
 `arc<>` in DFS parent-to-child orientation and child-completion order. It shares
 the 2ECC search directly. `bridges(g, out)` reuses the output vector capacity.
-Both take O(n + m) time and O(n) auxiliary storage; see
+Both take O(n + m) time and O(n) auxiliary storage for stored rows; generated
+rows add the path storage and generation costs described above. See
 [connectivity](graph-components.md) for preconditions and order details.
 
 ## Vertex groups and partitions
@@ -802,7 +836,9 @@ restores row starts without allocating a separate cursor array.
 BFS queues discoveries and resumes a paused edge scan at each yield. All seeds
 are delivered at depth zero prior to expansion. Eager BFS queues ids and gets
 depth from level boundaries. DFS retains a bounded touched-id list with owned
-marks, in addition to frames holding a vertex and resume position; rows are reloaded as a span or reference when a frame resumes.
+marks, in addition to frames holding a vertex and resume position. Stored rows
+are reloaded as a span or reference when a frame resumes; retained generated
+rows remain owned in the pool for the current path.
 A fold adds an accumulator and its incoming edge to each frame, merging the
 child into the parent as it completes. Dense bits or generation stamps control
 discovery without recursive calls. Partition grouping counts component sizes,
