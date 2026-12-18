@@ -492,6 +492,9 @@ namespace atl::graph {
 		/** @brief Reconstruct paths in increasing start-vertex order. @return Owning vertex lists, each start to end. @pre Links describe a path partition. @complexity O(n) time and heap storage; O(1) call stack. */
 		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> paths() const {
 			std::vector<std::vector<vertex_id>> out;
+			if (prev.empty()) return out;
+			atl_assert(next.size() == prev.size());
+			atl_assert(count <= prev.size());
 			out.reserve(count);
 			for (uint32 v = 0; v < prev.size(); ++v) {
 				if (prev[v] != none) continue;
@@ -537,6 +540,9 @@ namespace atl::graph {
 		/** @brief Reconstruct chains in increasing start-vertex order. @return Owning vertex lists, each start to end. @pre Links describe a chain partition. @complexity O(n) time and heap storage; O(1) call stack. */
 		[[nodiscard]] constexpr std::vector<std::vector<vertex_id>> chains() const {
 			std::vector<std::vector<vertex_id>> out;
+			if (prev.empty()) return out;
+			atl_assert(next.size() == prev.size());
+			atl_assert(count <= prev.size());
 			out.reserve(count);
 			for (uint32 v = 0; v < prev.size(); ++v) {
 				if (prev[v] != none) continue;

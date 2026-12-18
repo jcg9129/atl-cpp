@@ -160,6 +160,18 @@ valid targets; they are responsible for fields beyond the standard conversion.
 An invalid precondition aborts only when `ATL_ASSERT` is active. Standard
 allocation failures propagate. Spans last until their storage owner is destroyed
 or assigned over; moving the owning vectors transfers the storage.
+
+The moved-from valid-and-empty guarantee applies to invariant-maintaining types:
+graphs, partitions, indices and views. The public algorithm result structs
+`bipartite_matching_result`,
+`bipartite_vertex_set`, `path_cover`, `chain_cover`,
+`functional_graph_decomposition`, `functional_graph_walk_result`,
+`topological_order_result`, `block_decomposition`, `virtual_tree`,
+`assignment_result`, `max_flow_result` and `min_cost_flow_result` are plain records
+with memberwise copy and move. After a move or a failed assignment, each field is
+a valid object but the fields may disagree. Assign a fresh result before using
+such a record as an algorithm result.
+
 Moved-from CSR graphs are valid empty graphs. Copy assignment preserves the original
 graph if copying throws. Moved-from vertex groups and partitions are also valid
 and empty; their counts are zero, and empty groups have equal begin/end iterators.
@@ -265,12 +277,21 @@ reports that marker's marks through `reachable()`. Range adaptor pipelines must 
 (`view.clone() | std::views::take(k)`). Use `std::ranges::ref_view(view)` to
 adapt the original traversal while retaining access to its queries.
 
-`begin()` and `restart(...)` provide the basic exception guarantee: marker or
-allocation failures leave a valid view, possibly with an empty traversal.
-A subsequent successful restart clears all owned marks from the failed run and
-behaves like a fresh traversal. Caller-owned marks remain persistent, including
-marks set before an exception; clear them or advance their epoch before retrying
+Growth, `begin()` and `restart(...)` provide the basic exception guarantee: after a
+marker, row, allocation or graph scan exception the view stays valid and can be
+destroyed, moved, begun again or restarted. Continuing the interrupted traversal
+(incrementing, copying its iterators, `rest()`) and its queries are unspecified
+until a successful `begin()` or `restart(...)`.
+If collecting replacement sources throws (including allocation failure), the view
+has no sources or owned marks, and every subsequent `begin()` is empty until a
+successful `restart(...)`. Collection does not change caller-owned marks.
+After other failures, a subsequent successful `begin()` or `restart(...)` clears
+all owned marks from the failed run and behaves like a fresh traversal.
+Caller-owned marks remain persistent, including marks set before an exception; clear them or advance their epoch before retrying
 when a fresh external-marker run is needed.
+A replacement source range passed to `restart(sources)` must not read the view
+being restarted. Materialize sources derived from that view before calling
+`restart`. This precondition also applies to Dijkstra searches.
 
 BFS resets marks using the previous run's queue for sparse runs, or clears all
 marker words when the queue contains more than n/64 IDs. With owned marks, DFS logs

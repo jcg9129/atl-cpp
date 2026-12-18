@@ -332,6 +332,27 @@ TEST_CASE("bipartite matching asserts id and DAG bounds", "[graph]") {
 	REQUIRE(atl_test::aborts([&] { (void)g::minimum_chain_cover(2, cycle); }));
 }
 
+TEST_CASE("empty cover links do not reserve a stale aggregate count", "[graph][reaudit]") {
+	g::path_cover paths;
+	paths.count = (std::numeric_limits<std::size_t>::max)();
+	REQUIRE(paths.paths().empty());
+	g::chain_cover chains;
+	chains.count = (std::numeric_limits<std::size_t>::max)();
+	REQUIRE(chains.chains().empty());
+}
+
+TEST_CASE("cover reconstruction asserts matching member domains", "[graph][reaudit]") {
+	auto check = [](auto cover, auto reconstruct) {
+		cover.prev = {g::none};
+		REQUIRE(atl_test::aborts([&] { (void)reconstruct(cover); }));
+		cover.next = {g::none};
+		cover.count = 2;
+		REQUIRE(atl_test::aborts([&] { (void)reconstruct(cover); }));
+	};
+	check(g::path_cover{}, [](auto const &cover) { return cover.paths(); });
+	check(g::chain_cover{}, [](auto const &cover) { return cover.chains(); });
+}
+
 TEST_CASE("path cover documentation: cyclic input can still admit acyclic matched successors", "[graph]") {
 	std::vector<g::arc<>> edges{{0, 1}, {1, 2}, {2, 1}};
 	auto matching = g::bipartite_matching(3, 3, edges);

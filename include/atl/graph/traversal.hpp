@@ -21,6 +21,15 @@
 
 namespace atl::graph {
 	namespace detail {
+		/** @brief Collect source ids using the standard range access protocol. */
+		template<typename Sources>
+		constexpr void collect_sources(Sources const &sources, std::vector<vertex_id> &result) {
+			result.clear();
+			auto it = std::ranges::begin(sources);
+			auto last = std::ranges::end(sources);
+			for (; it != last; ++it) result.push_back(vertex_id(*it));
+		}
+
 		struct search_view_test_access;
 	}
 
@@ -821,7 +830,7 @@ namespace atl::graph {
 				requires(copyable_cursor)
 			{
 				atl_assert(!active_ && !other.active_);
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					state replacement(other);
 					*this = std::move(replacement);
 				}
@@ -832,7 +841,7 @@ namespace atl::graph {
 			constexpr state &operator=(state &&other) noexcept(std::is_nothrow_move_assignable_v<scan_type>
 															   && std::is_nothrow_move_assignable_v<row_type> && std::is_nothrow_move_assignable_v<detail::marks_of<Marker>>) {
 				atl_assert(!active_ && !other.active_);
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					auto *previous = order_.data_;
 					if constexpr (retains_row) generated_ = std::move(other.generated_);
 					// A throwing row move leaves the queue owned here.
@@ -872,7 +881,7 @@ namespace atl::graph {
 		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
 			if (!sources_.empty()) return sources_;
 			if (source_ == none) return {};
-			return {&source_, 1};
+			return {std::addressof(source_), 1};
 		}
 
 		bool has_begun_ = false;
@@ -972,7 +981,7 @@ namespace atl::graph {
 			}
 
 			constexpr iterator(bfs_view &owner, std::true_type)
-				: view_(&owner), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
+				: view_(std::addressof(owner)), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
 				auto &current = *owner.state_;
 				atl_assert(!current.active_);
 				bool use_local = false; // a plain `if` on local_cursor trips MSVC C4127
@@ -998,7 +1007,7 @@ namespace atl::graph {
 		private:
 			/** @brief Acquire the current position. @pre No private cursor is live (asserted). */
 			constexpr explicit iterator(bfs_view &owner)
-				: view_(&owner), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
+				: view_(std::addressof(owner)), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
 				auto &current = *owner.state_;
 				atl_assert(!current.active_);
 				++current.cursors_;
@@ -1025,7 +1034,7 @@ namespace atl::graph {
 
 			/** @brief Share another cursor's position and release this cursor's old position. */
 			constexpr iterator &operator=(iterator const &other) {
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					release();
 					view_ = other.view_;
 					graph_ = other.graph_;
@@ -1051,7 +1060,7 @@ namespace atl::graph {
 
 			/** @brief Release this position and transfer another cursor's working state. */
 			constexpr iterator &operator=(iterator &&other) noexcept(std::is_nothrow_move_assignable_v<scan_type>) {
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					release();
 					cursor_.take(std::move(other.cursor_));
 					current_ = other.current_;
@@ -1085,6 +1094,7 @@ namespace atl::graph {
 						} else {
 							auto result = queue_cursor::try_grow(work.order_.data_, size, capacity);
 							if (result.error) {
+								work.is_done_ = true;
 								if (primary) {
 									static_cast<cursor &>(retained).take(std::move(work));
 									// Keep active_ set: only copying or destruction releases the private lock.
@@ -1191,7 +1201,7 @@ namespace atl::graph {
 		constexpr bfs_view &operator=(bfs_view &&other) noexcept(std::is_nothrow_move_constructible_v<state>
 																 && std::is_nothrow_move_assignable_v<state>) {
 			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
-			if (this != &other) {
+			if (this != std::addressof(other)) {
 				++run_;
 				state_ = move_state(other);
 				g_ = other.g_;
@@ -1223,7 +1233,7 @@ namespace atl::graph {
 		constexpr bfs_view(Graph const &g, Sources const &sources)
 			requires(owns_marks)
 			: g_(std::addressof(g)) {
-			for (auto const &s : sources) sources_.push_back(vertex_id(s));
+			detail::collect_sources(sources, sources_);
 		}
 
 		/** @brief Start with the supplied graph, valid source(s), and optional persistent marker. */
@@ -1232,7 +1242,7 @@ namespace atl::graph {
 		constexpr bfs_view(Graph const &g, Sources const &sources, marker_param &marker)
 			requires(!owns_marks)
 			: g_(std::addressof(g)), marker_(std::addressof(marker)) {
-			for (auto const &s : sources) sources_.push_back(vertex_id(s));
+			detail::collect_sources(sources, sources_);
 		}
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist.
@@ -1291,14 +1301,21 @@ namespace atl::graph {
 			return *this;
 		}
 
-		/** @brief Replace the sources, retaining storage and external marks. */
+		/** @brief Replace the sources, retaining storage and external marks.
+		 * Source collection failure leaves the view empty; caller marks are unchanged.
+		 * @pre The replacement range must not read this view while it is being restarted. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr bfs_view &restart(Sources const &sources) {
 			atl_assert(!state_ || !state_->active_);
-			sources_.clear();
+			try {
+				detail::collect_sources(sources, sources_);
+			} catch (...) {
+				++run_;
+				clear_moved();
+				throw;
+			}
 			source_ = none;
-			for (auto const &source : sources) sources_.push_back(vertex_id(source));
 			if (state_) {
 				++run_;
 				reseed();
@@ -1313,11 +1330,11 @@ namespace atl::graph {
 			requires(owns_marks || requires(Marker const &marker) { { marker.visited(v) } -> std::convertible_to<bool>; })
 		{
 			atl_assert(v < graph::vertex_count(*g_));
-			if (state_) return static_cast<bool>(state_->marks_.get().visited(v));
+			if (state_) return static_cast<bool>(std::as_const(state_->marks_.get()).visited(v));
 			if constexpr (owns_marks)
 				return false;
 			else
-				return static_cast<bool>(marker_->visited(v));
+				return static_cast<bool>(std::as_const(*marker_).visited(v));
 		}
 
 		/** @brief Sentinel reached when no discoveries remain. */
@@ -1365,7 +1382,8 @@ namespace atl::graph {
 	 * Iterative — one slim frame per path vertex, no recursion. `operator++`
 	 * is edge-granular like @ref atl::graph::bfs_view; markers, lifetimes and graph
 	 * preconditions work identically. O(K + reached vertices + scanned edges) time
-	 * with O(1) graph access, O(K + depth) source ids and heap frames plus bounded sparse
+	 * with O(1) graph access. An owned dense marker adds O(n/64 + 1)
+	 * first-run initialization time and words. Uses O(K + depth) source ids and heap frames plus bounded sparse
 	 * touched ids and marker storage. Reset clears discovered vertices or all bits after a dense run
 	 * when marks are owned; caller marks are never cleared. Multiple sources
 	 * root successive DFS trees in source order. Storage capacity is retained.
@@ -1627,11 +1645,19 @@ namespace atl::graph {
 					pending_.pop_back();
 					if (!static_cast<bool>(marks_.get().try_visit(v))) continue;
 					auto const length = work.size(storage_.get());
-					prepare(storage_.get(), length, allocated_, v, owns_marks && !dense_reset_);
-					work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
-					auto const at = saved_scan::initial(*g_, v);
-					*work.end_++ = {v, at};
-					reset_scan(scan, *g_, v, at);
+					try {
+						prepare(storage_.get(), length, allocated_, v, owns_marks && !dense_reset_);
+						work.bounds(storage_.get(), length, owns_marks && !dense_reset_ ? 0 : allocated_);
+						auto const at = saved_scan::initial(*g_, v);
+						*work.end_++ = {v, at};
+						reset_scan(scan, *g_, v, at);
+					} catch (...) {
+						if constexpr (owns_marks) marks_.get().reset(v);
+						work.bounds(storage_.get(), 0, allocated_);
+						pending_.clear();
+						needs_scan_ = false;
+						throw;
+					}
 					return;
 				}
 			}
@@ -1694,7 +1720,7 @@ namespace atl::graph {
 
 			/** @brief Transfer storage and invalidate source cursors. */
 			constexpr state(state &&other)
-				: cursor(published(other)), g_(other.g_), generated_(std::move(other.generated_)),
+				: cursor(published(other)), g_(other.g_),
 				  storage_(std::move(other.storage_)), allocated_(other.allocated_), marks_(std::move(other.marks_)),
 				  touched_(std::move(other.touched_)), dense_reset_(other.dense_reset_), pending_(std::move(other.pending_)) {
 				needs_scan_ = true;
@@ -1707,7 +1733,7 @@ namespace atl::graph {
 			/** @brief Replace storage by an independent copy. */
 			constexpr state &operator=(state const &other) {
 				atl_assert(!active_ && !other.active_);
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					state replacement(other);
 					*this = std::move(replacement);
 				}
@@ -1717,8 +1743,7 @@ namespace atl::graph {
 			/** @brief Transfer storage and invalidate borrowing cursors. */
 			constexpr state &operator=(state &&other) {
 				atl_assert(!active_ && !other.active_);
-				if (this != &other) {
-					generated_ = std::move(other.generated_);
+				if (this != std::addressof(other)) {
 					static_cast<cursor &>(*this) = published(other);
 					g_ = other.g_;
 					storage_ = std::move(other.storage_);
@@ -1751,7 +1776,7 @@ namespace atl::graph {
 		[[nodiscard]] constexpr std::span<vertex_id const> seeds() const {
 			if (!sources_.empty()) return sources_;
 			if (source_ == none) return {};
-			return {&source_, 1};
+			return {std::addressof(source_), 1};
 		}
 
 		/** @brief Lazily allocate the marker and initial path. */
@@ -1838,7 +1863,7 @@ namespace atl::graph {
 
 			/** @brief Acquire a fresh private cursor where copying its scan cannot throw. */
 			constexpr explicit iterator(dfs_view &owner)
-				: view_(&owner), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
+				: view_(std::addressof(owner)), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
 				auto &retained = *view_->state_;
 				atl_assert(!retained.active_);
 				if (retained.needs_scan_ && retained.size(retained.storage_.get())) {
@@ -1860,7 +1885,7 @@ namespace atl::graph {
 
 			/** @brief Acquire a fresh run without a shared-mode test. */
 			constexpr iterator(dfs_view &owner, std::true_type)
-				: view_(&owner), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
+				: view_(std::addressof(owner)), graph_(owner.state_->g_), marks_(std::addressof(owner.state_->marks_.get())), run_(owner.run_) {
 				auto &retained = *view_->state_;
 				atl_assert(!retained.active_);
 				bool use_local = false; // a plain `if` on local_cursor trips MSVC C4127
@@ -1909,9 +1934,16 @@ namespace atl::graph {
 						auto result = state::try_prepare(retained, retained.storage_.get(), v, length);
 						work.bounds(result.data, length, result.capacity);
 						if (result.error) {
+							if constexpr (owns_marks) {
+								retained.marks_.get().reset(v);
+								retained.needs_scan_ = true;
+							} else {
+								work.bounds(result.data, 0, result.capacity);
+								retained.pending_.clear();
+								retained.needs_scan_ = false;
+							}
 							if (primary) {
 								static_cast<cursor &>(retained) = work;
-								retained.needs_scan_ = true;
 								primary = false;
 								retained.shared_ = true;
 							}
@@ -1939,7 +1971,8 @@ namespace atl::graph {
 			ATL_ALWAYS_INLINE static constexpr visit advance(cursor &work, scan_type &scan, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
 				for (;;) {
 					vertex_id v = none;
-					if (scan.exhausted() || (v = next_unmarked(scan, retained, marks)) == none) {
+					if (!scan.exhausted()) v = next_unmarked(scan, retained, marks);
+					if (v == none) {
 						if (--work.end_ == retained.storage_.get()) {
 							if (retained.pending_.empty()) {
 								return {none, none, 0};
@@ -1969,10 +2002,10 @@ namespace atl::graph {
 						retained.reset_scan(scan, graph, parent.v, parent.at);
 						continue;
 					}
+					prepare(work, retained, primary, v);
 					auto &parent = work.end_[-1];
 					parent.at = scan.pos();
 					auto const p = parent.v;
-					prepare(work, retained, primary, v);
 					auto const at = saved_scan::initial(graph, v);
 					// The parent frame guarantees non-null storage, including after growth.
 					auto const depth = static_cast<uint32>(work.end_ - retained.storage_.get());
@@ -2016,7 +2049,7 @@ namespace atl::graph {
 
 			/** @brief Release this position and share another. */
 			constexpr iterator &operator=(iterator const &other) {
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					release();
 					iterator replacement(other);
 					*this = std::move(replacement);
@@ -2032,7 +2065,7 @@ namespace atl::graph {
 
 			/** @brief Release this position and transfer another. */
 			constexpr iterator &operator=(iterator &&other) {
-				if (this != &other) {
+				if (this != std::addressof(other)) {
 					release();
 					cursor_ = std::move(other.cursor_);
 					scan_ = std::move(other.scan_);
@@ -2102,7 +2135,7 @@ namespace atl::graph {
 		 * @pre Neither view has a live private iterator (asserted). */
 		constexpr dfs_view &operator=(dfs_view &&other) {
 			atl_assert((!state_ || !state_->active_) && (!other.state_ || !other.state_->active_));
-			if (this != &other) {
+			if (this != std::addressof(other)) {
 				++run_;
 				state_ = move_state(other);
 				g_ = other.g_;
@@ -2131,7 +2164,7 @@ namespace atl::graph {
 		constexpr dfs_view(Graph const &g, Sources const &sources)
 			requires(owns_marks)
 			: g_(std::addressof(g)) {
-			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+			detail::collect_sources(sources, sources_);
 		}
 
 		/** @brief Multiple sources with persistent caller-owned marks. */
@@ -2140,7 +2173,7 @@ namespace atl::graph {
 		constexpr dfs_view(Graph const &g, Sources const &sources, marker_param &marker)
 			requires(!owns_marks)
 			: g_(std::addressof(g)), marker_(std::addressof(marker)) {
-			for (auto const &source : sources) sources_.push_back(vertex_id(source));
+			detail::collect_sources(sources, sources_);
 		}
 
 		/** @brief Restart at the sources, reusing storage; caller-owned marks persist. */
@@ -2202,14 +2235,21 @@ namespace atl::graph {
 			return *this;
 		}
 
-		/** @brief Replace the sources, retaining storage and external marks. */
+		/** @brief Replace the sources, retaining storage and external marks.
+		 * Source collection failure leaves the view empty; caller marks are unchanged.
+		 * @pre The replacement range must not read this view while it is being restarted. */
 		template<typename Sources>
 			requires vertex_range<Sources const>
 		constexpr dfs_view &restart(Sources const &sources) {
 			atl_assert(!state_ || !state_->active_);
-			sources_.clear();
+			try {
+				detail::collect_sources(sources, sources_);
+			} catch (...) {
+				++run_;
+				clear_moved();
+				throw;
+			}
 			source_ = none;
-			for (auto const &source : sources) sources_.push_back(vertex_id(source));
 			if (state_) {
 				++run_;
 				reseed();
@@ -2224,11 +2264,11 @@ namespace atl::graph {
 			requires(owns_marks || requires(Marker const &marker) { { marker.visited(v) } -> std::convertible_to<bool>; })
 		{
 			atl_assert(v < graph::vertex_count(*g_));
-			if (state_) return static_cast<bool>(state_->marks_.get().visited(v));
+			if (state_) return static_cast<bool>(std::as_const(state_->marks_.get()).visited(v));
 			if constexpr (owns_marks)
 				return false;
 			else
-				return static_cast<bool>(marker_->visited(v));
+				return static_cast<bool>(std::as_const(*marker_).visited(v));
 		}
 
 		/** @brief Sentinel reached when no discoveries remain. */
@@ -2412,7 +2452,7 @@ namespace atl::graph {
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, vertex_id source, Enter enter, SeenEdge seen_edge, Exit exit) {
 		dense_marker marks(graph::vertex_count(g));
-		dfs_visit(g, source, marks, std::move(enter), std::move(seen_edge), std::move(exit));
+		::atl::graph::dfs_visit(g, source, marks, std::move(enter), std::move(seen_edge), std::move(exit));
 	}
 
 	/**
@@ -2434,7 +2474,7 @@ namespace atl::graph {
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, Enter enter, SeenEdge seen_edge, Exit exit) {
 		dense_marker marks(graph::vertex_count(g));
-		dfs_visit(g, marks, std::move(enter), std::move(seen_edge), std::move(exit));
+		::atl::graph::dfs_visit(g, marks, std::move(enter), std::move(seen_edge), std::move(exit));
 	}
 
 	namespace detail {
@@ -2563,7 +2603,7 @@ namespace atl::graph {
 		requires dfs_fold_callbacks<Graph, Init, Fold, detail::fold_no_finalize>
 			  && std::constructible_from<Init, Init &&> && std::constructible_from<Fold, Fold &&>
 	[[nodiscard]] constexpr auto dfs_fold(Graph const &g, vertex_id root, Init init, Fold fold) {
-		return dfs_fold(g, root, std::move(init), std::move(fold), detail::fold_no_finalize{});
+		return ::atl::graph::dfs_fold(g, root, Init(std::move(init)), Fold(std::move(fold)), detail::fold_no_finalize{});
 	}
 
 	/** @brief The three dfs events of an @ref atl::graph::events bundle, unused slots @ref atl::graph::skip. */
@@ -2629,7 +2669,7 @@ namespace atl::graph {
 	template<detail::scannable_graph Graph, dfs_enter_event Enter, dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, vertex_id source, event_set<Enter, SeenEdge, Exit> bundle) {
-		dfs_visit(g, source, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
+		::atl::graph::dfs_visit(g, source, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
 	}
 
 	/** @brief dfs_visit over an @ref atl::graph::events bundle with caller-owned visited state. */
@@ -2637,15 +2677,15 @@ namespace atl::graph {
 			 dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, vertex_id source, Marker &marker, event_set<Enter, SeenEdge, Exit> bundle) {
-		dfs_visit(g, source, marker, std::move(bundle.enter), std::move(bundle.seen_edge),
-				  std::move(bundle.exit));
+		::atl::graph::dfs_visit(g, source, marker, std::move(bundle.enter), std::move(bundle.seen_edge),
+								std::move(bundle.exit));
 	}
 
 	/** @brief Whole-graph dfs_visit over an @ref atl::graph::events bundle. */
 	template<detail::scannable_graph Graph, dfs_enter_event Enter, dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, event_set<Enter, SeenEdge, Exit> bundle) {
-		dfs_visit(g, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
+		::atl::graph::dfs_visit(g, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
 	}
 
 	/**
@@ -2656,6 +2696,6 @@ namespace atl::graph {
 			 dfs_seen_edge_event SeenEdge, dfs_exit_event Exit>
 		requires detail::forwardable_events<Enter, SeenEdge, Exit>
 	constexpr void dfs_visit(Graph const &g, Marker &marker, event_set<Enter, SeenEdge, Exit> bundle) {
-		dfs_visit(g, marker, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
+		::atl::graph::dfs_visit(g, marker, std::move(bundle.enter), std::move(bundle.seen_edge), std::move(bundle.exit));
 	}
 }

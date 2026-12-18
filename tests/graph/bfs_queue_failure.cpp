@@ -25,7 +25,7 @@ void operator delete[](void *data) noexcept { ::operator delete(data); }
 
 void operator delete[](void *data, std::size_t) noexcept { ::operator delete(data); }
 
-TEST_CASE("BFS external queue failure preserves private and shared scan positions", "[graph]") {
+TEST_CASE("BFS external queue failure abandons private and shared runs consistently", "[graph]") {
 	namespace g = atl::graph;
 	std::vector<std::vector<g::vertex_id>> rows(70);
 	for (g::vertex_id v = 0; v + 1 < rows.size(); ++v) rows[v] = {v, v + 1, v + 1};
@@ -39,14 +39,13 @@ TEST_CASE("BFS external queue failure preserves private and shared scan position
 				fail_array = true;
 				REQUIRE_THROWS_AS(++it, allocation_failure);
 				REQUIRE_FALSE(fail_array);
-				REQUIRE((*it).vertex == 15);
-				// Marking and edge advancement precede allocation, as before.
+				REQUIRE(it == view.end());
+				// Marks already published to the caller persist when growth abandons the run.
 				REQUIRE(view.reachable(16));
 				if (!shared) REQUIRE(atl_test::aborts([&] { (void)view.rest(); }));
 				auto copy = it;
-				REQUIRE((*view.rest().begin()).vertex == 15);
-				++copy;
-				REQUIRE(it == std::default_sentinel);
+				REQUIRE(view.rest().empty());
+				REQUIRE(copy == view.end());
 			};
 			if (shared) {
 				auto copy = cursor;
@@ -79,7 +78,7 @@ TEST_CASE("BFS external queue failure releases its retained allocation on unwind
 						  ++cursor;
 					  }()),
 					  allocation_failure);
-	REQUIRE((*view.rest().begin()).vertex == 0);
+	REQUIRE(view.rest().empty());
 	view.finish();
 	marks.next_run();
 	std::size_t count = 0;
@@ -87,7 +86,7 @@ TEST_CASE("BFS external queue failure releases its retained allocation on unwind
 	REQUIRE(count == rows.size());
 }
 
-TEST_CASE("BFS queue failure while appending pending sources retains the seed phase", "[graph]") {
+TEST_CASE("BFS queue failure while appending pending sources abandons the run", "[graph]") {
 	namespace g = atl::graph;
 	std::array<std::array<g::vertex_id, 0>, 3> const rows{};
 	std::array<g::vertex_id, 3> const sources{0, 1, 2};
@@ -97,12 +96,10 @@ TEST_CASE("BFS queue failure while appending pending sources retains the seed ph
 		auto cursor = view.begin();
 		fail_array = true;
 		REQUIRE_THROWS_AS(++cursor, allocation_failure);
-		REQUIRE((*cursor).vertex == 0);
-		REQUIRE((*cursor).depth == 0);
-		++cursor;
-		REQUIRE((*cursor).vertex == 2);
-		REQUIRE((*cursor).parent == 2);
-		REQUIRE((*cursor).depth == 0);
+		REQUIRE(cursor == view.end());
+		REQUIRE(view.reachable(0));
+		REQUIRE(view.reachable(1));
+		REQUIRE_FALSE(view.reachable(2));
 	}
 	view.finish();
 }
