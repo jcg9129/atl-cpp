@@ -98,22 +98,20 @@ namespace atl::graph {
 
 			uint64 const period = uint64(left) + right;
 			uint64 const relabel_work = period + left_target.size();
-			// Allow several auction sweeps on ordinary inputs, but only linear
-			// work before HK. Charge complete bid rows and reserve V + m for
-			// each relabel (including its vertex scans), outside the edge loops.
+			// Bound both the whole auction and the work between relabels.
+			// Expensive rows must not consume the budget before unreachable
+			// bidders get a chance to retire. Charge rows outside edge loops.
 			uint64 budget = 32 * relabel_work;
-			uint64 ticks = 0;
-			std::size_t previous_size = 0, previous_live = live;
+			uint64 ticks = 0, sweep_work = 0;
 			// With an empty matching every left is free: lv is already exact.
 			while (live > 0 && size < lim) {
-				if (ticks == period) {
-					if ((size == previous_size && live == previous_live) || budget < relabel_work) break;
-					previous_size = size;
-					previous_live = live;
+				if (ticks == period || sweep_work >= 2 * relabel_work) {
+					if (budget < relabel_work) break;
 					budget -= relabel_work;
 					observe_work(true, relabel_work);
 					global_relabel();
 					ticks = 0;
+					sweep_work = 0;
 				}
 				++ticks;
 				observe_work(true, 1);
@@ -121,6 +119,7 @@ namespace atl::graph {
 				uint64 const bid_work = right_offset[w + 1] - right_offset[w];
 				if (budget < bid_work) break; // leave the current matching intact
 				budget -= bid_work;
+				sweep_work += bid_work;
 				observe_work(true, bid_work);
 				uint32 best = none;
 				uint64 best_lv = infinite_level;

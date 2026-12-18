@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <forward_list>
 #include <iterator>
+#include <initializer_list>
 #include <limits>
 #include <random>
 #include <ranges>
@@ -167,6 +168,213 @@ TEST_CASE("bipartite_matching: productive forest periods stay linear without ext
 		CHECK(hk_phases == 0);
 		CHECK(auction_work <= 8 * (uint64(left) + right + edges.size()));
 	}
+}
+
+namespace {
+	struct matching_rows {
+		std::vector<uint32> offset{0}, target;
+
+		void row(std::initializer_list<uint32> vertices) {
+			target.insert(target.end(), vertices);
+			finish();
+		}
+
+		void finish() { offset.push_back(uint32(target.size())); }
+
+		void check(uint32 left, bool isolated = false) const {
+			uint32 const right = uint32(offset.size() - 1);
+			std::vector<uint32> lo(left + 1), lt(target.size());
+			for (uint32 l : target) ++lo[l + 1];
+			for (uint32 l = 0; l < left; ++l) lo[l + 1] += lo[l];
+			auto cursor = lo;
+			for (uint32 w = 0; w < right; ++w)
+				for (uint32 i = offset[w]; i < offset[w + 1]; ++i) lt[cursor[target[i]]++] = w;
+			uint64 auction_work = 0, hk_phases = 0;
+			auto observe = [&](bool auction, uint64 work) {
+				if (auction)
+					auction_work += work;
+				else
+					hk_phases += work;
+			};
+			auto const counted = g::detail::bipartite_matching_csr(left, right, lo, lt, offset, target, observe);
+			REQUIRE(counted.size == left - uint32(isolated));
+			CHECK(hk_phases == uint64(isolated));
+			CHECK(auction_work <= 8 * (uint64(left) + right + target.size()));
+			for (uint32 l = 0; l < left - uint32(isolated); ++l) {
+				uint32 const w = counted.left_pair[l];
+				REQUIRE(w < right);
+				CHECK(counted.right_pair[w] == l);
+				CHECK(std::find(target.begin() + offset[w], target.begin() + offset[w + 1], l) != target.begin() + offset[w + 1]);
+			}
+		}
+	};
+}
+
+TEST_CASE("bipartite_matching: stalled forest recovers at the next relabel", "[graph]") {
+	for (uint32 const k : {1u, 2u, 4u, 8u}) {
+		CAPTURE(k);
+		matching_rows rows;
+		std::vector<uint32> bases;
+		uint32 left = 0;
+		for (uint32 n = 32 * k; n <= 40 * k; ++n) {
+			uint32 const trunk = left;
+			for (uint32 i = 1; i < n; ++i) rows.row({trunk + i - 1, trunk + i});
+			left += n;
+			bases.push_back(left);
+			for (uint32 arm = 0; arm < 12; ++arm)
+				for (uint32 j = 1; j <= 4 * k; ++j, left += 3) {
+					rows.row({left, left + 1, left + 2, j == 4 * k ? trunk : left + 3});
+					rows.row({left + 1});
+					rows.row({left + 2});
+				}
+		}
+		for (uint32 arm = 0; arm < 12; ++arm)
+			for (uint32 base : bases) rows.row({base + 12 * k * arm});
+		rows.check(left);
+	}
+}
+
+TEST_CASE("bipartite_matching: costly deficient bidders cannot starve the first relabel", "[graph]") {
+	for (uint32 const k : {64u, 128u, 256u, 384u}) {
+		CAPTURE(k);
+		matching_rows rows;
+		// Distinct cyclic neighbors; the largest case exhausted the old
+		// budget before its first vertex-count relabel period elapsed.
+		for (uint32 w = 0; w < 3 * k; ++w) {
+			for (uint32 j = 0; j < (std::min)(k, uint32(256)); ++j) rows.target.push_back((w + j) % k);
+			rows.finish();
+		}
+		uint32 left = k;
+		for (uint32 n = k; n < 2 * k; ++n) {
+			for (uint32 i = 0; i + 1 < n; ++i) rows.row({left + i, left + i + 1});
+			rows.row({left});
+			left += n;
+		}
+		rows.check(left);
+	}
+}
+
+TEST_CASE("bipartite_matching: reachable costly core with a long escape path", "[graph]") {
+	for (uint32 const k : {16u, 32u, 64u, 128u}) {
+		CAPTURE(k);
+		matching_rows rows;
+		// The core starts connected to a free tail. After the initial
+		// pass fills the path, a relabel must retire the surplus bidders.
+		for (uint32 w = 0; w < 2 * k; ++w) {
+			for (uint32 j = 0; j < k; ++j) rows.target.push_back((w + j) % k);
+			rows.target.push_back(k);
+			rows.finish();
+		}
+		uint32 const length = 16 * k;
+		for (uint32 i = 0; i + 1 < length; ++i) rows.row({k + i, k + i + 1});
+		// An isolated left forces the final unsuccessful HK search.
+		rows.check(k + length + 1, true);
+	}
+}
+
+TEST_CASE("bipartite_matching: reachable costly bidders recover after path progress", "[graph]") {
+	for (uint32 const k : {16u, 32u, 64u, 128u}) {
+		CAPTURE(k);
+		matching_rows rows;
+		uint32 const length = 16 * k;
+		// Path rights go first, so the initial pass leaves the tail free.
+		// The expensive surplus core bidders still reach it when bidding
+		// starts again. They can retire only after the path advances.
+		for (uint32 i = 0; i + 1 < length; ++i) rows.row({k + i, k + i + 1});
+		for (uint32 w = 0; w < 2 * k; ++w) {
+			for (uint32 j = 0; j < k; ++j) rows.target.push_back((w + j) % k);
+			rows.target.push_back(k);
+			rows.finish();
+		}
+		rows.check(k + length + 1, true);
+	}
+}
+
+TEST_CASE("bipartite_matching: forest recovery tolerates arm and trunk variations", "[graph]") {
+	for (bool const equal_lengths : {false, true})
+		for (uint32 const arms : {2u, 12u, 48u})
+			for (uint32 const sections : {1u, 4u, 16u})
+				for (uint32 const pendants : {0u, 2u, 8u}) {
+					CAPTURE(equal_lengths, arms, sections, pendants);
+					matching_rows rows;
+					std::vector<uint32> bases;
+					uint32 left = 0;
+					for (uint32 component = 0; component < 8; ++component) {
+						uint32 const trunk = left;
+						uint32 const length = 32 + (equal_lengths ? 0 : component);
+						for (uint32 i = 1; i < length; ++i) rows.row({trunk + i - 1, trunk + i});
+						left += length;
+						bases.push_back(left);
+						for (uint32 arm = 0; arm < arms; ++arm)
+							for (uint32 j = 0; j < sections; ++j, left += pendants + 1) {
+								for (uint32 z = 0; z <= pendants; ++z) rows.target.push_back(left + z);
+								rows.target.push_back(j + 1 == sections ? trunk : left + pendants + 1);
+								rows.finish();
+								for (uint32 z = 1; z <= pendants; ++z) rows.row({left + z});
+							}
+					}
+					for (uint32 arm = 0; arm < arms; ++arm)
+						for (uint32 base : bases) rows.row({base + (pendants + 1) * sections * arm});
+					rows.check(left);
+				}
+}
+
+TEST_CASE("bipartite_matching: pendant diversions on a single path stay linear", "[graph]") {
+	for (uint32 const length : {64u, 256u, 1024u})
+		for (uint32 const pendants : {2u, 8u, 32u}) {
+			CAPTURE(length, pendants);
+			matching_rows rows;
+			uint32 left = 0;
+			for (uint32 i = 0; i < length; ++i, left += pendants + 1) {
+				for (uint32 j = 0; j <= pendants; ++j) rows.target.push_back(left + j);
+				rows.target.push_back(left + pendants + 1);
+				rows.finish();
+				for (uint32 j = 1; j <= pendants; ++j) rows.row({left + j});
+			}
+			rows.row({0});
+			rows.check(left + 1);
+		}
+}
+
+TEST_CASE("bipartite_matching: triangular rows hand off within a linear work budget", "[graph]") {
+	for (uint32 const n : {64u, 128u, 256u, 512u, 1024u, 3072u}) {
+		CAPTURE(n);
+		matching_rows rows;
+		for (uint32 w = 0; w < n; ++w) {
+			for (uint32 l = 0; l < n - w; ++l) rows.target.push_back(l);
+			rows.finish();
+		}
+		uint64 auction_work = 0, hk_phases = 0;
+		auto observe = [&](bool auction, uint64 work) {
+			if (auction)
+				auction_work += work;
+			else
+				hk_phases += work;
+		};
+		// The triangular adjacency matrix is symmetric, so the same CSR
+		// describes both directions. Its perfect matching is unique.
+		auto const matching = g::detail::bipartite_matching_csr(n, n, rows.offset, rows.target, rows.offset, rows.target, observe);
+		REQUIRE(matching.size == n);
+		CHECK(auction_work <= 65 * (2 * uint64(n) + rows.target.size()) + 1);
+		if (n == 3072) CHECK(hk_phases > 0);
+		for (uint32 l = 0; l < n; ++l) {
+			CHECK(matching.left_pair[l] == n - 1 - l);
+			CHECK(matching.right_pair[l] == n - 1 - l);
+		}
+	}
+}
+
+TEST_CASE("bipartite_matching: reversed band controls finish in the initial pass", "[graph]") {
+	for (uint32 const width : {2u, 4u, 16u, 64u})
+		for (uint32 const n : {512u, 4096u}) {
+			CAPTURE(width, n);
+			matching_rows rows;
+			for (uint32 w = 0; w < n; ++w) {
+				for (uint32 l = n - w - 1; l < (std::min)(n, n - w - 1 + width); ++l) rows.target.push_back(l);
+				rows.finish();
+			}
+			rows.check(n);
+		}
 }
 
 TEST_CASE("bipartite_matching: maximum and valid on random graphs", "[graph]") {

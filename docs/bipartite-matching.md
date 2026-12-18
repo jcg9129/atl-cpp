@@ -91,20 +91,27 @@ Expected stdout:
 
 Write L and R for the side counts, m for input edges, and q for closure edges.
 With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
-storage. The auction has a budget B=32(V+m): a bid costs its right row's
-edge count, and each global relabel reserves V+m units for its edge and
-vertex scans. A row or relabel that would exceed the remaining budget is
-skipped and the current matching passes to Hopcroft-Karp. The constant 32
-allows several inexpensive auction sweeps on ordinary inputs while bounding
-work on repeated bids and parallel edges. The auction also stops if a period
-of V auction iterations neither increases the matching cardinality nor
-decreases the number of live bidders. Discarding unreachable bidders counts
-as progress, allowing the next budgeted relabel to finish productive paths.
-Its initial zero labels are already exact for an empty matching, so the
-initial global relabel is skipped.
+storage. The auction has a row/relabel budget B=32(V+m): a bid costs its
+right row's edge count, and each global relabel reserves V+m units for its
+edge and vertex scans. A row or relabel that would exceed the remaining
+budget is skipped and the current matching passes to Hopcroft-Karp.
+
+Relabeling happens after either V queue pops or at least 2(V+m) bid-edge
+inspections since the preceding relabel, whichever comes first. The work
+threshold is checked between complete rows, so it can overshoot by at most
+m. This guarantees that the first relabel and subsequent bidding fit within
+the linear budget, even when a few expensive bidders dominate the queue.
+A period without matching growth or bidder retirement does not cause a
+handoff: bids can still advance along alternating paths, and the next
+relabel can identify bidders that have become unreachable. The hard budget
+bounds the total work even if such recovery repeatedly fails. Initial zero
+labels are already exact for an empty matching, so the initial relabel is
+skipped.
 
 The auction costs O(V+m), including queue operations: every successful bid
-inspects an edge, and each right with an empty row is popped at most once.
+inspects an edge, each right with an empty row is popped at most once, and
+there are at most 32 global relabels.
+
 The HK finish costs O(V + m sqrt(V)). Each phase finds a maximal collection
 of vertex-disjoint **shortest** augmenting paths, so the shortest length
 strictly increases. After O(sqrt(V)) phases, each augmenting path uses
