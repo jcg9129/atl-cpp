@@ -73,8 +73,9 @@ component. The rootless form agrees with rootless `lca`, including cross-tree
 `lca` builds in O(n) time and storage on a forest. LCA, depth, parent, root,
 distance, ancestry and preorder access take O(1); ancestor, path_vertex and
 path take O(log n), with O(log n) segments. Graph-access and callback costs
-are additional. `offline_lca` takes O((n + q) alpha(n + q)) time and O(n + q)
-space. Heap buffers replace per-vertex recursion; `path` uses a fixed 33-entry
+are additional. `offline_lca` takes O((n + q) log n) time in the worst case and
+O(n + q) space; empty batches return in O(1) without traversal or allocation.
+Heap buffers replace per-vertex recursion; `path` uses a fixed 33-entry
 segment buffer. Allocation failures propagate.
 
 ## Preconditions
@@ -208,11 +209,16 @@ Offline LCA uses iterative DFS and directed union links: a finished subtree's
 representative becomes its unfinished parent. The second entered endpoint can
 then find the lowest unfinished ancestor of the first. Tree marks distinguish
 components. Query incidences are bucketed by endpoint without keeping a query
-index after the call.
+index after the call. Linking always follows the tree, not set rank, so path
+halving alone bounds the finds: O(log n) amortized per query in the worst case
+(Tarjan and van Leeuwen, 1984), close to linear on ordinary forests. Union by
+rank would give the inverse-Ackermann bound, but the ancestor and rank arrays
+it needs add memory traffic that slows ordinary inputs.
 
 References: Schieber and Vishkin (1988), *On Finding Lowest Common Ancestors:
 Simplification and Parallelization*; Tarjan (1979), *Applications of Path
-Compression on Balanced Trees*.
+Compression on Balanced Trees*; Tarjan and van Leeuwen (1984), *Worst-case
+Analysis of Set Union Algorithms*.
 
 ## See also
 

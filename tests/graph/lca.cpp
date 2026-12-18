@@ -23,6 +23,62 @@ using atl::uint32;
 using atl::uint64;
 
 namespace {
+	// Recursively doubled subtrees with unary wrappers, then a new root and
+	// query leaf per step. Selecting the next endpoint rotates the auxiliary
+	// left/right links; it never changes the actual tree edges.
+	struct adversarial_lca_batch {
+		std::vector<uint32> left, right, parent;
+		std::vector<std::vector<uint32>> adj;
+		std::vector<std::pair<uint32, uint32>> queries;
+
+		uint32 add(uint32 a = g::none, uint32 b = g::none) {
+			uint32 const v = uint32(parent.size());
+			left.push_back(a);
+			right.push_back(b);
+			parent.push_back(g::none);
+			if (a != g::none) parent[a] = v;
+			if (b != g::none) parent[b] = v;
+			return v;
+		}
+
+		uint32 tree(unsigned height) {
+			if (height == 0) return add();
+			uint32 const a = tree(height - 1), b = tree(height - 1);
+			return add(a, add(b));
+		}
+
+		explicit adversarial_lca_batch(unsigned height) {
+			uint32 root = tree(height);
+			for (uint32 j = 0; j < (1u << height); ++j) {
+				uint32 const leaf = add();
+				root = add(root, leaf);
+				uint32 x = root;
+				for (unsigned level = 0; level < height; ++level) {
+					uint32 const a = left[x], b = right[a];
+					left[x] = b;
+					right[x] = a;
+					x = b;
+				}
+				queries.emplace_back(x, leaf);
+			}
+			// Put the root at zero without changing the DFS adjacency order, so
+			// rooted and rootless calls see exactly the same adversarial batch.
+			auto const relabel = [root](uint32 v) { return v == root ? 0u : v == 0 ? root
+																				   : v; };
+			adj.resize(parent.size());
+			for (uint32 v = 0; v < parent.size(); ++v)
+				if (parent[v] != g::none) {
+					uint32 const a = relabel(v), b = relabel(parent[v]);
+					adj[a].push_back(b);
+					adj[b].push_back(a);
+				}
+			for (auto &[u, v] : queries) {
+				u = relabel(u);
+				v = relabel(v);
+			}
+		}
+	};
+
 	struct brute {
 		std::vector<uint32> parent, depth, root;
 
@@ -555,3 +611,115 @@ static_assert(std::ranges::forward_range<lca_refix2::proxy_pairs const>);
 static_assert(!g::vertex_pair_range<lca_refix2::proxy_pairs>);
 static_assert(!g::vertex_pair_range<lca_refix2::proxy_pairs const>);
 static_assert(g::vertex_pair_range<std::array<std::pair<unsigned, unsigned>, 1>>);
+
+TEST_CASE("offline lca: adversarial batches", "[graph]") {
+	for (unsigned height : {8u, 12u, 16u}) {
+		adversarial_lca_batch batch(height);
+		uint32 const n = uint32(batch.adj.size());
+		// Another nontrivial component, with both internal and cross-tree queries.
+		batch.adj.resize(std::size_t(n) + 2);
+		batch.adj[n].push_back(n + 1);
+		batch.adj[n + 1].push_back(n);
+		batch.queries.emplace_back(n, n + 1);
+		batch.queries.emplace_back(0, n + 1);
+		batch.queries.emplace_back(n + 1, n + 1);
+		batch.queries.emplace_back(0, 0);
+		g::lca const online(batch.adj);
+		auto const rooted = g::offline_lca(batch.adj, 0, batch.queries);
+		auto const rootless = g::offline_lca(batch.adj, batch.queries);
+		for (std::size_t i = 0; i < batch.queries.size(); ++i) {
+			auto const [u, v] = batch.queries[i];
+			REQUIRE(rooted[i] == (u < n && v < n ? online(u, v) : g::none));
+			REQUIRE(rootless[i] == online(u, v));
+		}
+	}
+}
+
+TEST_CASE("offline lca: empty forests and empty batches", "[graph]") {
+	std::vector<std::vector<uint32>> adj;
+	std::vector<std::pair<uint32, uint32>> const queries;
+	REQUIRE(g::offline_lca(adj, queries).empty());
+	adj.resize(3);
+	adj[0].push_back(1);
+	adj[1].push_back(0);
+	REQUIRE(g::offline_lca(adj, queries).empty());
+	REQUIRE(g::offline_lca(adj, 1, queries).empty());
+}
+
+TEST_CASE("offline lca: empty batches allocate nothing and never inspect adjacency", "[graph]") {
+	struct observed_forest {
+		mutable unsigned row_reads = 0;
+
+		std::size_t vertex_count() const { return 3; }
+
+		std::vector<uint32> out_edges(uint32) const {
+			++row_reads;
+			return {};
+		}
+	};
+
+	observed_forest const graph;
+	std::vector<std::pair<uint32, uint32>> const queries;
+#if defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0
+	// Debug iterators allocate a container proxy even for empty vectors.
+	auto const rooted = g::offline_lca(graph, 1, queries);
+	auto const rootless = g::offline_lca(graph, queries);
+#else
+	// The existing allocation-failure hook makes even one allocation fail.
+	graph_copy_test::allocations_before_failure = 0;
+	auto const rooted = g::offline_lca(graph, 1, queries);
+	auto const rootless = g::offline_lca(graph, queries);
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+#endif
+	REQUIRE(rooted.empty());
+	REQUIRE(rootless.empty());
+	REQUIRE(graph.row_reads == 0);
+}
+
+TEST_CASE("offline lca: paths, stars and random forests", "[graph]") {
+	std::mt19937 rng(179);
+	for (unsigned shape = 0; shape < 4; ++shape) {
+		uint32 const n = 93 + uint32(shape);
+		std::vector<uint32> parent(n, g::none);
+		for (uint32 v = 1; v < n; ++v) {
+			if (shape == 0) parent[v] = v - 1;
+			if (shape == 1) parent[v] = 0;
+			if (shape == 2 || (shape == 3 && v % 13 != 0)) parent[v] = uint32(rng() % v);
+		}
+		auto const adj = adjacency(parent);
+		brute const oracle(parent);
+		std::vector<std::pair<uint32, uint32>> queries;
+		for (uint32 u = 0; u < n; ++u)
+			for (uint32 v = 0; v < n; ++v) queries.emplace_back(u, v);
+		// Include repeated self-queries and duplicate/reversed ordinary queries.
+		queries.insert(queries.end(), {{0, 0}, {n - 1, n - 1}, {1, n - 1}, {n - 1, 1}});
+		auto const rooted = g::offline_lca(adj, 0, queries);
+		auto const rootless = g::offline_lca(adj, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			auto const [u, v] = queries[i];
+			uint32 const expected = oracle.lca(u, v);
+			REQUIRE(rootless[i] == expected);
+			REQUIRE(rooted[i] == (oracle.root[u] == 0 && oracle.root[v] == 0 ? expected : g::none));
+		}
+	}
+}
+
+TEST_CASE("offline lca: queries across completed components", "[graph]") {
+	std::vector<std::vector<uint32>> const adj{{1}, {0}, {3}, {2}, {}};
+	std::vector<std::pair<uint32, uint32>> queries(1000, {1, 3});
+	queries.insert(queries.end(), {{1, 1}, {3, 3}, {4, 4}, {0, 1}, {2, 3}, {1, 4}, {4, 1}});
+	auto const answers = g::offline_lca(adj, queries);
+	for (std::size_t i = 0; i < 1000; ++i) REQUIRE(answers[i] == g::none);
+	REQUIRE(std::vector<uint32>(answers.begin() + 1000, answers.end()) == std::vector<uint32>{1, 3, 4, 0, 2, g::none, g::none});
+	auto const rooted = g::offline_lca(adj, 2, queries);
+	REQUIRE(rooted.at(1000) == g::none);
+	REQUIRE(rooted.at(1001) == 3);
+	REQUIRE(rooted.at(1002) == g::none);
+}
+
+static_assert([] {
+	std::vector<std::vector<uint32>> const adj{{1}, {0, 2}, {1}, {}, {}};
+	std::array<std::pair<uint32, uint32>, 4> const queries{{{0, 0}, {2, 1}, {2, 3}, {4, 4}}};
+	return g::offline_lca(adj, 0, queries) == std::vector<uint32>{0, 1, g::none, g::none}
+		&& g::offline_lca(adj, queries) == std::vector<uint32>{0, 1, g::none, 4};
+}());

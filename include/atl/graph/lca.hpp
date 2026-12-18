@@ -622,6 +622,8 @@ namespace atl::graph {
 			atl_assert(n <= none && n < (std::numeric_limits<std::size_t>::max)()
 					   && m <= none / 2);
 
+			if (m == 0) return {};
+
 			std::vector<uint32> offset(n + 1, 0), slot(2 * m), which(2 * m);
 			{
 				auto queries_it = std::ranges::begin(queries);
@@ -696,7 +698,8 @@ namespace atl::graph {
 	 * @pre The graph is a symmetric forest (documented only); `n <= none`,
 	 * `n + 1` fits size_t and `q <= none / 2`. Every query endpoint is a vertex of
 	 *      @p g (asserted).
-	 * @complexity O((n + q) alpha) time, O(n + q) space
+	 * @complexity O((n + q) log n) time worst case (path halving without
+	 * union by rank; near-linear on ordinary forests), O(n + q) space
 	 * @tparam Graph Resumable adjacency graph.
 	 * @tparam Queries Const sized forward range of vertex pairs.
 	 * @param g Forest to traverse.
@@ -723,7 +726,8 @@ namespace atl::graph {
 	 * @pre The graph is a symmetric forest (documented only); `n <= none`,
 	 * `n + 1` fits size_t and `q <= none / 2`. Every query endpoint is a vertex of
 	 *      @p g (asserted).
-	 * @complexity O((n + q) alpha) time, O(n + q) space
+	 * @complexity O((n + q) log n) time worst case (path halving without
+	 * union by rank; near-linear on ordinary forests), O(n + q) space
 	 * @tparam Graph Resumable adjacency graph.
 	 * @tparam Queries Const sized forward range of vertex pairs.
 	 * @param g Forest to traverse.
