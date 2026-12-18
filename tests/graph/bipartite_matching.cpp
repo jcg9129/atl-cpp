@@ -545,10 +545,10 @@ TEST_CASE("chain cover: unsized forward ranges stay within main's input passes",
 }
 
 TEST_CASE("chain cover: dispatch density and closure-id boundaries", "[graph][chain_cover]") {
-	// Perfect-square n makes the density boundary exact, with legal simple DAGs
-	// immediately on either side. The oracle checks links and both certificates.
-	uint32 constexpr n = 196;
-	std::size_t constexpr threshold = 16464;
+	// n divisible by 3 makes the density boundary n^2 / 9 exact, with legal simple
+	// DAGs immediately on either side. The oracle checks links and both certificates.
+	uint32 constexpr n = 195;
+	std::size_t constexpr threshold = 4225;
 	static_assert(!g::detail::chain_cover_use_closure(n, threshold - 1));
 	static_assert(g::detail::chain_cover_use_closure(n, threshold));
 	static_assert(!g::detail::chain_cover_use_closure(0, 0));

@@ -678,17 +678,14 @@ namespace atl::graph {
 
 		/** @brief Choose the dense method using input counts only; m <= none. */
 		[[nodiscard]] constexpr bool chain_cover_use_closure(std::size_t n, std::size_t m) {
-			uint64 constexpr density_factor = 6;
 			// closure edge ids are uint32: at most n (n - 1) / 2 closure edges must fit
 			if (n == 0 || uint64(n) * (n - 1) / 2 > none) return false;
-			// Sparse and intermediate densities favor cancellation; closure wins
-			// again once the average degree grows past a multiple of sqrt(n). At
-			// those densities closure storage stays within a sqrt(n) factor of
-			// the input, and cancellation's flow network needs more memory than
-			// closure on dense inputs, so no separate storage cap applies.
-			// Squaring avoids a floating-point/constexpr square root; n < 2^17
-			// here and m <= none keep both products within uint64.
-			return uint64(m) * m >= density_factor * density_factor * n * n * n;
+			// Measured crossover: closure wins once about two ninths of all vertex
+			// pairs are input edges, at every tested size. Its at most n^2 / 2
+			// closure edges then stay within a constant factor of the input, and
+			// cancellation's flow network needs more memory than the closure.
+			// n < 2^17 here and m <= none keep both products within uint64.
+			return 9 * uint64(m) >= uint64(n) * n;
 		}
 	}
 

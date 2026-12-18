@@ -99,11 +99,11 @@ The three matching companions take O(L + R + m) time and storage. Path cover
 has matching's bound with L=R=n. Reconstruction takes O(n) time and storage.
 
 Chain cover dispatches using only the vertex and input edge counts. Closure
-is selected when the average degree reaches a fixed multiple of the square
-root of the vertex count and every possible closure edge id fits 32 bits.
-Otherwise it uses cancellation. At those densities the closure's storage stays
-within a square-root factor of the input, while cancellation's flow network
-needs more memory than the closure on dense inputs. Checking the counts takes O(1) time for sized
+is selected when the input has at least n²/9 edges (about two ninths of all
+vertex pairs, where the measured running times cross) and every possible
+closure edge id fits 32 bits. Otherwise it uses cancellation. At those
+densities the closure's storage stays within a constant factor of the input,
+while cancellation's flow network needs more memory than the closure. Checking the counts takes O(1) time for sized
 ranges and O(m) otherwise; it does not build the closure to select a branch.
 
 The cancellation branch takes O(n² sqrt(m+n) + n(m+n)) conservative time and
