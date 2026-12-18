@@ -293,6 +293,62 @@ using atl::uint32;
 using atl::uint64;
 
 namespace {
+	// Recursively doubled subtrees with unary wrappers, then a new root and
+	// query leaf per step. Selecting the next endpoint rotates the auxiliary
+	// left/right links; it never changes the actual tree edges.
+	struct adversarial_lca_batch {
+		std::vector<uint32> left, right, parent;
+		std::vector<std::vector<uint32>> adj;
+		std::vector<std::pair<uint32, uint32>> queries;
+
+		uint32 add(uint32 a = g::none, uint32 b = g::none) {
+			uint32 const v = uint32(parent.size());
+			left.push_back(a);
+			right.push_back(b);
+			parent.push_back(g::none);
+			if (a != g::none) parent[a] = v;
+			if (b != g::none) parent[b] = v;
+			return v;
+		}
+
+		uint32 tree(unsigned height) {
+			if (height == 0) return add();
+			uint32 const a = tree(height - 1), b = tree(height - 1);
+			return add(a, add(b));
+		}
+
+		explicit adversarial_lca_batch(unsigned height) {
+			uint32 root = tree(height);
+			for (uint32 j = 0; j < (1u << height); ++j) {
+				uint32 const leaf = add();
+				root = add(root, leaf);
+				uint32 x = root;
+				for (unsigned level = 0; level < height; ++level) {
+					uint32 const a = left[x], b = right[a];
+					left[x] = b;
+					right[x] = a;
+					x = b;
+				}
+				queries.emplace_back(x, leaf);
+			}
+			// Put the root at zero without changing the DFS adjacency order, so
+			// rooted and rootless calls see exactly the same adversarial batch.
+			auto const relabel = [root](uint32 v) { return v == root ? 0u : v == 0 ? root
+																				   : v; };
+			adj.resize(parent.size());
+			for (uint32 v = 0; v < parent.size(); ++v)
+				if (parent[v] != g::none) {
+					uint32 const a = relabel(v), b = relabel(parent[v]);
+					adj[a].push_back(b);
+					adj[b].push_back(a);
+				}
+			for (auto &[u, v] : queries) {
+				u = relabel(u);
+				v = relabel(v);
+			}
+		}
+	};
+
 	/**
 	 * @brief The library Schieber-Vishkin query over three memory layouts,
 	 *        rebuilt from a `g::lca`'s public preorder: @p Layout 0
@@ -604,5 +660,26 @@ TEST_CASE("lca library engine: forests and a large tree", "[lca]") {
 		std::vector<uint32> parent(big, g::none);
 		for (uint32 v = 1; v < big; ++v) parent[v] = uint32(rng() % v);
 		rows("random recursive n=4e6", parent);
+	}
+}
+
+TEST_CASE("lca offline adversarial batches", "[lca]") {
+	for (unsigned height : {8u, 12u, 16u}) {
+		adversarial_lca_batch const batch(height);
+		g::lca const online(batch.adj);
+		auto const rooted = g::offline_lca(batch.adj, 0, batch.queries);
+		auto const rootless = g::offline_lca(batch.adj, batch.queries);
+		for (std::size_t i = 0; i < batch.queries.size(); ++i) {
+			auto const [u, v] = batch.queries[i];
+			REQUIRE(rooted[i] == online(u, v));
+			REQUIRE(rootless[i] == online(u, v));
+		}
+		std::string const name = "adversarial n=" + std::to_string(batch.adj.size());
+		BENCHMARK(name + " | offline batch rooted (Tarjan, library)") {
+			return g::offline_lca(batch.adj, 0, batch.queries).back();
+		};
+		BENCHMARK(name + " | offline batch (Tarjan, library)") {
+			return g::offline_lca(batch.adj, batch.queries).back();
+		};
 	}
 }
