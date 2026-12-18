@@ -67,6 +67,7 @@ namespace atl::graph {
 			};
 
 			std::vector<frame> frames;
+			dfs_rows<Graph> rows;
 			std::vector<vertex_id> open;
 			uint32 timer = 0, next_component = remaining;
 			for (vertex_id s = 0; s < remaining; ++s) {
@@ -78,7 +79,12 @@ namespace atl::graph {
 				for (;;) {
 					// Only suspended parents need frames. Keep the active row and
 					// its minimum in locals, including for immediately closed SCCs.
-					auto row = scan(g, v, at);
+					auto row = [&] {
+						if constexpr (retains_dfs_rows<Graph>)
+							return rows.template scan<true>(g, v, at, frames.size());
+						else
+							return scan(g, v, at);
+					}();
 					bool has_descended = false;
 
 					while (!row.exhausted()) {
@@ -123,6 +129,7 @@ namespace atl::graph {
 						component[v] = next_component;
 						timer = low;
 					}
+					if constexpr (retains_dfs_rows<Graph>) rows.trim(frames.size());
 					if (frames.empty()) break;
 					v = frames.back().v;
 					at = frames.back().at;
@@ -154,7 +161,11 @@ namespace atl::graph {
 	 * between unrelated components. The empty graph has zero components.
 	 * @complexity O(n + m) time and O(n) auxiliary storage, assuming O(1)
 	 * graph access, target extraction and iterator operations. Explicit heap stacks avoid recursion
-	 * proportional to path depth. Allocation failures propagate.
+	 * proportional to path depth. Pooled generated rows add
+	 * O(depth + sum of row storage on the current path) storage and O(n + m)
+	 * total generation when row construction is linear in row size. Trivial indexable and non-movable
+	 * rows regenerate on parent resumption, potentially O(sum(degree(u)^2)) generated
+	 * entries. Other graph access/generation costs are additional. Allocation failures propagate.
 	 */
 	template<detail::scannable_graph Graph>
 #if defined(__GNUC__)
@@ -187,7 +198,8 @@ namespace atl::graph {
 	/** @brief Owning convenience wrapper for @ref graph::scc(Graph const &, vertex_partition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
-	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 * @complexity O(n + m) time and O(n) auxiliary storage, plus the generated-row
+	 * costs and path storage documented on the reuse overload.
 	 */
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr vertex_partition scc(Graph const &g) {

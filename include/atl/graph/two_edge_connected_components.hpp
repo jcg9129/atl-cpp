@@ -36,6 +36,7 @@ namespace atl::graph {
 			};
 
 			std::vector<frame> frames;
+			dfs_rows<Graph> rows;
 			std::vector<vertex_id> open;
 			uint32 timer = 0, next_component = n;
 			constexpr bool rebuilds_rows = !has_edges_by_reference<Graph> && !std::ranges::borrowed_range<out_edges_t<Graph>>;
@@ -58,8 +59,8 @@ namespace atl::graph {
 				for (;;) {
 					bool has_descended = false;
 					if constexpr (rebuilds_rows) {
-						// Avoid assigning scans that own a generated row's inline storage.
-						auto row = scan(g, vertex_id(v), at);
+						// Resume the retained generated row without moving its storage.
+						auto row = rows.template scan<true>(g, vertex_id(v), at, frames.size());
 						while (!row.exhausted()) {
 							vertex_id const w = graph::target(row.current());
 							atl_assert(w < n);
@@ -127,6 +128,7 @@ namespace atl::graph {
 					} else {
 						open.push_back(vertex_id(v));
 					}
+					if constexpr (retains_dfs_rows<Graph>) rows.trim(frames.size());
 					if (frames.empty()) break;
 					v = frames.back().v;
 					if (!is_root_candidate && *active_component < component[v]) {
@@ -170,7 +172,11 @@ namespace atl::graph {
 	 * exactly one arc to the DFS parent. The empty graph has zero components.
 	 * @complexity O(n + m) time and O(n) auxiliary storage, assuming O(1)
 	 * graph access, target extraction and iterator operations. Explicit heap stacks avoid recursion
-	 * proportional to path depth. Allocation failures propagate.
+	 * proportional to path depth. Pooled generated rows add
+	 * O(depth + sum of row storage on the current path) storage and O(n + m)
+	 * total generation when row construction is linear in row size. Trivial indexable and non-movable
+	 * rows regenerate on parent resumption, potentially O(sum(degree(u)^2)) generated
+	 * entries. Other graph access/generation costs are additional. Allocation failures propagate.
 	 */
 	template<detail::scannable_graph Graph>
 #if defined(__GNUC__)
@@ -186,7 +192,8 @@ namespace atl::graph {
 	/** @brief Owning convenience wrapper for @ref graph::two_edge_connected_components(Graph const &, vertex_partition &).
 	 * @param g Graph satisfying the reuse overload's preconditions.
 	 * @return The same decomposition as the reuse overload.
-	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 * @complexity O(n + m) time and O(n) auxiliary storage, plus the generated-row
+	 * costs and path storage documented on the reuse overload.
 	 */
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr vertex_partition two_edge_connected_components(Graph const &g) {
@@ -205,7 +212,8 @@ namespace atl::graph {
 	 * vertex order and adjacency scanned in its given order. This is deterministic
 	 * for stable adjacency. Parallel copies and self-loops are never bridges.
 	 * Contents are unspecified if allocation or graph access throws.
-	 * @complexity O(n + m) time and O(n) auxiliary storage. No partition is constructed.
+	 * @complexity O(n + m) time and O(n) auxiliary storage, plus the generated-row
+	 * costs and path storage documented on two_edge_connected_components. No partition is constructed.
 	 */
 	template<detail::scannable_graph Graph>
 	constexpr void bridges(Graph const &g, std::vector<arc<>> &out) {
@@ -217,7 +225,8 @@ namespace atl::graph {
 	/** @brief Owning bridge list; see the reuse overload for orientation and order.
 	 * @param g Symmetric undirected adjacency satisfying the 2ECC preconditions.
 	 * @return Each bridge once as `arc<>`, in deterministic DFS child-completion order.
-	 * @complexity O(n + m) time and O(n) auxiliary storage.
+	 * @complexity O(n + m) time and O(n) auxiliary storage, plus the generated-row
+	 * costs and path storage documented on the reuse overload.
 	 */
 	template<detail::scannable_graph Graph>
 	[[nodiscard]] constexpr std::vector<arc<>> bridges(Graph const &g) {
