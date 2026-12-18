@@ -197,7 +197,7 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 	auto phases = [&](std::string const &name, std::size_t n, std::vector<g::arc<>> const &edges) {
 		auto const a = transitive_closure_by_topological_bitsets<false, false>(n, edges);
 		{
-			auto const [offset, to] = g::detail::closure_csr(n, edges);
+			auto const [offset, to] = g::detail::closure_csr(n, edges, edges.size());
 			REQUIRE(to.size() == a.size());
 			for (uint32 u = 0, k = 0; u < n; ++u)
 				for (; k < offset[u + 1]; ++k) REQUIRE((a[k].from == u && a[k].to == to[k]));
@@ -207,7 +207,7 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 		};
 		REQUIRE(same(transitive_closure_by_topological_bitsets<true, false>(n, edges)));
 		REQUIRE(same(transitive_closure_by_topological_bitsets<true, true>(n, edges)));
-		measure(name + " | closure: library", [&] { return g::detail::closure_csr(n, edges).second.size(); });
+		measure(name + " | closure: library", [&] { return g::detail::closure_csr(n, edges, edges.size()).second.size(); });
 		measure(name + " | closure: by topological bitsets", [&] { return transitive_closure_by_topological_bitsets<false, false>(n, edges).size(); });
 		measure(name + " | closure: by topological bitsets skip", [&] { return transitive_closure_by_topological_bitsets<true, false>(n, edges).size(); });
 		measure(name + " | closure: by topological bitsets nearest first", [&] { return transitive_closure_by_topological_bitsets<true, true>(n, edges).size(); });
@@ -224,15 +224,15 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 		{
 			auto const cc = g::minimum_chain_cover(n, edges);
 			REQUIRE(atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count == cc.count);
-			REQUIRE(g::detail::minimum_chain_cover_by_cancellation(n, edges).count == cc.count);
+			REQUIRE(g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count == cc.count);
 			std::size_t antichain = 0;
 			for (auto const x : cc.antichain) antichain += x;
 			REQUIRE(cc.count + antichain == minimum_chain_cover_by_arc_lists(n, edges));
 		}
 		measure(name + " | minimum_chain_cover library", [&] { return g::minimum_chain_cover(n, edges).count; });
-		measure(name + " | minimum_chain_cover by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges).count; });
+		measure(name + " | minimum_chain_cover by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count; });
 		measure(name + " | minimum_chain_cover by bounded flow", [&] { return atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count; });
-		measure(name + " | minimum_chain_cover by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges).count; });
+		measure(name + " | minimum_chain_cover by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count; });
 		measure(name + " | minimum_chain_cover by arc lists", [&] { return minimum_chain_cover_by_arc_lists(n, edges); });
 	};
 
@@ -316,15 +316,15 @@ TEST_CASE("dag_cover contenders", "[dag_cover]") {
 TEST_CASE("chain cover: original DAG flow contenders", "[chain_cover][.large]") {
 	std::mt19937 rng(1);
 	auto const race = [](std::string const &name, std::size_t n, std::vector<g::arc<>> const &edges, bool include_closure = true) {
-		auto const candidate = g::detail::minimum_chain_cover_by_cancellation(n, edges);
+		auto const candidate = g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size());
 		REQUIRE(atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count == candidate.count);
 		if (include_closure) {
-			REQUIRE(g::detail::minimum_chain_cover_by_closure(n, edges).count == candidate.count);
-			measure(name + " | by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges).count; });
+			REQUIRE(g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count == candidate.count);
+			measure(name + " | by closure", [&] { return g::detail::minimum_chain_cover_by_closure(n, edges, edges.size()).count; });
 		}
 		measure(name + " | library", [&] { return g::minimum_chain_cover(n, edges).count; });
 		measure(name + " | by bounded flow", [&] { return atl::experimental::minimum_chain_cover_by_bounded_flow(n, edges).count; });
-		measure(name + " | by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges).count; });
+		measure(name + " | by cancellation", [&] { return g::detail::minimum_chain_cover_by_cancellation(n, edges, edges.size()).count; });
 	};
 	for (std::size_t n : {std::size_t(1000), std::size_t(5000), std::size_t(20000)}) {
 		rng.seed(1);

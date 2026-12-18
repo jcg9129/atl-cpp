@@ -408,13 +408,12 @@ namespace atl::graph {
 		 *        one bitset row per vertex, filled in reverse topological order
 		 *        so every edge to a not-yet-reached target costs n/64 word-ORs (an edge
 		 *        to a reached one is skipped: its row is already contained).
-		 * @pre @p edges form a DAG on `[0, n)` (both asserted)
+		 * @pre @p edges form a DAG on `[0, n)` (both asserted); @p m is the checked edge count.
 		 * @complexity O(n + m + (n + m) ceil(n/64) + q) time and O(n ceil(n/64) + m + q) storage, where q is the closure edge count
 		 */
 		template<edge_list EdgeList>
-		[[nodiscard]] constexpr std::pair<std::vector<uint32>, std::vector<uint32>> closure_csr(std::size_t n,
-																								EdgeList const &edges) {
-			auto const m = detail::checked_edge_count(edges, none);
+		[[nodiscard]] constexpr std::pair<std::vector<uint32>, std::vector<uint32>> closure_csr(
+			std::size_t n, EdgeList const &edges, std::size_t m) {
 			atl_assert(n < none && m <= none);
 			std::vector<uint32> offset(n + 1, 0), to(m);
 			std::vector<uint32> indegree(n, 0);
@@ -609,17 +608,15 @@ namespace atl::graph {
 		 * repeated vertices preserves reachability. An empty path would imply
 		 * a smaller cover than the minimum flow, so every path yields a chain.
 		 * @pre Stable DAG edges with endpoints in [0,n), n < 2^30-1 and
-		 * m+3n <= UINT32_MAX/2 (asserted, as is acyclicity).
+		 * m+3n <= UINT32_MAX/2 (asserted, as is acyclicity); m is the checked edge count.
 		 * @return Minimum partition and maximum antichain, with unspecified ties.
 		 * @complexity O(n^2 sqrt(m+n) + n(m+n)) time, O(n+m) heap storage,
 		 * O(1) call stack; decomposition takes O(m+n^2) time.
 		 */
 		template<edge_list EdgeList>
-		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_cancellation(std::size_t n, EdgeList const &edges) {
-			auto const m = detail::checked_edge_count(edges, none);
+		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_cancellation(std::size_t n, EdgeList const &edges, std::size_t m) {
 			atl_assert(n < (std::size_t(1) << 30) - 1);
 			atl_assert(uint64(2) * (uint64(m) + uint64(3) * n) <= none);
-			atl_assert(detail::acyclic(n, edges));
 			uint32 const source = uint32(2 * n), sink = source + 1;
 			int32 const wide = int32(n) + 1;
 			std::vector<graph::flow_arc<int32>> arcs;
@@ -633,6 +630,11 @@ namespace atl::graph {
 				atl_assert(graph::source(edge) < n && graph::target(edge) < n);
 				arcs.push_back({2 * graph::source(edge) + 1, 2 * graph::target(edge), wide});
 			}
+			// Check the cached original edges so debug validation does not walk
+			// the caller's range again. Dividing split endpoints restores the DAG.
+			atl_assert(detail::acyclic(n, arcs | std::views::drop(3 * n) | std::views::transform([](graph::flow_arc<int32> const &edge) {
+											  return graph::arc<>{edge.from / 2, edge.to / 2};
+										  })));
 			auto flow = graph::max_flow(2 * n + 2, arcs, sink, source);
 			flow.value = int32(n) - flow.value;
 			for (auto &side : flow.source_side) side = uint8(1 - side);
@@ -648,10 +650,10 @@ namespace atl::graph {
 
 		/** @brief Match the reachability closure and extract its Dilworth certificate. */
 		template<edge_list EdgeList>
-		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_closure(std::size_t n, EdgeList const &edges) {
+		[[nodiscard]] constexpr chain_cover minimum_chain_cover_by_closure(std::size_t n, EdgeList const &edges, std::size_t m) {
 			// one closure CSR serves the matching and the cover; only the right
 			// side's adjacency is derived (a transpose, already in left order)
-			auto const [offset, to] = detail::closure_csr(n, edges);
+			auto const [offset, to] = detail::closure_csr(n, edges, m);
 			std::vector<uint32> in_offset(n + 1, 0), in_from(to.size());
 			for (auto const v : to) ++in_offset[v + 1];
 			for (std::size_t v = 0; v < n; ++v) in_offset[v + 1] += in_offset[v];
@@ -710,8 +712,8 @@ namespace atl::graph {
 	[[nodiscard]] constexpr chain_cover minimum_chain_cover(std::size_t n, EdgeList const &edges) {
 		auto const m = detail::checked_edge_count(edges, none);
 		atl_assert(n < none);
-		if (detail::chain_cover_use_closure(n, m)) return detail::minimum_chain_cover_by_closure(n, edges);
-		return detail::minimum_chain_cover_by_cancellation(n, edges);
+		if (detail::chain_cover_use_closure(n, m)) return detail::minimum_chain_cover_by_closure(n, edges, m);
+		return detail::minimum_chain_cover_by_cancellation(n, edges, m);
 	}
 
 	/**
