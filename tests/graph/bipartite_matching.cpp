@@ -50,7 +50,7 @@ namespace {
 		std::vector<std::vector<uint32>> adjacent(left);
 		for (auto const &e : edges) adjacent[e.from].push_back(e.to);
 		std::vector<uint32> owner(right, g::none);
-		std::vector<bool> seen(right);
+		std::vector<uint8> seen(right);
 		auto const augment = [&](auto const &self, uint32 l) -> bool {
 			for (uint32 const w : adjacent[l]) {
 				if (seen[w]) continue;
@@ -106,6 +106,66 @@ TEST_CASE("bipartite_matching: active left collection adds no allocations", "[gr
 			REQUIRE(matching.size == k);
 			certify(k + 1 + isolated, k + 1, edges, matching);
 		}
+	}
+}
+
+TEST_CASE("bipartite_matching: productive forest periods stay linear without extra allocations", "[graph][allocations]") {
+	for (uint32 const k : {32u, 65u, 128u, 257u}) {
+		CAPTURE(k);
+		uint32 const d = k * (3 * k + 17) / 2;
+		uint32 left = 0, right = 0;
+		std::vector<g::arc<>> edges;
+		for (uint32 i = 0; i < d; ++i) {
+			for (uint32 j = 0; j < 3; ++j) edges.push_back({left, right++});
+			++left;
+		}
+		for (uint32 n = k; n < 2 * k; ++n) {
+			for (uint32 i = 1; i < n; ++i) {
+				edges.push_back({left + i, right});
+				edges.push_back({left + i - 1, right++});
+			}
+			left += n;
+			uint32 const joint = left - 1;
+			for (uint32 j = 0; j < 9; ++j) {
+				edges.push_back({left, right});
+				edges.push_back({joint, right++});
+				edges.push_back({left++, right++});
+			}
+		}
+		auto run = [&] { return g::bipartite_matching(left, right, edges); };
+		// Main's allocation count on rm-1's bounded-degree forest family.
+		CHECK(atl_bench::memory::probe(run).allocations == 13);
+		auto const matching = run();
+		REQUIRE(matching.size == left);
+		certify(left, right, edges, matching);
+
+		// Pass a test-only observer to the same CSR engine. Count full bid
+		// rows, queue pops and V+m per relabel, plus each HK phase. The
+		// no-HK assertion rejects the premature handoff even though that
+		// version also has a linear bound on its auction work alone.
+		std::vector<uint32> lo(left + 1), ro(right + 1), lt(edges.size()), rt(edges.size());
+		for (auto const &e : edges) {
+			++lo[e.from + 1];
+			++ro[e.to + 1];
+		}
+		for (uint32 l = 0; l < left; ++l) lo[l + 1] += lo[l];
+		for (uint32 w = 0; w < right; ++w) ro[w + 1] += ro[w];
+		auto lc = lo, rc = ro;
+		for (auto const &e : edges) {
+			lt[lc[e.from]++] = e.to;
+			rt[rc[e.to]++] = e.from;
+		}
+		uint64 auction_work = 0, hk_phases = 0;
+		auto const observe = [&](bool auction, uint64 work) {
+			if (auction)
+				auction_work += work;
+			else
+				hk_phases += work;
+		};
+		auto const counted = g::detail::bipartite_matching_csr(left, right, lo, lt, ro, rt, observe);
+		CHECK(counted.size == left);
+		CHECK(hk_phases == 0);
+		CHECK(auction_work <= 8 * (uint64(left) + right + edges.size()));
 	}
 }
 
@@ -247,7 +307,7 @@ TEST_CASE("bipartite_matching: parallel star and empty sides against augmenting 
 	check_augmenting_oracle(100, 200, {});
 }
 
-TEST_CASE("bipartite_matching: HK augments after a parallel bottleneck exhausts the auction", "[graph]") {
+TEST_CASE("bipartite_matching: HK augments after a parallel bottleneck exhausts the auction", "[graph][allocations]") {
 	uint32 constexpr n = 256;
 	std::vector<g::arc<>> edges;
 	// This deficient component keeps one free right bidding on a costly
@@ -263,6 +323,9 @@ TEST_CASE("bipartite_matching: HK augments after a parallel bottleneck exhausts 
 	edges.push_back({n, 2});
 	check_augmenting_oracle(n + 1, n + 2, edges);
 	REQUIRE(g::bipartite_matching(n + 1, n + 2, edges).size == n + 1);
+	auto run = [&] { return g::bipartite_matching(n + 1, n + 2, edges); };
+	// Main uses 13 allocations; this call must also cover deep successful DFS.
+	CHECK(atl_bench::memory::probe(run).allocations == 13);
 }
 
 TEST_CASE("bipartite_matching: HK finishes paths of different lengths", "[graph]") {

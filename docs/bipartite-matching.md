@@ -97,9 +97,11 @@ vertex scans. A row or relabel that would exceed the remaining budget is
 skipped and the current matching passes to Hopcroft-Karp. The constant 32
 allows several inexpensive auction sweeps on ordinary inputs while bounding
 work on repeated bids and parallel edges. The auction also stops if a period
-of V auction iterations makes no cardinality increase. Its initial zero
-labels are already exact for an empty matching, so the initial global
-relabel is skipped.
+of V auction iterations neither increases the matching cardinality nor
+decreases the number of live bidders. Discarding unreachable bidders counts
+as progress, allowing the next budgeted relabel to finish productive paths.
+Its initial zero labels are already exact for an empty matching, so the
+initial global relabel is skipped.
 
 The auction costs O(V+m), including queue operations: every successful bid
 inspects an edge, and each right with an empty row is popped at most once.
@@ -167,7 +169,7 @@ matching is valid, mutually consistent and maximum for that graph. Its size
 field must agree with its pairs. The cover-size assertion detects a nonmaximum
 **valid** matching; it does not validate arbitrary malformed arrays. Reconstruct
 only unmodified links describing a partition. Auction levels and relabel
-periods use uint64; between relabels levels are below 4L+2R+2. No arithmetic
+periods use uint64; between relabels finite levels are below 4L+2R+2. No arithmetic
 assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
 ## Measured performance

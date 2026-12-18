@@ -28,6 +28,12 @@ namespace atl::graph {
 	};
 
 	namespace detail {
+		// The default observer compiles away; tests specialize it to count
+		// auction work (including pops) and HK phases without clock timing.
+		struct matching_work_observer {
+			constexpr void operator()(bool, uint64) const noexcept {}
+		};
+
 		/**
 		 * @brief The @ref atl::graph::bipartite_matching engine on a prebuilt adjacency in
 		 *        both directions: left l's rights are
@@ -37,11 +43,13 @@ namespace atl::graph {
 		 *        without materializing it as an edge list.
 		 * @pre the two directions hold the same edges, endpoints in range
 		 */
+		template<typename ObserveWork = matching_work_observer>
 		[[nodiscard]] constexpr bipartite_matching_result bipartite_matching_csr(std::size_t left, std::size_t right,
 																				 std::vector<uint32> const &left_offset,
 																				 std::vector<uint32> const &left_target,
 																				 std::vector<uint32> const &right_offset,
-																				 std::vector<uint32> const &right_target) {
+																				 std::vector<uint32> const &right_target,
+																				 ObserveWork observe_work = {}) {
 			atl_assert(left < none && right < none && left_target.size() <= none);
 			bipartite_matching_result r{0, std::vector<uint32>(left, none), std::vector<uint32>(right, none)};
 			auto &ml = r.left_pair;
@@ -95,21 +103,25 @@ namespace atl::graph {
 			// each relabel (including its vertex scans), outside the edge loops.
 			uint64 budget = 32 * relabel_work;
 			uint64 ticks = 0;
-			std::size_t previous_size = 0;
+			std::size_t previous_size = 0, previous_live = live;
 			// With an empty matching every left is free: lv is already exact.
 			while (live > 0 && size < lim) {
 				if (ticks == period) {
-					if (size == previous_size || budget < relabel_work) break;
+					if ((size == previous_size && live == previous_live) || budget < relabel_work) break;
 					previous_size = size;
+					previous_live = live;
 					budget -= relabel_work;
+					observe_work(true, relabel_work);
 					global_relabel();
 					ticks = 0;
 				}
 				++ticks;
+				observe_work(true, 1);
 				uint32 const w = pop();
 				uint64 const bid_work = right_offset[w + 1] - right_offset[w];
 				if (budget < bid_work) break; // leave the current matching intact
 				budget -= bid_work;
+				observe_work(true, bid_work);
 				uint32 best = none;
 				uint64 best_lv = infinite_level;
 				for (uint32 k = right_offset[w]; k < right_offset[w + 1]; ++k)
@@ -130,6 +142,8 @@ namespace atl::graph {
 				lv[best] = best_lv + 2;
 			}
 
+			// Keep main's fixed allocation footprint, including saturated inputs.
+			std::vector<uint32> dist(left), it(left);
 			if (size == lim) {
 				r.size = size;
 				return r;
@@ -138,14 +152,17 @@ namespace atl::graph {
 			// Hopcroft-Karp: each phase blocks all shortest augmenting paths.
 			// Exclude isolated lefts so phase initialization costs O(m), even
 			// when V >> m; the one-time allocation/collection costs O(V).
-			std::vector<uint32> dist(left), it(left), stack, chosen;
+			// BFS and auction storage already cover the maximum DFS depth.
+			auto &stack = queue;
+			auto &chosen = ring;
 			// Auction levels are no longer needed. Their buffer already holds
 			// every left vertex, so collecting active IDs needs no allocation.
-			auto active = std::move(lv);
+			auto &active = lv;
 			active.clear();
 			for (uint32 l = 0; l < left; ++l)
 				if (left_offset[l] != left_offset[l + 1]) active.push_back(l);
 			while (size < lim) {
+				observe_work(false, 1);
 				queue.clear();
 				for (uint64 const id : active) {
 					uint32 const l = uint32(id);
@@ -174,7 +191,8 @@ namespace atl::graph {
 				for (uint64 const id : active) {
 					uint32 const root = uint32(id);
 					if (ml[root] != none) continue;
-					stack.assign(1, root); // chosen[i] is the right vertex stack[i] picked
+					stack.clear(); // chosen[i] is the right vertex stack[i] picked
+					stack.push_back(root);
 					chosen.clear();
 					while (!stack.empty()) {
 						uint32 const l = stack.back();
@@ -231,7 +249,7 @@ namespace atl::graph {
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
 	 * million-vertex alternating paths. Auction levels and relabel periods use
-	 * uint64: between relabels levels are below `4 * left + 2 * right + 2`.
+	 * uint64: between relabels finite levels are below `4 * left + 2 * right + 2`.
 	 * Allocation failures propagate.
 	 */
 	template<edge_list EdgeList>
