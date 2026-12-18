@@ -93,102 +93,69 @@ Write L and R for the side counts, m for input edges, and q for closure edges.
 With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
 storage. Two independent resumable engines share the immutable CSR:
 
-- A uses a capped auction followed by forward Hopcroft-Karp with dead-region
-  retirement.
+- A uses main's uncapped right-first auction, with the same bidder order,
+  first-minimum tie selection and vertex-period global relabels.
 - B uses left-first greedy initialization followed by textbook forward
   Hopcroft-Karp with a globally shortest free-right cutoff.
 
-A runs alone for a fixed initial allowance of 6,000,000 work units. If it remains
-unfinished, B allocates its own matching, and the scheduler alternates B and A
-at a fixed A:B work ratio of 19:1. Slices start at 256 B units and grow by a
-factor of approximately 9/8. These constants are independent of adjacency,
-density, degree distribution, and intermediate matching progress. The first
-engine to finish supplies the result; no matching or scratch is transferred
-between engines. B allocates search scratch only if greedy initialization
-fails to saturate a side.
+A runs alone for a fixed initial allowance S. If it remains unfinished, B
+allocates its own matching, and the scheduler alternates B and A at a fixed
+A:B work ratio r:1. Geometric slices grow by a fixed factor. These constants
+are independent of adjacency, density, degree distribution and intermediate
+matching progress. The first engine to finish supplies the result; no matching
+or scratch is transferred between engines. B allocates its search scratch only
+if greedy initialization fails to saturate a side.
 
-A unit charges an edge inspection or a vertex, queue, or stack operation,
+A unit charges an edge inspection or a vertex, queue or stack operation,
 including relabel initialization. Long rows reserve chunks outside the edge
 loop. Every traversal and path flip has explicit persistent state and can
-pause within a row or an augmenting path. Allocation and initial array setup
-cost O(V), separately from charged search work. The test-only observer can
-identify whether B started, the winning engine, and charged work per slice.
-The public API has no scheduler or algorithm policy parameters.
+pause within a row or an augmenting path. Completion checks that need no work
+are recognized before suspension. Allocation and initial array setup cost O(V),
+separately from charged search work. The optional internal observer identifies
+whether B started, the winning engine and charged work per slice. The public
+API has no scheduler or algorithm policy parameters.
 
-Let A and B also denote the work each engine would need in isolation and r
-the fixed A:B ratio. Up to final-slice rounding, the scheduler spends at most
-min((1+1/r)A + start, (r+1)B + start). B runs first within each pair of
-slices: if B finishes, A has received at most r times B's completed work in
-addition to its initial allowance. If A finishes, B is at most one slice
-ahead of its proportional share. Geometric growth bounds this last slice by
-a constant fraction of preceding work, plus the initial slice and integer
-rounding. Including O(V) initial array setup, either engine has the claimed
-worst-case bound, and interleaving preserves O(V + m sqrt(V)) time and
-O(V+m) storage. This constant-factor bound does not promise a specific instruction ratio to the
-faster standalone engine on every graph.
+Let A and B also denote the charged work each engine needs alone. Apart from
+initial array setup and final-slice rounding, total work is bounded by
 
-The auction has a row/relabel budget B=32(V+m): a bid costs its
-right row's edge count, and each global relabel reserves V+m units for its
-edge and vertex scans. A row or relabel that would exceed the remaining
-budget is skipped and the current matching passes to Hopcroft-Karp.
+```
+min((1 + 1/r) A + S, (r + 1) B + S).
+```
 
-Relabeling happens after either V queue pops or at least 2(V+m) bid-edge
-inspections since the preceding relabel, whichever comes first. The work
-threshold is checked between complete rows, so it can overshoot by at most
-m. This guarantees that the first relabel and subsequent bidding fit within
-the linear budget, even when a few expensive bidders dominate the queue.
-A period without matching growth or bidder retirement does not cause a
-handoff: bids can still advance along alternating paths, and the next
-relabel can identify bidders that have become unreachable. The hard budget
-bounds the total work even if such recovery repeatedly fails. Initial zero
-labels are already exact for an empty matching, so the initial relabel is
-skipped.
+B runs first within each pair of slices. If B finishes, A has received at most
+r times B's work plus its initial allowance. If A finishes, B is at most one
+slice ahead of its proportional share. The explicit rounding term is at most
+one final B slice; geometric growth bounds it by a constant fraction of prior
+work plus the first slice and integer rounding. Thus A preserves a comparison
+to main's auction on every graph, including families where both former capped
+racers needed many HK phases. This is a charged-work statement; instruction
+ratios also depend on each engine's cost per unit.
 
-The auction costs O(V+m), including queue operations: every successful bid
-inspects an edge, each right with an empty row is popped at most once, and
-there are at most 32 global relabels.
+A relabels before its first bid and after each vertex-count period of queue
+pops. There is no edge-work trigger, auction cap or HK handoff. Labels encode
+alternating reachability from free lefts. Bidding selects only finite labels;
+a free left keeps label zero. An unmatched right discarded because all its
+neighbors have infinite labels cannot reach a free left. When the free-right
+queue empties, no augmenting path remains. Saturating either side also proves
+maximum cardinality. The terminal HK verification in main therefore needs no
+augmentations and is unnecessary here. Reusing the level, queue and ring
+buffers avoids allocations during the auction. A alone has main's conservative
+O(V²(V+m)) bound; the scheduler's worst-case bound comes from B.
 
-The handoff keeps the current matching and discards vertices already certified
-unreachable by infinite auction labels. Such labels remain valid even if the
-last relabel preceded the final bid: subsequent bids select only finite-labeled
-left vertices. This retirement applies to A only. B keeps its own greedy seed and
-phase-local DFS failures; it performs no permanent dead-region retirement.
-
-Each A HK phase runs forward BFS from every remaining free left and records the
-**globally shortest** distance to a free right. BFS continues through the entire
-reachable region so that pruning can also remove components that have finished.
-A Boolean backward traversal of the existing transpose marks vertices in that
-region that can reach a free right. This is a separate linear reachability pass;
-it computes no reverse distances. Forward BFS alone does not distinguish an
-individual dead root when other roots reach a free right. Only the forward
-BFS distances guide the current-edge DFS, which augments exclusively at the
-globally shortest terminal layer.
-
-The intersection of the two reachable sets becomes the next active set.
-A dead region contains only matched rights whose owners remain inside it.
-An augmenting path cannot enter it and then escape to a free right, so a dead
-free left remains dead. A vertex unreachable from all free lefts also remains
-unreachable: augmentation changes owners only inside the reached region.
-Both marks are recomputed before each phase's augmentations, so a region that
-loses its last exit during one phase is retired before the next phase's DFS.
-Retired vertices never seed a later search, even if a live root has an edge
-into their region. Free-right seeds are compacted as they become matched or
-lose all reached neighbors.
-
-The HK finish costs O(V + m sqrt(V)). Every phase finds a maximal collection
-of vertex-disjoint **shortest** augmenting paths, so the shortest length
-strictly increases. After O(sqrt(V)) phases, each augmenting path uses
-Omega(sqrt(V)) vertices. The symmetric difference with a maximum matching
-then has only O(sqrt(V)) disjoint augmenting paths, so at most O(sqrt(V))
-more augmentations (and phases) remain. Forward BFS, Boolean pruning, and
-current-edge DFS each scan an edge at most a constant number of times per
-phase. Active lefts and free-right seeds have nonempty rows and hence number
-at most m; isolated vertices cost only O(V) at setup. Thus each phase costs
-O(m), giving O(V + m sqrt(V)) time including the capped auction. Starting
-from any valid partial matching preserves this bound and yields maximum
-cardinality. A reuses its auction level, queue and ring buffers. B owns
-separate arrays, with no phase-dependent allocations in either engine. These worst-case bounds
-do not imply linear work on every mixture of independent augmenting paths.
+B collects the nonisolated lefts once after greedy, then runs forward BFS and
+current-edge DFS. BFS stops at the globally shortest free-right layer, and DFS
+augments exclusively at that terminal layer. There is no permanent retirement
+or reverse reachability pass. Each phase finds a maximal collection of
+vertex-disjoint shortest augmenting paths, so the shortest length strictly
+increases. After O(sqrt(V)) phases, each augmenting path uses Omega(sqrt(V))
+vertices. The symmetric difference with a maximum matching then contains only
+O(sqrt(V)) disjoint augmenting paths, so at most that many more productive
+phases remain. Each phase scans edges a constant number of times over at most
+m nonisolated lefts; isolated vertices cost only O(V) at setup. B consequently
+takes O(V + m sqrt(V)) time, including greedy initialization. Since B receives
+a fixed positive work share after a fixed prefix, the race has the same
+worst-case bound. Both engines use O(V) scratch beyond the shared CSR, with no
+phase-dependent allocations. Searches and path flips use explicit heap stacks.
 
 The three matching companions take O(L + R + m) time and storage. Path cover
 takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
@@ -247,7 +214,10 @@ only unmodified links describing a partition. Auction levels and relabel
 periods use uint64; between relabels finite levels are below 4L+2R+2. No arithmetic
 assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
-## Performance evaluation
+## Measured performance
+
+The performance table is refreshed from server runs and recorded in the
+round report; measured counts are not embedded in this guide.
 
 `benchmarks/graph/bipartite_matching.cpp` measures complete matching,
 including adjacency construction, against the standalone matching contenders
@@ -278,14 +248,14 @@ certify pairs and covers, and classify edges by force/delete recomputation.
 
 ## How it works
 
-Engine A's auction phase queues free right vertices. Each bids for a minimum-level
-left neighbor, steals its partner and raises that left level by two. Exact
-levels are periodically rebuilt from free left vertices. Hopcroft-Karp then
-finishes from that partial matching, stopping BFS at the shortest free-right
-layer and using explicit-stack augmentations restricted to that layer.
-Engine B starts with a left-first greedy matching and runs shortest-layer HK
-from that independent seed. A fixed work scheduler resumes the two engines
-until one finishes. Adjacencies are stable CSR arrays in both directions.
+Engine A queues free right vertices. Each bids for a minimum-level left
+neighbor, steals its partner and raises that left level by two. Exact levels
+are periodically rebuilt from free left vertices. A finishes when its queue
+empties or either side is saturated. Engine B starts with a left-first greedy
+matching and runs forward HK from that independent seed, stopping BFS at the
+shortest free-right layer and restricting explicit-stack augmentations to that
+layer. A fixed work scheduler resumes the two engines until one finishes.
+Adjacencies are stable CSR arrays in both directions.
 
 An alternating BFS from free left vertices finds Z. The cover is L minus Z together
 with R intersect Z; its complement is independent. Equality of the cover and

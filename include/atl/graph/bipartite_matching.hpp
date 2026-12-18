@@ -29,7 +29,7 @@ namespace atl::graph {
 
 	namespace detail {
 		// The default observer compiles away; tests pass optional hooks to
-		// count work, check HK retirement, and identify the scheduler winner.
+		// count work, check shortest HK paths, and identify the scheduler winner.
 		struct matching_work_observer {
 			constexpr void operator()(bool, uint64) const noexcept {}
 		};
@@ -46,19 +46,14 @@ namespace atl::graph {
 				relabel_bfs,
 				greedy,
 				collect_left,
-				collect_right,
 				phase_init,
 				forward,
-				reverse_seed,
-				reverse_bfs,
-				compact,
 				roots,
 				dfs,
 				flip,
 				done
 			};
 			static constexpr uint64 infinite = (std::numeric_limits<uint64>::max)();
-			static constexpr uint32 dead = none - 1;
 			std::size_t left, right, limit;
 			std::vector<uint32> const &lo, &lt, &ro, &rt;
 			bool auction_first;
@@ -66,27 +61,25 @@ namespace atl::graph {
 			std::vector<uint64> level;
 			std::vector<uint32> queue, ring, dist, cursor;
 			step state;
-			uint64 cap, ticks = 0, sweep = 0;
+			uint64 ticks = 0;
 			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0;
 			uint32 edge = 0, vertex = 0, bidder = 0, best = none, shortest = none, chosen = none, root = 0;
 			uint64 best_level = infinite;
-			bool row_open = false, reached = false;
+			bool row_open = false;
 
 			constexpr matching_engine(std::size_t l, std::size_t r, std::vector<uint32> const &left_offset,
 									  std::vector<uint32> const &left_target, std::vector<uint32> const &right_offset,
 									  std::vector<uint32> const &right_target, bool use_auction)
 				: left(l), right(r), limit((std::min)(l, r)), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
 				  auction_first(use_auction), result{0, std::vector<uint32>(l, none), std::vector<uint32>(r, none)},
-				  state(use_auction ? step::auction : step::greedy), cap(32 * (uint64(l) + r + lt.size())) {
+				  state(use_auction ? step::auction : step::greedy) {
 				if (use_auction) {
 					level.resize(left);
 					queue.reserve(left);
 					ring.resize(right + 1);
 					for (uint32 w = 0; w < right; ++w) ring[w] = w;
 					tail = live = right;
-					// Preserve the original engine's allocation footprint.
-					dist.resize(left);
-					cursor.resize(left);
+					ticks = uint64(left) + right;
 				}
 			}
 
@@ -96,26 +89,20 @@ namespace atl::graph {
 				++live;
 			}
 
-			// Whole rows use one local credit counter. Between relabels, cap
-			// charges only edges and credit charges edges plus pops, so reserving
-			// min(cap, units) makes a second per-row budget check unnecessary.
+			// Main's right-first auction: identical bid order, tie selection and
+			// vertex-period relabels, with persistent state at slice boundaries.
+			// Reserve whole rows outside the minimum-label edge loop.
 			template<typename ObserveWork>
 			constexpr void auction_slice(uint64 &allowance, ObserveWork &observe) {
 				auto *ml = result.left_pair.data();
 				auto *mr = result.right_pair.data();
 				uint64 units = allowance;
-				uint64 const period = uint64(left) + right, relabel_work = period + lt.size();
+				uint64 const period = uint64(left) + right;
 				auto local_head = head, local_tail = tail, local_live = live, size = result.size;
-				auto local_cap = cap, local_ticks = ticks, local_sweep = sweep;
+				auto local_ticks = ticks;
 				while (units != 0 && local_live != 0 && size != limit) {
-					if (local_ticks == period || local_sweep >= 2 * relabel_work) {
-						if (local_cap < relabel_work) {
-							at = kept = 0;
-							state = step::collect_left;
-							break;
-						}
-						local_cap -= relabel_work;
-						observe(true, relabel_work);
+					if (local_ticks == period) {
+						observe(true, period + lt.size());
 						if (units < 3 * uint64(left) + lt.size()) {
 							at = 0;
 							state = step::relabel_clear;
@@ -140,12 +127,12 @@ namespace atl::graph {
 								}
 							}
 						}
-						local_ticks = local_sweep = 0;
+						local_ticks = 0;
 						if (units == 0) break;
 					}
-					uint64 const reserved = (std::min)(units, local_cap), previous_sweep = local_sweep;
+					uint64 const reserved = units;
 					uint64 credit = reserved;
-					while (local_live != 0 && size != limit && local_ticks != period && local_sweep < 2 * relabel_work) {
+					while (local_live != 0 && size != limit && local_ticks != period) {
 						uint32 const w = ring[local_head];
 						uint64 const work = ro[w + 1] - ro[w];
 						if (work + 1 > credit) break;
@@ -153,7 +140,6 @@ namespace atl::graph {
 						++local_ticks;
 						observe(true, 1);
 						observe(true, work);
-						local_sweep += work;
 						if (++local_head == ring.size()) local_head = 0;
 						--local_live;
 						uint32 selected = none;
@@ -177,11 +163,9 @@ namespace atl::graph {
 						level[selected] = minimum_level + 2;
 					}
 					units -= reserved - credit;
-					local_cap -= local_sweep - previous_sweep;
 					if (units == 0 || local_live == 0 || size == limit) break;
-					if (local_ticks == period || local_sweep >= 2 * relabel_work) continue;
-					// Only the boundary row needs its auction and slice budgets
-					// checked independently. Preserve a partially inspected bid.
+					if (local_ticks == period) continue;
+					// Preserve a partially inspected boundary bid.
 					--units;
 					++local_ticks;
 					observe(true, 1);
@@ -189,13 +173,6 @@ namespace atl::graph {
 					if (++local_head == ring.size()) local_head = 0;
 					--local_live;
 					uint64 const work = ro[bidder + 1] - ro[bidder];
-					if (local_cap < work) {
-						at = kept = 0;
-						state = step::collect_left;
-						break;
-					}
-					local_cap -= work;
-					local_sweep += work;
 					observe(true, work);
 					edge = ro[bidder];
 					best = none;
@@ -208,18 +185,15 @@ namespace atl::graph {
 				tail = local_tail;
 				live = local_live;
 				result.size = size;
-				cap = local_cap;
 				ticks = local_ticks;
-				sweep = local_sweep;
 				if (size == limit)
 					state = step::done;
-				else if (local_live == 0 && state == step::auction) {
-					at = kept = 0;
-					state = step::collect_left;
-				}
+				else if (local_live == 0 && state == step::auction)
+					state = step::done;
 			}
 
-			constexpr void greedy_slice(uint64 &allowance) {
+			template<typename ObserveWork>
+			constexpr void greedy_slice(uint64 &allowance, ObserveWork &observe) {
 				auto *ml = result.left_pair.data();
 				auto *mr = result.right_pair.data();
 				uint64 units = allowance;
@@ -251,6 +225,7 @@ namespace atl::graph {
 					++pos;
 					row_open = false;
 				}
+				observe(true, allowance - units);
 				at = pos;
 				result.size = size;
 				allowance = units;
@@ -281,11 +256,16 @@ namespace atl::graph {
 					case step::bid: {
 						uint32 const end = edge + uint32((std::min)(units, uint64(ro[bidder + 1] - edge)));
 						units -= end - edge;
-						for (; edge < end; ++edge)
-							if (level[rt[edge]] < best_level) {
-								best_level = level[rt[edge]];
-								best = rt[edge];
+						uint64 minimum_level = best_level;
+						uint32 selected = best;
+						for (uint32 k = edge; k < end; ++k)
+							if (level[rt[k]] < minimum_level) {
+								minimum_level = level[rt[k]];
+								selected = rt[k];
 							}
+						edge = end;
+						best_level = minimum_level;
+						best = selected;
 						if (edge != ro[bidder + 1]) break;
 						if (best != none) {
 							uint32 const old = ml[best];
@@ -331,7 +311,7 @@ namespace atl::graph {
 					case step::relabel_bfs: {
 						if (!row_open) {
 							if (at == queue.size()) {
-								ticks = sweep = 0;
+								ticks = 0;
 								state = step::auction;
 								break;
 							}
@@ -353,38 +333,24 @@ namespace atl::graph {
 						break;
 					}
 					case step::greedy:
-						greedy_slice(units);
+						greedy_slice(units, observe);
 						break;
 					case step::collect_left: {
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
 						units -= end - at;
 						for (; at < end; ++at) {
-							if ((!auction_first || level[at] != infinite) && lo[at] != lo[at + 1]) {
+							if (lo[at] != lo[at + 1]) {
 								dist[at] = none;
 								level[kept++] = at;
 							} else
-								dist[at] = dead;
+								dist[at] = none;
 						}
 						if (at == left) {
 							level.resize(kept);
 							ring.clear();
 							at = 0;
-							if (auction_first)
-								state = step::collect_right;
-							else
-								state = step::phase_init;
-							queue.clear();
-						}
-						break;
-					}
-					case step::collect_right: {
-						std::size_t const end = at + std::size_t((std::min)(units, uint64(right - at)));
-						units -= end - at;
-						for (; at < end; ++at)
-							if (mr[at] == none && ro[at] != ro[at + 1]) ring.push_back(uint32(at));
-						if (at == right) {
-							at = 0;
 							state = step::phase_init;
+							queue.clear();
 						}
 						break;
 					}
@@ -394,10 +360,8 @@ namespace atl::graph {
 							break;
 						}
 						if (at == 0) {
-							if (auction_first) {
-								observe(false, 1);
-								if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(level.size());
-							}
+							observe(false, 1);
+							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(level.size());
 							shortest = none;
 						}
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(level.size() - at)));
@@ -405,7 +369,7 @@ namespace atl::graph {
 						for (; at < end; ++at) {
 							uint32 const l = uint32(level[at]);
 							dist[l] = none;
-							cursor[l] = auction_first ? 0 : lo[l];
+							cursor[l] = lo[l];
 							if (ml[l] == none) {
 								dist[l] = 0;
 								queue.push_back(l);
@@ -420,10 +384,10 @@ namespace atl::graph {
 					}
 					case step::forward: {
 						if (!row_open) {
-							if (at == queue.size() || (!auction_first && dist[queue[at]] >= shortest)) {
+							if (at == queue.size() || dist[queue[at]] >= shortest) {
 								queue.clear();
 								at = kept = 0;
-								state = shortest == none ? step::done : (auction_first ? step::reverse_seed : step::roots);
+								state = shortest == none ? step::done : step::roots;
 								root_at = 0;
 								break;
 							}
@@ -431,10 +395,8 @@ namespace atl::graph {
 							vertex = queue[at++];
 							edge = lo[vertex];
 							row_open = true;
-							if (auction_first) {
-								if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(lo[vertex + 1] - edge);
-								if constexpr (requires { observe.hk_scan_left(vertex, uint64{}); }) observe.hk_scan_left(vertex, lo[vertex + 1] - edge);
-							}
+							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(lo[vertex + 1] - edge);
+							if constexpr (requires { observe.hk_scan_left(vertex, uint64{}); }) observe.hk_scan_left(vertex, lo[vertex + 1] - edge);
 						}
 						uint32 const end = edge + uint32((std::min)(units, uint64(lo[vertex + 1] - edge)));
 						units -= end - edge;
@@ -442,72 +404,12 @@ namespace atl::graph {
 							uint32 const u = mr[lt[edge]], next = dist[vertex] + 1;
 							if (u == none)
 								shortest = (std::min)(shortest, next);
-							else if (dist[u] == none && (auction_first || next < shortest)) {
+							else if (dist[u] == none && next < shortest) {
 								dist[u] = next;
 								queue.push_back(u);
 							}
 						}
 						if (edge == lo[vertex + 1]) row_open = false;
-						break;
-					}
-					case step::reverse_seed:
-					case step::reverse_bfs: {
-						bool const seeds = state == step::reverse_seed;
-						if (!row_open) {
-							if (at == (seeds ? ring.size() : queue.size())) {
-								if (seeds) {
-									ring.resize(kept);
-									state = step::reverse_bfs;
-								} else {
-									queue.clear();
-									state = step::compact;
-								}
-								at = kept = 0;
-								break;
-							}
-							--units;
-							vertex = seeds ? ring[at++] : ml[queue[at++]];
-							if (vertex == none || (seeds && mr[vertex] != none)) break;
-							edge = ro[vertex];
-							row_open = true;
-							reached = false;
-							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(ro[vertex + 1] - edge);
-						}
-						uint32 const end = edge + uint32((std::min)(units, uint64(ro[vertex + 1] - edge)));
-						units -= end - edge;
-						for (; edge < end; ++edge) {
-							uint32 const l = rt[edge];
-							if (dist[l] == none || dist[l] == dead) continue;
-							reached = true;
-							if (cursor[l] == 0) {
-								cursor[l] = 1;
-								queue.push_back(l);
-							}
-						}
-						if (edge == ro[vertex + 1]) {
-							row_open = false;
-							if (seeds && reached) ring[kept++] = vertex;
-						}
-						break;
-					}
-					case step::compact: {
-						std::size_t const end = at + std::size_t((std::min)(units, uint64(level.size() - at)));
-						units -= end - at;
-						for (; at < end; ++at) {
-							uint32 const l = uint32(level[at]);
-							if (cursor[l] != 0) {
-								level[kept++] = l;
-								cursor[l] = lo[l];
-							} else {
-								dist[l] = dead;
-								if constexpr (requires { observe.hk_retire(l); }) observe.hk_retire(l);
-							}
-						}
-						if (at == level.size()) {
-							level.resize(kept);
-							root_at = 0;
-							state = step::roots;
-						}
 						break;
 					}
 					case step::roots: {
@@ -548,9 +450,7 @@ namespace atl::graph {
 								if (next != shortest) continue;
 								chosen = w;
 								state = step::flip;
-								if (auction_first) {
-									if constexpr (requires { observe.hk_augment(root, queue.size()); }) observe.hk_augment(root, queue.size());
-								}
+								if constexpr (requires { observe.hk_augment(root, queue.size()); }) observe.hk_augment(root, queue.size());
 								break;
 							}
 							if (dist[u] == next && next < shortest) {
@@ -559,9 +459,7 @@ namespace atl::graph {
 							}
 						}
 						units -= cursor[l] - begin;
-						if (auction_first) {
-							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(cursor[l] - begin);
-						}
+						if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(cursor[l] - begin);
 						break;
 					}
 					case step::flip: {
@@ -584,7 +482,9 @@ namespace atl::graph {
 						break;
 					}
 				}
-				if (result.size == limit) state = step::done;
+				if (result.size == limit || (state == step::auction && live == 0)
+					|| (state == step::phase_init && level.empty())
+					|| (state == step::forward && !row_open && at == queue.size() && shortest == none)) state = step::done;
 				if constexpr (requires { observe.engine_work(auction_first, uint64{}); }) observe.engine_work(auction_first, allowance - units);
 				return state == step::done;
 			}
@@ -610,18 +510,18 @@ namespace atl::graph {
 			// At ratio r, total charged work is at most
 			// min((1 + 1/r) A + start, (r + 1) B + start), apart
 			// from one final slice. Geometric growth bounds that rounding
-			// by a constant fraction of work already performed. Both engines
-			// take O(V + m sqrt(V)) time and O(V+m) storage; their independent
-			// states and fixed startup work preserve these bounds.
+			// by a constant fraction of work already performed. A preserves
+			// main's uncapped auction decisions. B alone supplies the
+			// O(V + m sqrt(V)) time bound; each engine uses O(V) scratch.
 			uint64 slice = 256;
 			bool finished = false, winner_a = false;
 			while (!finished) {
 				if (b.run(slice, observe_work)) {
 					finished = true;
-				} else if (a.run(19 * slice, observe_work)) {
+				} else if (a.run(99 * slice, observe_work)) {
 					finished = winner_a = true;
 				} else
-					slice = (std::min)(slice + (slice + 7) / 8, (std::numeric_limits<uint64>::max)() / 19);
+					slice = (std::min)(slice + (slice + 7) / 8, (std::numeric_limits<uint64>::max)() / 99);
 			}
 			if constexpr (requires { observe_work.engine_finished(winner_a); }) observe_work.engine_finished(winner_a);
 			return winner_a ? std::move(a.result) : std::move(b.result);
@@ -640,9 +540,9 @@ namespace atl::graph {
 	 * @pre Both side counts are less than `none`; the edge count is at most `none`
 	 * and endpoints are in range (asserted). Edge iteration is stable during the call.
 	 * @complexity O(V + m sqrt(V)) worst-case time, V = left + right:
-	 * Fixed-ratio interleaving of capped auction plus Hopcroft-Karp and
-	 * left-first greedy plus Hopcroft-Karp, after a fixed allowance for the
-	 * auction engine alone. Each engine has the same worst-case bound.
+	 * Fixed-ratio interleaving of an uncapped auction and left-first greedy
+	 * plus Hopcroft-Karp, after a fixed allowance for the auction alone.
+	 * The greedy plus Hopcroft-Karp engine supplies the worst-case bound.
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
 	 * million-vertex alternating paths. Auction levels and relabel periods use

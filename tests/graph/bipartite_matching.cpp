@@ -90,10 +90,10 @@ namespace {
 	}
 }
 
-TEST_CASE("bipartite_matching: active left collection adds no allocations", "[graph][allocations]") {
+TEST_CASE("bipartite_matching: deficient auction adds no allocations", "[graph][allocations]") {
 	for (uint32 const k : {8u, 16u, 32u, 64u}) {
-		// A deficient matching forces HK to collect every non-isolated left
-		// and prove maximality. Isolated vertices also cover skewed sides.
+		// A deficient auction proves maximality without an HK handoff.
+		// Isolated vertices also cover skewed sides.
 		for (std::size_t const isolated : {std::size_t(0), std::size_t(128)}) {
 			CAPTURE(k, isolated);
 			std::vector<g::arc<>> edges;
@@ -173,7 +173,7 @@ TEST_CASE("bipartite_matching: productive forest periods stay linear without ext
 		auto const counted = g::detail::bipartite_matching_csr(left, right, lo, lt, ro, rt, observe);
 		CHECK(counted.size == left);
 		CHECK(hk_phases == 0);
-		CHECK(auction_work <= 8 * (uint64(left) + right + edges.size()));
+		CHECK(auction_work <= 16 * (uint64(left) + right + edges.size()));
 	}
 }
 
@@ -196,17 +196,24 @@ namespace {
 			auto cursor = lo;
 			for (uint32 w = 0; w < right; ++w)
 				for (uint32 i = offset[w]; i < offset[w + 1]; ++i) lt[cursor[target[i]]++] = w;
-			uint64 auction_work = 0, hk_phases = 0;
-			auto observe = [&](bool auction, uint64 work) {
-				if (auction)
-					auction_work += work;
-				else
-					hk_phases += work;
-			};
+			uint64 hk_phases = 0, total_work = 0;
+
+			struct observer {
+				uint64 &hk_phases, &total_work;
+
+				void operator()(bool auction, uint64 work) const {
+					if (!auction) hk_phases += work;
+				}
+
+				void engine_work(bool, uint64 work) const { total_work += work; }
+			} observe{hk_phases, total_work};
+
 			auto const counted = g::detail::bipartite_matching_csr(left, right, lo, lt, offset, target, observe);
 			REQUIRE(counted.size == left - uint32(isolated));
 			CHECK(hk_phases <= uint64(isolated));
-			CHECK(auction_work <= 8 * (uint64(left) + right + target.size()));
+			// B is linear on these forests; the fixed prefix and work ratio
+			// bound the entire race even when main's auction churns.
+			CHECK(total_work <= 6'000'000 + 800 * (uint64(left) + right + target.size()));
 			for (uint32 l = 0; l < left - uint32(isolated); ++l) {
 				uint32 const w = counted.left_pair[l];
 				REQUIRE(w < right);
@@ -343,7 +350,7 @@ TEST_CASE("bipartite_matching: pendant diversions on a single path stay linear",
 		}
 }
 
-TEST_CASE("bipartite_matching: triangular rows hand off within a linear work budget", "[graph]") {
+TEST_CASE("bipartite_matching: triangular rows stay within the HK work bound", "[graph]") {
 	for (uint32 const n : {64u, 128u, 256u, 512u, 1024u, 3072u}) {
 		CAPTURE(n);
 		matching_rows rows;
@@ -360,7 +367,7 @@ TEST_CASE("bipartite_matching: triangular rows hand off within a linear work bud
 		};
 		// The triangular adjacency matrix is symmetric, so the same CSR
 		// describes both directions. Its perfect matching is unique.
-		g::detail::matching_engine engine(n, n, rows.offset, rows.target, rows.offset, rows.target, true);
+		g::detail::matching_engine engine(n, n, rows.offset, rows.target, rows.offset, rows.target, false);
 		while (!engine.run(4096, observe)) {
 		}
 		auto const matching = std::move(engine.result);
@@ -622,8 +629,8 @@ TEST_CASE("bipartite_matching: adversarial families against augmenting paths", "
 			}
 			std::ranges::shuffle(edges, rng);
 			check_augmenting_oracle(n, n, edges);
-			// Repeat with a costly deficient component competing for the
-			// auction budget, so the finish also sees partial matchings.
+			// Repeat with a costly deficient component competing with the
+			// paths in the auction queue.
 			for (auto &e : edges) {
 				++e.from;
 				e.to += 2;
@@ -1079,17 +1086,15 @@ TEST_CASE("chain cover: flow contenders on large chains and antichains", "[graph
 
 namespace {
 	struct matching_work {
-		uint64 auction = 0, phases = 0, finish = 0, augmentations = 0, retired = 0;
-		uint64 dense_visits = 0, dense_max_visits = 0, path_augments = 0, late_dense_retire = 0;
-		bool scanned_after_retirement = false, shortest_only = true;
+		uint64 phases = 0, finish = 0, augmentations = 0;
+		uint64 dense_visits = 0, dense_max_visits = 0, path_augments = 0;
+		bool shortest_only = true;
 		std::size_t phase_depth = 0;
 		std::size_t shallowest_path = (std::numeric_limits<std::size_t>::max)(), deepest_path = 0;
 		std::size_t longest = 0;
 
 		void operator()(bool is_auction, uint64 work) {
-			if (is_auction)
-				auction += work;
-			else {
+			if (!is_auction) {
 				phases += work;
 				phase_depth = 0;
 			}
@@ -1103,8 +1108,6 @@ namespace {
 			shortest_only &= phase_depth == depth;
 			longest = (std::max)(longest, depth);
 		}
-
-		void hk_retire(uint32) { ++retired; }
 	};
 
 	matching_work check_review_graph(matching_review::Graph const &graph) {
@@ -1129,10 +1132,9 @@ namespace {
 		struct observer {
 			matching_work &work;
 			matching_review::Graph const &graph;
-			std::vector<uint32> visits, retired_phase;
+			std::vector<uint32> visits;
 
 			void hk_scan_left(uint32 l, uint64) {
-				work.scanned_after_retirement |= retired_phase[l] != 0;
 				for (auto [begin, end] : graph.dense_regions)
 					if (l >= begin && l < end) {
 						++work.dense_visits;
@@ -1152,22 +1154,21 @@ namespace {
 					work.deepest_path = (std::max)(work.deepest_path, depth);
 				}
 			}
-
-			void hk_retire(uint32 root) {
-				work.hk_retire(root);
-				retired_phase[root] = uint32(work.phases);
-				for (auto [begin, end] : graph.dense_regions)
-					if (root >= begin && root < end && work.phases > 1) ++work.late_dense_retire;
-			}
 		};
 
-		auto observe = observer{work, graph, std::vector<uint32>(left), std::vector<uint32>(left)};
-		g::detail::matching_engine engine(left, right, lo, lt, ro, rt, true);
+		auto observe = observer{work, graph, std::vector<uint32>(left)};
+		g::detail::matching_engine engine(left, right, lo, lt, ro, rt, false);
+		engine.level.resize(left);
+		engine.queue.reserve(left);
+		engine.dist.resize(left);
+		engine.cursor.resize(left);
+		engine.state = g::detail::matching_engine::step::collect_left;
 		while (!engine.run(4096, observe)) {
 		}
 		auto const matching = std::move(engine.result);
 		auto const scheduled = g::detail::bipartite_matching_csr(left, right, lo, lt, ro, rt);
 		REQUIRE(scheduled.size == matching.size);
+		certify(left, right, edges, scheduled);
 		auto const scheduled_cover = g::minimum_vertex_cover(left, right, edges, scheduled);
 		bool scheduled_covered = true;
 		for (auto const &e : edges) scheduled_covered &= scheduled_cover.left[e.from] || scheduled_cover.right[e.to];
@@ -1193,11 +1194,8 @@ namespace {
 		bool covered = true;
 		for (auto const &e : edges) covered &= cover.left[e.from] || cover.right[e.to];
 		REQUIRE(covered);
-		uint64 const linear = uint64(left) + right + edges.size();
-		CHECK(work.auction <= 65 * linear + 1);
 		CHECK(work.finish <= 4 * uint64(edges.size()) * work.phases);
 		CHECK(work.shortest_only);
-		CHECK_FALSE(work.scanned_after_retirement);
 		return work;
 	}
 }
@@ -1208,22 +1206,21 @@ TEST_CASE("bipartite_matching: B1 original and live multi exit no-timing variant
 			CAPTURE(k, variant);
 			auto const graph = matching_review::b1(k, variant);
 			auto const work = check_review_graph(graph);
-			CHECK(work.auction > 0);
+			CHECK(work.phases > 0);
 			if (variant != 2 && variant != 4) {
-				CHECK(work.phases > 0);
 				CHECK(work.augmentations > 0);
 				CHECK(work.dense_max_visits > 0);
 			}
-			if (variant != 3) CHECK(work.dense_max_visits <= 1);
+			CHECK(work.dense_max_visits <= work.phases);
 		}
 }
 
-TEST_CASE("bipartite_matching: forward shortest phases protect rm4 A and its dense D component", "[graph][matching-review]") {
+TEST_CASE("bipartite_matching: forward shortest phases cover rm4 A and its dense D component", "[graph][matching-review]") {
 	for (uint32 k : {8u, 16u, 32u, 64u}) {
 		CAPTURE(k);
 		auto const graph = matching_review::longer_paths(k);
 		auto const work = check_review_graph(graph);
-		CHECK(work.auction + work.finish <= 8 * (uint64(graph.left) + graph.right + graph.edges.size()));
+		CHECK(work.finish <= 4 * (uint64(graph.left) + graph.right + graph.edges.size()) * work.phases);
 	}
 }
 
@@ -1243,22 +1240,21 @@ TEST_CASE("bipartite_matching: DYING regions are reconsidered after successful H
 			CAPTURE(k, variant);
 			auto const graph = matching_review::dying(k, variant);
 			auto const work = check_review_graph(graph);
-			CHECK(work.auction > 0);
+			CHECK(work.phases > 0);
 			CHECK(work.phases > 1);
 			CHECK(work.augmentations > 0);
 			CHECK(work.finish <= 4 * (uint64(graph.left) + graph.right + graph.edges.size()) * work.phases);
 		}
 }
 
-TEST_CASE("bipartite_matching: work observer proves deep successful HK handoff", "[graph][matching-review]") {
+TEST_CASE("bipartite_matching: work observer proves deep successful HK paths", "[graph][matching-review]") {
 	for (bool different_lengths : {false, true}) {
 		CAPTURE(different_lengths);
 		auto const work = check_review_graph(matching_review::handoff(different_lengths));
-		REQUIRE(work.auction > 0);
 		REQUIRE(work.phases > 0);
 		CHECK(work.path_augments > 0);
 		CHECK(work.deepest_path > 1000);
-		CHECK(work.dense_max_visits == 1);
+		CHECK(work.dense_max_visits <= work.phases);
 		if (different_lengths) {
 			CHECK(work.path_augments >= 2);
 			CHECK(work.shallowest_path < work.deepest_path);
@@ -1266,14 +1262,14 @@ TEST_CASE("bipartite_matching: work observer proves deep successful HK handoff",
 	}
 }
 
-TEST_CASE("bipartite_matching: a live dense region retires during forward HK", "[graph][matching-review]") {
+TEST_CASE("bipartite_matching: a dense region losing its exits stays correct in forward HK", "[graph][matching-review]") {
 	for (uint32 k : {16u, 32u})
 		for (bool connected : {false, true}) {
 			CAPTURE(k, connected);
 			auto const work = check_review_graph(matching_review::dying_during_hk(k, connected));
 			CHECK(work.phases > 2);
 			CHECK(work.augmentations > 0);
-			CHECK(work.late_dense_retire > 0);
+			CHECK(work.dense_max_visits > 0);
 		}
 }
 
@@ -1286,7 +1282,7 @@ TEST_CASE("bipartite_matching: R controls have cardinality certificates and boun
 			graph.add(k, i);
 		}
 		auto const work = check_review_graph(graph);
-		CHECK(work.phases <= 1);
+		CHECK(work.phases <= 2);
 	}
 	for (bool different_lengths : {false, true}) {
 		matching_review::Rows rows;
@@ -1305,7 +1301,7 @@ TEST_CASE("bipartite_matching: R controls have cardinality certificates and boun
 		auto graph = rows.graph(left);
 		graph.expected = left;
 		auto const work = check_review_graph(graph);
-		CHECK(work.auction <= 8 * (uint64(graph.left) + graph.right + graph.edges.size()));
+		CHECK(work.finish <= 4 * (uint64(graph.left) + graph.right + graph.edges.size()) * work.phases);
 	}
 }
 
@@ -1348,7 +1344,15 @@ TEST_CASE("bipartite_matching: either scheduler winner is maximum", "[graph][mat
 	for (unsigned scenario : {0u, 1u, 2u}) {
 		CAPTURE(scenario);
 		bool const want_a = scenario != 2u, want_b_started = scenario != 0u;
-		auto graph = scenario == 0u ? matching_review::longer_paths(16) : matching_review::b1(scenario == 1u ? 192u : 128u, scenario == 1u ? 2 : 0);
+		auto graph = scenario == 0u ? matching_review::longer_paths(16) : matching_review::b1(192u, 2);
+		if (scenario == 2u) {
+			graph = {};
+			graph.dimensions(40'000, 2, 1);
+			for (uint32 i = 0; i < graph.left; ++i) {
+				graph.add(0, 0);
+				graph.add(0, 1);
+			}
+		}
 		matching_csr_test csr(graph.left, graph.right, graph.edges);
 		scheduler_observer work;
 
@@ -1370,7 +1374,7 @@ TEST_CASE("bipartite_matching: either scheduler winner is maximum", "[graph][mat
 		CHECK(work.started_b == want_b_started);
 #if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
 		auto run = [&] { return g::detail::bipartite_matching_csr(csr.left, csr.right, csr.lo, csr.lt, csr.ro, csr.rt); };
-		CHECK(atl_bench::memory::probe(run).allocations == (want_b_started ? 9 : 7));
+		CHECK(atl_bench::memory::probe(run).allocations == std::size_t(scenario == 2u ? 11 : (want_b_started ? 7 : 5)));
 #endif
 		REQUIRE(r.size == graph.expected);
 		auto const cover = g::minimum_vertex_cover(csr.left, csr.right, graph.edges, r);
@@ -1444,9 +1448,8 @@ TEST_CASE("bipartite_matching: one-unit slices preserve both engines and HK path
 		matching_csr_test csr(3, 3, edges);
 		for (bool auction : {false, true}) {
 			g::detail::matching_engine engine(3, 3, csr.lo, csr.lt, csr.ro, csr.rt, auction);
-			// Also drive A's HK from an empty matching so every small graph
-			// checks retirement and layered search independently of the seed.
-			if (auction) engine.cap = 0;
+
+			// Drive both real engines through every slice boundary.
 
 			struct budget_observer {
 				uint64 spent = 0;
@@ -1456,7 +1459,7 @@ TEST_CASE("bipartite_matching: one-unit slices preserve both engines and HK path
 				void engine_work(bool, uint64 work) { spent = work; }
 			} observe;
 
-			CHECK_FALSE(engine.run(0, observe));
+			CHECK(engine.run(0, observe) == (engine.limit == 0));
 			uint64 calls = 0;
 			while (!engine.run(1, observe)) {
 				REQUIRE(observe.spent == 1);
@@ -1490,4 +1493,51 @@ TEST_CASE("bipartite_matching: one-unit slices preserve both engines and HK path
 		CHECK(engine.result.size == 2);
 		certify(2, 2, edges, engine.result);
 	}
+}
+
+TEST_CASE("bipartite_matching: uncapped auction stays linear on the rm6 multigraph", "[graph][matching-scheduler]") {
+	for (uint32 k : {8u, 16u, 32u, 64u, 128u}) {
+		CAPTURE(k);
+		auto const graph = matching_review::uncapped_auction(k);
+		matching_csr_test csr(graph.left, graph.right, graph.edges);
+		uint64 a = 0, b = 0;
+		bool winner_a = false;
+
+		struct observer {
+			uint64 &a, &b;
+			bool &winner_a;
+
+			void operator()(bool, uint64) const {}
+
+			void engine_work(bool auction, uint64 count) const { (auction ? a : b) += count; }
+
+			void engine_finished(bool auction) const { winner_a = auction; }
+		};
+
+		auto const matching = g::detail::bipartite_matching_csr(csr.left, csr.right, csr.lo, csr.lt, csr.ro, csr.rt, observer{a, b, winner_a});
+		REQUIRE(matching.size == graph.expected);
+		certify(csr.left, csr.right, graph.edges, matching);
+		CHECK(winner_a);
+		CHECK(b == 0);
+		// A fixed bound independent of the number of distinct path lengths.
+		CHECK(a <= 280 * uint64(graph.left));
+	}
+}
+
+TEST_CASE("bipartite_matching: exact auction slice completion does not allocate B", "[graph][matching-scheduler]") {
+	constexpr uint32 n = 1'500'000;
+	std::vector<uint32> offset(n + 1), target;
+	bool started = false;
+
+	struct observer {
+		bool &started;
+
+		void operator()(bool, uint64) const {}
+
+		void engine_started_b() const { started = true; }
+	};
+
+	auto const matching = g::detail::bipartite_matching_csr(n, n, offset, target, offset, target, observer{started});
+	CHECK(matching.size == 0);
+	CHECK_FALSE(started);
 }

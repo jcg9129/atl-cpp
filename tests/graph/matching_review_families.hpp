@@ -47,6 +47,41 @@ namespace matching_review {
 		}
 	};
 
+	// Connected multigraph from the round-six review: one costly bidder
+	// precedes paths with distinct augmenting lengths.
+	inline Graph uncapped_auction(U k) {
+		constexpr U d = 64;
+		Rows rows;
+		Vec starts, core;
+		U n = d + 1;
+		U const escape = n++;
+		for (U i = 0; i < d; ++i) core.push_back(n++);
+		core.push_back(escape);
+		for (U i = 0; i <= d; ++i) rows.row({core[i], i});
+		for (U i = 0; i < d; ++i) {
+			U a = core[i];
+			for (U j = 0; j < i; ++j) {
+				rows.row({a, n});
+				a = n++;
+			}
+			starts.push_back(a);
+		}
+		U const count = n + 64 * k + k * (k - 1) / 2;
+		rows.rt.insert(rows.rt.end(), core.begin(), core.end());
+		rows.rt.insert(rows.rt.end(), 4 * count - 1, core[0]);
+		rows.finish();
+		for (U a : starts) rows.row({a});
+		for (U i = 0; i < k; ++i) {
+			U const length = 64 + i;
+			for (U j = 0; j + 1 < length; ++j) rows.row({n + j, n + j + 1});
+			rows.row({n, core[0]});
+			n += length;
+		}
+		auto graph = rows.graph(count);
+		graph.expected = count;
+		return graph;
+	}
+
 	inline Graph longer_paths(U k) {
 		Graph g;
 		U b = 5 * k * (k + 1) / 2;
