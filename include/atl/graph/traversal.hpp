@@ -402,17 +402,6 @@ namespace atl::graph {
 			constexpr uint32 pos() const { return at; }
 		};
 
-		// A user-defined copy constructor's body is not checked by the standard traits.
-		// Be conservative for opaque rows, and inspect vector/array elements recursively.
-		template<typename T>
-		struct dfs_row_copyable : std::bool_constant<std::is_trivially_copy_constructible_v<T>> {};
-
-		template<typename T, typename Allocator>
-		struct dfs_row_copyable<std::vector<T, Allocator>> : dfs_row_copyable<T> {};
-
-		template<typename T, std::size_t Size>
-		struct dfs_row_copyable<std::array<T, Size>> : dfs_row_copyable<T> {};
-
 		/**
 		 * @brief Stable generated-row slots in geometric blocks, reused across siblings and runs.
 		 * Only path rows are live; allocated slot capacity is retained. Pool growth takes
@@ -438,8 +427,6 @@ namespace atl::graph {
 				row_type value;
 
 				constexpr owned_row(Graph const &g, vertex_id v) : value(graph::out_edges(g, v)) {}
-
-				constexpr explicit owned_row(row_type const &source) : value(source) {}
 			};
 
 			struct entry {
@@ -484,15 +471,16 @@ namespace atl::graph {
 				return slot(depth);
 			}
 
-			/** @brief Container copy traits alone can lie, e.g. vector<unique_ptr<T>>. */
+			/**
+			 * @brief Snapshot by regenerating every path row. Copying a row is not enough:
+			 * copy traits can lie (vector<unique_ptr<T>>), and copied elements may still
+			 * point into the original row.
+			 */
 			constexpr dfs_rows(dfs_rows const &other) : graph(other.graph) {
 				for (; length < other.length; ++length) {
 					auto const &source = other.slot(length);
 					auto &destination = acquire(length);
-					if constexpr (dfs_row_copyable<row_type>::value)
-						destination.row.emplace(std::as_const(source.row->value));
-					else
-						destination.row.emplace(*graph, source.v);
+					destination.row.emplace(*graph, source.v);
 					destination.v = source.v;
 					destination.last = source.last;
 					active = std::addressof(destination);
@@ -516,7 +504,7 @@ namespace atl::graph {
 					auto &item = acquire(depth);
 					item.row.emplace(g, v);
 					try {
-						auto const count = std::ranges::size(item.row->value);
+						auto const count = std::ranges::size(std::as_const(item.row->value));
 						atl_assert(count <= none);
 						item.last = static_cast<uint32>(count);
 					} catch (...) {
@@ -1571,8 +1559,8 @@ namespace atl::graph {
 	 * copy first. `begin()` and `restart()` invalidate all iterators; destroying
 	 * an invalidated iterator is harmless. `clone()` copies its published
 	 * position, sources, frontier and owned marks; external marks remain borrowed.
-	 * Retained rows with known copyable storage are copied by clone(); other rows are regenerated
-	 * for the snapshot. Moving transfers row ownership without regeneration.
+	 * clone() regenerates retained rows on the current path instead of copying them.
+	 * Moving transfers row ownership without regeneration.
 	 * Views are move-only; moving or assigning invalidates affected iterators.
 	 * Moved-from views are empty and restartable on the same graph. Reseeding
 	 * provides the basic exception guarantee; a successful restart restores fresh
@@ -2189,7 +2177,6 @@ namespace atl::graph {
 						continue;
 					}
 					prepare(work, retained, primary, v);
-					auto const resume = scan.pos();
 					if constexpr (caches_rows) {
 						try {
 							// Acquire before committing the child frame or parent continuation.
@@ -2212,7 +2199,7 @@ namespace atl::graph {
 						}
 					}
 					auto &parent = work.end_[-1];
-					parent.at = resume;
+					parent.at = scan.pos();
 					auto const p = parent.v;
 					auto const at = saved_scan::initial(graph, v);
 					// The parent frame guarantees non-null storage, including after growth.
@@ -2332,7 +2319,8 @@ namespace atl::graph {
 		constexpr dfs_view &operator=(dfs_view const &) = delete;
 
 		/** @brief Copy sources, owned marks and the published position; external marks remain borrowed.
-		 * @pre No private iterator is live (asserted). @complexity Linear in retained storage. */
+		 * @pre No private iterator is live (asserted). @complexity Linear in retained storage,
+		 * plus generating the retained rows on the current path. */
 		[[nodiscard]] constexpr dfs_view clone() const {
 			return dfs_view(*this, detail::nothing{});
 		}

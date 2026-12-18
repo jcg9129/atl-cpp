@@ -124,11 +124,10 @@ A non-move-constructible generated row also uses the regeneration fallback: each
 parent resumption generates its row again. With linear row construction this
 can generate O(sum(degree(u)^2)) entries, including quadratic work on a star.
 Resuming a paused view can also regenerate its active fallback row. Cloning a
-DFS view copies retained rows whose storage is known to be copyable (trivial
-rows and vectors/arrays of recursively copyable elements). Opaque rows and
-move-only storage are regenerated for the explicit snapshot, since standard
-copy-construction traits do not inspect constructor bodies. Moving a view
-transfers its row owners without regenerating them.
+DFS view regenerates every retained row on the current path rather than copying
+it: copy traits can accept move-only storage, and copied elements may still
+point into the original row. Moving a view transfers its row owners without
+regenerating them.
 
 ### CSR API
 
@@ -295,7 +294,8 @@ resumption requires an iterator copy first. `begin()` and `restart()`
 invalidate all existing iterators; destroying an invalidated iterator is
 harmless. The views are move-only. `clone()` explicitly copies the published position,
 sources, frontier and owned marks; external markers remain borrowed. Cloning
-costs linear time and storage in the retained state. Moving or assigning
+costs linear time and storage in the retained state, plus generating the
+retained DFS rows on the current path. Moving or assigning
 it invalidates affected cursors. The view must outlive its iterators.
 `reachable()` is valid during iteration.
 

@@ -24,6 +24,24 @@ struct atl::graph::graph_traits<std::unique_ptr<int>> {
 	static vertex_id target(std::unique_ptr<int> const &value) { return static_cast<vertex_id>(*value); }
 };
 
+namespace clone_links {
+	/** @brief An edge pointing into its own row: copying the row would alias the original. */
+	struct linked_edge {
+		atl::uint32 destination;
+		atl::uint32 const *link;
+	};
+
+	inline atl::uint32 const *observed = nullptr;
+}
+
+template<>
+struct atl::graph::graph_traits<clone_links::linked_edge> {
+	static vertex_id target(clone_links::linked_edge const &e) {
+		clone_links::observed = e.link;
+		return *e.link;
+	}
+};
+
 namespace {
 	using rows_type = std::vector<std::vector<g::vertex_id>>;
 	using record = std::array<atl::uint32, 4>;
@@ -161,8 +179,9 @@ TEST_CASE("generated DFS rows: paused parents survive clones, moves, restart and
 	}
 	auto const before = calls;
 	auto snapshot = view.clone();
+	REQUIRE(calls == before + 3); // clone regenerates the path rows of 0, 1 and 4
 	auto moved = std::move(snapshot);
-	REQUIRE(calls == before);
+	REQUIRE(calls == before + 3);
 	{
 		auto cursor = view.rest().begin();
 		auto shared = cursor;
@@ -170,12 +189,12 @@ TEST_CASE("generated DFS rows: paused parents survive clones, moves, restart and
 		REQUIRE((*cursor).vertex == 2);
 	}
 	view.finish();
-	REQUIRE(calls == rows.size());
+	REQUIRE(calls == rows.size() + 3);
 	moved.finish();
-	REQUIRE(calls == rows.size() + 3); // Only the previously undiscovered rows are generated in the clone.
+	REQUIRE(calls == rows.size() + 6); // Only the previously undiscovered rows are generated in the clone.
 	view.restart(0);
 	view.finish();
-	REQUIRE(calls == 2 * rows.size() + 3);
+	REQUIRE(calls == 2 * rows.size() + 6);
 }
 
 namespace {
@@ -397,7 +416,7 @@ TEST_CASE("generated DFS rows: allocation failures during growth, restart and cl
 	}
 }
 
-TEST_CASE("generated DFS rows: cloning uses const copy construction without row assignment", "[graph][generated]") {
+TEST_CASE("generated DFS rows: cloning regenerates rows without row assignment", "[graph][generated]") {
 	struct row {
 		std::array<g::vertex_id, 2> edges{};
 		std::size_t length = 0;
@@ -442,10 +461,10 @@ TEST_CASE("generated DFS rows: cloning uses const copy construction without row 
 	}
 	auto copy = view.clone();
 	view = copy.clone();
-	REQUIRE(calls == 2);
+	REQUIRE(calls == 6); // each clone regenerates the path rows of 0 and 1
 	view.finish();
 	copy.finish();
-	REQUIRE(calls == 6);
+	REQUIRE(calls == 10);
 	REQUIRE(view.reachable(3));
 	REQUIRE(copy.reachable(3));
 }
@@ -641,4 +660,88 @@ TEST_CASE("generated DFS rows: trivial arrays regenerate and vectors retain thei
 	static_assert(g::detail::retains_dfs_rows<decltype(vectors)>);
 	run(vectors);
 	REQUIRE(calls == (engine == 3 ? 6 : 5));
+}
+
+TEST_CASE("generated dfs: clone regenerates rows instead of aliasing the original", "[graph]") {
+	using clone_links::linked_edge;
+	g::implicit_graph const net(2, [](g::vertex_id v) {
+		std::vector<linked_edge> row(v == 0 ? 1 : 0);
+		if (v == 0) row[0] = {1, nullptr};
+		for (auto &e : row) e.link = std::addressof(e.destination);
+		return row;
+	});
+	auto original = g::dfs(net, 0);
+	original.restart(0);
+	auto copy = original.clone();
+	{
+		auto it = original.rest().begin();
+		++it;
+	}
+	auto const first = clone_links::observed;
+	original.finish(); // destroys the original's rows
+	auto it = copy.rest().begin();
+	++it;
+	REQUIRE(clone_links::observed != first);
+	REQUIRE((*it).vertex == 1);
+}
+
+namespace {
+	/** @brief A forward iterator counting copies made after it has advanced. */
+	struct counted_forward_iterator {
+		using value_type = g::vertex_id;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::forward_iterator_tag;
+
+		static inline unsigned copies = 0;
+		g::vertex_id const *p = nullptr;
+		bool advanced = false;
+
+		counted_forward_iterator() = default;
+
+		explicit counted_forward_iterator(g::vertex_id const *q) : p(q) {}
+
+		counted_forward_iterator(counted_forward_iterator const &other) noexcept : p(other.p), advanced(other.advanced) {
+			copies += advanced ? 1U : 0U;
+		}
+
+		counted_forward_iterator &operator=(counted_forward_iterator const &) = default;
+
+		g::vertex_id const &operator*() const { return *p; }
+
+		counted_forward_iterator &operator++() {
+			++p;
+			advanced = true;
+			return *this;
+		}
+
+		counted_forward_iterator operator++(int) {
+			auto old = *this;
+			++*this;
+			return old;
+		}
+
+		friend bool operator==(counted_forward_iterator const &a, counted_forward_iterator const &b) { return a.p == b.p; }
+	};
+
+	struct counted_row {
+		g::vertex_id next;
+
+		counted_forward_iterator begin() const { return counted_forward_iterator(&next); }
+
+		counted_forward_iterator end() const { return counted_forward_iterator(&next + 1); }
+	};
+}
+
+TEST_CASE("generated dfs: stored forward rows descend without extra iterator copies", "[graph]") {
+	static_assert(std::forward_iterator<counted_forward_iterator>);
+	for (unsigned n = 2; n <= 16; n *= 2) {
+		std::vector<counted_row> net(n);
+		for (g::vertex_id v = 0; v < n; ++v) net[v].next = (v + 1) % n;
+		auto view = g::dfs(net, 0);
+		auto it = view.begin();
+		counted_forward_iterator::copies = 0;
+		for (unsigned k = 1; k < n; ++k) ++it;
+		CAPTURE(n);
+		REQUIRE(counted_forward_iterator::copies == 0);
+	}
 }
