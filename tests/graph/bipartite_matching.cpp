@@ -15,6 +15,7 @@
 #include <set>
 #include <utility>
 #include <vector>
+#include "../../benchmarks/memory.hpp"
 #include "../expect_abort.hpp"
 
 namespace g = atl::graph;
@@ -84,6 +85,27 @@ namespace {
 		for (uint32 l = 0; l < left; ++l) arcs.push_back({s, l, 1});
 		for (uint32 w = 0; w < right; ++w) arcs.push_back({uint32(left) + w, t, 1});
 		return std::size_t(g::max_flow_value(left + right + 2, arcs, s, t));
+	}
+}
+
+TEST_CASE("bipartite_matching: active left collection adds no allocations", "[graph][allocations]") {
+	for (uint32 const k : {8u, 16u, 32u, 64u}) {
+		// A deficient matching forces HK to collect every non-isolated left
+		// and prove maximality. Isolated vertices also cover skewed sides.
+		for (std::size_t const isolated : {std::size_t(0), std::size_t(128)}) {
+			CAPTURE(k, isolated);
+			std::vector<g::arc<>> edges;
+			for (uint32 i = 0; i < k; ++i) {
+				edges.push_back({i, i});
+				edges.push_back({k, i});
+			}
+			auto run = [&] { return g::bipartite_matching(k + 1 + isolated, k + 1, edges); };
+			// Main uses 13 allocations on this family, independent of k.
+			CHECK(atl_bench::memory::probe(run).allocations == 13);
+			auto const matching = run();
+			REQUIRE(matching.size == k);
+			certify(k + 1 + isolated, k + 1, edges, matching);
+		}
 	}
 }
 

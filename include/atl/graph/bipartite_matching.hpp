@@ -138,12 +138,17 @@ namespace atl::graph {
 			// Hopcroft-Karp: each phase blocks all shortest augmenting paths.
 			// Exclude isolated lefts so phase initialization costs O(m), even
 			// when V >> m; the one-time allocation/collection costs O(V).
-			std::vector<uint32> dist(left), it(left), stack, chosen, active;
+			std::vector<uint32> dist(left), it(left), stack, chosen;
+			// Auction levels are no longer needed. Their buffer already holds
+			// every left vertex, so collecting active IDs needs no allocation.
+			auto active = std::move(lv);
+			active.clear();
 			for (uint32 l = 0; l < left; ++l)
 				if (left_offset[l] != left_offset[l + 1]) active.push_back(l);
 			while (size < lim) {
 				queue.clear();
-				for (uint32 const l : active) {
+				for (uint64 const id : active) {
+					uint32 const l = uint32(id);
 					it[l] = left_offset[l];
 					dist[l] = none;
 					if (ml[l] == none) {
@@ -166,7 +171,8 @@ namespace atl::graph {
 					}
 				}
 				if (shortest == none) break;
-				for (uint32 const root : active) {
+				for (uint64 const id : active) {
+					uint32 const root = uint32(id);
 					if (ml[root] != none) continue;
 					stack.assign(1, root); // chosen[i] is the right vertex stack[i] picked
 					chosen.clear();
