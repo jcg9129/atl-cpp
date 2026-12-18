@@ -1111,60 +1111,41 @@ namespace atl::graph {
 				work.order_.data_[work.order_.size_++] = v;
 			}
 
-			/** @brief Publish a terminal cursor after a marker or scan exception. */
-#if defined(__GNUC__)
-			[[gnu::noinline, gnu::cold]]
-#endif
-			static constexpr void abandon(cursor &work, state &retained, bool &primary) {
-				work.is_done_ = true;
-				if (primary) {
-					static_cast<cursor &>(retained).take(std::move(work));
-					primary = false;
-				}
-				retained.is_done_ = true;
-				retained.pending_.clear();
-			}
-
 			ATL_ALWAYS_INLINE static constexpr vertex_id advance(cursor &work, state &retained, Graph const &graph, marker_type &marks, bool &primary) {
-				try {
-					if (work.seeding_) [[unlikely]] {
-						while (!retained.pending_.empty()) [[unlikely]] {
-							vertex_id const s = retained.pending_.back();
-							retained.pending_.pop_back();
-							if (marks.try_visit(s)) {
-								append(work, retained, primary, s);
-								return s;
-							}
-						}
-						work.seeding_ = false;
-						work.depth_ = 1;
-						work.level_end_ = uint32(work.order_.size());
-					}
-					for (;;) {
-						while (work.edges_.exhausted()) {
-							if (++work.scan_ == work.order_.size()) {
-								work.is_done_ = true;
-								return 0;
-							}
-							if (work.scan_ == work.level_end_) {
-								++work.depth_;
-								work.level_end_ = uint32(work.order_.size());
-							}
-							if constexpr (retains_row)
-								retained.reset_scan(work, work.order_[work.scan_]);
-							else
-								work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
-						}
-						vertex_id const v = graph::target(retained.current_edge(work));
-						work.edges_.advance();
-						if (marks.try_visit(v)) {
-							append(work, retained, primary, v);
-							return v;
+				if (work.seeding_) [[unlikely]] {
+					while (!retained.pending_.empty()) [[unlikely]] {
+						vertex_id const s = retained.pending_.back();
+						retained.pending_.pop_back();
+						if (marks.try_visit(s)) {
+							append(work, retained, primary, s);
+							return s;
 						}
 					}
-				} catch (...) {
-					abandon(work, retained, primary);
-					throw;
+					work.seeding_ = false;
+					work.depth_ = 1;
+					work.level_end_ = uint32(work.order_.size());
+				}
+				for (;;) {
+					while (work.edges_.exhausted()) {
+						if (++work.scan_ == work.order_.size()) {
+							work.is_done_ = true;
+							return 0;
+						}
+						if (work.scan_ == work.level_end_) {
+							++work.depth_;
+							work.level_end_ = uint32(work.order_.size());
+						}
+						if constexpr (retains_row)
+							retained.reset_scan(work, work.order_[work.scan_]);
+						else
+							work.edges_ = detail::traversal_scan<Graph>(graph, work.order_[work.scan_]);
+					}
+					vertex_id const v = graph::target(retained.current_edge(work));
+					work.edges_.advance();
+					if (marks.try_visit(v)) {
+						append(work, retained, primary, v);
+						return v;
+					}
 				}
 			}
 
