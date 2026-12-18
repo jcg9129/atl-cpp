@@ -28,273 +28,603 @@ namespace atl::graph {
 	};
 
 	namespace detail {
-		// The default observer compiles away; tests specialize it to count
-		// auction work (including pops) and HK phases without clock timing.
+		// The default observer compiles away; tests pass optional hooks to
+		// count work, check HK retirement, and identify the scheduler winner.
 		struct matching_work_observer {
 			constexpr void operator()(bool, uint64) const noexcept {}
 		};
 
-		/**
-		 * @brief The @ref atl::graph::bipartite_matching engine on a prebuilt adjacency in
-		 *        both directions: left l's rights are
-		 *        `left_target[left_offset[l] .. left_offset[l + 1])`, right
-		 *        w's lefts `right_target[right_offset[w] .. right_offset[w + 1])`.
-		 *        Lets @ref atl::graph::minimum_chain_cover hand over the closure's CSR
-		 *        without materializing it as an edge list.
-		 * @pre the two directions hold the same edges, endpoints in range
-		 */
-		template<typename ObserveWork = matching_work_observer>
-		[[nodiscard]] constexpr bipartite_matching_result bipartite_matching_csr(std::size_t left, std::size_t right,
-																				 std::vector<uint32> const &left_offset,
-																				 std::vector<uint32> const &left_target,
-																				 std::vector<uint32> const &right_offset,
-																				 std::vector<uint32> const &right_target,
-																				 ObserveWork observe_work = {}) {
-			atl_assert(left < none && right < none && left_target.size() <= none);
-			bipartite_matching_result r{0, std::vector<uint32>(left, none), std::vector<uint32>(right, none)};
-			auto &ml = r.left_pair;
-			auto &mr = r.right_pair;
-			std::size_t const lim = (std::min)(left, right);
-			std::size_t size = 0;
+		// Each engine owns its matching and scratch. A slice may end inside a
+		// row, a relabel, or a path flip; no references to a suspended stack
+		// frame are retained. The immutable CSR is the only shared storage.
+		struct matching_engine {
+			enum class step {
+				auction,
+				bid,
+				relabel_clear,
+				relabel_seed,
+				relabel_bfs,
+				greedy,
+				collect_left,
+				collect_right,
+				phase_init,
+				forward,
+				reverse_seed,
+				reverse_bfs,
+				compact,
+				roots,
+				dfs,
+				flip,
+				done
+			};
+			static constexpr uint64 infinite = (std::numeric_limits<uint64>::max)();
+			static constexpr uint32 dead = none - 1;
+			std::size_t left, right, limit;
+			std::vector<uint32> const &lo, &lt, &ro, &rt;
+			bool auction_first;
+			bipartite_matching_result result;
+			std::vector<uint64> level;
+			std::vector<uint32> queue, ring, dist, cursor;
+			step state;
+			uint64 cap, ticks = 0, sweep = 0;
+			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0;
+			uint32 edge = 0, vertex = 0, bidder = 0, best = none, shortest = none, chosen = none, root = 0;
+			uint64 best_level = infinite;
+			bool row_open = false, reached = false;
 
-			std::vector<uint64> lv(left);
-			std::vector<uint32> queue;
-			auto constexpr infinite_level = (std::numeric_limits<uint64>::max)();
-			queue.reserve(left);
-			std::vector<uint32> ring(right + 1); // free rights, each queued at most once
-			std::size_t head = 0, tail = 0, live = 0;
-			auto const push = [&](uint32 w) {
+			constexpr matching_engine(std::size_t l, std::size_t r, std::vector<uint32> const &left_offset,
+									  std::vector<uint32> const &left_target, std::vector<uint32> const &right_offset,
+									  std::vector<uint32> const &right_target, bool use_auction)
+				: left(l), right(r), limit((std::min)(l, r)), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
+				  auction_first(use_auction), result{0, std::vector<uint32>(l, none), std::vector<uint32>(r, none)},
+				  state(use_auction ? step::auction : step::greedy), cap(32 * (uint64(l) + r + lt.size())) {
+				if (use_auction) {
+					level.resize(left);
+					queue.reserve(left);
+					ring.resize(right + 1);
+					for (uint32 w = 0; w < right; ++w) ring[w] = w;
+					tail = live = right;
+					// Preserve the original engine's allocation footprint.
+					dist.resize(left);
+					cursor.resize(left);
+				}
+			}
+
+			constexpr void push(uint32 w) {
 				ring[tail] = w;
 				if (++tail == ring.size()) tail = 0;
 				++live;
-			};
-			auto const pop = [&] {
-				uint32 const w = ring[head];
-				if (++head == ring.size()) head = 0;
-				--live;
-				return w;
-			};
-			for (uint32 w = 0; w < right; ++w) push(w);
-
-			auto const global_relabel = [&] {
-				std::ranges::fill(lv, infinite_level);
-				queue.clear();
-				for (uint32 l = 0; l < left; ++l)
-					if (ml[l] == none) {
-						lv[l] = 0;
-						queue.push_back(l);
-					}
-				for (std::size_t at = 0; at < queue.size(); ++at) {
-					uint32 const l = queue[at];
-					for (uint32 k = left_offset[l]; k < left_offset[l + 1]; ++k) {
-						uint32 const u = mr[left_target[k]];
-						if (u != none && lv[u] > lv[l] + 2) {
-							lv[u] = lv[l] + 2;
-							queue.push_back(u);
-						}
-					}
-				}
-			};
-
-			uint64 const period = uint64(left) + right;
-			uint64 const relabel_work = period + left_target.size();
-			// Bound both the whole auction and the work between relabels.
-			// Expensive rows must not consume the budget before unreachable
-			// bidders get a chance to retire. Charge rows outside edge loops.
-			uint64 budget = 32 * relabel_work;
-			uint64 ticks = 0, sweep_work = 0;
-			// With an empty matching every left is free: lv is already exact.
-			while (live > 0 && size < lim) {
-				if (ticks == period || sweep_work >= 2 * relabel_work) {
-					if (budget < relabel_work) break;
-					budget -= relabel_work;
-					observe_work(true, relabel_work);
-					global_relabel();
-					ticks = 0;
-					sweep_work = 0;
-				}
-				++ticks;
-				observe_work(true, 1);
-				uint32 const w = pop();
-				uint64 const bid_work = right_offset[w + 1] - right_offset[w];
-				if (budget < bid_work) break; // leave the current matching intact
-				budget -= bid_work;
-				sweep_work += bid_work;
-				observe_work(true, bid_work);
-				uint32 best = none;
-				uint64 best_lv = infinite_level;
-				for (uint32 k = right_offset[w]; k < right_offset[w + 1]; ++k)
-					if (lv[right_target[k]] < best_lv) {
-						best_lv = lv[right_target[k]];
-						best = right_target[k];
-					}
-				if (best_lv == infinite_level) continue; // no left reaches a free one: w rests until HK
-				uint32 const old = ml[best];
-				if (old != none) {
-					mr[old] = none;
-					push(old);
-				} else {
-					++size;
-				}
-				ml[best] = w;
-				mr[w] = best;
-				lv[best] = best_lv + 2;
 			}
 
-			// Keep main's fixed allocation footprint, including saturated inputs.
-			std::vector<uint32> dist(left), it(left);
-			if (size == lim) {
-				r.size = size;
-				return r;
-			}
-
-			// Each phase blocks globally shortest augmenting paths. Full forward
-			// BFS also records the region reachable from the remaining free lefts.
-			// Boolean backward reachability within that region certifies dead
-			// vertices; it does not supply the DFS distances. A dead region is
-			// closed under alternating transitions and contains no free right.
-			// An augmentation cannot enter it (it could not then leave), so its
-			// free roots stay dead. Conversely, forward-unreachable vertices stay
-			// unreachable when paths entirely inside the reached region flip.
-			// Recompute both marks each phase, including after a region loses its
-			// final exit. Auction-infinite vertices are already forward-unreachable.
-			//
-			// Setup costs O(V+m). Every retained left/right row is nonempty, so
-			// vertex initialization, both reachability searches and current-edge
-			// DFS cost O(m) per phase, even with isolated vertices. Blocking all
-			// shortest paths increases their length. After O(sqrt(V)) phases,
-			// symmetric difference with an optimum has only O(sqrt(V)) disjoint
-			// augmenting paths left. Thus there are O(sqrt(V)) phases in total.
-			// The auction costs O(V+m): its row/relabel budget is linear, each
-			// nonempty pop charges an edge, and empty rows are popped once.
-			// Total time is O(V + m sqrt(V)); CSR and reused buffers use O(V+m)
-			// storage. Neither pruning nor path depth adds an allocation.
-			auto constexpr dead = none - 1;
-			auto &active = lv;
-			std::size_t kept = 0;
-			for (uint32 l = 0; l < left; ++l) {
-				if (lv[l] != infinite_level && left_offset[l] != left_offset[l + 1]) {
-					dist[l] = none;
-					active[kept++] = l;
-				} else {
-					dist[l] = dead;
-				}
-			}
-			active.resize(kept);
-			// The ring now stores candidate free rights; the queue doubles as
-			// the DFS stack. Unwinding uses each child's old matched right.
-			ring.clear();
-			for (uint32 w = 0; w < right; ++w)
-				if (mr[w] == none && right_offset[w] != right_offset[w + 1]) ring.push_back(w);
-			auto &stack = queue;
-			while (size < lim && !active.empty()) {
-				observe_work(false, 1);
-				if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(active.size());
-				queue.clear();
-				for (uint64 const id : active) {
-					uint32 const l = uint32(id);
-					it[l] = 0; // backward reachability mark until DFS begins
-					dist[l] = none;
-					if (ml[l] == none) {
-						dist[l] = 0;
-						queue.push_back(l);
-					}
-				}
-				uint32 shortest = none;
-				for (std::size_t at = 0; at < queue.size(); ++at) {
-					uint32 const l = queue[at];
-					if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(left_offset[l + 1] - left_offset[l]);
-					if constexpr (requires { observe_work.hk_scan_left(l, uint64{}); }) observe_work.hk_scan_left(l, left_offset[l + 1] - left_offset[l]);
-					for (uint32 k = left_offset[l]; k < left_offset[l + 1]; ++k) {
-						uint32 const l2 = mr[left_target[k]];
-						if (l2 == none)
-							shortest = (std::min)(shortest, dist[l] + 1);
-						else if (dist[l2] == none) {
-							dist[l2] = dist[l] + 1;
-							queue.push_back(l2);
+			// Whole rows use one local credit counter. Between relabels, cap
+			// charges only edges and credit charges edges plus pops, so reserving
+			// min(cap, units) makes a second per-row budget check unnecessary.
+			template<typename ObserveWork>
+			constexpr void auction_slice(uint64 &allowance, ObserveWork &observe) {
+				auto *ml = result.left_pair.data();
+				auto *mr = result.right_pair.data();
+				uint64 units = allowance;
+				uint64 const period = uint64(left) + right, relabel_work = period + lt.size();
+				auto local_head = head, local_tail = tail, local_live = live, size = result.size;
+				auto local_cap = cap, local_ticks = ticks, local_sweep = sweep;
+				while (units != 0 && local_live != 0 && size != limit) {
+					if (local_ticks == period || local_sweep >= 2 * relabel_work) {
+						if (local_cap < relabel_work) {
+							at = kept = 0;
+							state = step::collect_left;
+							break;
 						}
-					}
-				}
-				if (shortest == none) break;
-
-				queue.clear();
-				auto const scan_right = [&](uint32 w) {
-					if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(right_offset[w + 1] - right_offset[w]);
-					bool reached = false;
-					for (uint32 k = right_offset[w]; k < right_offset[w + 1]; ++k) {
-						uint32 const l = right_target[k];
-						if (dist[l] == none || dist[l] == dead) continue;
-						reached = true;
-						if (it[l] == 0) {
-							it[l] = 1;
-							queue.push_back(l);
+						local_cap -= relabel_work;
+						observe(true, relabel_work);
+						if (units < 3 * uint64(left) + lt.size()) {
+							at = 0;
+							state = step::relabel_clear;
+							break;
 						}
-					}
-					return reached;
-				};
-				kept = 0;
-				for (uint32 const w : ring)
-					if (mr[w] == none && scan_right(w)) ring[kept++] = w;
-				ring.resize(kept);
-				for (std::size_t at = 0; at < queue.size(); ++at) {
-					uint32 const w = ml[queue[at]];
-					if (w != none) (void)scan_right(w);
-				}
-				kept = 0;
-				for (uint64 const id : active) {
-					uint32 const l = uint32(id);
-					if (it[l] != 0) {
-						active[kept++] = l;
-						it[l] = left_offset[l];
-					} else {
-						dist[l] = dead;
-						if constexpr (requires { observe_work.hk_retire(l); }) observe_work.hk_retire(l);
-					}
-				}
-				active.resize(kept);
-				for (uint64 const id : active) {
-					uint32 const root = uint32(id);
-					if (ml[root] != none) continue;
-					stack.clear();
-					stack.push_back(root);
-					while (!stack.empty()) {
-						uint32 const l = stack.back();
-						bool has_advanced = false;
-						while (it[l] < left_offset[l + 1]) {
-							if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(1);
-							uint32 const w = left_target[it[l]++];
-							uint32 const l2 = mr[w];
-							if (l2 == none) {
-								if (dist[l] + 1 != shortest) continue;
-								uint32 next_right = w;
-								for (std::size_t i = stack.size(); i-- > 0;) {
-									uint32 const path_left = stack[i], old = ml[path_left];
-									ml[path_left] = next_right;
-									mr[next_right] = path_left;
-									next_right = old;
+						units -= 2 * uint64(left);
+						std::ranges::fill(level, infinite);
+						queue.clear();
+						for (uint32 l = 0; l < left; ++l)
+							if (ml[l] == none) {
+								level[l] = 0;
+								queue.push_back(l);
+							}
+						for (std::size_t pos = 0; pos < queue.size(); ++pos) {
+							uint32 const l = queue[pos];
+							units -= 1 + uint64(lo[l + 1] - lo[l]);
+							for (uint32 k = lo[l]; k < lo[l + 1]; ++k) {
+								uint32 const u = mr[lt[k]];
+								if (u != none && level[u] > level[l] + 2) {
+									level[u] = level[l] + 2;
+									queue.push_back(u);
 								}
-								++size;
-								if constexpr (requires { observe_work.hk_augment(root, stack.size()); }) observe_work.hk_augment(root, stack.size());
-								stack.clear();
-								has_advanced = true;
-								break;
-							}
-							if (dist[l2] == dist[l] + 1 && dist[l2] < shortest) {
-								stack.push_back(l2);
-								has_advanced = true;
-								break;
 							}
 						}
-						if (!has_advanced) {
-							dist[l] = none;
-							stack.pop_back();
-						}
+						local_ticks = local_sweep = 0;
+						if (units == 0) break;
 					}
+					uint64 const reserved = (std::min)(units, local_cap), previous_sweep = local_sweep;
+					uint64 credit = reserved;
+					while (local_live != 0 && size != limit && local_ticks != period && local_sweep < 2 * relabel_work) {
+						uint32 const w = ring[local_head];
+						uint64 const work = ro[w + 1] - ro[w];
+						if (work + 1 > credit) break;
+						credit -= work + 1;
+						++local_ticks;
+						observe(true, 1);
+						observe(true, work);
+						local_sweep += work;
+						if (++local_head == ring.size()) local_head = 0;
+						--local_live;
+						uint32 selected = none;
+						uint64 minimum_level = infinite;
+						for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
+							if (level[rt[k]] < minimum_level) {
+								minimum_level = level[rt[k]];
+								selected = rt[k];
+							}
+						if (selected == none) continue;
+						uint32 const old = ml[selected];
+						if (old != none) {
+							mr[old] = none;
+							ring[local_tail] = old;
+							if (++local_tail == ring.size()) local_tail = 0;
+							++local_live;
+						} else
+							++size;
+						ml[selected] = w;
+						mr[w] = selected;
+						level[selected] = minimum_level + 2;
+					}
+					units -= reserved - credit;
+					local_cap -= local_sweep - previous_sweep;
+					if (units == 0 || local_live == 0 || size == limit) break;
+					if (local_ticks == period || local_sweep >= 2 * relabel_work) continue;
+					// Only the boundary row needs its auction and slice budgets
+					// checked independently. Preserve a partially inspected bid.
+					--units;
+					++local_ticks;
+					observe(true, 1);
+					bidder = ring[local_head];
+					if (++local_head == ring.size()) local_head = 0;
+					--local_live;
+					uint64 const work = ro[bidder + 1] - ro[bidder];
+					if (local_cap < work) {
+						at = kept = 0;
+						state = step::collect_left;
+						break;
+					}
+					local_cap -= work;
+					local_sweep += work;
+					observe(true, work);
+					edge = ro[bidder];
+					best = none;
+					best_level = infinite;
+					state = step::bid;
+					break;
+				}
+				allowance = units;
+				head = local_head;
+				tail = local_tail;
+				live = local_live;
+				result.size = size;
+				cap = local_cap;
+				ticks = local_ticks;
+				sweep = local_sweep;
+				if (size == limit)
+					state = step::done;
+				else if (local_live == 0 && state == step::auction) {
+					at = kept = 0;
+					state = step::collect_left;
 				}
 			}
 
-			r.size = size;
-			return r;
+			constexpr void greedy_slice(uint64 &allowance) {
+				auto *ml = result.left_pair.data();
+				auto *mr = result.right_pair.data();
+				uint64 units = allowance;
+				std::size_t pos = at, size = result.size;
+				while (pos < left && size != limit && units != 0) {
+					uint32 begin = edge;
+					if (!row_open) {
+						--units;
+						begin = lo[pos];
+					}
+					uint32 const end = begin + uint32((std::min)(units, uint64(lo[pos + 1] - begin)));
+					uint32 k = begin;
+					for (; k < end; ++k) {
+						uint32 const w = lt[k];
+						if (mr[w] == none) {
+							ml[pos] = w;
+							mr[w] = uint32(pos);
+							++size;
+							++k;
+							break;
+						}
+					}
+					units -= k - begin;
+					if (ml[pos] == none && k != lo[pos + 1]) {
+						edge = k;
+						row_open = true;
+						break;
+					}
+					++pos;
+					row_open = false;
+				}
+				at = pos;
+				result.size = size;
+				allowance = units;
+				if (size == limit)
+					state = step::done;
+				else if (pos == left) {
+					level.resize(left);
+					queue.reserve(left);
+					dist.resize(left);
+					cursor.resize(left);
+					at = kept = 0;
+					state = step::collect_left;
+				}
+			}
+
+			// Units charge edge inspections and vertex/queue/stack operations.
+			// Long scans reserve a chunk outside their edge loop.
+			template<typename ObserveWork>
+			constexpr bool run(uint64 units, ObserveWork &observe) {
+				uint64 const allowance = units;
+				auto &ml = result.left_pair;
+				auto &mr = result.right_pair;
+				while (units != 0 && state != step::done) {
+					switch (state) {
+					case step::auction:
+						auction_slice(units, observe);
+						break;
+					case step::bid: {
+						uint32 const end = edge + uint32((std::min)(units, uint64(ro[bidder + 1] - edge)));
+						units -= end - edge;
+						for (; edge < end; ++edge)
+							if (level[rt[edge]] < best_level) {
+								best_level = level[rt[edge]];
+								best = rt[edge];
+							}
+						if (edge != ro[bidder + 1]) break;
+						if (best != none) {
+							uint32 const old = ml[best];
+							if (old != none) {
+								mr[old] = none;
+								push(old);
+							} else
+								++result.size;
+							ml[best] = bidder;
+							mr[bidder] = best;
+							level[best] = best_level + 2;
+						}
+						state = step::auction;
+						break;
+					}
+					case step::relabel_clear: {
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
+						units -= end - at;
+						std::fill(level.begin() + at, level.begin() + end, infinite);
+						at = end;
+						if (at == left) {
+							at = 0;
+							queue.clear();
+							state = step::relabel_seed;
+						}
+						break;
+					}
+					case step::relabel_seed: {
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
+						units -= end - at;
+						for (; at < end; ++at)
+							if (ml[at] == none) {
+								level[at] = 0;
+								queue.push_back(uint32(at));
+							}
+						if (at == left) {
+							at = 0;
+							row_open = false;
+							state = step::relabel_bfs;
+						}
+						break;
+					}
+					case step::relabel_bfs: {
+						if (!row_open) {
+							if (at == queue.size()) {
+								ticks = sweep = 0;
+								state = step::auction;
+								break;
+							}
+							--units;
+							vertex = queue[at++];
+							edge = lo[vertex];
+							row_open = true;
+						}
+						uint32 const end = edge + uint32((std::min)(units, uint64(lo[vertex + 1] - edge)));
+						units -= end - edge;
+						for (; edge < end; ++edge) {
+							uint32 const u = mr[lt[edge]];
+							if (u != none && level[u] > level[vertex] + 2) {
+								level[u] = level[vertex] + 2;
+								queue.push_back(u);
+							}
+						}
+						if (edge == lo[vertex + 1]) row_open = false;
+						break;
+					}
+					case step::greedy:
+						greedy_slice(units);
+						break;
+					case step::collect_left: {
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
+						units -= end - at;
+						for (; at < end; ++at) {
+							if ((!auction_first || level[at] != infinite) && lo[at] != lo[at + 1]) {
+								dist[at] = none;
+								level[kept++] = at;
+							} else
+								dist[at] = dead;
+						}
+						if (at == left) {
+							level.resize(kept);
+							ring.clear();
+							at = 0;
+							if (auction_first)
+								state = step::collect_right;
+							else
+								state = step::phase_init;
+							queue.clear();
+						}
+						break;
+					}
+					case step::collect_right: {
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(right - at)));
+						units -= end - at;
+						for (; at < end; ++at)
+							if (mr[at] == none && ro[at] != ro[at + 1]) ring.push_back(uint32(at));
+						if (at == right) {
+							at = 0;
+							state = step::phase_init;
+						}
+						break;
+					}
+					case step::phase_init: {
+						if (result.size == limit || level.empty()) {
+							state = step::done;
+							break;
+						}
+						if (at == 0) {
+							if (auction_first) {
+								observe(false, 1);
+								if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(level.size());
+							}
+							shortest = none;
+						}
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(level.size() - at)));
+						units -= end - at;
+						for (; at < end; ++at) {
+							uint32 const l = uint32(level[at]);
+							dist[l] = none;
+							cursor[l] = auction_first ? 0 : lo[l];
+							if (ml[l] == none) {
+								dist[l] = 0;
+								queue.push_back(l);
+							}
+						}
+						if (at == level.size()) {
+							at = 0;
+							row_open = false;
+							state = step::forward;
+						}
+						break;
+					}
+					case step::forward: {
+						if (!row_open) {
+							if (at == queue.size() || (!auction_first && dist[queue[at]] >= shortest)) {
+								queue.clear();
+								at = kept = 0;
+								state = shortest == none ? step::done : (auction_first ? step::reverse_seed : step::roots);
+								root_at = 0;
+								break;
+							}
+							--units;
+							vertex = queue[at++];
+							edge = lo[vertex];
+							row_open = true;
+							if (auction_first) {
+								if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(lo[vertex + 1] - edge);
+								if constexpr (requires { observe.hk_scan_left(vertex, uint64{}); }) observe.hk_scan_left(vertex, lo[vertex + 1] - edge);
+							}
+						}
+						uint32 const end = edge + uint32((std::min)(units, uint64(lo[vertex + 1] - edge)));
+						units -= end - edge;
+						for (; edge < end; ++edge) {
+							uint32 const u = mr[lt[edge]], next = dist[vertex] + 1;
+							if (u == none)
+								shortest = (std::min)(shortest, next);
+							else if (dist[u] == none && (auction_first || next < shortest)) {
+								dist[u] = next;
+								queue.push_back(u);
+							}
+						}
+						if (edge == lo[vertex + 1]) row_open = false;
+						break;
+					}
+					case step::reverse_seed:
+					case step::reverse_bfs: {
+						bool const seeds = state == step::reverse_seed;
+						if (!row_open) {
+							if (at == (seeds ? ring.size() : queue.size())) {
+								if (seeds) {
+									ring.resize(kept);
+									state = step::reverse_bfs;
+								} else {
+									queue.clear();
+									state = step::compact;
+								}
+								at = kept = 0;
+								break;
+							}
+							--units;
+							vertex = seeds ? ring[at++] : ml[queue[at++]];
+							if (vertex == none || (seeds && mr[vertex] != none)) break;
+							edge = ro[vertex];
+							row_open = true;
+							reached = false;
+							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(ro[vertex + 1] - edge);
+						}
+						uint32 const end = edge + uint32((std::min)(units, uint64(ro[vertex + 1] - edge)));
+						units -= end - edge;
+						for (; edge < end; ++edge) {
+							uint32 const l = rt[edge];
+							if (dist[l] == none || dist[l] == dead) continue;
+							reached = true;
+							if (cursor[l] == 0) {
+								cursor[l] = 1;
+								queue.push_back(l);
+							}
+						}
+						if (edge == ro[vertex + 1]) {
+							row_open = false;
+							if (seeds && reached) ring[kept++] = vertex;
+						}
+						break;
+					}
+					case step::compact: {
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(level.size() - at)));
+						units -= end - at;
+						for (; at < end; ++at) {
+							uint32 const l = uint32(level[at]);
+							if (cursor[l] != 0) {
+								level[kept++] = l;
+								cursor[l] = lo[l];
+							} else {
+								dist[l] = dead;
+								if constexpr (requires { observe.hk_retire(l); }) observe.hk_retire(l);
+							}
+						}
+						if (at == level.size()) {
+							level.resize(kept);
+							root_at = 0;
+							state = step::roots;
+						}
+						break;
+					}
+					case step::roots: {
+						if (result.size == limit) {
+							state = step::done;
+							break;
+						}
+						if (root_at == level.size()) {
+							at = 0;
+							queue.clear();
+							state = step::phase_init;
+							break;
+						}
+						--units;
+						root = uint32(level[root_at++]);
+						if (ml[root] != none || dist[root] == none) break;
+						queue.push_back(root);
+						state = step::dfs;
+						break;
+					}
+					case step::dfs: {
+						if (queue.empty()) {
+							state = step::roots;
+							break;
+						}
+						uint32 const l = queue.back();
+						if (cursor[l] == lo[l + 1]) {
+							--units;
+							dist[l] = none;
+							queue.pop_back();
+							break;
+						}
+						uint32 const begin = cursor[l];
+						uint32 const end = begin + uint32((std::min)(units, uint64(lo[l + 1] - begin)));
+						while (cursor[l] < end) {
+							uint32 const w = lt[cursor[l]++], u = mr[w], next = dist[l] + 1;
+							if (u == none) {
+								if (next != shortest) continue;
+								chosen = w;
+								state = step::flip;
+								if (auction_first) {
+									if constexpr (requires { observe.hk_augment(root, queue.size()); }) observe.hk_augment(root, queue.size());
+								}
+								break;
+							}
+							if (dist[u] == next && next < shortest) {
+								queue.push_back(u);
+								break;
+							}
+						}
+						units -= cursor[l] - begin;
+						if (auction_first) {
+							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(cursor[l] - begin);
+						}
+						break;
+					}
+					case step::flip: {
+						std::size_t const count = std::size_t((std::min)(units, uint64(queue.size())));
+						units -= count;
+						for (std::size_t i = 0; i < count; ++i) {
+							uint32 const l = queue.back(), old = ml[l];
+							queue.pop_back();
+							ml[l] = chosen;
+							mr[chosen] = l;
+							chosen = old;
+						}
+						if (queue.empty()) {
+							++result.size;
+							state = step::roots;
+						}
+						break;
+					}
+					case step::done:
+						break;
+					}
+				}
+				if (result.size == limit) state = step::done;
+				if constexpr (requires { observe.engine_work(auction_first, uint64{}); }) observe.engine_work(auction_first, allowance - units);
+				return state == step::done;
+			}
+		};
+
+		/**
+		 * @brief Maximum matching on two immutable CSR directions. Engines share
+		 * only adjacency, and B allocates its state after A's initial allowance.
+		 */
+		template<typename ObserveWork = matching_work_observer>
+		[[nodiscard]] constexpr bipartite_matching_result bipartite_matching_csr(std::size_t left, std::size_t right,
+																				 std::vector<uint32> const &left_offset, std::vector<uint32> const &left_target,
+																				 std::vector<uint32> const &right_offset, std::vector<uint32> const &right_target, ObserveWork observe_work = {}) {
+			atl_assert(left < none && right < none && left_target.size() <= none);
+			matching_engine a(left, right, left_offset, left_target, right_offset, right_target, true);
+			uint64 const start = 6'000'000;
+			if (a.run(start, observe_work)) {
+				if constexpr (requires { observe_work.engine_finished(true); }) observe_work.engine_finished(true);
+				return std::move(a.result);
+			}
+			if constexpr (requires { observe_work.engine_started_b(); }) observe_work.engine_started_b();
+			matching_engine b(left, right, left_offset, left_target, right_offset, right_target, false);
+			// At ratio r, total charged work is at most
+			// min((1 + 1/r) A + start, (r + 1) B + start), apart
+			// from one final slice. Geometric growth bounds that rounding
+			// by a constant fraction of work already performed. Both engines
+			// take O(V + m sqrt(V)) time and O(V+m) storage; their independent
+			// states and fixed startup work preserve these bounds.
+			uint64 slice = 256;
+			bool finished = false, winner_a = false;
+			while (!finished) {
+				if (b.run(slice, observe_work)) {
+					finished = true;
+				} else if (a.run(19 * slice, observe_work)) {
+					finished = winner_a = true;
+				} else
+					slice = (std::min)(slice + (slice + 7) / 8, (std::numeric_limits<uint64>::max)() / 19);
+			}
+			if constexpr (requires { observe_work.engine_finished(winner_a); }) observe_work.engine_finished(winner_a);
+			return winner_a ? std::move(a.result) : std::move(b.result);
 		}
 	}
 
@@ -310,7 +640,9 @@ namespace atl::graph {
 	 * @pre Both side counts are less than `none`; the edge count is at most `none`
 	 * and endpoints are in range (asserted). Edge iteration is stable during the call.
 	 * @complexity O(V + m sqrt(V)) worst-case time, V = left + right:
-	 * O(V + m) capped auction work plus O(V + m sqrt(V)) for Hopcroft-Karp.
+	 * Fixed-ratio interleaving of capped auction plus Hopcroft-Karp and
+	 * left-first greedy plus Hopcroft-Karp, after a fixed allowance for the
+	 * auction engine alone. Each engine has the same worst-case bound.
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
 	 * million-vertex alternating paths. Auction levels and relabel periods use

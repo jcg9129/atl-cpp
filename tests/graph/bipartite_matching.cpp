@@ -360,7 +360,11 @@ TEST_CASE("bipartite_matching: triangular rows hand off within a linear work bud
 		};
 		// The triangular adjacency matrix is symmetric, so the same CSR
 		// describes both directions. Its perfect matching is unique.
-		auto const matching = g::detail::bipartite_matching_csr(n, n, rows.offset, rows.target, rows.offset, rows.target, observe);
+		g::detail::matching_engine engine(n, n, rows.offset, rows.target, rows.offset, rows.target, true);
+		while (!engine.run(4096, observe)) {
+		}
+		auto const matching = std::move(engine.result);
+		CHECK(g::detail::bipartite_matching_csr(n, n, rows.offset, rows.target, rows.offset, rows.target).size == matching.size);
 		REQUIRE(matching.size == n);
 		CHECK(auction_work <= 65 * (2 * uint64(n) + rows.target.size()) + 1);
 		if (n == 3072) CHECK(hk_phases > 0);
@@ -1157,7 +1161,17 @@ namespace {
 			}
 		};
 
-		auto const matching = g::detail::bipartite_matching_csr(left, right, lo, lt, ro, rt, observer{work, graph, std::vector<uint32>(left), std::vector<uint32>(left)});
+		auto observe = observer{work, graph, std::vector<uint32>(left), std::vector<uint32>(left)};
+		g::detail::matching_engine engine(left, right, lo, lt, ro, rt, true);
+		while (!engine.run(4096, observe)) {
+		}
+		auto const matching = std::move(engine.result);
+		auto const scheduled = g::detail::bipartite_matching_csr(left, right, lo, lt, ro, rt);
+		REQUIRE(scheduled.size == matching.size);
+		auto const scheduled_cover = g::minimum_vertex_cover(left, right, edges, scheduled);
+		bool scheduled_covered = true;
+		for (auto const &e : edges) scheduled_covered &= scheduled_cover.left[e.from] || scheduled_cover.right[e.to];
+		REQUIRE(scheduled_covered);
 		if (graph.expected != g::none) REQUIRE(matching.size == graph.expected);
 		std::size_t pairs = 0;
 		bool valid = true;
@@ -1292,5 +1306,188 @@ TEST_CASE("bipartite_matching: R controls have cardinality certificates and boun
 		graph.expected = left;
 		auto const work = check_review_graph(graph);
 		CHECK(work.auction <= 8 * (uint64(graph.left) + graph.right + graph.edges.size()));
+	}
+}
+
+namespace {
+	struct scheduler_observer {
+		bool started_b = false, finished_a = false, finished = false;
+
+		void operator()(bool, uint64) const {}
+
+		void engine_started_b() { started_b = true; }
+
+		void engine_finished(bool auction) {
+			finished = true;
+			finished_a = auction;
+		}
+	};
+
+	struct matching_csr_test {
+		std::size_t left, right;
+		std::vector<uint32> lo, lt, ro, rt;
+
+		matching_csr_test(std::size_t l, std::size_t r, std::vector<g::arc<>> const &edges)
+			: left(l), right(r), lo(l + 1), lt(edges.size()), ro(r + 1), rt(edges.size()) {
+			for (auto const &e : edges) {
+				++lo[e.from + 1];
+				++ro[e.to + 1];
+			}
+			for (std::size_t i = 0; i < l; ++i) lo[i + 1] += lo[i];
+			for (std::size_t i = 0; i < r; ++i) ro[i + 1] += ro[i];
+			auto lc = lo, rc = ro;
+			for (auto const &e : edges) {
+				lt[lc[e.from]++] = e.to;
+				rt[rc[e.to]++] = e.from;
+			}
+		}
+	};
+}
+
+TEST_CASE("bipartite_matching: either scheduler winner is maximum", "[graph][matching-scheduler]") {
+	for (unsigned scenario : {0u, 1u, 2u}) {
+		CAPTURE(scenario);
+		bool const want_a = scenario != 2u, want_b_started = scenario != 0u;
+		auto graph = scenario == 0u ? matching_review::longer_paths(16) : matching_review::b1(scenario == 1u ? 192u : 128u, scenario == 1u ? 2 : 0);
+		matching_csr_test csr(graph.left, graph.right, graph.edges);
+		scheduler_observer work;
+
+		// The engine takes its observer by value; reference fields forward the
+		// optional scheduler hooks without adding any scheduling policy.
+		struct observer {
+			scheduler_observer &work;
+
+			void operator()(bool, uint64) const {}
+
+			void engine_started_b() const { work.engine_started_b(); }
+
+			void engine_finished(bool a) const { work.engine_finished(a); }
+		};
+
+		auto const r = g::detail::bipartite_matching_csr(csr.left, csr.right, csr.lo, csr.lt, csr.ro, csr.rt, observer{work});
+		REQUIRE(work.finished);
+		CHECK(work.finished_a == want_a);
+		CHECK(work.started_b == want_b_started);
+#if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
+		auto run = [&] { return g::detail::bipartite_matching_csr(csr.left, csr.right, csr.lo, csr.lt, csr.ro, csr.rt); };
+		CHECK(atl_bench::memory::probe(run).allocations == (want_b_started ? 9 : 7));
+#endif
+		REQUIRE(r.size == graph.expected);
+		auto const cover = g::minimum_vertex_cover(csr.left, csr.right, graph.edges, r);
+		bool covered = true;
+		for (auto const &e : graph.edges) covered &= cover.left[e.from] || cover.right[e.to];
+		CHECK(covered);
+	}
+}
+
+TEST_CASE("bipartite_matching: small ordinary shapes finish before B starts", "[graph][matching-scheduler][allocations]") {
+	std::mt19937 rng(1);
+	for (unsigned shape = 0; shape < 8; ++shape) {
+		CAPTURE(shape);
+		uint32 const n = 64, right = shape == 4 ? 8u : n;
+		std::vector<g::arc<>> edges;
+		if (shape == 0 || shape == 4 || shape == 5 || shape == 6) {
+			uint32 const count = shape < 5 ? 2 * n : (shape == 5 ? n * n / 9 : n * n / 3);
+			for (uint32 i = 0; i < count; ++i) edges.push_back({uint32(rng() % n), uint32(rng() % right)});
+		} else if (shape == 7) {
+			for (uint32 l = 0; l < n; ++l)
+				for (uint32 w = 0; w < n; ++w) edges.push_back({l, w});
+		} else if (shape == 3) {
+			std::vector<uint32> pl(n), pr(n);
+			for (uint32 i = 0; i < n; ++i) pl[i] = pr[i] = i;
+			std::ranges::shuffle(pl, rng);
+			std::ranges::shuffle(pr, rng);
+			for (uint32 i = 0; i < n; ++i) {
+				edges.push_back({pl[i], pr[i]});
+				edges.push_back({pl[i], pr[(i + 1) % n]});
+				edges.push_back({pl[i], pr[i < 8 ? uint32(rng() % (i + 1)) : i - uint32(rng() % 8)]});
+			}
+			std::ranges::shuffle(edges, rng);
+		} else {
+			for (uint32 i = 0; i < n; ++i) {
+				if (shape == 1) {
+					for (uint32 j = i >= 2 ? i - 2 : 0; j <= i; ++j) edges.push_back({i, j});
+					if (i > 0) edges.push_back({i, uint32(rng() % i)});
+				} else {
+					edges.push_back({i, i});
+					if (i > 0) edges.push_back({i, i - 1});
+				}
+			}
+		}
+		matching_csr_test csr(n, right, edges);
+		bool started_b = false;
+
+		struct observer {
+			bool &started;
+
+			void operator()(bool, uint64) const {}
+
+			void engine_started_b() const { started = true; }
+		};
+
+		auto const r = g::detail::bipartite_matching_csr(n, right, csr.lo, csr.lt, csr.ro, csr.rt, observer{started_b});
+		CHECK_FALSE(started_b);
+		CHECK(r.size == augmenting_matching_size(n, right, edges));
+#if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
+		auto run = [&] { return g::bipartite_matching(n, right, edges); };
+		CHECK(atl_bench::memory::probe(run).allocations <= 13);
+#endif
+	}
+}
+
+TEST_CASE("bipartite_matching: one-unit slices preserve both engines and HK paths", "[graph][matching-scheduler]") {
+	for (uint32 mask = 0; mask < (1u << 9); ++mask) {
+		std::vector<g::arc<>> edges;
+		for (uint32 l = 0; l < 3; ++l)
+			for (uint32 w = 0; w < 3; ++w)
+				if (mask & (1u << (3 * l + w))) edges.push_back({l, w});
+		matching_csr_test csr(3, 3, edges);
+		for (bool auction : {false, true}) {
+			g::detail::matching_engine engine(3, 3, csr.lo, csr.lt, csr.ro, csr.rt, auction);
+			// Also drive A's HK from an empty matching so every small graph
+			// checks retirement and layered search independently of the seed.
+			if (auction) engine.cap = 0;
+
+			struct budget_observer {
+				uint64 spent = 0;
+
+				void operator()(bool, uint64) const {}
+
+				void engine_work(bool, uint64 work) { spent = work; }
+			} observe;
+
+			CHECK_FALSE(engine.run(0, observe));
+			uint64 calls = 0;
+			while (!engine.run(1, observe)) {
+				REQUIRE(observe.spent == 1);
+				REQUIRE(++calls < 1024);
+			}
+			CHECK(engine.run(0, observe));
+			CHECK(engine.result.size == augmenting_matching_size(3, 3, edges));
+			certify(3, 3, edges, engine.result);
+		}
+	}
+	// Force suspension in a long duplicate row and during a multi-edge flip.
+	std::vector<g::arc<>> edges(4096, {1, 0});
+	edges.insert(edges.begin(), {{0, 0}, {0, 1}});
+	matching_csr_test csr(2, 2, edges);
+	for (bool auction : {false, true}) {
+		g::detail::matching_engine engine(2, 2, csr.lo, csr.lt, csr.ro, csr.rt, auction);
+
+		struct budget_observer {
+			uint64 spent = 0;
+
+			void operator()(bool, uint64) const {}
+
+			void engine_work(bool, uint64 work) { spent = work; }
+		} observe;
+
+		uint64 calls = 0;
+		while (!engine.run(1, observe)) {
+			REQUIRE(observe.spent == 1);
+			REQUIRE(++calls < 1000000);
+		}
+		CHECK(engine.result.size == 2);
+		certify(2, 2, edges, engine.result);
 	}
 }

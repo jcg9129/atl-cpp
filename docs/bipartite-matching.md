@@ -91,7 +91,43 @@ Expected stdout:
 
 Write L and R for the side counts, m for input edges, and q for closure edges.
 With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
-storage. The auction has a row/relabel budget B=32(V+m): a bid costs its
+storage. Two independent resumable engines share the immutable CSR:
+
+- A uses a capped auction followed by forward Hopcroft-Karp with dead-region
+  retirement.
+- B uses left-first greedy initialization followed by textbook forward
+  Hopcroft-Karp with a globally shortest free-right cutoff.
+
+A runs alone for a fixed initial allowance of 6,000,000 work units. If it remains
+unfinished, B allocates its own matching, and the scheduler alternates B and A
+at a fixed A:B work ratio of 19:1. Slices start at 256 B units and grow by a
+factor of approximately 9/8. These constants are independent of adjacency,
+density, degree distribution, and intermediate matching progress. The first
+engine to finish supplies the result; no matching or scratch is transferred
+between engines. B allocates search scratch only if greedy initialization
+fails to saturate a side.
+
+A unit charges an edge inspection or a vertex, queue, or stack operation,
+including relabel initialization. Long rows reserve chunks outside the edge
+loop. Every traversal and path flip has explicit persistent state and can
+pause within a row or an augmenting path. Allocation and initial array setup
+cost O(V), separately from charged search work. The test-only observer can
+identify whether B started, the winning engine, and charged work per slice.
+The public API has no scheduler or algorithm policy parameters.
+
+Let A and B also denote the work each engine would need in isolation and r
+the fixed A:B ratio. Up to final-slice rounding, the scheduler spends at most
+min((1+1/r)A + start, (r+1)B + start). B runs first within each pair of
+slices: if B finishes, A has received at most r times B's completed work in
+addition to its initial allowance. If A finishes, B is at most one slice
+ahead of its proportional share. Geometric growth bounds this last slice by
+a constant fraction of preceding work, plus the initial slice and integer
+rounding. Including O(V) initial array setup, either engine has the claimed
+worst-case bound, and interleaving preserves O(V + m sqrt(V)) time and
+O(V+m) storage. This constant-factor bound does not promise a specific instruction ratio to the
+faster standalone engine on every graph.
+
+The auction has a row/relabel budget B=32(V+m): a bid costs its
 right row's edge count, and each global relabel reserves V+m units for its
 edge and vertex scans. A row or relabel that would exceed the remaining
 budget is skipped and the current matching passes to Hopcroft-Karp.
@@ -115,9 +151,10 @@ there are at most 32 global relabels.
 The handoff keeps the current matching and discards vertices already certified
 unreachable by infinite auction labels. Such labels remain valid even if the
 last relabel preceded the final bid: subsequent bids select only finite-labeled
-left vertices. There is no greedy seed or density-based dispatch for matching.
+left vertices. This retirement applies to A only. B keeps its own greedy seed and
+phase-local DFS failures; it performs no permanent dead-region retirement.
 
-Each HK phase runs forward BFS from every remaining free left and records the
+Each A HK phase runs forward BFS from every remaining free left and records the
 **globally shortest** distance to a free right. BFS continues through the entire
 reachable region so that pruning can also remove components that have finished.
 A Boolean backward traversal of the existing transpose marks vertices in that
@@ -149,8 +186,8 @@ phase. Active lefts and free-right seeds have nonempty rows and hence number
 at most m; isolated vertices cost only O(V) at setup. Thus each phase costs
 O(m), giving O(V + m sqrt(V)) time including the capped auction. Starting
 from any valid partial matching preserves this bound and yields maximum
-cardinality. Reusing the auction level, queue and ring buffers preserves
-O(V+m) storage without phase-dependent allocations. These worst-case bounds
+cardinality. A reuses its auction level, queue and ring buffers. B owns
+separate arrays, with no phase-dependent allocations in either engine. These worst-case bounds
 do not imply linear work on every mixture of independent augmenting paths.
 
 The three matching companions take O(L + R + m) time and storage. Path cover
@@ -210,139 +247,15 @@ only unmodified links describing a partition. Auction levels and relabel
 periods use uint64; between relabels finite levels are below 4L+2R+2. No arithmetic
 assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
-## Measured performance
+## Performance evaluation
 
-`benchmarks/graph/bipartite_matching.cpp` measures a complete matching including
-adjacency construction. The library uses auction bidding plus a Hopcroft-Karp
-finish; contenders use greedy Hopcroft-Karp, per-root Kuhn, pass-structured
-Kuhn, a full bid scan, a scan stopping at level zero, or a max_flow reduction.
-The max_flow comparison includes its network construction and certificate.
-The historical tables below predate the auction budget and shortest-layer finish.
-
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
-
-| shape | library | by bid scan full | by bid scan level zero | by kuhn passes | by hopcroft karp | by kuhn | by max flow |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| random L=R=1e5 m=2e5 | 11.2 / 12.6 | 10.8 / 11.8 | 12.7 / 12.8 | 14 / 13.9 | 14.1 / 13.9 | 10.6 / 10.1 | 72.3 / 55.3 |
-| band L=R=66000 | 1.7 / 2 | 1.5 / 1.8 | 1.1 / 1.6 | 0.528 / 0.767 | 0.5 / 0.703 | 0.513 / 0.705 | 15.1 / 18.1 |
-| line L=R=1e5 | 1.3 / 1.8 | 1.2 / 1.6 | 1.1 / 1.7 | 0.504 / 0.698 | 0.453 / 0.684 | 0.467 / 0.666 | 7.8 / 9.9 |
-| augmented cycle L=R=66000 | 26.1 / 31.5 | 24 / 28.5 | 32.3 / 34.4 | 305 / 320 | 303 / 338 | 1220 / 1280 | 547 / 509 |
-| skewed L=1e5 R=1e3 | 3 / 3.3 | 3.1 / 3.2 | 2.9 / 3 | 2.3 / 2.4 | 2.4 / 2.4 | 351 / 445 | 22.9 / 23 |
-| dense L=R=3000 m=1e6 | 4 / 4.4 | 3.7 / 3.8 | 3 / 3.3 | 1.2 / 1.7 | 1.8 / 2.3 | 1.4 / 1.7 | 56.5 / 56.2 |
-| dense L=R=3000 m=3e6 | 20.4 / 23.2 | 19 / 20.2 | 17.8 / 18.7 | 8.2 / 8.4 | 9.3 / 9.6 | 8.3 / 7.8 | 199 / 209 |
-| complete L=R=2000 | 14.7 / 18.8 | 12.7 / 16 | 11.8 / 15.3 | 4.7 / 6.9 | 4.8 / 6.4 | 4.8 / 5.4 | 274 / 326 |
-
-The augmented-cycle library row is 303/26.1 = 11.61 times faster than
-Hopcroft-Karp plain (338/31.5 = 10.73 native), but loses to the full bid
-scan (26.1/31.5 versus 24/28.5 ms). On dense m=3e6 it loses to
-Hopcroft-Karp by 20.4/9.3 = 2.19 times plain and 23.2/9.6 = 2.42 native.
-The level-zero scan loses to the library on random inputs (12.7/12.8 versus
-11.2/12.6 ms) and augmented cycles (32.3/34.4 versus 26.1/31.5 ms), but
-beats it on band, line, skewed, dense and complete inputs. Per-pass Kuhn
-takes 2.3/2.4 ms on skewed sides versus per-root Kuhn's 351/445 ms; the
-library takes 3/3.3 ms. The library also loses to per-root Kuhn on random
-inputs (11.2/12.6 versus 10.6/10.1 ms). Band and line favor the pure
-matching contenders, as do dense and complete graphs.
-
-### DAG closure and chain covers
-
-`benchmarks/graph/dag_cover.cpp` times reverse-topological bitsets with CSR
-output and reached-target skipping against arc output, arc output with
-skipping, nearest-target-first ordering, Floyd-Warshall bitsets and per-source
-DFS. It also isolates two-direction matching CSR construction, matching and
-independent-set stages, and complete chain covers sharing CSR or rebuilding
-from arc lists. Inputs are constructed outside the timed regions.
-
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
-
-| closure, plain -O2 ms | sparse 2000/10000 | dense 2000/200000 | chain 2000 | dense p=1/4 5000 | bare chain 5000 | complete 2000 |
-|---|---:|---:|---:|---:|---:|---:|
-| library | 0.812 | 2 | 1.3 | 42.8 | 35 | 5 |
-| by topological bitsets | 0.773 | 3.5 | 1.3 | 145 | 57.2 | 20.7 |
-| by topological bitsets skip | 0.793 | 2 | 1.3 | 65.4 | 57.7 | 5.5 |
-| by topological bitsets nearest first | 0.819 | 2.2 | 1.3 | 80.6 | 57.5 | 12.1 |
-| by floyd warshall | 9.1 | 17.8 | 18 | not measured yet | not measured yet | not measured yet |
-| by dfs | 9.2 | 92.6 | 7 | not measured yet | not measured yet | not measured yet |
-
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
-
-| closure, -O2 -march=native ms | library | by topological bitsets | by topological bitsets skip | by topological bitsets nearest first |
-|---|---:|---:|---:|---:|
-| sparse n=2000 m=10000 | 0.628 | 0.68 | 0.701 | 0.716 |
-| dense n=2000 m=200000 | 1.6 | 3.3 | 1.9 | 2.1 |
-| chain with chords n=2000 | 0.94 | 1.2 | 1.1 | 1.2 |
-| dense p=1/4 n=2000 | 2 | 6.7 | 2.3 | 3.2 |
-| sparse m=4n n=2000 | 0.503 | 0.543 | 0.559 | 0.59 |
-| bare chain n=2000 | 0.927 | 1.1 | 1.1 | 1.1 |
-| dense p=1/4 n=5000 | 37.3 | 142 | 63.1 | 80.6 |
-| sparse m=4n n=5000 | 2.8 | 3.1 | 3.2 | 3.2 |
-| bare chain n=5000 | 30.1 | 55.3 | 55.6 | 55.3 |
-| complete n=2000 | 4.8 | 20.6 | 5.3 | 12.6 |
-
-Floyd-Warshall native times are 5.9, 9.7 and 9.7 ms on the first three
-shapes; DFS takes 8.9, 89.5 and 6.9 ms respectively. Plain sparse closure
-favors topological bitsets over the library (0.773 versus 0.812 ms); native
-favors the library (0.628 versus 0.68 ms).
-
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
-
-| chain cover, plain / native ms | closure method | by arc lists |
-|---|---:|---:|
-| sparse n=2000 m=10000 | 3.8 / 3.6 | 4.7 / 4.6 |
-| dense n=2000 m=200000 | 14.3 / 13.9 | 21.4 / 21.3 |
-| chain with chords n=2000 | 5.9 / 5.5 | 12 / 12.2 |
-| dense p=1/4 n=2000 | 33 / 33 | 42.9 / 43.4 |
-| sparse m=4n n=2000 | 2.5 / 2.4 | 3.2 / 3.1 |
-| bare chain n=2000 | 5.9 / 5.6 | 11.4 / 11.3 |
-| dense p=1/4 n=5000 | 269 / 264 | 456 / 448 |
-| sparse m=4n n=5000 | 15.1 / 13.9 | 22.9 / 23.2 |
-| bare chain n=5000 | 115 / 108 | 222 / 217 |
-| complete n=2000 | 9.5 / 9.4 | 31.1 / 31.9 |
-
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
-
-| stages, -O2 -march=native ms | CSR by scatter | CSR by bucket grouping | matching | independent set |
-|---|---:|---:|---:|---:|
-| sparse n=2000 m=10000 | 1.1 | 1.9 | 3.2 | 0.701 |
-| dense n=2000 m=200000 | 7.1 | 9.2 | 14.3 | 2.2 |
-| chain with chords n=2000 | 7.6 | 15.9 | 8.2 | 1.6 |
-| dense p=1/4 n=2000 | 7.8 | 12.9 | 34.1 | 1.6 |
-| sparse m=4n n=2000 | 0.807 | 1.3 | 1.9 | 0.536 |
-| bare chain n=2000 | 7.3 | 12.2 | 8.4 | 1.7 |
-| dense p=1/4 n=5000 | 124 | 253 | 271 | 34.5 |
-| bare chain n=5000 | 124 | 251 | 128 | 34 |
-| complete n=2000 | 7.7 | 12.6 | 8.6 | 1.6 |
-
-`benchmarks/graph/dag_cover.cpp` also measures Floyd-Warshall and DFS on the
-additional n=2000 shapes; n=5000 remains unmeasured for these contenders.
-Reached-target skipping saves a whole bitset-row OR when its target's
-finished row is already contained. Shared CSR also avoids constructing the
-same closure adjacency for matching and cover separately.
-
-Random, skewed and dense matching comparisons include rows that vary
-between runs (spreads up to 1.58x); the quoted minima alone do not establish
-stable rankings there. Several chain-cover and stage rows also vary,
-with spreads up to 1.60x.
+`benchmarks/graph/bipartite_matching.cpp` measures complete matching,
+including adjacency construction, against the standalone matching contenders
+and a max-flow reduction. `benchmarks/graph/dag_cover.cpp` also isolates
+matching on the closure's prebuilt CSR. Input order and which engine finishes
+can affect performance even when cardinality is identical. Compare the same
+operation and input across implementations; include allocation counts and
+separate setup from matching when interpreting profiles.
 
 ## Pitfalls and notes
 
@@ -365,12 +278,14 @@ certify pairs and covers, and classify edges by force/delete recomputation.
 
 ## How it works
 
-The auction phase queues free right vertices. Each bids for a minimum-level
+Engine A's auction phase queues free right vertices. Each bids for a minimum-level
 left neighbor, steals its partner and raises that left level by two. Exact
 levels are periodically rebuilt from free left vertices. Hopcroft-Karp then
 finishes from that partial matching, stopping BFS at the shortest free-right
 layer and using explicit-stack augmentations restricted to that layer.
-Adjacencies are stable CSR arrays in both directions.
+Engine B starts with a left-first greedy matching and runs shortest-layer HK
+from that independent seed. A fixed work scheduler resumes the two engines
+until one finishes. Adjacencies are stable CSR arrays in both directions.
 
 An alternating BFS from free left vertices finds Z. The cover is L minus Z together
 with R intersect Z; its complement is independent. Equality of the cover and
