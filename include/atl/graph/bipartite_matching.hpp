@@ -148,24 +148,52 @@ namespace atl::graph {
 				return r;
 			}
 
-			// Hopcroft-Karp: each phase blocks all shortest augmenting paths.
-			// Exclude isolated lefts so phase initialization costs O(m), even
-			// when V >> m; the one-time allocation/collection costs O(V).
-			// BFS and auction storage already cover the maximum DFS depth.
-			auto &stack = queue;
-			auto &chosen = ring;
-			// Auction levels are no longer needed. Their buffer already holds
-			// every left vertex, so collecting active IDs needs no allocation.
+			// Each phase blocks globally shortest augmenting paths. Full forward
+			// BFS also records the region reachable from the remaining free lefts.
+			// Boolean backward reachability within that region certifies dead
+			// vertices; it does not supply the DFS distances. A dead region is
+			// closed under alternating transitions and contains no free right.
+			// An augmentation cannot enter it (it could not then leave), so its
+			// free roots stay dead. Conversely, forward-unreachable vertices stay
+			// unreachable when paths entirely inside the reached region flip.
+			// Recompute both marks each phase, including after a region loses its
+			// final exit. Auction-infinite vertices are already forward-unreachable.
+			//
+			// Setup costs O(V+m). Every retained left/right row is nonempty, so
+			// vertex initialization, both reachability searches and current-edge
+			// DFS cost O(m) per phase, even with isolated vertices. Blocking all
+			// shortest paths increases their length. After O(sqrt(V)) phases,
+			// symmetric difference with an optimum has only O(sqrt(V)) disjoint
+			// augmenting paths left. Thus there are O(sqrt(V)) phases in total.
+			// The auction costs O(V+m): its row/relabel budget is linear, each
+			// nonempty pop charges an edge, and empty rows are popped once.
+			// Total time is O(V + m sqrt(V)); CSR and reused buffers use O(V+m)
+			// storage. Neither pruning nor path depth adds an allocation.
+			auto constexpr dead = none - 1;
 			auto &active = lv;
-			active.clear();
-			for (uint32 l = 0; l < left; ++l)
-				if (left_offset[l] != left_offset[l + 1]) active.push_back(l);
-			while (size < lim) {
+			std::size_t kept = 0;
+			for (uint32 l = 0; l < left; ++l) {
+				if (lv[l] != infinite_level && left_offset[l] != left_offset[l + 1]) {
+					dist[l] = none;
+					active[kept++] = l;
+				} else {
+					dist[l] = dead;
+				}
+			}
+			active.resize(kept);
+			// The ring now stores candidate free rights; the queue doubles as
+			// the DFS stack. Unwinding uses each child's old matched right.
+			ring.clear();
+			for (uint32 w = 0; w < right; ++w)
+				if (mr[w] == none && right_offset[w] != right_offset[w + 1]) ring.push_back(w);
+			auto &stack = queue;
+			while (size < lim && !active.empty()) {
 				observe_work(false, 1);
+				if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(active.size());
 				queue.clear();
 				for (uint64 const id : active) {
 					uint32 const l = uint32(id);
-					it[l] = left_offset[l];
+					it[l] = 0; // backward reachability mark until DFS begins
 					dist[l] = none;
 					if (ml[l] == none) {
 						dist[l] = 0;
@@ -175,45 +203,83 @@ namespace atl::graph {
 				uint32 shortest = none;
 				for (std::size_t at = 0; at < queue.size(); ++at) {
 					uint32 const l = queue[at];
-					if (dist[l] >= shortest) continue;
+					if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(left_offset[l + 1] - left_offset[l]);
+					if constexpr (requires { observe_work.hk_scan_left(l, uint64{}); }) observe_work.hk_scan_left(l, left_offset[l + 1] - left_offset[l]);
 					for (uint32 k = left_offset[l]; k < left_offset[l + 1]; ++k) {
 						uint32 const l2 = mr[left_target[k]];
 						if (l2 == none)
-							shortest = dist[l] + 1;
-						else if (dist[l2] == none && dist[l] + 1 < shortest) {
+							shortest = (std::min)(shortest, dist[l] + 1);
+						else if (dist[l2] == none) {
 							dist[l2] = dist[l] + 1;
 							queue.push_back(l2);
 						}
 					}
 				}
 				if (shortest == none) break;
+
+				queue.clear();
+				auto const scan_right = [&](uint32 w) {
+					if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(right_offset[w + 1] - right_offset[w]);
+					bool reached = false;
+					for (uint32 k = right_offset[w]; k < right_offset[w + 1]; ++k) {
+						uint32 const l = right_target[k];
+						if (dist[l] == none || dist[l] == dead) continue;
+						reached = true;
+						if (it[l] == 0) {
+							it[l] = 1;
+							queue.push_back(l);
+						}
+					}
+					return reached;
+				};
+				kept = 0;
+				for (uint32 const w : ring)
+					if (mr[w] == none && scan_right(w)) ring[kept++] = w;
+				ring.resize(kept);
+				for (std::size_t at = 0; at < queue.size(); ++at) {
+					uint32 const w = ml[queue[at]];
+					if (w != none) (void)scan_right(w);
+				}
+				kept = 0;
+				for (uint64 const id : active) {
+					uint32 const l = uint32(id);
+					if (it[l] != 0) {
+						active[kept++] = l;
+						it[l] = left_offset[l];
+					} else {
+						dist[l] = dead;
+						if constexpr (requires { observe_work.hk_retire(l); }) observe_work.hk_retire(l);
+					}
+				}
+				active.resize(kept);
 				for (uint64 const id : active) {
 					uint32 const root = uint32(id);
 					if (ml[root] != none) continue;
-					stack.clear(); // chosen[i] is the right vertex stack[i] picked
+					stack.clear();
 					stack.push_back(root);
-					chosen.clear();
 					while (!stack.empty()) {
 						uint32 const l = stack.back();
 						bool has_advanced = false;
 						while (it[l] < left_offset[l + 1]) {
+							if constexpr (requires { observe_work.hk_work(uint64{}); }) observe_work.hk_work(1);
 							uint32 const w = left_target[it[l]++];
 							uint32 const l2 = mr[w];
 							if (l2 == none) {
 								if (dist[l] + 1 != shortest) continue;
-								chosen.push_back(w);
+								uint32 next_right = w;
 								for (std::size_t i = stack.size(); i-- > 0;) {
-									ml[stack[i]] = chosen[i];
-									mr[chosen[i]] = stack[i];
+									uint32 const path_left = stack[i], old = ml[path_left];
+									ml[path_left] = next_right;
+									mr[next_right] = path_left;
+									next_right = old;
 								}
 								++size;
+								if constexpr (requires { observe_work.hk_augment(root, stack.size()); }) observe_work.hk_augment(root, stack.size());
 								stack.clear();
-								chosen.clear();
 								has_advanced = true;
 								break;
 							}
 							if (dist[l2] == dist[l] + 1 && dist[l2] < shortest) {
-								chosen.push_back(w);
 								stack.push_back(l2);
 								has_advanced = true;
 								break;
@@ -222,11 +288,11 @@ namespace atl::graph {
 						if (!has_advanced) {
 							dist[l] = none;
 							stack.pop_back();
-							if (!chosen.empty()) chosen.pop_back();
 						}
 					}
 				}
 			}
+
 			r.size = size;
 			return r;
 		}

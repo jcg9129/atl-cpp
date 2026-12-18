@@ -112,18 +112,49 @@ The auction costs O(V+m), including queue operations: every successful bid
 inspects an edge, each right with an empty row is popped at most once, and
 there are at most 32 global relabels.
 
-The HK finish costs O(V + m sqrt(V)). Each phase finds a maximal collection
+The handoff keeps the current matching and discards vertices already certified
+unreachable by infinite auction labels. Such labels remain valid even if the
+last relabel preceded the final bid: subsequent bids select only finite-labeled
+left vertices. There is no greedy seed or density-based dispatch for matching.
+
+Each HK phase runs forward BFS from every remaining free left and records the
+**globally shortest** distance to a free right. BFS continues through the entire
+reachable region so that pruning can also remove components that have finished.
+A Boolean backward traversal of the existing transpose marks vertices in that
+region that can reach a free right. This is a separate linear reachability pass;
+it computes no reverse distances. Forward BFS alone does not distinguish an
+individual dead root when other roots reach a free right. Only the forward
+BFS distances guide the current-edge DFS, which augments exclusively at the
+globally shortest terminal layer.
+
+The intersection of the two reachable sets becomes the next active set.
+A dead region contains only matched rights whose owners remain inside it.
+An augmenting path cannot enter it and then escape to a free right, so a dead
+free left remains dead. A vertex unreachable from all free lefts also remains
+unreachable: augmentation changes owners only inside the reached region.
+Both marks are recomputed before each phase's augmentations, so a region that
+loses its last exit during one phase is retired before the next phase's DFS.
+Retired vertices never seed a later search, even if a live root has an edge
+into their region. Free-right seeds are compacted as they become matched or
+lose all reached neighbors.
+
+The HK finish costs O(V + m sqrt(V)). Every phase finds a maximal collection
 of vertex-disjoint **shortest** augmenting paths, so the shortest length
 strictly increases. After O(sqrt(V)) phases, each augmenting path uses
 Omega(sqrt(V)) vertices. The symmetric difference with a maximum matching
 then has only O(sqrt(V)) disjoint augmenting paths, so at most O(sqrt(V))
-more augmentations (and phases) remain. Current-edge cursors bound a phase's
-edge scans by O(m); isolated left vertices are excluded from
-phase initialization after O(V) setup. Starting from any valid partial
-matching preserves the usual HK bound and yields maximum cardinality.
+more augmentations (and phases) remain. Forward BFS, Boolean pruning, and
+current-edge DFS each scan an edge at most a constant number of times per
+phase. Active lefts and free-right seeds have nonempty rows and hence number
+at most m; isolated vertices cost only O(V) at setup. Thus each phase costs
+O(m), giving O(V + m sqrt(V)) time including the capped auction. Starting
+from any valid partial matching preserves this bound and yields maximum
+cardinality. Reusing the auction level, queue and ring buffers preserves
+O(V+m) storage without phase-dependent allocations. These worst-case bounds
+do not imply linear work on every mixture of independent augmenting paths.
+
 The three matching companions take O(L + R + m) time and storage. Path cover
 takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
-
 
 Chain cover dispatches using only the vertex and input edge counts. Closure
 is selected when the input has at least n²/9 edges (about two ninths of all
