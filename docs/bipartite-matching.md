@@ -104,16 +104,22 @@ A:B work ratio r:1. Geometric slices grow by a fixed factor. These constants
 are independent of adjacency, density, degree distribution and intermediate
 matching progress. The first engine to finish supplies the result; no matching
 or scratch is transferred between engines. B allocates its search scratch only
-if greedy initialization fails to saturate a side.
+if greedy initialization fails to reach the cardinality limit or match every
+nonisolated left. Its active-left list uses 32-bit vertex ids and is implicit
+when every left is nonisolated.
 
 A unit charges an edge inspection or a vertex, queue or stack operation,
 including relabel initialization. Long rows reserve chunks outside the edge
-loop. Every traversal and path flip has explicit persistent state and can
+loop. The first consecutive right bidders reserve an affordable CSR prefix
+using offset differences, with resumable state only for its boundary row.
+Every traversal and path flip has explicit persistent state and can
 pause within a row or an augmenting path. Completion checks that need no work
 are recognized before suspension. Allocation and initial array setup cost O(V),
 separately from charged search work. The optional internal observer identifies
-whether B started, the winning engine and charged work per slice. The public
-API has no scheduler or algorithm policy parameters.
+whether B started, the winning engine and charged work per slice. Greedy work
+has its own hook; the legacy auction/relabel hook reports whole-row estimates,
+while `engine_work` reports actual charged work. The public API has no
+scheduler or algorithm policy parameters.
 
 Let A and B also denote the charged work each engine needs alone. Apart from
 initial array setup and final-slice rounding, total work is bounded by
@@ -131,18 +137,26 @@ to main's auction on every graph, including families where both former capped
 racers needed many HK phases. This is a charged-work statement; instruction
 ratios also depend on each engine's cost per unit.
 
-A relabels before its first bid and after each vertex-count period of queue
-pops. There is no edge-work trigger, auction cap or HK handoff. Labels encode
-alternating reachability from free lefts. Bidding selects only finite labels;
+A starts with exact zero labels, omitting the redundant relabel before any
+bid, and relabels after each vertex-count period of queue pops. There is no
+edge-work trigger, auction cap or HK handoff. Labels are nondecreasing lower
+bounds on alternating distance from free lefts; a finite stale label does not
+guarantee current reachability. Bidding selects only finite labels;
 a free left keeps label zero. An unmatched right discarded because all its
 neighbors have infinite labels cannot reach a free left. When the free-right
-queue empties, no augmenting path remains. Saturating either side also proves
-maximum cardinality. The terminal HK verification in main therefore needs no
-augmentations and is unnecessary here. Reusing the level, queue and ring
+queue empties, no augmenting path remains. Reaching the minimum of the two
+side counts and the edge count also proves maximum cardinality. The public
+CSR construction counts nonisolated vertices
+during its existing prefix sums and tightens that limit further. Closure
+matching obtains the same counts while building its transpose. An engine
+with a zero cardinality limit constructs only its result arrays. The terminal
+HK verification in main therefore needs no augmentations and is unnecessary
+here. Reusing the level, queue and ring
 buffers avoids allocations during the auction. A alone has main's conservative
 O(V²(V+m)) bound; the scheduler's worst-case bound comes from B.
 
-B collects the nonisolated lefts once after greedy, then runs forward BFS and
+B counts nonisolated lefts during greedy and collects their ids only when
+isolated lefts require an explicit active list. It then runs forward BFS and
 current-edge DFS. BFS stops at the globally shortest free-right layer, and DFS
 augments exclusively at that terminal layer. There is no permanent retirement
 or reverse reachability pass. Each phase finds a maximal collection of
@@ -154,8 +168,13 @@ phases remain. Each phase scans edges a constant number of times over at most
 m nonisolated lefts; isolated vertices cost only O(V) at setup. B consequently
 takes O(V + m sqrt(V)) time, including greedy initialization. Since B receives
 a fixed positive work share after a fixed prefix, the race has the same
-worst-case bound. Both engines use O(V) scratch beyond the shared CSR, with no
-phase-dependent allocations. Searches and path flips use explicit heap stacks.
+worst-case bound. Both engines use O(V) scratch beyond the shared CSR. A owns
+two pair arrays, 64-bit labels, a left queue and a right ring. B adds two independent pair arrays
+and, only when HK is necessary, 32-bit arrays for the queue/stack, distances
+and current edges. A 32-bit active-left list is added only when isolated lefts
+require it. The list and queue are sized for nonisolated lefts.
+There are no phase-dependent allocations. Searches and path flips use
+explicit heap stacks.
 
 The three matching companions take O(L + R + m) time and storage. Path cover
 takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
@@ -251,8 +270,8 @@ certify pairs and covers, and classify edges by force/delete recomputation.
 Engine A queues free right vertices. Each bids for a minimum-level left
 neighbor, steals its partner and raises that left level by two. Exact levels
 are periodically rebuilt from free left vertices. A finishes when its queue
-empties or either side is saturated. Engine B starts with a left-first greedy
-matching and runs forward HK from that independent seed, stopping BFS at the
+empties or reaches its cardinality limit. Engine B starts with a left-first
+greedy matching and runs forward HK from that independent seed, stopping BFS at the
 shortest free-right layer and restricting explicit-stack augmentations to that
 layer. A fixed work scheduler resumes the two engines until one finishes.
 Adjacencies are stable CSR arrays in both directions.

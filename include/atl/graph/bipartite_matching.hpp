@@ -59,29 +59,36 @@ namespace atl::graph {
 			bool auction_first;
 			bipartite_matching_result result;
 			std::vector<uint64> level;
-			std::vector<uint32> queue, ring, dist, cursor;
+			std::vector<uint32> queue, ring, dist, cursor, active;
 			step state;
 			uint64 ticks = 0;
-			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0;
+			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0, active_count = 0;
 			uint32 edge = 0, vertex = 0, bidder = 0, best = none, shortest = none, chosen = none, root = 0;
 			uint64 best_level = infinite;
-			bool row_open = false;
+			bool row_open = false, initial_rights = true, all_left_active = false;
 
 			constexpr matching_engine(std::size_t l, std::size_t r, std::vector<uint32> const &left_offset,
 									  std::vector<uint32> const &left_target, std::vector<uint32> const &right_offset,
-									  std::vector<uint32> const &right_target, bool use_auction)
-				: left(l), right(r), limit((std::min)(l, r)), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
+									  std::vector<uint32> const &right_target, bool use_auction,
+									  std::size_t cardinality_limit = (std::numeric_limits<std::size_t>::max)())
+				: left(l), right(r), limit((std::min)({l, r, left_target.size(), cardinality_limit})), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
 				  auction_first(use_auction), result{0, std::vector<uint32>(l, none), std::vector<uint32>(r, none)},
 				  state(use_auction ? step::auction : step::greedy) {
-				if (use_auction) {
+				if (limit == 0) {
+					state = step::done;
+				} else if (use_auction) {
 					level.resize(left);
 					queue.reserve(left);
 					ring.resize(right + 1);
 					for (uint32 w = 0; w < right; ++w) ring[w] = w;
 					tail = live = right;
-					ticks = uint64(left) + right;
 				}
 			}
+
+			matching_engine(matching_engine const &) = delete;
+			matching_engine &operator=(matching_engine const &) = delete;
+			matching_engine(matching_engine &&) = delete;
+			matching_engine &operator=(matching_engine &&) = delete;
 
 			constexpr void push(uint32 w) {
 				ring[tail] = w;
@@ -130,6 +137,55 @@ namespace atl::graph {
 						local_ticks = 0;
 						if (units == 0) break;
 					}
+					if (initial_rights) {
+						// Original bidders are consecutive: reserve their entire
+						// affordable CSR prefix outside the bidder loop.
+						std::size_t end = right;
+						auto const cost = [&](std::size_t stop) {
+							return uint64(stop - local_head) + ro[stop] - ro[local_head];
+						};
+						if (cost(end) > units) {
+							std::size_t low = local_head, high = end;
+							while (low < high) {
+								std::size_t const mid = low + (high - low + 1) / 2;
+								if (cost(mid) <= units)
+									low = mid;
+								else
+									high = mid - 1;
+							}
+							end = low;
+						}
+						std::size_t const begin = local_head;
+						while (local_head < end && size != limit) {
+							uint32 const w = uint32(local_head++);
+							--local_live;
+							uint32 selected = none;
+							uint64 minimum_level = infinite;
+							for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
+								if (level[rt[k]] < minimum_level) {
+									minimum_level = level[rt[k]];
+									selected = rt[k];
+								}
+							if (selected == none) continue;
+							uint32 const old = ml[selected];
+							if (old != none) {
+								mr[old] = none;
+								ring[local_tail] = old;
+								if (++local_tail == ring.size()) local_tail = 0;
+								++local_live;
+							} else
+								++size;
+							ml[selected] = w;
+							mr[w] = selected;
+							level[selected] = minimum_level + 2;
+						}
+						uint64 const work = uint64(local_head - begin) + ro[local_head] - ro[begin];
+						units -= work;
+						local_ticks += local_head - begin;
+						observe(true, work);
+						if (local_head == right) initial_rights = false;
+						if (units == 0 || local_live == 0 || size == limit) break;
+					}
 					uint64 const reserved = units;
 					uint64 credit = reserved;
 					while (local_live != 0 && size != limit && local_ticks != period) {
@@ -170,6 +226,7 @@ namespace atl::graph {
 					++local_ticks;
 					observe(true, 1);
 					bidder = ring[local_head];
+					if (initial_rights && local_head + 1 == right) initial_rights = false;
 					if (++local_head == ring.size()) local_head = 0;
 					--local_live;
 					uint64 const work = ro[bidder + 1] - ro[bidder];
@@ -203,6 +260,7 @@ namespace atl::graph {
 					if (!row_open) {
 						--units;
 						begin = lo[pos];
+						if (lo[pos] != lo[pos + 1]) ++kept;
 					}
 					uint32 const end = begin + uint32((std::min)(units, uint64(lo[pos + 1] - begin)));
 					uint32 k = begin;
@@ -225,19 +283,21 @@ namespace atl::graph {
 					++pos;
 					row_open = false;
 				}
-				observe(true, allowance - units);
+				if constexpr (requires { observe.greedy_work(uint64{}); }) observe.greedy_work(allowance - units);
 				at = pos;
 				result.size = size;
 				allowance = units;
-				if (size == limit)
+				if (size == limit || (pos == left && size == kept))
 					state = step::done;
 				else if (pos == left) {
-					level.resize(left);
-					queue.reserve(left);
+					active_count = kept;
+					all_left_active = kept == left;
+					if (!all_left_active) active.resize(kept);
+					queue.reserve(kept);
 					dist.resize(left);
 					cursor.resize(left);
 					at = kept = 0;
-					state = step::collect_left;
+					state = all_left_active ? step::phase_init : step::collect_left;
 				}
 			}
 
@@ -248,7 +308,7 @@ namespace atl::graph {
 				uint64 const allowance = units;
 				auto &ml = result.left_pair;
 				auto &mr = result.right_pair;
-				while (units != 0 && state != step::done) {
+				while (units != 0 && state != step::done && result.size != limit) {
 					switch (state) {
 					case step::auction:
 						auction_slice(units, observe);
@@ -338,15 +398,11 @@ namespace atl::graph {
 					case step::collect_left: {
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
 						units -= end - at;
-						for (; at < end; ++at) {
-							if (lo[at] != lo[at + 1]) {
-								dist[at] = none;
-								level[kept++] = at;
-							} else
-								dist[at] = none;
-						}
+						for (; at < end; ++at)
+							if (lo[at] != lo[at + 1]) active[kept++] = uint32(at);
 						if (at == left) {
-							level.resize(kept);
+							active.resize(kept);
+							active_count = kept;
 							ring.clear();
 							at = 0;
 							state = step::phase_init;
@@ -355,19 +411,19 @@ namespace atl::graph {
 						break;
 					}
 					case step::phase_init: {
-						if (result.size == limit || level.empty()) {
+						if (result.size == limit || active_count == 0) {
 							state = step::done;
 							break;
 						}
 						if (at == 0) {
 							observe(false, 1);
-							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(level.size());
+							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(active_count);
 							shortest = none;
 						}
-						std::size_t const end = at + std::size_t((std::min)(units, uint64(level.size() - at)));
+						std::size_t const end = at + std::size_t((std::min)(units, uint64(active_count - at)));
 						units -= end - at;
 						for (; at < end; ++at) {
-							uint32 const l = uint32(level[at]);
+							uint32 const l = all_left_active ? uint32(at) : active[at];
 							dist[l] = none;
 							cursor[l] = lo[l];
 							if (ml[l] == none) {
@@ -375,7 +431,7 @@ namespace atl::graph {
 								queue.push_back(l);
 							}
 						}
-						if (at == level.size()) {
+						if (at == active_count) {
 							at = 0;
 							row_open = false;
 							state = step::forward;
@@ -417,14 +473,15 @@ namespace atl::graph {
 							state = step::done;
 							break;
 						}
-						if (root_at == level.size()) {
+						if (root_at == active_count) {
 							at = 0;
 							queue.clear();
 							state = step::phase_init;
 							break;
 						}
 						--units;
-						root = uint32(level[root_at++]);
+						root = all_left_active ? uint32(root_at) : active[root_at];
+						++root_at;
 						if (ml[root] != none || dist[root] == none) break;
 						queue.push_back(root);
 						state = step::dfs;
@@ -483,7 +540,7 @@ namespace atl::graph {
 					}
 				}
 				if (result.size == limit || (state == step::auction && live == 0)
-					|| (state == step::phase_init && level.empty())
+					|| (state == step::phase_init && active_count == 0)
 					|| (state == step::forward && !row_open && at == queue.size() && shortest == none)) state = step::done;
 				if constexpr (requires { observe.engine_work(auction_first, uint64{}); }) observe.engine_work(auction_first, allowance - units);
 				return state == step::done;
@@ -497,16 +554,17 @@ namespace atl::graph {
 		template<typename ObserveWork = matching_work_observer>
 		[[nodiscard]] constexpr bipartite_matching_result bipartite_matching_csr(std::size_t left, std::size_t right,
 																				 std::vector<uint32> const &left_offset, std::vector<uint32> const &left_target,
-																				 std::vector<uint32> const &right_offset, std::vector<uint32> const &right_target, ObserveWork observe_work = {}) {
+																				 std::vector<uint32> const &right_offset, std::vector<uint32> const &right_target, ObserveWork observe_work = {},
+																				 std::size_t cardinality_limit = (std::numeric_limits<std::size_t>::max)()) {
 			atl_assert(left < none && right < none && left_target.size() <= none);
-			matching_engine a(left, right, left_offset, left_target, right_offset, right_target, true);
+			matching_engine a(left, right, left_offset, left_target, right_offset, right_target, true, cardinality_limit);
 			uint64 const start = 6'000'000;
 			if (a.run(start, observe_work)) {
 				if constexpr (requires { observe_work.engine_finished(true); }) observe_work.engine_finished(true);
 				return std::move(a.result);
 			}
 			if constexpr (requires { observe_work.engine_started_b(); }) observe_work.engine_started_b();
-			matching_engine b(left, right, left_offset, left_target, right_offset, right_target, false);
+			matching_engine b(left, right, left_offset, left_target, right_offset, right_target, false, cardinality_limit);
 			// At ratio r, total charged work is at most
 			// min((1 + 1/r) A + start, (r + 1) B + start), apart
 			// from one final slice. Geometric growth bounds that rounding
@@ -565,8 +623,15 @@ namespace atl::graph {
 				++right_offset[graph::target(e) + 1];
 			}
 		}
-		for (std::size_t v = 0; v < left; ++v) left_offset[v + 1] += left_offset[v];
-		for (std::size_t v = 0; v < right; ++v) right_offset[v + 1] += right_offset[v];
+		std::size_t active_left = 0, active_right = 0;
+		for (std::size_t v = 0; v < left; ++v) {
+			active_left += left_offset[v + 1] != 0;
+			left_offset[v + 1] += left_offset[v];
+		}
+		for (std::size_t v = 0; v < right; ++v) {
+			active_right += right_offset[v + 1] != 0;
+			right_offset[v + 1] += right_offset[v];
+		}
 		{
 			std::vector<uint32> cl(left_offset.begin(), left_offset.end() - 1), cr(right_offset.begin(), right_offset.end() - 1);
 			{
@@ -579,7 +644,8 @@ namespace atl::graph {
 				}
 			}
 		}
-		return detail::bipartite_matching_csr(left, right, left_offset, left_target, right_offset, right_target);
+		return detail::bipartite_matching_csr(left, right, left_offset, left_target, right_offset, right_target,
+											  detail::matching_work_observer{}, (std::min)(active_left, active_right));
 	}
 
 	/**
@@ -1009,13 +1075,19 @@ namespace atl::graph {
 			auto const [offset, to] = detail::closure_csr(n, edges, m);
 			std::vector<uint32> in_offset(n + 1, 0), in_from(to.size());
 			for (auto const v : to) ++in_offset[v + 1];
-			for (std::size_t v = 0; v < n; ++v) in_offset[v + 1] += in_offset[v];
+			std::size_t active_left = 0, active_right = 0;
+			for (std::size_t v = 0; v < n; ++v) {
+				active_left += offset[v] != offset[v + 1];
+				active_right += in_offset[v + 1] != 0;
+				in_offset[v + 1] += in_offset[v];
+			}
 			{
 				std::vector<uint32> cursor(in_offset.begin(), in_offset.end() - 1);
 				for (uint32 u = 0; u < n; ++u)
 					for (uint32 k = offset[u]; k < offset[u + 1]; ++k) in_from[cursor[to[k]]++] = u;
 			}
-			auto match = detail::bipartite_matching_csr(n, n, offset, to, in_offset, in_from);
+			auto match = detail::bipartite_matching_csr(n, n, offset, to, in_offset, in_from,
+														matching_work_observer{}, (std::min)(active_left, active_right));
 			// the antichain: both split copies outside the cover (König)
 			auto const cover = detail::vertex_cover_csr(n, n, offset, to, match);
 			chain_cover r{n - match.size, std::move(match.left_pair), std::move(match.right_pair),
