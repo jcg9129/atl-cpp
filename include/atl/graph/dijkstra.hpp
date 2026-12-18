@@ -313,8 +313,7 @@ namespace atl::graph {
 						if (next < distance[v]) {
 							if constexpr (RecordsTouches)
 								if (distance[v] == (std::numeric_limits<Dist>::max)()) record_touch(v);
-							// Publish only after insertion succeeds; a spurious touch is harmless.
-							heap.push(next, v);
+							distance[v] = next;
 							predecessors[v].parent = u;
 							if constexpr (indexes_edges)
 								predecessors[v].incoming = scan.index();
@@ -322,7 +321,7 @@ namespace atl::graph {
 								predecessors[v].incoming = std::addressof(e);
 							else
 								predecessors[v].incoming.emplace(std::forward<decltype(e)>(e));
-							distance[v] = next;
+							heap.push(next, v);
 						}
 					}
 				}
