@@ -357,7 +357,7 @@ on the library's heaps (by repeated pops) and on the experimental
 Unit breakpoints at positions uniform in [0, 1e9); the tree shape melds 2e5
 sets of 3 bottom-up along random parents and discards the root.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -394,7 +394,7 @@ unit-weight: unit weights, new costs `>= 0`. Caterpillar = a spine of n/2
 with one leaf per spine vertex; random = parent uniform among the earlier
 vertices.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -426,7 +426,7 @@ costs uniform in [1, 1e6]; mixed: every vertex has a supply and a demand
 uniform in [0, 7]; split: supplies on the first half of the vertices,
 demands on the second.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

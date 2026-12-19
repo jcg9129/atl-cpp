@@ -72,7 +72,7 @@ requirements. Use tolerances for area certificates, including translated inputs.
 one vertex sort, and the same half-edge assembly. It avoids a sweep status
 but pays for every pair and scans below-anchors on demand.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

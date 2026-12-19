@@ -96,7 +96,7 @@ report a cycle. Boost's exception-runtime allocations can bypass the allocation
 harness, so its cyclic row's peak is a lower bound. Benchmarks are built
 separately from tests.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17). Minimum of 3 runs of 15 samples, milliseconds /
 peak MB. "before" is the previous library on the same server in the same run.
 The n=1e6 random, wide and deep rows varied up to 1.9x between runs on this

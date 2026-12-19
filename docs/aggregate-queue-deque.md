@@ -112,7 +112,7 @@ reserved replay; separate untimed passes report p99, p999 and maximum update lat
 overhead included), operation calls per update and per fold, allocation calls and peak
 requested heap bytes (allocator overhead excluded).
 
-On AMD EPYC-Milan ccx23, GCC 15.2.0, RelWithDebInfo, assertions off,
+On AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, RelWithDebInfo, assertions off,
 plain `-O2` / `-O2 -march=native`, five runs of 25 samples, the fixed FIFO
 width=16 xor end-to-end queue loses to DABA-lite ring (0.35/0.336 versus
 0.234/0.268 ms). Reserved replay favors the queue (0.109/0.095 versus

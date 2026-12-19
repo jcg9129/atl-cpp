@@ -174,7 +174,7 @@ quadratic contenders (fast Horner, repeated products) at 2^12, and the cubic one
 `c - 1`, `c` and `c + 1` for `c` = 4 to 64. A winner needs x86-64 measurements under both plain
 `-O2` and `-march=native`.
 
-Measurements (2026-11-25, AMD EPYC-Milan ccx23, GCC 15.2.0,
+Measurements (2026-11-25, AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0,
 RelWithDebInfo, assertions off; plain `-O2` / `-O2 -march=native`, minimum
 of five run means, 25 samples per row), in plain/native milliseconds:
 At p=998244353, n=32, the library composition loses to Brent-Kung

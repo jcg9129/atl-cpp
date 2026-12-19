@@ -161,7 +161,7 @@ Documented only: monotone leftmost argmins, or total monotonicity.
 whole call of each library function. `A[i][j] = f(x_i - y_j)` over sorted
 random points: "cheap" `f = d²`, "pow1.5" `f = |d|^1.5` (a sqrt).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -253,7 +253,7 @@ monotone divide and conquer or with SMAWK across the halves, and SMAWK on
 doubling blocks (the linear-time method). Segment cost `f(S_i - S_j - L)`
 over prefix sums: "cheap" `f = d²`, "pow1.5" `f = |d|^1.5`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -352,7 +352,7 @@ but the last (opt-in only: it evaluates out of order). Costs over
 random prefix sums `S` (steps below 1000): "cheap" `(S_i - S_j)²`, "pow1.5"
 `|S_i - S_j - L|^1.5`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -481,7 +481,7 @@ type every candidate total must fit `Value`.
 times one whole table on stone merging with random weights; there is no
 race.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

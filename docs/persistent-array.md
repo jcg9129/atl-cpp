@@ -102,7 +102,7 @@ of builds, dependent update chains, reads, and allocation policies.
 Source: [`benchmarks/ds/persistent_array.cpp`](../benchmarks/ds/persistent_array.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -114,7 +114,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 200000 updates | 70.4 / 80.6 | 33 / 38.5 |
 | 1000000 reads | 10 / 12.1 | 34.3 / 39.1 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -126,7 +126,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by up-front reserve | 70.3 / 76.2 |
 | by no reserve | 143 / 166 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -138,7 +138,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 1048576 | 1.3 / 0.777 | 1.1 / 0.325 | 1.6 / 0.818 |
 | 4194304 | 22.3 / 22.1 | 21.3 / 20 | 43.8 / 43.4 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

@@ -89,7 +89,7 @@ elements, either `int32` keys or 16-byte records sorted by an `int32` field,
 with key span 10³ or 10⁶, so it measures throughput. "Copy only" is the copy of
 the input without sorting, the floor shared by every row.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

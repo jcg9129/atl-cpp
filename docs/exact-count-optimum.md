@@ -118,7 +118,7 @@ cuts `n = 1e5` prefix-summed items (steps below 1000) into exactly `k`
 segments of squared sum: the relaxation searches the price range `[-1, S² + 1]` (about 52 probes) over `optimal_segmentation`, against the layered
 `optimal_partition` at one `k`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

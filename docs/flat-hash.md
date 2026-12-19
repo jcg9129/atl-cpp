@@ -162,7 +162,7 @@ address 100000 stored strings of 32–64 characters.
 Source: [`benchmarks/ds/flat_hash.cpp`](../benchmarks/ds/flat_hash.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -179,7 +179,7 @@ does not establish a stable speedup by itself.
 Source: [`benchmarks/ds/hash.cpp`](../benchmarks/ds/hash.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -191,7 +191,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | uint64 lookup 1e6, alternating hits/misses | 19.4 / 15.4 | 29.4 / 18.1 |
 | uint64 hash only 1e6 | 0.829 / 0.895 | 0.978 / 1.1 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

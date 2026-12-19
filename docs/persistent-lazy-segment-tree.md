@@ -130,7 +130,7 @@ Documented only:
 streams, point reads, settled versus permanent commuting tags, and whole-node
 versus partial copies (links and tag, avoiding unused aggregate copies).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -148,7 +148,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 The following workloads use the measurement setup below. Each commuting tag row also reports node count / MB.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -158,7 +158,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 |---|---:|---:|
 | 2e5 mixed affine operations, linear versions | 464 / 546 | 121 / 105 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -169,7 +169,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | library direct descent | 224 / 473 |
 | by singleton fold | 347 / 628 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -188,7 +188,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
   on an identical *linear* history (never branching, the in-place tree's home
   ground), the persistent tree measures **3.83/5.20 times the time**
   (464/546 versus 121/105 ms on 2×10⁵ mixed affine operations, AMD
-  EPYC-Milan ccx23, plain `-O2` / `-O2 -march=native`, 2026-11-25):
+  EPYC-Milan (4 dedicated vCPU), plain `-O2` / `-O2 -march=native`, 2026-11-25):
   each mutation allocates its copied path, and traversal is top-down through
   `uint32` links rather than the iterative array walk. Reach for it only when
   versions must coexist; a single timeline that merely needs undo is

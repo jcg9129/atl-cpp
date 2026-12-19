@@ -90,7 +90,7 @@ full rank-major arrays. By-definition experimental sums certify correctness.
 
 Source: `benchmarks/nt/bitwise_convolution.cpp`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -104,7 +104,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | Walsh, uint64, d=20 | 5.6 / 5.3 | 5.8 / 5.6 | 5.8 / 5.6 | 6 / 5.9 | 0.179 / 0.179 |
 | subset zeta, mod_int 998244353, d=16 | 0.327 / 0.32 | 0.323 / 0.306 | 0.296 / 0.28 | 0.33 / 0.313 | 0.002 / 0.003 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

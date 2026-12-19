@@ -158,7 +158,7 @@ Callable side effects outside the containers are never rolled back.
 ## Measured performance
 
 Measurements from `benchmarks/ds/treap_sequence.cpp`
-(2026-11-22, AMD EPYC-Milan ccx23,
+(2026-11-22, AMD EPYC-Milan (4 dedicated vCPU),
 GCC 15.2.0, RelWithDebInfo, assertions off; plain `-O2` /
 `-O2 -march=native`, five runs of 25 samples). It compares
 shared-engine and direct-field treaps on inserts and folds, and treap versus

@@ -74,7 +74,7 @@ handles, iterative rank-leftist, skew and vector-backed binary heaps. The tree
 loop pushes three values, pops two and melds upward; slope loops use min-heaps
 and lazy shifts. Mixes replay one million operations. Times include allocation.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -110,7 +110,7 @@ link and update it on every link, which explains their extra traffic.
 `benchmarks/ds/meldable_heap_tuning.cpp` isolates each knob on a 2e5-vertex random
 tree and one million mixed operations over 1000 heaps. Plain/native milliseconds, with measurement setup below:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -135,7 +135,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by pairing / branch, free list, reserved | 8.7 / 9.6 | — |
 | by rank leftist / iterative, uint8 rank, reserved | 14.1 / 13.5 | — |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

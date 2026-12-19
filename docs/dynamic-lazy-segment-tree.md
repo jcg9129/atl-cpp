@@ -76,7 +76,7 @@ over a 10^9 domain, including construction. Materialized push creates both
 children at every push; offline compression uses width-carrying dense cells.
 Point reads compare one tag-composing descent with a singleton range fold.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -88,7 +88,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by materialized push | 361 / 192 |
 | by offline compression | 192 / 84.2 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

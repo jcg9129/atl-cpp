@@ -71,7 +71,7 @@ random-access ranges. Ties between equal rotations need no caller tie rule.
 10^6-symbol texts. The library builds only inverted-order suffix ranks;
 by full suffix arrays also computes and retains inverted-order LCP values.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

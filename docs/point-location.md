@@ -81,7 +81,7 @@ with the same bounds, lifetime and classification semantics. Expected build
 O(n + V + E log(E + 2)), query O(log(E + 2) + log(V + 2)), storage O(n + V + E).
 Its walks are iterative and its APIs runtime-only.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -94,7 +94,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 1e5 queries, sparse | 35.1 | 72.2 | 39.3 | 64.9 |
 | 1e5 queries, dense | 112 | 187 | 128 | 212 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

@@ -69,7 +69,7 @@ The min race in `benchmarks/ds/sparse_table.cpp` compares block-mask RMQ
 with overlapping sparse windows, disjoint windows and mutable segment folds.
 See [the complete tables](sparse-table.md) for all contenders and shapes.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

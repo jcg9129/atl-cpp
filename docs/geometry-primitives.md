@@ -132,7 +132,7 @@ the serialized rows, on a chain where each result picks the next triple
 the rounding error by `|left| + |right|` whatever the signs of the two products,
 instead of first returning on opposite signs; it shares the adaptive stages.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -298,7 +298,7 @@ row is one full call on random boxes in a 1e9 square: small boxes (sides below
 whole square; the int32 rows narrow the same boxes. Tests certify both against
 a per-cell brute force.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

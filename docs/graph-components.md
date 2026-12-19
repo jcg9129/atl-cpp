@@ -88,7 +88,7 @@ given.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1, OR-Tools 9.15 (C++17 adapters). Minimum of 3 runs of 15
 samples, milliseconds; n=1e6 unless stated. Every contender's partition is
 checked against the library's outside timing.
@@ -254,7 +254,7 @@ undirected benchmark and road arcs are used as given.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
 milliseconds; n=1e6 unless stated. Boost has no bridge finder, so its row derives
 bridges from `biconnected_components` (a bridge is a one-edge block). Every
@@ -396,7 +396,7 @@ checked for articulation points only.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
 milliseconds; n=1e6 unless stated. External rows show the faster of the two
 builds in the run, since their code is identical in both.

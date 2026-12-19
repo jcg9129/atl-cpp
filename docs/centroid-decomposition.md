@@ -81,7 +81,7 @@ tests certify the pair partition rather than requiring equal depth sums.
 The library loses the random event sweep to queue sweep (41.9/36.9 versus
 36.6/32.3 ms), and the binary tree likewise (16.3/14 versus 11.8/11.2 ms).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -95,7 +95,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | binary | 16.3 / 14 | 11.8 / 11.2 | 16.5 / 14.1 | 26.1 / 24 | 19.3 / 17.3 |
 | broom | 20.5 / 16.7 | 21.8 / 18 | 20.8 / 17.3 | 26.7 / 22.8 | 21.5 / 18 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -111,7 +111,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | random 1000000 | 72.9 / 129 | 308 / 770 |
 | path 1000000 | 10.3 / 10.7 | 163 / 131 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -177,7 +177,7 @@ first-fit coloring; its bucket variant changes only CSR construction. They
 need not emit the same mass, but must partition exactly the same path pairs.
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -194,7 +194,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | random 1000000 | 238 / 269 | 692 / 810 | not measured yet |
 | star 1000000 | 205 / 265 | 494 / 646 | not measured yet |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -269,7 +269,7 @@ measures complete construction at n=1000000; unit-hop and int64 rows differ
 in edge payload. No competing builder is timed here.
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

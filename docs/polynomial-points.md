@@ -201,7 +201,7 @@ Other shapes: unequal factors of degree 1 to 17 with total degree `n`, and a tre
 once and used for evaluation and interpolation. A winner needs x86-64 measurements under both
 plain `-O2` and `-march=native`.
 
-Measurements (2026-11-23, AMD EPYC-Milan ccx23, GCC 15.2.0,
+Measurements (2026-11-23, AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0,
 RelWithDebInfo, assertions off; plain `-O2` / `-O2 -march=native`, minimum
 of five run means, 25 samples per row), in plain/native milliseconds:
 At p=998244353, n=m=1024, library evaluation loses to leaf cutoff 16

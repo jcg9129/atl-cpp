@@ -128,7 +128,7 @@ uses integer products. Exactly representable integer inputs use the adaptive
 double filter, with int256 for larger integers and constant evaluation.
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -151,7 +151,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 runs `euclidean_mst` beside the L1 race on identical clouds. These compute
 different trees; the Euclidean agreement check is only n - 1 edges.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

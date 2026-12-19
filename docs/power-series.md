@@ -305,7 +305,7 @@ shapes `s` = 2, 8, 64) and `benchmarks/nt/square_root_mod.cpp` (998244353,
 quadratic contenders are timed only up to length 2^12. A winner needs x86-64
 measurements under both plain `-O2` and `-march=native`.
 
-Measurements (2026-11-23, AMD EPYC-Milan ccx23, GCC 15.2.0,
+Measurements (2026-11-23, AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0,
 RelWithDebInfo, assertions off; plain `-O2` / `-O2 -march=native`, minimum
 of five run means, 25 samples per row), in plain/native milliseconds:
 At p=998244353, n=1024, library logarithm loses to inverse-product

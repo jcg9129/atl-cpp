@@ -117,7 +117,7 @@ and map tables are on their guide pages. Handle-splay measurements compare
 ancestor scratch with a store-owned buffer, parent-pointer reversal and a
 two-pass reversal-parity walk.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

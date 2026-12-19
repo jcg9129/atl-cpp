@@ -206,7 +206,7 @@ versus temporary-vector heapify. Loops measure whole scripts including allocatio
 The graph workloads compare heap construction separately and complete
 k-shortest-walk searches including Dijkstra and sidetrack staging.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -224,7 +224,7 @@ keep-all to rank-leftist (967/1030 versus 679/716 ms). The forest DAG
 comparison favors the library plain (57.1 versus 57.8 ms), but randomized
 meld native (72.6 versus 75.8 ms).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -237,7 +237,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | keep-all 1e6 push + 2e5 pop | 967 / 1030 | — |
 | linear, by mutable rank-leftist forest | 26.9 / 25.9 | — |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -260,7 +260,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 fresh nodes are reused. The measurement setup below includes complete forest-walk searches with
 n=1e5, m=3e5 and K=3e5, with Dijkstra and sidetrack staging included.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -279,7 +279,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by randomized meld / branch, copy fresh | 80 / 85.3 | 92.8 / 87.5 | 945 / 911 |
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -304,7 +304,7 @@ sidetrack lists are prepared outside these timed regions. Same measurement setup
 plain / native. The library uses in-arena heapify; the contender uses a
 temporary value vector. Both class and forest forms keep all target-tree heaps.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
