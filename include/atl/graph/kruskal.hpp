@@ -19,7 +19,7 @@ namespace atl::graph {
 						auto scan_info = std::move(info);
 						auto remaining = n;
 						for (auto current = order; current != order + count; ++current) {
-							if constexpr (Prefetch && std::integral<detail::list_weight_t<R>> && !std::same_as<detail::list_weight_t<R>, bool> && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>> || std::same_as<Compare, std::ranges::less>)) {
+							if constexpr (Prefetch && (detail::forest_radix_weight_v<detail::list_weight_t<R>, Compare> || (detail::forest_radix_weight_v<detail::list_weight_t<R>, std::less<>> && std::same_as<Compare, std::ranges::less>))) {
 #if defined(__GNUC__) || defined(__clang__)
 								if (!std::is_constant_evaluated()) {
 									if (order + count - current > 16) {

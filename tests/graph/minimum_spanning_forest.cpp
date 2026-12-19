@@ -1197,3 +1197,17 @@ TEST_CASE("spanning forests: pair radix skips constant digits and crosses to pla
 		}
 	}
 }
+
+TEST_CASE("spanning forests: radix is limited to standard-width integral weights", "[graph]") {
+	static_assert(g::detail::forest_radix_weight_v<int, std::less<>>);
+	static_assert(g::detail::forest_radix_weight_v<std::int64_t, std::greater<>>);
+	static_assert(g::detail::forest_radix_weight_v<std::uint8_t, std::less<>>);
+	static_assert(!g::detail::forest_radix_weight_v<bool, std::less<>>);
+	static_assert(!g::detail::forest_radix_weight_v<double, std::less<>>);
+	static_assert(!g::detail::forest_radix_weight_v<int, std::ranges::less>);
+#if defined(__SIZEOF_INT128__)
+	static_assert(!g::detail::forest_radix_weight_v<__uint128_t, std::less<>>);
+	static_assert(!g::detail::forest_radix_weight_v<__int128_t, std::greater<>>);
+#endif
+	SUCCEED();
+}

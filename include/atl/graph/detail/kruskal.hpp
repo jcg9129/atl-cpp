@@ -62,7 +62,15 @@ namespace atl::graph::detail {
 }
 
 namespace atl::graph::detail {
-	// Stable byte passes preserve increasing IDs among equivalent integral keys.
+	// Kruskal sorts with radix only for integral weights of at most 64 bits (not bool) under
+	// exactly std::less<> or std::greater<>; every other weight or comparator, including extended
+	// integers such as __int128, uses comparison sorting. Both give the same order.
+	template<typename W, typename Compare>
+	inline constexpr bool forest_radix_weight_v = std::integral<W> && !std::same_as<W, bool> && sizeof(W) <= sizeof(uint64)
+											   && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>);
+
+	// Stable byte passes preserve increasing IDs among equivalent integral keys: one pass per byte
+	// of W, skipping bytes that are equal in every key.
 	template<typename W, typename Key>
 	constexpr bool forest_radix(std::vector<vertex_id> &ids, Key const &key) {
 		if (ids.size() < 2) return false;
@@ -154,8 +162,7 @@ namespace atl::graph::detail {
 			else if (highest < 4)
 				lockstep.template operator()<uint32>();
 			else
-				// Weights wider than 64 bits (e.g. __int128 in GNU modes) keep their full unsigned key.
-				lockstep.template operator()<std::conditional_t<(sizeof(W) > 8), std::make_unsigned_t<W>, uint64>>();
+				lockstep.template operator()<uint64>();
 			return true;
 		}
 		std::size_t first_pass = sizeof(W);
@@ -239,8 +246,7 @@ namespace atl::graph::detail {
 				})());
 			}
 		} else {
-			if constexpr (std::integral<W> && !std::same_as<W, bool>
-						  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
+			if constexpr (detail::forest_radix_weight_v<W, Compare>) {
 				if (ids.size() < 256)
 					std::ranges::sort(ids, less);
 				else {

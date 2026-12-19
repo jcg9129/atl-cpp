@@ -88,9 +88,13 @@ No adjacency-graph overload assigns artificial IDs to duplicated directions.
 Random-access input sorts a 32-bit ID permutation when the edge count is
 representable by its iterator offsets. Other input materializes endpoint/weight
 records once with a checked count and then sorts IDs, without advancing
-from the beginning to recover an edge. Integral weights (except `bool`) with
-exactly `std::less<>` or `std::greater<>` use stable byte radix passes; signed
-keys flip the sign bit. An initial monotonicity check skips radix passes for ordered or reverse-ordered
+from the beginning to recover an edge. The sort is chosen from the weight type:
+integral weights of at most 64 bits (not `bool`) with exactly `std::less<>` or
+`std::greater<>`, and at least 256 edges, use stable byte radix passes (one per
+varying byte; signed keys flip the sign bit). Everything else, including
+extended integers such as `__int128`, floating point, enums, custom weights and
+other comparators, uses comparison sorting. Both produce the same order: by
+weight, ties by increasing ID. An initial monotonicity check skips radix passes for ordered or reverse-ordered
 keys. A histogram pass identifies constant digits before allocating scratch.
 A single active digit scatters regenerated input IDs directly into the permutation,
 without a second ID array. When multiple digits are needed, large inputs scatter the first active digit
