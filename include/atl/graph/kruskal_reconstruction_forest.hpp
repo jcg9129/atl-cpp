@@ -5,17 +5,17 @@ namespace atl::graph {
 	/** @brief Merge i creates node n+i, with ordered child IDs and the accepted original edge. */
 	template<typename W>
 	struct kruskal_merge {
-		vertex_id left;
-		vertex_id right;
-		vertex_id id;
-		W weight;
+		vertex_id left;	 ///< smaller child node ID (a vertex in [0, n) or an earlier merge node)
+		vertex_id right; ///< larger child node ID
+		vertex_id id;	 ///< input position of the edge that caused the merge
+		W weight;		 ///< that edge's weight
 	};
 
 	/** @brief Binary merge hierarchy, with final roots in increasing node order. */
 	template<typename W>
 	struct kruskal_reconstruction_result {
-		std::vector<kruskal_merge<W>> merges;
-		std::vector<vertex_id> roots;
+		std::vector<kruskal_merge<W>> merges; ///< merge i creates node n + i, in acceptance order
+		std::vector<vertex_id> roots;		  ///< root node of each tree, increasing
 	};
 
 	namespace detail {

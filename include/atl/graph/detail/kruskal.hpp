@@ -249,7 +249,8 @@ namespace atl::graph::detail {
 				// Debug-only traversal: release builds do not walk an unsized range they will not use.
 				atl_assert(([&] {
 					std::size_t seen = 0;
-					for (auto it = std::ranges::begin(edges), last = std::ranges::end(edges); it != last; ++it, ++seen) {
+					auto const last = std::ranges::end(edges);
+					for (auto it = std::ranges::begin(edges); it != last; ++it, ++seen) {
 						auto &&e = *it;
 						if (seen >= std::size_t(none) || graph::source(e) >= n || graph::target(e) >= n) return false;
 					}
