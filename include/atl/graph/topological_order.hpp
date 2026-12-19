@@ -217,7 +217,8 @@ namespace atl::graph {
 	}
 
 	/**
-	 * @brief Lexicographically smallest topological order under cmp, using a binary heap.
+	 * @brief Topological order greedily taking the smallest ready vertex under cmp, using a binary heap.
+	 * Globally lexicographically smallest when cmp totally orders the vertices.
 	 * @param g Directed graph satisfying the same preconditions as the FIFO overload.
 	 * @param cmp Strict weak order on vertex ids; equivalent ids have unspecified tie order.
 	 * @param out Overwritten result, retaining capacities, as in the FIFO function.
@@ -242,7 +243,8 @@ namespace atl::graph {
 		return out;
 	}
 
-	/** @brief Owning lexicographically smallest order, defaulting to ascending ids.
+	/** @brief Owning greedy minimum-ready order, defaulting to ascending ids.
+	 * Globally lexicographically smallest when cmp totally orders the vertices.
 	 * @param g Directed graph satisfying the reuse overload's preconditions.
 	 * @param cmp Strict weak order on vertex ids; equivalent keys have unspecified tie order.
 	 * @return A complete DAG order or one directed cycle.

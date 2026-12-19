@@ -105,7 +105,7 @@ benchmark-local `static_trie_by_slice_comparison` in
 `benchmarks/strings/baseline/static_trie.hpp` sorts word IDs by indirect symbol
 comparisons at each level. Dynamic hashed insertion supplies a third build.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

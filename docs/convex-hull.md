@@ -105,7 +105,7 @@ hull-heavy circles because of its O(n h) cost. A final row forms a Minkowski
 sum of finished circle hulls. Divide and conquer is not raced: it has the
 same bound as the monotone chain with more merge machinery.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -138,7 +138,7 @@ same-ray ties with raw coordinates; these implementations are measured here.
 Hull-union paths are measured by
 `benchmarks/geometry/convex_hull_merge.cpp`; CPU, compiler and flags as above.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -158,7 +158,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 The merge dispatch-size race compares streamed chains with binary bridges on
 separated hulls. Source: `benchmarks/geometry/convex_hull_merge.cpp`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -230,7 +230,7 @@ needed, because the input is a point cloud.
 and disk clouds and nested octagons; there is no rival implementation.
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

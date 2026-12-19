@@ -22,8 +22,9 @@ struct virtual_tree {
 
 `vertices` contains original ids in `tree.entry_time` order. `parent[i]` is
 a local index into these arrays, or `none` for each root. Parents precede
-children; every virtual subtree is contiguous. With k distinct nonempty keys,
-there are at most 2k - 1 vertices. An empty range produces empty arrays;
+children; every virtual subtree is contiguous. Let K count input occurrences
+and d count distinct keys. For d > 0 there are at most 2d - 1 vertices.
+An empty range produces empty arrays;
 keys across forest components give several roots. Duplicate keys are allowed.
 
 | Signature | Meaning |
@@ -38,9 +39,9 @@ them. It borrows nothing from `tree` once built. Edge lengths are the caller's:
 `tree.depth(child) - tree.depth(parent)`, or the difference of precomputed
 weighted depths. The result does not mark which vertices were keys.
 
-Construction comparison-sorts in O(k log k) time with at most k - 1 LCA
-queries and O(k) scratch. For k >= ceil(n/128), a bitmap takes O(k + n/64)
-time and O(k + n/64) scratch words; a sized input with at most 32 keys uses
+Construction comparison-sorts in O(K log(K+1)) time with at most max(0, d - 1)
+LCA queries and O(K) scratch. For K >= ceil(n/128), a bitmap takes O(K + n/64)
+time and O(K + n/64) scratch words; a sized input with at most 32 keys uses
 the fixed stack buffer instead. The runtime overloads reuse thread-local
 scratch; once capacities suffice, refill needs no further allocation.
 Constant evaluation uses local scratch, including the bitmap path.
@@ -67,12 +68,18 @@ changes key sorting while keeping the stack sweep and query keys fixed.
 The counting-dispatch contender comparison-sorts below ceil(n/32), then counts;
 pure counting scans the key domain, while bitmap sorting scans words and
 collapses duplicates. Cells are minimum milliseconds over five runs of 25
-samples, plain / native. LCA construction is excluded.
+samples. Slash-separated cells report plain / native timings. The remaining
+n=200000 cells retain a single timing and a parenthesized ratio from the
+original record; its build mode and ratio reference are unspecified, so these
+cells do not support plain/native comparisons. LCA construction is excluded.
 
 The counting-dispatch rows measure `virtual_tree_by_sort` with
-`counting_dispatch`; the bitmap rows measure the library entry point.
+`counting_dispatch`; the column labeled `library bitmap` measures the library
+entry point, including its comparison-sort path. Benchmark labels use k for
+input occurrences. The harness uses floor(n/divisor) keys, so the k=n/128 rows
+shown here fall below ceil(n/128) and use comparison sorting.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -97,7 +104,7 @@ crossover between n/128 and n/1024 is unmeasured. The benchmark compares
 one-sort and two-sort algorithms,
 packed/projected/entry-time keys, an entry-space sparse-table backend,
 depth-ranked frames, a raw stack array and per-query scratch allocation.
-At n=500000, k=n/128 the library bitmap loses to counting
+At n=500000, k=n/128 the library entry point loses to counting
 dispatch (25.2/28.2 versus 24.8/22.8 ms). It beats that contender for
 the three larger key batches in both modes.
 

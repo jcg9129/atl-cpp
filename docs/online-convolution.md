@@ -145,7 +145,7 @@ offline product before timing and measures a whole stream of `n` pushes (includi
 construction), at `n` = 2^10, 2^12, 2^16, 2^19 and 500000 modulo 998244353 and 2^16 modulo
 1000000007; the quadratic direct sums run only up to 2^12.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25 (plain) and 2026-11-26 (native).
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

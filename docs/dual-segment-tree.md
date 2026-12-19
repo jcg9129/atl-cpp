@@ -110,7 +110,7 @@ Documented only:
 `benchmarks/ds/dual_segment_tree.cpp`: n=1e6, 1e6 operations,
 including construction, int64 values and tags.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

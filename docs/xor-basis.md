@@ -104,7 +104,7 @@ the top. The two echelon contenders are in
 builds a basis from 1e6 words; each `max_xor(start)` and `contains` row runs 1e6
 independent probes against a built basis, so they measure throughput.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -131,7 +131,7 @@ queries (plain `-O2` / `-O2 -march=native`). The experimental contender is a
 greedy descent over the pivots, each comparison waiting for the previous
 choice:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -199,7 +199,7 @@ syntax alone cannot establish those semantic laws.
 
 `benchmarks/bits/xor_basis.cpp` times offline subarray maximum XOR with
 `stamped_xor_basis`: `n = q = 5e5`, 20-bit values, queries sorted by right end.
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
 RelWithDebInfo, assertions off, 2026-11-25; minimum of the per-run means, 5 runs
 of 25 samples: 39.4 ms with `-O2 -g -DNDEBUG -std=c++23` and 39.1 ms with
 `-march=native` added.

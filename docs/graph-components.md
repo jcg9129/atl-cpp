@@ -64,15 +64,17 @@ Before searching, a terminal suffix whose edges only reach the same or larger
 vertices is settled as singleton components. If a later close contains every
 vertex of the remaining prefix, that prefix is filled with component zero in
 one pass and the suffix labels are normalized directly. Both shortcuts retain
-the same topological labels and need no additional storage.
+the same partition and topological ordering of component ids, though unrelated
+components may receive different numeric ids, and need no additional storage.
 
 ### Measured performance
 
 The library single-array iterative Tarjan search races Tarjan with separate low-links,
 Tarjan expressed through DFS events, Gabow path boundaries and Kosaraju's
 transpose plus second traversal. Kosaraju uses O(n + m) heap storage for its
-transpose and traversal buffers; the other SCC engines use O(n) auxiliary storage. All shapes use n=1e6. The nested-vector and forward-only cases
-run the library algorithm; groups() materializes an already computed partition.
+transpose and traversal buffers; the other SCC engines use O(n) auxiliary
+storage. Shapes use n=1e6 unless stated otherwise in the table. The
+nested-vector and forward-only cases run the library algorithm; groups() materializes an already computed partition.
 
 [benchmarks/graph/scc.cpp](../benchmarks/graph/scc.cpp).
 
@@ -88,12 +90,12 @@ given.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1, OR-Tools 9.15 (C++17 adapters). Minimum of 3 runs of 15
 samples, milliseconds; n=1e6 unless stated. Every contender's partition is
 checked against the library's outside timing.
 
-| Input | library (Pearce) | Gabow | Tarjan | Tarjan via events | Kosaraju | OR-Tools | Boost Graph | LEMON |
+| Input | library | Gabow | Tarjan | Tarjan via events | Kosaraju | OR-Tools | Boost Graph | LEMON |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | random m=4e6 | 99.7 | 120 | 145 | 146 | 178 | 108 | 256 | 425 |
 | random n=1e5 m=4e5 | 4.8 | 5.5 | 5.5 | 6.0 | 9.1 | 5.1 | 7.7 | 14.0 |
@@ -106,16 +108,17 @@ checked against the library's outside timing.
 | deep DAG | 6.9 | 6.9 | 6.7 | 7.1 | 6.7 | 14.0 | 41.3 | 32.3 |
 | path | 1.7 | 1.8 | 1.7 | 1.7 | 1.4 | 7.6 | 15.3 | 9.0 |
 
-Peak additional memory of the library is at or below OR-Tools' on every row
-(random n=4e6: 92.6 versus 90.7 MB; right/down grid: 16 versus 32 MB) and a third
-of Boost's. All engines keep the active vertex's state in registers, save only
+Peak additional memory is slightly above OR-Tools' on the large random input
+(92.6 versus 90.7 MB), and lower on the right/down grid (16 versus 32 MB).
+All engines keep the active vertex's state in registers, save only
 suspended parents, and resume rows from a compact position. Before the search,
 every engine settles the trailing run of vertices whose arcs all point to
 themselves or to larger, already settled vertices: they are singleton
 components in topological order. This is what makes the right/down grid, the
-deep DAG and the path fast, and it only helps when vertex ids are already in
-topological order; on other inputs it stops at the first row and costs one row
-scan. OR-Tools still wins on the large random input and on many tiny SCCs
+deep DAG and the path fast. The scan settles the maximal eligible terminal
+suffix, stopping at the first row with a smaller target; a graph with an
+arbitrarily ordered prefix can still have a large eligible suffix. OR-Tools
+still wins on the large random input and on many tiny SCCs
 (about 13%). The engines remain in
 `experimental/atl/experimental/graph/scc_variants.hpp` as `scc_by_tarjan_events`,
 `scc_by_tarjan`, `scc_by_gabow` and `scc_by_kosaraju`.
@@ -254,7 +257,7 @@ undirected benchmark and road arcs are used as given.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
 milliseconds; n=1e6 unless stated. Boost has no bridge finder, so its row derives
 bridges from `biconnected_components` (a bridge is a one-edge block). Every
@@ -277,8 +280,8 @@ contender's partition and bridge set are checked outside timing.
 The library's single discovery/low-link/component array wins on trees and
 bridge-heavy graphs and has the smallest peak memory on every row (random
 n=4e6: 91.6 MB against 124-139 MB for the other engines; random tree: 4 MB
-against 8-19 MB). On cycle-heavy shapes and grids low link or Gabow is up to
-10% faster. Boost and LEMON are 3-30 times slower. The
+against 8-19 MB). On cycle-heavy shapes and grids low link or Gabow can be
+faster. Boost and LEMON are slower on all displayed rows. The
 contenders are `two_edge_connected_components_by_low_link`,
 `two_edge_connected_components_by_gabow` and
 `two_edge_connected_components_by_chain_decomposition` in
@@ -396,7 +399,7 @@ checked for articulation points only.
 Benchmarks are built in CI and
 measured separately.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17 adapters). Minimum of 3 runs of 15 samples,
 milliseconds; n=1e6 unless stated. External rows show the faster of the two
 builds in the run, since their code is identical in both.
@@ -421,7 +424,7 @@ closes. It is fastest on both n=4e6 inputs, within 4% of the best engine on the
 random, cycle and deep-path rows, and 6-18% behind on trees, bridges, the grid,
 the cactus and the path, where single array or low link wins. Its peak memory is
 the lowest of the full-result engines (random n=4e6: 74.8 MB against 90.8-91.6
-MB). Boost and LEMON are 1.5-25 times slower.
+MB). Boost and LEMON are slower on all displayed rows.
 
 ### Pitfalls and notes
 

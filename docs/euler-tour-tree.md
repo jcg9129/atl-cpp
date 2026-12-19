@@ -113,7 +113,7 @@ use a parent-linked treap (library) or a splay tree (by splay). The static `subt
 with a Fenwick tree instead of a dynamic tour. It uses the same operation loop
 and untimed checksum agreement checks.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

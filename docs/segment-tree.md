@@ -155,7 +155,7 @@ native), and 274/110 = 2.49 times faster on range queries
 (282/126 = 2.24 native), for 10⁶ operations each. Native changes library
 sets from 135 to 109 ms and queries from 110 to 126 ms:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -170,7 +170,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 keeps the fold it tested instead of recomputing it (`reuse_ascent_fold`); scalars keep
 the recomputing form. The comparison uses full-capacity build and two op calls per accepted search node (`by full build and recomputed search` rows):
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

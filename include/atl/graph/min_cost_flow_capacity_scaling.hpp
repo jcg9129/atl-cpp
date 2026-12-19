@@ -35,7 +35,7 @@ namespace atl::graph {
 	 * @param sink Valid sink vertex.
 	 * @param limit Nonnegative integer-valued maximum flow value (asserted).
 	 * @return Exact maximum value, minimum cost and owned per-edge flows.
-	 * @complexity O(m log(U+1) (m+n log n)) time, where U bounds capacities;
+	 * @complexity O(n+m + m log(U+1) (m+n) log(n+1)) time, where U bounds capacities;
 	 * O(n+m) heap storage and O(1) stack.
 	 * @note Runtime only. Allocation failures propagate. No tie order is promised.
 	 */

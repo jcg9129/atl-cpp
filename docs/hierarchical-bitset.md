@@ -70,7 +70,7 @@ queries in dense and sparse universes.
 Source: [`benchmarks/ds/hierarchical_bitset.cpp`](../benchmarks/ds/hierarchical_bitset.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -86,7 +86,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | prev, universe 1e6 | 1.3 / 1.2 | 1.3 / 1.2 | 1.3 / 1.1 |
 | prev, universe 2^26 | 8.4 / 7.8 | 8.5 / 7.9 | 8.5 / 7.4 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

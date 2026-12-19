@@ -244,7 +244,10 @@ limits match CSR construction: `n <= none`, `n + 1` fits `size_t`, total arcs fi
 `uint32`, and every target is below n. Shared scanner row limits also apply.
 Documented only: stable adjacency order and reference-row lifetimes throughout
 the call. Graph access and weight copies add their own costs; allocations may
-throw. Two scans count target degrees and fill the final arrays directly.
+throw. Two graph scans count target degrees and scatter reversed edges.
+Default-constructible, move-assignable stored edges fill the final edge array
+directly; other edges use optional slots followed by a transfer into the final
+array, adding O(m) staging storage and a transfer pass.
 
 See the [topological positions recipe](topological-order.md) for a reversal use.
 No timings recorded for reversal.
@@ -622,7 +625,7 @@ vertices.
 
 Historical measurements before the current BFS cursor and generated-row changes.
 `bfs_visit` denotes the removed callback API in these tables, not a current entry point.
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-09; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-09; Boost
 1.83.0, LEMON 1.3.1 (C++17). Directed CSR inputs, source 0, owned bit marker
 for atl; minimum of 3 runs of 25 samples, milliseconds. "early" stops at
 vertex n/2. LEMON early rows use its step API (`processNextNode` /
@@ -687,7 +690,7 @@ in retained storage after the initial source row; other row types keep
 assignment. Scan indices remain local to the iterator.
 
 The DFS view keeps its active scan and path bounds in the iterator, retaining
-parent continuations for resumption. AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0,
+parent continuations for resumption. AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0,
 `-O2 -DNDEBUG`, 2026-12-10, owned bit marker, full traversal from vertex 0
 except the early-stop row, minimum of 3 runs of 15 samples, milliseconds;
 `dfs eager retained` is the candidate build's retained-scan baseline:
@@ -710,7 +713,7 @@ early exit. The benchmark retains a hand-written eager loop with a vertex-id
 queue and level boundaries as its throughput reference.
 
 Older historical measurements (including the removed `bfs_visit` API):
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -778,7 +781,7 @@ native (91 versus 136 ms).
 scans every group; nested vectors trade allocations against flat offsets and
 members.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

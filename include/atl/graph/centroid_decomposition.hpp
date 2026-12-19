@@ -119,7 +119,6 @@ namespace atl::graph {
 		 * is still zero when its children fold it in.
 		 * @pre @p g is a forest given as a symmetric adjacency (documented only),
 		 * with fewer than 2^31 vertices (asserted). Targets are valid vertices.
-		 * Callbacks must not mutate the graph; spans expire when the callback returns.
 		 * Traversals use heap buffers and never recurse per vertex.
 		 * @complexity O(n + m)
 		 */
@@ -158,8 +157,8 @@ namespace atl::graph {
 	 *        vertices whose path to the center crosses no stronger
 	 *        separator — the center itself first (depth 0, branch `none`),
 	 *        then branch-contiguous groups with hop depths and in-component
-	 *        parents. Every unordered vertex pair appears together in
-	 *        **exactly one** event with distinct branches (or one of them
+	 *        parents. Every unordered pair of distinct vertices in the same
+	 *        tree appears together in **exactly one** event with distinct branches (or one of them
 	 *        the center): the canonical way to count or aggregate over all
 	 *        paths. The span lives in shared scratch — valid only during
 	 *        the callback.
@@ -299,7 +298,6 @@ namespace atl::graph {
 	 * sweep wrapper lives in atl/experimental/graph/centroid_variants.hpp).
 	 * @pre @p g is a forest given as a symmetric adjacency (documented only),
 	 * with fewer than 2^31 vertices (asserted). Targets are valid vertices.
-	 * Callbacks must not mutate the graph; spans expire when the callback returns.
 	 * Traversals use heap buffers and never recurse per vertex.
 	 * @tparam Graph Adjacency graph of a forest.
 	 * @param g Forest to decompose.

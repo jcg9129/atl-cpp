@@ -259,7 +259,7 @@ Allocation failures propagate standard container exceptions.
 
 ## Measured performance
 
-Dedicated server (Hetzner ccx23, AMD EPYC Milan, 4 vCPU), GCC 15.2, `-O2`,
+Dedicated server (AMD EPYC Milan, 4 vCPU), GCC 15.2, `-O2`,
 assertions off; minimum of three runs of 25 samples (commit 37aaa72). Peak MB is
 the extra live heap of one untimed run with the result alive (see below).
 "atl loop" iterates the default search to the end; "eager loop" is a

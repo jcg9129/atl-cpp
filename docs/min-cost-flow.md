@@ -255,7 +255,7 @@ n=65536 to keep the complete benchmark practical. No family falls below 2^14
 vertices, and sample counts are global, with no per-case overrides. The
 partial-augment contender is retained on NETGEN, GOTO and GRID-LONG.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-08, commit 5ce13b1.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain), `-march=native -O2 -g -DNDEBUG -std=c++23`
 (native column). Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
@@ -323,7 +323,7 @@ No original generator code is copied. Existing recorded tables follow.
 
 ### Plain -O2
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -341,7 +341,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 ### -O2 -march=native
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -359,7 +359,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 ### Isolated operations, plain -O2
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -374,7 +374,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 ### Isolated operations, -O2 -march=native
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -569,7 +569,10 @@ and `B=2R`, searches start with potentials in `[-2B,0]`, use distances at most
 `[-B,0]`; all distance and reduced-cost intermediates fit within `6B`.
 Heap and search storage are reused. Residual arrays group arcs by tail
 and store reverse indices, giving O(n+m) heap storage and O(1) call stack.
-The worst-case bound is O(m log(U+1) (m+n log n)), where U bounds capacities.
+The worst-case bound is O(n+m + m log(U+1) (m+n) log(n+1)), where U bounds
+capacities. Each improving relaxation, including one from a parallel arc, can
+cost O(log(n+1)) in the binary heap; O(n+m) initialization remains for empty
+or zero-capacity inputs.
 These ideas were studied in LEMON 1.3.1 CapacityScaling (Boost Software
 License 1.0); the implementation is independent.
 

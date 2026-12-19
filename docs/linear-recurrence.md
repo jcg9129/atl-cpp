@@ -102,7 +102,7 @@ shape. The certifying test oracle steps the recurrence definition.
 
 Source: `benchmarks/nt/linear_recurrence.cpp`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -117,7 +117,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 1000 | 4.6 / 5.3 | 8.9 / 10.7 | 10.1 / 12.1 | 137 / 167 | 113 / 138 | — |
 | 100000 | 853 / 1000 | 1630 / 1980 | 1630 / 1980 | — | — | — |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

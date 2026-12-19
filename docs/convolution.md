@@ -193,7 +193,7 @@ measured yet.
 
 Full products through the library driver (the library column uses the scalar default):
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -208,7 +208,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 Scalar algorithm contenders (the lazy contender pads the lopsided shape):
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -221,7 +221,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 Vector pointwise/scaling and fused-block alternatives:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -232,7 +232,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | balanced 2^19 × 2^19 | 24.4 / 24 | 22.9 / 22.9 | 10.2 / 10.4 | 12.1 / 12.5 |
 | batch 20000 × (64×64) | 49 / 47.8 | — | 14 / 14.1 | 22.8 / 23.7 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -245,7 +245,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 Other moduli and exact integer products:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

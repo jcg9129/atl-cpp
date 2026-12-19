@@ -245,7 +245,7 @@ the machine above.
 Source: [`benchmarks/ds/time_divide_and_conquer.cpp`](../benchmarks/ds/time_divide_and_conquer.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -289,7 +289,7 @@ throughput, including preprocessing.
 Source: [`benchmarks/graph/deletion_time_connectivity.cpp`](../benchmarks/graph/deletion_time_connectivity.cpp).
 
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

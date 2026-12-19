@@ -65,7 +65,7 @@ compresses a subtree containing one touched position. Offline compression uses
 a dense tree; the treap map keeps only touched keys. The fold comparison visits
 both children unconditionally.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -75,7 +75,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 |---|---:|---:|---:|---:|
 | 500,000 mixed steps, domain 10^9 | 177 / 173 | 301 / 303 | 439 / 425 | 140 / 149 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

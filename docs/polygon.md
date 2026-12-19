@@ -146,7 +146,7 @@ crossing in a 1000 square or scattered over the full range (mostly early
 exits); the polygon rows run 1000 `contains` queries against a 1e5-vertex star
 and one `polygon_area2` over it.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

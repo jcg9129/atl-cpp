@@ -52,7 +52,7 @@ particular, floating keys must not be NaN. There is no monotonicity restriction 
 
 ## Measured performance
 
-Numbers pending for the public heap on Hetzner. The
+Numbers pending for the public heap on the benchmark server. The
 [Dijkstra benchmark](../benchmarks/graph/dijkstra.cpp) includes
 `library indexed 4-ary` and `library indexed binary` rows on every input.
 

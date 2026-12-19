@@ -56,7 +56,7 @@ duplicate payloads are allowed; their extraction order is unspecified.
 
 ## Measured performance
 
-Numbers pending for the public heap on Hetzner. The
+Numbers pending for the public heap on the benchmark server. The
 [Dijkstra benchmark](../benchmarks/graph/dijkstra.cpp) includes a
 `library radix heap` row on every input with a supported key type.
 

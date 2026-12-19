@@ -100,8 +100,10 @@ For `x[0] = start` and `x[i+1] = successors[x[i]]`, `successor(start,k)` returns
 `values[v]` is the value of the step `v -> successors[v]`. `walk(start,k)` returns `x[k]`
 and `values[x[0]] op ... op values[x[k-1]]` in that order: the k vertices it leaves, start
 included and endpoint excluded, so `walk(v,a+b)` is `walk(v,a)` then `walk(x[a],b)`. Zero steps returns `{start, identity}`.
-Supply the walk index's template arguments explicitly; there are no deduction guides. Neither values
-nor operations need default constructors. The concepts check callable shape and copyability;
+Implicit class template argument deduction selects Value from the identity and
+Operation from the callable. Use explicit template arguments when the identity
+needs conversion to the desired Value type. Neither values nor operations need
+default constructors. The concepts check callable shape and copyability;
 they cannot establish the monoid laws. Operations must be copy-assignable as well as
 copy-constructible; use `std::ref` or `std::cref` for capturing lambdas. A mutable callable
 can be invoked through `std::ref`, provided its returned values satisfy the stable monoid contract.

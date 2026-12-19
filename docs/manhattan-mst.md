@@ -59,7 +59,7 @@ weight. The [Euclidean minimum spanning tree](delaunay.md) runs beside these on 
 same uniform and gridded clouds. It builds a different tree; its agreement
 check is only `size() == n - 1`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

@@ -132,7 +132,7 @@ phase rows separate construction, insertion and query throughput. Every
 variant is checked against the library checksum outside the timed loops.
 The array tree knows the query coordinates up front; the online tree does not.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -144,7 +144,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | lines, [0,1e6) | 2.5 / 2.4 | 2.6 / 2.2 | 2.6 / 2.3 |
 | 1e6 lines, absolute x <= 1e9 | 25.8 / 24.9 | 26.4 / 23.6 | 26.4 / 24.1 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -173,7 +173,7 @@ search change only coordinate lookup. Both searches lose some workloads. The lib
 Eytzinger search (132/140 versus 127/126 ms), and full-segment queries at
 lo to branchless search (4/3 versus 3.5/2.8 ms).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

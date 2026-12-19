@@ -122,7 +122,7 @@ linear `contains` and tangents against a linear edge scan on integer circle
 hulls with 1e3, 1e4, 1e5 and 1e6 vertices. Every row answers the same 16 mixed
 inside/outside queries; benchmarks are built without `ATL_ASSERT` by default.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-07.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

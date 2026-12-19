@@ -61,7 +61,7 @@ by phi builds permuted LCPs in text order. The experimental certifying oracle is
 `suffix_sort_by_prefix_doubling` in
 `experimental/atl/experimental/strings/suffix_array_variants.hpp`.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

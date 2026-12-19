@@ -51,7 +51,7 @@ disjoint suffix/prefix windows (disjoint_sparse_table), block masks
 timed separately from independent range-query throughput; min and gcd,
 uniform and bounded-length ranges exercise different costs.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -65,7 +65,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | n=1e6, 1e7 queries len<=1000 | 75.8 / 65.1 | 88.9 / 72.5 | 135 / 137 | — |
 | n=1e7, 1e7 uniform queries | 168 / 146 | 155 / 140 | 701 / 687 | 1510 / 1450 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

@@ -69,7 +69,7 @@ n - 1 arcs and the grid cannot help); a 500-point cluster in a uniform
 background, where most anchors cannot beat the cluster's count and skip their
 sweep; 1e5 points in a 1e6 box; and `max_arc_overlap` on 1e6 random arcs.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

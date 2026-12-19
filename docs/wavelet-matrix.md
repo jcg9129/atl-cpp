@@ -62,7 +62,7 @@ the wavelet matrix, the packed bit words and rank prefixes of every level; for
 the persistent segment tree, its arena nodes plus the version handles and the
 sorted value universe the comparison keeps. Allocator overhead is not counted.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -91,7 +91,7 @@ balanced 30-bit shape. A build with branchless queries uses the same one-pass
 partition as the library; only its query code differs. Interleaved cells
 place a word and its cumulative rank together in a 16-byte cell.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

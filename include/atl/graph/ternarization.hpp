@@ -18,8 +18,8 @@
 namespace atl::graph {
 	/**
 	 * @brief A distance-preserving ternarization of a rooted tree: every
-	 *        vertex has degree at most three — rooted, that means at most two
-	 *        children — with a vertex's extra children fanned out through
+	 *        vertex has degree at most three, the root has degree at most two,
+	 *        and every vertex has at most two children. Extra children fan out through
 	 *        zero-weight "fake" vertices.
 	 *
 	 * Real edges keep their weight, so the distance between any two
@@ -95,16 +95,17 @@ namespace atl::graph {
 
 	/**
 	 * @brief The ternarization of the tree @p g rooted at @p root: return a
-	 *        distance-preserving tree of maximum degree three (see @ref atl::graph::ternarization). Extra children are fanned through a **size-balanced**
-	 *        binary tree of fake vertices. Splits follow subtree-weighted prefix
-	 *        midpoints; indivisible child subtrees can make the two operands
-	 *        unequal in size. The weighted depth bound gives O(n log n) for the sum of
-	 *        operand sizes at fake-vertex merges, even at high-degree vertices;
-	 *        convolution work depends on the cost of each merge.
+	 *        distance-preserving tree of maximum degree three (see @ref atl::graph::ternarization). Extra children are fanned through a subtree-weighted
+	 *        binary tree of fake vertices. Each split takes the first interior
+	 *        prefix reaching floor(half the subtree mass), or the last interior
+	 *        prefix if none reaches it. This need not be the nearest-half
+	 *        split and gives no constant bound on operand-size ratios.
+	 *        Downstream convolution work depends on the complete merge tree
+	 *        and the cost of each merge.
 	 *
 	 * `Weight` defaults to the graph's edge weight (unit `int` hops when
 	 * unweighted); fake structural edges get weight 0. Real vertices keep their
-	 * ids (`is_real(v)` iff `v < n`), so no csr_bfs-to-new mapping is needed.
+	 * ids (`is_real(v)` iff `v < n`), so no old-to-new mapping is needed.
 	 * @tparam Weight The result's weight type (@ref atl::graph::ternarization_weight);
 	 *         `void` (the default) picks the graph's edge weight, or `int`
 	 *         when unweighted.

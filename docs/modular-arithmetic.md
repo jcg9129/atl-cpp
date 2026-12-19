@@ -155,7 +155,7 @@ reductions at modulus 998244353. Library `reduce_mod` uses division; by reciproc
 uses a local reciprocal and high-word product; the library constructor uses its
 shared reciprocal, reducing signed magnitude then sign.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -253,7 +253,7 @@ its sum needs an extra bit at full width.
 static reciprocal reduction, Montgomery REDC, and the modular wrapper. The
 wrapper selects Montgomery at 10^18+3. Each form conversion surrounds the chain.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -273,7 +273,7 @@ additional rows sum 10^5 modular powers with exponent `e | (1 << 40)` to compare
 64-bit integer spellings. Same CPU, compiler, build, date, sampling and common
 flags; milliseconds:
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

@@ -43,8 +43,11 @@ conversion reports whether the graph is a DAG; the empty graph is a DAG.
 `lexicographic_topological_order(g, cmp)` uses a binary heap and always takes
 the smallest available vertex under `cmp`: `std::less<>` gives the
 lexicographically smallest order, `std::greater<>` the largest, and a key lambda
-supplies a custom priority. Omitting `cmp` selects `std::less<>`. Equivalent keys have unspecified tie order; add the
-vertex id to the key when a deterministic tie break matters.
+supplies a custom priority. Omitting `cmp` selects `std::less<>`. For a strict
+weak order this promises greedy minimum-ready selection. A total order on
+vertices gives a globally lexicographically smallest sequence. Equivalent keys
+have unspecified tie order, and choosing among them can change later unequal
+priorities; add the vertex id to the key for a total order and deterministic ties.
 
 The output overloads return `void` and reuse both vectors' capacities. Calls
 clear stale orders and cycles, so one result can alternate between DAGs and
@@ -96,7 +99,7 @@ report a cycle. Boost's exception-runtime allocations can bypass the allocation
 harness, so its cyclic row's peak is a lower bound. Benchmarks are built
 separately from tests.
 
-AMD EPYC-Milan (Hetzner ccx23), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
+AMD EPYC-Milan (4 dedicated vCPU), GCC 15.2.0, `-O2 -DNDEBUG`, 2026-12-10; Boost
 1.83.0, LEMON 1.3.1 (C++17). Minimum of 3 runs of 15 samples, milliseconds /
 peak MB. "before" is the previous library on the same server in the same run.
 The n=1e6 random, wide and deep rows varied up to 1.9x between runs on this
@@ -133,8 +136,9 @@ lexicographically smallest order `2 3 1`, while the positions recipe gives
 ## How it works
 
 Kahn's invariant is that the ready vertices have zero remaining indegree. Each
-arc is counted once and removed once. In-degree counters use 32 bits when the
-total arc count fits, with a 64-bit fallback for larger graphs (including
+arc is counted once; arcs leaving removed vertices are decremented once.
+On a DAG all arcs are removed; a cyclic remainder keeps some arcs. In-degree
+counters use 32 bits when the total arc count fits, with a 64-bit fallback for larger graphs (including
 parallel arcs). CSR supplies this count directly; other adapters count their
 rows before selecting the counter width. The FIFO overload reuses its output
 vector as the queue. The priority overload reverses the heap comparator to

@@ -158,7 +158,7 @@ the field layout; repush repeats ancestor propagation, while semi-splay changes
 indexed reads. The final column divides the treap time by the library time;
 values above one mean that the library took less time.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -198,7 +198,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 Handle splay + reverse prefix, milliseconds. The three ratios divide
 each contender's time by the library time, in column order.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).

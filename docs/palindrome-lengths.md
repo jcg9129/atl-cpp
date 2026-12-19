@@ -63,7 +63,7 @@ The library wins on repetitive shapes, but loses random26 to parity
 steps: 3.7/5.6 versus 3.6/3.8 ms at 10^6, and 82.5/96.7 versus
 81.9/85.5 ms at 10^7 (plain/native).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
