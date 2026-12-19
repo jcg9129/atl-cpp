@@ -58,8 +58,10 @@ struct max_flow_result {
 For plain flow, `source_side[v]` is 0 or 1 according to residual reachability
 from the source. Feasibility plus saturated forward and empty backward edges
 crossing this cut certify optimality. Minimum-cut edges are input edges leaving
-this set. Unit-capacity edges with positive flow recover a matching; positive
-flow can also be decomposed into paths and cycles.
+this set. In the standard bipartite matching reduction, with unit capacities
+on source-to-left, left-to-right and right-to-sink arcs, the left-to-right
+edges carrying positive integral flow recover a matching. Positive flow can
+also be decomposed into paths and cycles.
 
 For bounded maximum flow the source set S certifies
 `value = sum upper(S->T) - sum lower(T->S)`; for bounded minimum flow it certifies
@@ -369,18 +371,20 @@ height band retires exactly the stranded vertices above it. A global relabel
 runs per n local relabels. Highest-first order alone can send excess down a
 chain one unit at a time when the chain sits above the vertices still feeding
 it, which is quadratic on AK networks. So after every 16n highest-first
-discharges, n discharges sweep the heights downward instead. A vertex relabeled
-during a sweep waits for the next round, letting excess merge at the head of
-such a chain. Runs that finish within 16n discharges never sweep.
+discharge attempts, a budget of n pops and height-cursor steps sweeps the
+heights downward instead. A vertex relabeled during a sweep waits for the
+next round, letting excess merge at the head of
+such a chain. Runs that finish within the initial 16n attempts never sweep.
 
 The second phase roots the same engine at the source to drain stranded excess,
 leaving a feasible witness. It first collects the vertices reachable in the
-residual from the source or from any vertex holding excess. That region is
+residual from the source or from any non-sink vertex still holding excess.
+That region is
 closed under residual reachability, so every path back to the source stays
 inside it. The region is copied into a compact network, drained there and
-copied back, so the second phase costs work in proportion to the region rather
-than to the whole network. When collecting it would scan more than an eighth of
-the arcs, the second phase runs over the whole network instead. Heights cap at n in both phases. `max_flow_value` ends with the first phase.
+copied back. Initializing the vertex map and scanning excess takes O(n) time
+and storage; subsequent collection, copying and draining use the region and
+its arc lists. When collecting it would scan more than an eighth of the arcs, the second phase runs over the whole network instead. Heights cap at n in both phases. `max_flow_value` ends with the first phase.
 
 Lower bounds shift supplies by their forced divergence. A super-source and
 super-sink reduce feasibility to saturating all positive adjusted supply.

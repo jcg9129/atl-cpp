@@ -689,10 +689,10 @@ namespace atl::graph {
 	 * @brief Offline LCA (Tarjan): answer a whole batch of queries during a
 	 *        single DFS — finished subtrees collapse into their roots via
 	 *        DSU, and when a query's second endpoint is reached, the first
-	 *        endpoint's representative is the answer. No structure survives:
-	 *        prefer this when all queries are known up front and @ref atl::graph::lca
-	 *        would be built for one pass. A query with an endpoint
-	 *        unreachable from @p root answers `none` — including one whose
+	 *        endpoint's representative is the answer. No structure survives.
+	 *        Use this when all queries are known up front; building
+	 *        @ref atl::graph::lca and querying it can be faster even for one batch.
+	 *        A query with an endpoint unreachable from @p root answers `none` — including one whose
 	 *        endpoints share another component, where @ref atl::graph::lca would answer
 	 *        (the rootless overload answers those).
 	 * @pre The graph is a symmetric forest (documented only); `n <= none`,

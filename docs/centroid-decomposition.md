@@ -312,8 +312,11 @@ full adjacency in every child would lose the O(n log n) bound. A frame pool
 reuses vector storage.
 
 Ternarization roots by BFS, buckets children by parent, and accumulates subtree
-sizes. Each child list splits near half its subtree mass; internal fan-out nodes
-have zero-weight edges. Real-node degrees and fake counts determine CSR row
+sizes. Each child list splits at the first interior prefix reaching floor(half
+its subtree mass), or the last interior prefix if none reaches it. This need not
+minimize imbalance or keep operand sizes within a constant ratio; downstream
+merge complexity needs its own analysis. Internal fan-out nodes have
+zero-weight edges. Real-node degrees and fake counts determine CSR row
 sizes before edges are emitted, so both half-edges are written directly without
 an intermediate arc list. Real edges keep their weights. Explicit fan-out frames preserve depth-first fake ids and edge emission order,
 while avoiding recursive class-valued results in constant evaluation.

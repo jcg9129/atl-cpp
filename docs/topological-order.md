@@ -43,8 +43,11 @@ conversion reports whether the graph is a DAG; the empty graph is a DAG.
 `lexicographic_topological_order(g, cmp)` uses a binary heap and always takes
 the smallest available vertex under `cmp`: `std::less<>` gives the
 lexicographically smallest order, `std::greater<>` the largest, and a key lambda
-supplies a custom priority. Omitting `cmp` selects `std::less<>`. Equivalent keys have unspecified tie order; add the
-vertex id to the key when a deterministic tie break matters.
+supplies a custom priority. Omitting `cmp` selects `std::less<>`. For a strict
+weak order this promises greedy minimum-ready selection. A total order on
+vertices gives a globally lexicographically smallest sequence. Equivalent keys
+have unspecified tie order, and choosing among them can change later unequal
+priorities; add the vertex id to the key for a total order and deterministic ties.
 
 The output overloads return `void` and reuse both vectors' capacities. Calls
 clear stale orders and cycles, so one result can alternate between DAGs and
@@ -133,8 +136,9 @@ lexicographically smallest order `2 3 1`, while the positions recipe gives
 ## How it works
 
 Kahn's invariant is that the ready vertices have zero remaining indegree. Each
-arc is counted once and removed once. In-degree counters use 32 bits when the
-total arc count fits, with a 64-bit fallback for larger graphs (including
+arc is counted once; arcs leaving removed vertices are decremented once.
+On a DAG all arcs are removed; a cyclic remainder keeps some arcs. In-degree
+counters use 32 bits when the total arc count fits, with a 64-bit fallback for larger graphs (including
 parallel arcs). CSR supplies this count directly; other adapters count their
 rows before selecting the counter width. The FIFO overload reuses its output
 vector as the queue. The priority overload reverses the heap comparator to

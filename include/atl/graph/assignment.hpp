@@ -410,8 +410,9 @@ namespace atl::graph {
 	 * explicitly to keep the matrix narrow but the arithmetic wide, e.g.
 	 * `assignment<int64>(int_matrix)`: the solver scans the matrix many
 	 * times, and a 32-bit matrix is half the memory traffic. `Sum` must be a
-	 * signed integral type (`assignment_sum`: an unsigned matrix needs an
-	 * explicit signed `Sum`; floating costs are not supported) and exactly represent every converted cost and intermediate.
+	 * signed integral type (`assignment_sum`) and exactly represent every
+	 * converted cost and intermediate. Unsigned or floating matrix elements
+	 * need an explicit signed `Sum`; floating elements must convert exactly.
 	 * A sufficient arithmetic bound is `8 (k + 1) max(1, max|cost|) < max(Sum)`,
 	 * where k is the smaller dimension. This covers sums, potential differences,
 	 * Monge pair sums and the path search sentinel `max(Sum)/4`.

@@ -588,7 +588,9 @@ namespace atl::graph {
 	 * (including precomputed blocks) is representable in Value (documented, not asserted).
 	 * @complexity O(n) build/space; walk O(log² n + log(k+1)); successor O(log n), O(1) on reaching a cycle.
 	 * Preprocessing is iterative; allocation failures propagate.
-	 * Queries are const; only Value/Operation may allocate. Supply explicit template arguments; no deduction guides.
+	 * Queries are const; only Value/Operation may allocate. Implicit deduction selects Value
+	 * from the identity and Operation from the callable. Use explicit template arguments
+	 * when the identity needs conversion to the desired Value type.
 	 */
 	template<std::copyable Value, binary_operation<Value> Operation>
 		requires std::copyable<Operation>

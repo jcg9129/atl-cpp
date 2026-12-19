@@ -90,7 +90,7 @@ namespace atl::graph {
 	 * 128*(n+1)^2*(max|cost|+1) fits Cost (asserted without overflow).
 	 * All-zero costs return the max-flow witness without scaling or this bound.
 	 * All price arithmetic is additionally checked, like the library.
-	 * @complexity O(n^2 m log((n+1)(D+1))) time, where D=max|cost|,
+	 * @complexity O(n+m + n^2 m log((n+1)(D+1))) time, where D=max|cost| (zero for no edges),
 	 * O(n+m) heap storage and O(1) call stack.
 	 * @note Runtime only; integer costs. Allocation failures propagate.
 	 */

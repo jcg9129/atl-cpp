@@ -244,7 +244,10 @@ limits match CSR construction: `n <= none`, `n + 1` fits `size_t`, total arcs fi
 `uint32`, and every target is below n. Shared scanner row limits also apply.
 Documented only: stable adjacency order and reference-row lifetimes throughout
 the call. Graph access and weight copies add their own costs; allocations may
-throw. Two scans count target degrees and fill the final arrays directly.
+throw. Two graph scans count target degrees and scatter reversed edges.
+Default-constructible, move-assignable stored edges fill the final edge array
+directly; other edges use optional slots followed by a transfer into the final
+array, adding O(m) staging storage and a transfer pass.
 
 See the [topological positions recipe](topological-order.md) for a reversal use.
 No timings recorded for reversal.

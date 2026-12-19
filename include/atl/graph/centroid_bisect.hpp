@@ -41,7 +41,7 @@ namespace atl::graph {
 		/**
 		 * @brief The mode-1 (balanced-bisection) centroid engine. For each
 		 *        centroid it 2-colors the branches into two groups of at least
-		 *        a third of the component each and calls `emit(center, component, n0, edges)` once,
+		 *        a third of the non-center vertices each and calls `emit(center, component, n0, edges)` once,
 		 *        where `component` is `[center, group0..., group1...]` (parent
 		 *        preceding child within each group), `n0 == |group0|`, and `edges`
 		 *        is parallel to `component` carrying each vertex's parent-edge
@@ -54,13 +54,16 @@ namespace atl::graph {
 		 * pair has distance `depth_a + depth_b`. Works on the original tree —
 		 * no ternarization, no fake vertices. Forest-safe (each component
 		 * seeds its own recursion). Iterative: an explicit frame stack holds
-		 * O(height) vertex lists, so deep trees cannot overflow. Re-rooting a
+		 * O(number of trees + log n) pending vertex lists, so deep trees cannot
+		 * overflow the call stack. Re-rooting a
 		 * frame at its centroid reverses parent pointers on the centroid-to-root
 		 * path alone, so a level is a size pass, a path walk and one layout
 		 * sweep, with no children CSR and no BFS (measured: see
 		 * docs/centroid-decomposition.md).
-		 * @complexity O(n log n) engine time (each vertex in O(log n) events:
-		 * a child frame holds at most two thirds of its parent's branches),
+		 * @complexity O(n log n) engine time: each split partitions the original
+		 * edges between children, each with at most two thirds of the parent's
+		 * edge mass. Each edge participates in O(log n) frames; a retained
+		 * center can appear in more than O(log n) events.
 		 * O(n) working memory including pending frames and recycled lists
 		 */
 		template<bool WantEdges, adjacency_graph Graph, typename Emit>

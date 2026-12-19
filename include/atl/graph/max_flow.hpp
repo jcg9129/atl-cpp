@@ -315,7 +315,8 @@ namespace atl::graph {
 			// Highest-first order lets one unit at a time run down a chain
 			// that sits above the vertices still feeding it, which is
 			// quadratic on AK networks. After every 16n highest-first
-			// discharges, n discharges sweep the heights downward instead;
+			// discharge attempts, a budget of n pops and height-cursor steps
+			// sweeps the heights downward instead;
 			// a vertex relabeled during the sweep waits for the next round,
 			// so excess arriving at a chain head merges before moving on.
 			uint32 relabels = 0, level = 0;
@@ -386,8 +387,9 @@ namespace atl::graph {
 		 *        residual reachability, and pushes inside it only add arcs
 		 *        inside it, so every path along which excess returns to the
 		 *        source stays within it. The region is copied into a compact
-		 *        network, drained there and copied back, so the drain costs
-		 *        work in proportion to the region rather than to the network.
+		 *        network, drained there and copied back. Initializing the vertex map
+		 *        and scanning excess costs O(n) time and storage; subsequent
+		 *        collection, copying and draining use the region and its arc lists.
 		 *        Each region vertex keeps its whole arc list; arcs leaving the
 		 *        region have no residual and point at one extra dead vertex.
 		 * @return False, with nothing changed, when collecting the region would

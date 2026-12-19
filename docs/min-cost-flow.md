@@ -569,7 +569,10 @@ and `B=2R`, searches start with potentials in `[-2B,0]`, use distances at most
 `[-B,0]`; all distance and reduced-cost intermediates fit within `6B`.
 Heap and search storage are reused. Residual arrays group arcs by tail
 and store reverse indices, giving O(n+m) heap storage and O(1) call stack.
-The worst-case bound is O(m log(U+1) (m+n log n)), where U bounds capacities.
+The worst-case bound is O(n+m + m log(U+1) (m+n) log(n+1)), where U bounds
+capacities. Each improving relaxation, including one from a parallel arc, can
+cost O(log(n+1)) in the binary heap; O(n+m) initialization remains for empty
+or zero-capacity inputs.
 These ideas were studied in LEMON 1.3.1 CapacityScaling (Boost Software
 License 1.0); the implementation is independent.
 

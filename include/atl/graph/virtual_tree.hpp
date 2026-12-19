@@ -21,7 +21,7 @@ namespace atl::graph {
 	 *        ancestor. At most `2k - 1` vertices for `k` distinct keys.
 	 *
 	 * `vertices` is sorted by the lca's `entry_time` (its heavy-first
-	 * preorder), so parents come comparison children, every virtual subtree is a
+	 * preorder), so parents precede children, every virtual subtree is a
 	 * contiguous run, and a backward pass is a bottom-up DP order. Edge
 	 * lengths are left to the caller: `tree.depth(v) - tree.depth(p)`, or a
 	 * weighted depth of its own.
@@ -44,7 +44,7 @@ namespace atl::graph {
 		/**
 		 * @brief The monotone-stack sweep over keys packed `entry_time << 32 | v`
 		 *        and sorted, swept from the LARGEST entry time down; at most
-		 *        k - 1 LCA queries.
+		 *        max(0, d - 1) LCA queries for d distinct input keys.
 		 *
 		 * The stack is one root path. Popping is a postorder whose siblings
 		 * leave in decreasing entry time, so its reverse is exactly the lca's
@@ -232,8 +232,11 @@ namespace atl::graph {
 	 * @pre Input iteration must not invoke virtual_tree_of or virtual_tree_clear
 	 * on the same thread, and keys must not alias out storage.
 	 * Every key `< tree.size()` and fewer than 2^31 keys (both asserted)
-	 * @complexity O(k log k) and k - 1 LCA queries; O(k + n / 64) once `128k >= n`
-	 * (except the sized stack-buffer path for at most 32 keys).
+	 * @complexity For K input occurrences and d distinct keys, O(K log(K+1))
+	 * time and at most max(0, d - 1) LCA queries; O(K + n / 64) time once
+	 * `128K >= n` (except the sized stack-buffer path for at most 32 keys).
+	 * Scratch and output storage are O(K + n / 64) on the bitmap path,
+	 * O(K) otherwise; retained scratch may reflect earlier calls.
 	 */
 	template<vertex_range R>
 		requires std::convertible_to<std::ranges::range_reference_t<R>, vertex_id>
@@ -253,7 +256,7 @@ namespace atl::graph {
 	 * @param keys Input vertex ids, with duplicates allowed.
 	 * @return Owning vertex ids and local parent indices.
 	 * @pre Input iteration must not invoke virtual_tree_of or virtual_tree_clear
-	 * on the same thread, and keys must not alias out storage.
+	 * on the same thread.
 	 * Every key `< tree.size()` and fewer than 2^31 keys (both asserted)
 	 */
 	template<vertex_range R>
