@@ -1,0 +1,251 @@
+# Minimum spanning forests
+
+Choose edges of an optimal undirected forest from an explicit list, a dense
+pairwise cost function, or a component-cut oracle. Disconnected graphs include
+isolated vertices in the component count. `std::greater<>` requests a maximum
+spanning forest. The input is never reordered, and no adjacency graph is built.
+
+```cpp
+#include <atl/graph/kruskal.hpp>
+#include <atl/graph/dense_prim.hpp>
+#include <atl/graph/boruvka.hpp>
+#include <atl/graph/kruskal_reconstruction_forest.hpp>
+```
+
+\include minimum-spanning-forests/quick.cpp
+
+Expected stdout:
+
+\include minimum-spanning-forests/quick.out
+
+## Results and accumulation
+
+All names are in `atl::graph`; `vertex_id` and `none` come from the
+[graph vocabulary](graph.md). Results are plain aggregates:
+
+```cpp
+template<typename Sum = void>
+struct forest_info { vertex_id components; Sum total; };
+template<typename Sum = void>
+struct kruskal_result {
+    vertex_id components; Sum total; std::vector<vertex_id> edge_ids;
+};
+template<typename Sum = void>
+struct dense_prim_result {
+    vertex_id components; Sum total; std::vector<vertex_id> parent;
+};
+struct selected_edge { vertex_id from, to, id = none; };
+template<typename Sum = void>
+struct boruvka_result {
+    vertex_id components; Sum total; std::vector<selected_edge> edges;
+};
+template<typename W>
+struct cut_edge { arc<W> e; vertex_id id = none; };
+```
+
+Each `Sum = void` specialization omits `total`, keeping the other fields in
+this order. Totals are opt-in: `kruskal(n, edges)` returns IDs only;
+`kruskal<std::int64_t>(n, edges)` also sums weights. An accumulator starts at
+`Sum{}` and adds `static_cast<Sum>(w)` for each accepted edge, in acceptance
+order. Every intermediate conversion and sum must be meaningful and representable.
+Signed 64-bit totals suffice for all signed 32-bit weights in this vertex domain.
+Floating totals may round differently between algorithms and tied forests.
+
+Caller-output overloads clear and refill the vector while retaining its
+capacity. They return `forest_info<Sum>` and allocate internal scratch on each
+call; there are no workspace objects. Output must not alias the input. If a
+callback, comparison, conversion or allocation throws, output contents are
+unspecified until the next successful call.
+
+## Explicit edge lists: Kruskal
+
+```cpp
+template<typename Sum = void, typename R, typename Compare = std::less<>>
+    requires detail::forest_input<R, Sum, Compare>
+constexpr kruskal_result<Sum>
+kruskal(vertex_id n, R const &edges, Compare comp = {});
+
+template<typename Sum = void, typename R, typename Compare = std::less<>>
+    requires detail::forest_input<R, Sum, Compare>
+constexpr forest_info<Sum>
+kruskal(vertex_id n, R const &edges,
+        std::vector<vertex_id> &out, Compare comp = {});
+```
+
+`R` is a `weighted_edge_list`: a const forward range whose elements support
+`source`, `target` and `weight`, including `graph_traits` adaptations. Weights
+are copyable and `Compare const&` strictly weakly orders them. A non-void sum
+must be default-initializable, movable, and support the conversion and addition
+above. These requirements also apply to the other algorithms.
+
+IDs are zero-based positions in the caller's **const-range iteration order**.
+The returned vector follows Kruskal acceptance order: by weight under `comp`,
+then by increasing ID among equivalent weights. Self-loops are ignored;
+parallel edges remain distinct. There are exactly `n - components` accepted IDs.
+No adjacency-graph overload assigns artificial IDs to duplicated directions.
+
+Random-access input sorts a 32-bit ID permutation. Forward-only input
+materializes endpoint/weight records once and then sorts IDs, without advancing
+from the beginning to recover an edge. Integral weights (except `bool`) with
+exactly `std::less<>` or `std::greater<>` use stable byte radix passes; signed
+keys flip the sign bit. Constant byte passes are skipped; large inputs cache byte planes by original ID.
+Short lists use comparison sorting to avoid radix setup. Other weight or
+comparator types use comparison sorting with the same ID tie rule. A custom
+comparator equivalent to `std::less<>` therefore gives identical IDs.
+
+## Dense costs: array Prim
+
+```cpp
+template<typename Sum = void, typename F, typename Compare = std::less<>>
+    requires detail::dense_forest_cost<F, Sum, Compare>
+constexpr dense_prim_result<Sum>
+dense_prim(vertex_id n, F &&cost, Compare comp = {});
+
+template<typename Sum = void, typename F, typename Compare = std::less<>>
+    requires detail::dense_forest_cost<F, Sum, Compare>
+constexpr forest_info<Sum>
+dense_prim(vertex_id n, F &&cost,
+           std::vector<vertex_id> &parent, Compare comp = {});
+```
+
+`cost(i,j)` returns `W` for a complete graph or `std::optional<W>` with an
+empty optional for an absent edge. Calls always have `i < j`; every unordered
+pair is called at most once. Costs need no infinity value or arithmetic when
+no total is requested. The implementation uses arrays and linear scans.
+
+`parent[v] == none` marks a root; each tree is rooted at its smallest vertex.
+Every other entry identifies the selected edge `{parent[v],v}`. Equivalent
+costs are broken by lexicographically increasing normalized endpoint pairs,
+both when relaxing a key and when choosing the next edge. The parent array
+has vertex order; accumulation follows Prim acceptance order.
+
+## Implicit graphs: Boruvka
+
+```cpp
+template<typename W, typename Sum = void, typename Oracle,
+         typename Compare = std::less<>>
+    requires detail::forest_types<W, Sum, Compare>
+          && detail::forest_oracle<Oracle, W, Compare>
+constexpr boruvka_result<Sum>
+boruvka(vertex_id n, Oracle &&oracle, Compare comp = {});
+
+template<typename W, typename Sum = void, typename Oracle,
+         typename Compare = std::less<>>
+    requires detail::forest_types<W, Sum, Compare>
+          && detail::forest_oracle<Oracle, W, Compare>
+constexpr forest_info<Sum>
+boruvka(vertex_id n, Oracle &&oracle,
+        std::vector<selected_edge> &out, Compare comp = {});
+```
+
+The weight type is explicit, for example `boruvka<unsigned, std::uint64_t>`.
+The oracle must return `void` from this single batched call per phase:
+
+```cpp
+oracle(std::span<vertex_id const> component,
+       std::span<std::optional<cut_edge<W>>> best,
+       Compare const &comp);
+```
+
+`component[v]` gives a frozen component ID. IDs are dense in `[0,best.size())`,
+in order of smallest member vertex, and may change between phases. `best`
+starts entirely empty. Spans are valid only during the call.
+
+For each component, supply any cheapest outgoing edge under `comp`, or leave
+its slot empty if none exists. Exactly one endpoint must belong to that
+frozen component; either orientation is valid. IDs are optional, defaulting
+to `none`; supply them when parallel implicit edges must be distinguished.
+The caller is responsible for optimality and a consistent undirected graph.
+
+Proposals are processed in increasing component ID. A DSU rejects cycles,
+including equal-weight A-to-B, B-to-C, C-to-A proposals. Returned endpoints
+are normalized to `from < to`, and optional IDs are retained. A deterministic
+oracle gives deterministic output. Processing stops at one component or a
+phase with no union; disconnected graphs can have a final unsuccessful phase.
+
+This reference oracle illustrates the complete graph with XOR edge weights:
+
+\include minimum-spanning-forests/xor.cpp
+
+Expected stdout:
+
+\include minimum-spanning-forests/xor.out
+
+For an efficient XOR oracle, group vertices by frozen component, build a
+binary trie of all vertex values with multiplicities and a recoverable vertex
+ID at each occupied leaf, then for each component:
+
+1. Remove all its vertices from the trie.
+2. Query a minimum-XOR partner for each removed vertex among the remaining entries.
+3. Keep the best crossing pair, or leave the slot empty if the trie is empty.
+4. Restore all removed vertices.
+
+The oracle can retain its grouping and trie buffers across phases. Removing
+the whole component, rather than only the query vertex, enforces the cut.
+Duplicate values require counts and an endpoint ID that is still present.
+For a maximum forest the query must honor `comp`, choosing maximum XOR instead.
+
+## Reconstruction forest and bottleneck queries
+
+```cpp
+template<typename W>
+struct kruskal_merge { vertex_id left, right, id; W weight; };
+template<typename W>
+struct kruskal_reconstruction_result {
+    std::vector<kruskal_merge<W>> merges;
+    std::vector<vertex_id> roots;
+};
+template<typename R, typename Compare = std::less<>>
+    requires detail::forest_input<R, void, Compare>
+constexpr kruskal_reconstruction_result<detail::list_weight_t<R>>
+kruskal_reconstruction_forest(vertex_id n, R const &edges, Compare comp = {});
+```
+
+Only an owning overload is provided. Original vertices are leaves `[0,n)`;
+merge `i` creates node `n+i`. Its children are existing reconstruction roots,
+ordered by node ID. Its ID and weight identify the same acceptance event as
+ordinary Kruskal. Final roots are sorted by node ID. Equal weights form a
+deterministic binary refinement of the connectivity hierarchy.
+
+For distinct connected vertices under the default comparator, their LCA's
+merge weight equals the least possible maximum edge weight along a path.
+An equal-endpoint query has a leaf LCA with no merge weight; disconnected
+vertices have no common root. The hierarchy can have linear height, so use
+iterative traversal or a suitable [LCA index](lca.md). That index has its own
+size preconditions, independent of the reconstruction API.
+
+\include minimum-spanning-forests/bottleneck.cpp
+
+Expected stdout:
+
+\include minimum-spanning-forests/bottleneck.out
+
+## Complexity and preconditions
+
+| Operation | Time | Auxiliary memory |
+|---|---|---|
+| Kruskal / reconstruction, comparison sort | O(m log(m+1) + n + m alpha(n)) | O(m+n) |
+| Kruskal / reconstruction, integral radix | O(sizeof(W) m + n + m alpha(n)) | O(m+n) |
+| Dense Prim | O(n^2) plus cost calls | O(n) |
+| Boruvka | O(log(n+1)) phases; O(n alpha(n)) library work per phase | O(n), excluding oracle storage |
+
+Kruskal stops its sorted scan after `n-1` unions. Debug endpoint validation
+still covers every record, including self-loops and records past that stop.
+Assertions add no release work when `ATL_ASSERT` is disabled. Sorting and
+allocation still occur for empty or singleton forests with explicit records.
+
+Vertices are `[0,n)`, with `n <= none`. Explicit edge count must satisfy
+`m <= none`, so no edge ID equals the sentinel. Every explicit endpoint is
+asserted in range. Oracle endpoints and crossing of their **frozen** cut are
+also asserted. Reconstruction requires `2*n-components <= none`, checked in
+a wider integer type before assigning internal IDs. Accumulator overflow and
+ordering laws are documented preconditions, without runtime overflow checks.
+
+For `n==0`, results have zero components, no edges/parents/merges/roots, and
+zero total if requested; no cost or oracle is called. For `n==1`, there is one
+component, no chosen edges, and dense parent `none`. Empty edge lists yield
+isolated vertices, including any vertices beyond all observed endpoints.
+Negative weights are supported. Floating weights must obey a strict weak
+order: exclude NaNs for ordinary comparisons. Infinities may be actual edge
+weights if ordering and any requested accumulation remain meaningful. Avoid
+epsilon comparators whose equivalence is nontransitive.

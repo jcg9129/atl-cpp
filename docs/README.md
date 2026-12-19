@@ -76,6 +76,7 @@ where to put guide prose, executable examples and API comments.
 - [Polynomial gcd](polynomial-gcd.md): gcd, extended gcd, modular inverses and Pade approximants of polynomials over prime fields.
 - [Online convolution](online-convolution.md): relaxed products of coefficient streams, with feedback, over prime fields.
 - [Graphs](graph.md): edge vocabulary, CSR and reversal, generated representations, traversal views and visitors, markers and partitions.
+- [Minimum spanning forests](minimum-spanning-forests.md): explicit edge IDs, dense parents, batched cut oracles and reconstruction bottlenecks.
 - [Shortest paths](shortest-paths.md): resumable Dijkstra searches, settled queries and path arcs.
 - [Maximum flow](max-flow.md): maximum flow, minimum-cut certificates and lower bounds.
 - [Min-cost flow](min-cost-flow.md): costs, supplies, lower bounds and dual certificates.
