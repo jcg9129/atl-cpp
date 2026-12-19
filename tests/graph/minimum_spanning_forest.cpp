@@ -1177,3 +1177,23 @@ TEST_CASE("spanning forests: sorter may consume its projection argument", "[grap
 	CHECK(forest.edge_ids == std::vector<g::vertex_id>{1, 2});
 	CHECK(forest.total == 6);
 }
+
+TEST_CASE("spanning forests: pair radix skips constant digits and crosses to planes", "[graph]") {
+	std::mt19937_64 rng(71);
+	for (std::size_t count : {256U, 524287U, 524288U}) {
+		for (unsigned active : {2U, 3U, 8U}) {
+			std::vector<std::uint64_t> keys(count);
+			std::vector<id> actual(count), expected(count);
+			for (std::size_t i = 0; i < count; ++i) {
+				auto bits = rng();
+				// Two or three separated digits exercise constant middle bytes;
+				// eight digits exercise every pass, including the signed-key bit.
+				keys[i] = active == 8 ? bits : bits & (active == 2 ? 0xff000000000000ffULL : 0xff00000000ff00ffULL);
+				actual[i] = expected[i] = id(i);
+			}
+			std::ranges::sort(expected, [&](id a, id b) { return keys[a] < keys[b] || (keys[a] == keys[b] && a < b); });
+			REQUIRE(g::detail::forest_radix<std::uint64_t>(actual, [&](id i) { return keys[i]; }));
+			REQUIRE(actual == expected);
+		}
+	}
+}

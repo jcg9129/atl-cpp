@@ -30,19 +30,28 @@ namespace atl::graph {
 					for (vertex_id v = 0; v < n; ++v) result.roots.push_back(v);
 					return;
 				}
+				// forest_sorted releases sorting scratch before invoking this scan.
+				struct endpoints {
+					vertex_id from; ///< source vertex in sorted edge order
+					vertex_id to;	///< target vertex in sorted edge order
+				};
+				std::vector<endpoints> points(ids.size());
+				for (std::size_t i = 0; i < ids.size(); ++i) {
+					auto const &e = at(ids[i]);
+					points[i] = {graph::source(e), graph::target(e)};
+				}
 				result.merges.reserve((std::min)(ids.size(), std::size_t(n - 1)));
 				detail::with_forest_dsu(n, [&](auto &sets) {
 					std::vector<vertex_id> top(n);
 					for (vertex_id v = 0; v < n; ++v) top[v] = v;
-					for (auto id : ids) {
-						auto const &e = at(id);
-						vertex_id a = sets.find(graph::source(e)), b = sets.find(graph::target(e));
+					for (std::size_t i = 0; i < ids.size(); ++i) {
+						vertex_id a = sets.find(points[i].from), b = sets.find(points[i].to);
 						if (a == b) continue;
 						auto left = top[a], right = top[b];
 						if (left > right) std::swap(left, right);
 						atl_assert(uint64(n) + uint64(result.merges.size()) + 1 <= uint64(none));
 						auto node = vertex_id(uint64(n) + uint64(result.merges.size()));
-						result.merges.push_back({left, right, id, graph::weight(e)});
+						result.merges.push_back({left, right, ids[i], graph::weight(at(ids[i]))});
 						top[sets.link_roots(a, b)] = node;
 						if (result.merges.size() == std::size_t(n - 1)) break;
 					}
@@ -75,7 +84,7 @@ namespace atl::graph {
 	 * Leaves are [0,n); internal nodes are n+i for merge i. For distinct connected
 	 * vertices the default-order LCA merge weight is the minimax path bottleneck.
 	 * @pre Endpoints in [0,n), m<=none, and 2*n-components<=none (checked in uint64).
-	 * @complexity Kruskal sorting and O(m alpha(n)+n) time, O(m+n) memory; root emission is linear and sorting scratch precedes DSU storage.
+	 * @complexity Kruskal sorting and O(m alpha(n)+n) time, O(m+n) memory; root emission is linear and sorting scratch precedes compact endpoint gathering and DSU storage.
 	 */
 	template<typename R, typename Compare = std::less<>>
 		requires detail::forest_input<R, void, Compare>

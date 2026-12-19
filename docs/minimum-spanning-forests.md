@@ -94,13 +94,21 @@ keys flip the sign bit. An initial monotonicity check skips radix passes for ord
 keys. A histogram pass identifies constant digits before allocating scratch.
 A single active digit scatters regenerated input IDs directly into the permutation,
 without a second ID array. When multiple digits are needed, large inputs scatter the first active digit
-while generating the remaining nonconstant byte planes by original ID. Smaller inputs read keys directly during scatter to avoid cache
-setup and storage. Sized counts are validated before narrowing, and materialized
+while generating the remaining nonconstant byte planes by original ID. Radix inputs
+below 524288 edges move separate contiguous key and ID arrays in lockstep, so
+each pass reads keys sequentially. Sized counts are validated before narrowing,
+and materialized
 sized ranges reserve their exact record count. Unsized random-access ranges
 whose difference type cannot represent `none` use the materialization path.
 Short lists use comparison sorting to avoid radix setup. Other weight or
 comparator types use comparison sorting with the same ID tie rule. A custom
 comparator equivalent to `std::less<>` therefore gives identical IDs.
+
+For callbacks, pass a lambda or function object rather than a function name or
+pointer, so the compiler can inline the user code inside the algorithm. For
+example, use `[](vertex_id a, vertex_id b) { return cost(a, b); }` with
+`dense_prim`. The same advice applies to Boruvka oracles and custom sorters;
+standard range sorting algorithms are already function objects.
 
 ### Caller-supplied sorting
 
@@ -311,6 +319,11 @@ merge `i` creates node `n+i`. Its children are existing reconstruction roots,
 ordered by node ID. Its ID and weight identify the same acceptance event as
 ordinary Kruskal. Final roots are sorted by node ID. With built-in sorting or a stable sorter, equal weights form a
 deterministic binary refinement of the connectivity hierarchy.
+
+After sorting, reconstruction gathers source/target pairs into a compact array
+and scans them sequentially for DSU merges. Library sorting scratch is released before
+this gather and DSU allocation; only accepted edges require another weight read
+from the input. This also applies to caller-supplied sorters.
 
 For distinct connected vertices under the default comparator, their LCA's
 merge weight equals the least possible maximum edge weight along a path.

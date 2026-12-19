@@ -117,20 +117,57 @@ namespace atl::graph::detail {
 				return true;
 			}
 		}
-		// Small record sets stay cache-resident; byte-plane setup only pays off
-		// beyond that range. Keep large indirect scatters on cached planes.
-		bool const cache = ids.size() >= 524288 && active > 1;
+		if (ids.size() < 524288 && active > 1) {
+			// Move separate contiguous key/ID arrays in lockstep. Each pass reads
+			// keys sequentially instead of chasing IDs back into edge records.
+			// Keys are stored only as wide as the highest varying byte needs.
+			std::size_t highest = 0;
+			for (std::size_t pass = 0; pass < sizeof(W); ++pass)
+				if (std::ranges::find(counts[pass], ids.size()) == counts[pass].end()) highest = pass;
+			auto lockstep = [&]<typename K>() {
+				std::vector<K> keys(ids.size()), next_keys(ids.size());
+				std::vector<vertex_id> next_ids(ids.size());
+				for (std::size_t i = 0; i < ids.size(); ++i) keys[i] = K(key(ids[i]));
+				for (std::size_t pass = 0; pass <= highest; ++pass) {
+					auto &count = counts[pass];
+					if (std::ranges::find(count, ids.size()) != count.end()) continue;
+					std::size_t offset = 0;
+					for (auto &bucket : count) {
+						auto size = bucket;
+						bucket = offset;
+						offset += size;
+					}
+					for (std::size_t i = 0; i < ids.size(); ++i) {
+						auto destination = count[std::size_t((keys[i] >> (pass * 8)) & 255U)]++;
+						next_keys[destination] = keys[i];
+						next_ids[destination] = ids[i];
+					}
+					keys.swap(next_keys);
+					ids.swap(next_ids);
+				}
+			};
+			// Bytes above `highest` are equal across all keys, so truncation keeps the order.
+			if (highest < 2)
+				lockstep.template operator()<uint16>();
+			else if constexpr (sizeof(W) <= 4)
+				lockstep.template operator()<uint32>();
+			else if (highest < 4)
+				lockstep.template operator()<uint32>();
+			else
+				lockstep.template operator()<uint64>();
+			return true;
+		}
 		std::size_t first_pass = sizeof(W);
 		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
 			if (std::ranges::find(counts[pass], ids.size()) != counts[pass].end()) continue;
 			if (first_pass == sizeof(W))
 				first_pass = pass;
-			else if (cache)
+			else
 				bytes[pass].resize(ids.size());
 		}
 		if (first_pass == sizeof(W)) return false;
 		std::vector<vertex_id> buffer(ids.size());
-		if (cache) {
+		{
 			auto &count = counts[first_pass];
 			std::size_t offset = 0;
 			for (auto &bucket : count) {
@@ -149,7 +186,7 @@ namespace atl::graph::detail {
 			ids.swap(buffer);
 		}
 
-		for (std::size_t pass = cache ? first_pass + 1 : first_pass; pass < sizeof(W); ++pass) {
+		for (std::size_t pass = first_pass + 1; pass < sizeof(W); ++pass) {
 			auto &count = counts[pass];
 			if (std::ranges::find(count, ids.size()) != count.end()) continue;
 			std::size_t offset = 0;
@@ -158,13 +195,9 @@ namespace atl::graph::detail {
 				bucket = offset;
 				offset += size;
 			}
-			if (cache) {
-				// A byte plane keeps each indirect read independent of record size.
-				auto const &row = bytes[pass];
-				for (auto id : ids) buffer[count[row[id]]++] = id;
-			} else {
-				for (auto id : ids) buffer[count[std::size_t((key(id) >> (pass * 8)) & 255U)]++] = id;
-			}
+			// A byte plane keeps each indirect read independent of record size.
+			auto const &row = bytes[pass];
+			for (auto id : ids) buffer[count[row[id]]++] = id;
 			ids.swap(buffer);
 		}
 		return true;

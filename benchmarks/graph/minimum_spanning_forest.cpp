@@ -351,9 +351,9 @@ TEST_CASE("Kruskal real SNAP", "[minimum_spanning_forest][real]") {
 TEST_CASE("Dense Prim contenders", "[minimum_spanning_forest]") {
 	for (vertex n : {2000U, 5000U}) {
 		auto name = "complete computed n=" + std::to_string(n);
-		auto expected = g::dense_prim<weight>(n, cost).total;
+		auto expected = g::dense_prim<weight>(n, [](vertex a, vertex b) { return cost(a, b); }).total;
 		REQUIRE(array_prim(n) == expected);
-		atl_bench::measure(name + " | library", [&] { return g::dense_prim<weight>(n, cost); });
+		atl_bench::measure(name + " | library", [&] { return g::dense_prim<weight>(n, [](vertex a, vertex b) { return cost(a, b); }); });
 		atl_bench::measure(name + " | by array Prim", [&] { return array_prim(n); });
 		if (n == 2000) {
 			std::vector<edge> edges;
