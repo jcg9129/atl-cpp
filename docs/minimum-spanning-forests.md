@@ -421,5 +421,40 @@ sort/divide-and-conquer trie XOR-MST. Oracle construction and all phase work are
 timed. A plain sparse-list cut oracle is also compared with library Kruskal.
 Reconstruction compares the library forest with sorting, an int DSU, and a
 parent-array reconstruction tree. Their output representations differ, so
-memory comparisons include that difference. The local report records measured
-results; the server performance table will be added after the server run.
+memory comparisons include that difference.
+
+Intel Xeon Platinum 8280 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-19. Flags: `-O2 -g -DNDEBUG -std=c++23` (plain).
+Minimum of the per-run means; 3 runs of 5 samples per row. Peak MB is the
+algorithm's peak live allocation (prepared input and native graphs excluded).
+
+| Kruskal input, ms / peak MB | library | by ACL-style Kruskal | Boost Kruskal | Boost Prim | LEMON | OR-Tools Kruskal | OR-Tools Prim |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| random n=100000 m=4n w<100 | 11.6 / 2.000 | 19.2 / 6.800 | 277 / 20.474 | 109 / 4.798 | 35.1 / 12.633 | 40.4 / 3.200 | 100 / 5.544 |
+| random n=100000 m=4n w<1000000000 | 18.6 / 6.400 | 32.5 / 6.800 | 454 / 20.474 | 108 / 4.798 | 49.1 / 12.633 | 60.4 / 3.200 | 109 / 5.544 |
+| random n=1000000 m=4n w<100 | 224 / 20.000 | 267 / 68.004 | 5348 / 167.003 | 2067 / 44.833 | 874 / 101.167 | 923 / 32.000 | 2789 / 45.999 |
+| random n=1000000 m=4n w<1000000000 | 348 / 44.000 | 412 / 68.000 | 11941 / 167.003 | 2113 / 44.833 | 1525 / 101.171 | 1587 / 32.000 | 3014 / 45.999 |
+| dense-ish n=20000 m=2000000 | 78.3 / 22.000 | 171 / 32.080 | 4047 / 75.818 | 169 / 1.038 | 368 / 50.582 | 356 / 8.320 | 394 / 1.345 |
+| full-range int64 n=100000 m=400000 | 28.0 / 9.600 | 32.9 / 6.800 | 446 / 20.474 | 107 / 4.798 | 49.6 / 12.633 | 61.0 / 3.200 | 108 / 5.544 |
+| grid 1000x1000 | 168 / 21.978 | 214 / 35.968 | 4661 / 104.084 | 829 / 44.833 | 683 / 50.581 | 693 / 23.992 | 487 / 45.999 |
+| shuffled chain n=1000000 | 75.5 / 11.000 | 98.3 / 20.000 | 1956 / 78.915 | 271 / 44.833 | 288 / 27.194 | 303 / 20.000 | 219 / 45.999 |
+| USA-road-t.NY | 35.6 / 7.338 | 51.5 / 12.799 | 900 / 48.270 | 162 / 14.817 | 91.4 / 25.258 | 105 / 7.165 | 74.2 / 21.055 |
+| SNAP web-NotreDame random weights | 106 / 16.469 | 135 / 25.257 | 2844 / 80.709 | 299 / 16.796 | 325 / 50.519 | 352 / 11.200 | 217 / 21.562 |
+
+| Other rows, ms / peak MB | library | hand-written reference |
+|---|---:|---:|
+| complete computed n=2000 | 14.1 / 0.026 | 15.9 / 0.018 (array Prim) |
+| complete computed n=5000 | 127 / 0.065 | 129 / 0.045 (array Prim) |
+| reconstruction n=1000000 m=4000000 | 376 / 80.001 | 575 / 88.004 (sort DSU parent array) |
+| XOR complete n=200000 | 1089 / 67.535 | 340 / 27.795 (divide-and-conquer trie) |
+| plain list oracle n=100000 m=400000 | 39.2 / 6.359 | 18.6 / 6.400 (library Kruskal) |
+
+The `std::ranges::sort` sorter overload on random n=1000000 m=4n w<1000000000: 1024 / 20.000.
+
+Kruskal and the reconstruction forest are the fastest contenders on every row.
+OR-Tools Kruskal keeps lower peak memory on the large random, full-range, road
+and SNAP rows while taking two to four times as long; the sorter overload is the
+low-memory option. Boost Prim on the dense-ish row works on a prebuilt adjacency
+graph whose storage is excluded. The XOR row is bounded by the generic cut
+oracle: the dedicated divide-and-conquer algorithm exploits the bit structure of
+XOR costs. The plain list oracle row shows why explicit lists belong to `kruskal`.
