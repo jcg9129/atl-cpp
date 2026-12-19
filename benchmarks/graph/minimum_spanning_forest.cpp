@@ -8,6 +8,7 @@
 #include <atl/graph/dense_prim.hpp>
 #include <atl/graph/kruskal.hpp>
 #include <atl/graph/kruskal_reconstruction_forest.hpp>
+#include <atl/graph/minimum_spanning_forest_variants.hpp>
 #include <algorithm>
 #include <bit>
 #include <catch2/catch.hpp>
@@ -355,6 +356,12 @@ TEST_CASE("Dense Prim contenders", "[minimum_spanning_forest]") {
 		REQUIRE(array_prim(n) == expected);
 		atl_bench::measure(name + " | library", [&] { return g::dense_prim<weight>(n, [](vertex a, vertex b) { return cost(a, b); }); });
 		atl_bench::measure(name + " | by array Prim", [&] { return array_prim(n); });
+		auto inline_cost = [](vertex a, vertex b) { return cost(a, b); };
+		REQUIRE(atl::experimental::dense_prim_by_lean<weight>(n, inline_cost).parent == g::dense_prim<weight>(n, inline_cost).parent);
+		REQUIRE(atl::experimental::dense_prim_by_two_scan<false, weight>(n, inline_cost).parent == g::dense_prim<weight>(n, inline_cost).parent);
+		atl_bench::measure(name + " | by lean Prim", [&] { return atl::experimental::dense_prim_by_lean<weight>(n, inline_cost); });
+		atl_bench::measure(name + " | by two-scan Prim", [&] { return atl::experimental::dense_prim_by_two_scan<false, weight>(n, inline_cost); });
+		atl_bench::measure(name + " | by equal-ties Prim", [&] { return atl::experimental::dense_prim_by_two_scan<true, weight>(n, inline_cost); });
 		if (n == 2000) {
 			std::vector<edge> edges;
 			edges.reserve(std::size_t(n) * (n - 1) / 2);
