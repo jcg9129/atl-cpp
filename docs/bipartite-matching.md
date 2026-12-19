@@ -271,9 +271,6 @@ No arithmetic assumes 64-bit size_t. Graphs and results otherwise use their own 
 
 ## Measured performance
 
-The performance table is refreshed from server runs and recorded in the
-round report; measured counts are not embedded in this guide.
-
 `benchmarks/graph/bipartite_matching.cpp` measures complete matching,
 including adjacency construction, against the standalone matching contenders
 and a max-flow reduction. `benchmarks/graph/dag_cover.cpp` also isolates
@@ -281,6 +278,127 @@ matching on the closure's prebuilt CSR. Input order and which engine finishes
 can affect performance even when cardinality is identical. Compare the same
 operation and input across implementations; include allocation counts and
 separate setup from matching when interpreting profiles.
+
+Intel Xeon Platinum 8280 (4 vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-19.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain).
+Minimum of the per-run means, milliseconds; 25 samples per row.
+
+| shape | library | by bid scan full | by bid scan level zero | by kuhn passes | by hopcroft karp | by kuhn | by max flow |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| random L=R=1e5 m=2e5 | 16.1 | 19.7 | 22.4 | 20.3 | 20 | 14.4 | 122 |
+| band L=R=66000 | 2.3 | 3.1 | 2.6 | 1.2 | 1.1 | 1.2 | 29.5 |
+| line L=R=1e5 | 1.4 | 2.2 | 2.4 | 1.1 | 0.965 | 1.1 | 14.3 |
+| augmented cycle L=R=66000 | 40.3 | 39.9 | 47 | 407 | 466 | 1669 | 1389 |
+| skewed L=1e5 R=1e3 | 2.1 | 4.9 | 4.7 | 3.8 | 3.6 | 987 | 48.2 |
+| dense L=R=3000 m=1e6 | 14.4 | 15 | 13.9 | 4.8 | 6.2 | 5.2 | 97.4 |
+| dense L=R=3000 m=3e6 | 70.6 | 77 | 75.7 | 26.6 | 29.7 | 26.9 | 359 |
+| complete L=R=2000 | 50.3 | 54.2 | 54 | 17.2 | 18.8 | 17.5 | 490 |
+| parallel stars L=4e4 R=2 m=8e4 | 0.346 | 980 | 1440 | 0.537 | 0.482 | 0.521 | 3.4 |
+
+The bid scans are auction-only contenders; on parallel stars they take
+980 and 1440 ms against the library's 0.346 ms, which is the family the
+greedy plus Hopcroft-Karp engine exists for. Augmented cycles favor the
+auction engine: Hopcroft-Karp takes 466 ms against the library's 40.3 ms.
+The library still loses to the pure Hopcroft-Karp and Kuhn contenders on
+band, line, dense and complete inputs (dense m=3e6: 70.6 versus 26.6 ms for
+per-pass Kuhn), and to per-root Kuhn on random inputs (16.1 versus 14.4 ms).
+
+### DAG closure and chain covers
+
+`benchmarks/graph/dag_cover.cpp` times reverse-topological bitsets with CSR
+output and reached-target skipping against arc output, arc output with
+skipping, nearest-target-first ordering, Floyd-Warshall bitsets and per-source
+DFS. It also isolates two-direction matching CSR construction, matching and
+independent-set stages, and complete chain covers sharing CSR or rebuilding
+from arc lists. Inputs are constructed outside the timed regions.
+
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+
+| closure, plain -O2 ms | sparse 2000/10000 | dense 2000/200000 | chain 2000 | dense p=1/4 5000 | bare chain 5000 | complete 2000 |
+|---|---:|---:|---:|---:|---:|---:|
+| library | 0.812 | 2 | 1.3 | 42.8 | 35 | 5 |
+| by topological bitsets | 0.773 | 3.5 | 1.3 | 145 | 57.2 | 20.7 |
+| by topological bitsets skip | 0.793 | 2 | 1.3 | 65.4 | 57.7 | 5.5 |
+| by topological bitsets nearest first | 0.819 | 2.2 | 1.3 | 80.6 | 57.5 | 12.1 |
+| by floyd warshall | 9.1 | 17.8 | 18 | not measured yet | not measured yet | not measured yet |
+| by dfs | 9.2 | 92.6 | 7 | not measured yet | not measured yet | not measured yet |
+
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+
+| closure, -O2 -march=native ms | library | by topological bitsets | by topological bitsets skip | by topological bitsets nearest first |
+|---|---:|---:|---:|---:|
+| sparse n=2000 m=10000 | 0.628 | 0.68 | 0.701 | 0.716 |
+| dense n=2000 m=200000 | 1.6 | 3.3 | 1.9 | 2.1 |
+| chain with chords n=2000 | 0.94 | 1.2 | 1.1 | 1.2 |
+| dense p=1/4 n=2000 | 2 | 6.7 | 2.3 | 3.2 |
+| sparse m=4n n=2000 | 0.503 | 0.543 | 0.559 | 0.59 |
+| bare chain n=2000 | 0.927 | 1.1 | 1.1 | 1.1 |
+| dense p=1/4 n=5000 | 37.3 | 142 | 63.1 | 80.6 |
+| sparse m=4n n=5000 | 2.8 | 3.1 | 3.2 | 3.2 |
+| bare chain n=5000 | 30.1 | 55.3 | 55.6 | 55.3 |
+| complete n=2000 | 4.8 | 20.6 | 5.3 | 12.6 |
+
+Floyd-Warshall native times are 5.9, 9.7 and 9.7 ms on the first three
+shapes; DFS takes 8.9, 89.5 and 6.9 ms respectively. Plain sparse closure
+favors topological bitsets over the library (0.773 versus 0.812 ms); native
+favors the library (0.628 versus 0.68 ms).
+
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+
+| chain cover, plain / native ms | closure method | by arc lists |
+|---|---:|---:|
+| sparse n=2000 m=10000 | 3.8 / 3.6 | 4.7 / 4.6 |
+| dense n=2000 m=200000 | 14.3 / 13.9 | 21.4 / 21.3 |
+| chain with chords n=2000 | 5.9 / 5.5 | 12 / 12.2 |
+| dense p=1/4 n=2000 | 33 / 33 | 42.9 / 43.4 |
+| sparse m=4n n=2000 | 2.5 / 2.4 | 3.2 / 3.1 |
+| bare chain n=2000 | 5.9 / 5.6 | 11.4 / 11.3 |
+| dense p=1/4 n=5000 | 269 / 264 | 456 / 448 |
+| sparse m=4n n=5000 | 15.1 / 13.9 | 22.9 / 23.2 |
+| bare chain n=5000 | 115 / 108 | 222 / 217 |
+| complete n=2000 | 9.5 / 9.4 | 31.1 / 31.9 |
+
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+
+| stages, -O2 -march=native ms | CSR by scatter | CSR by bucket grouping | matching | independent set |
+|---|---:|---:|---:|---:|
+| sparse n=2000 m=10000 | 1.1 | 1.9 | 3.2 | 0.701 |
+| dense n=2000 m=200000 | 7.1 | 9.2 | 14.3 | 2.2 |
+| chain with chords n=2000 | 7.6 | 15.9 | 8.2 | 1.6 |
+| dense p=1/4 n=2000 | 7.8 | 12.9 | 34.1 | 1.6 |
+| sparse m=4n n=2000 | 0.807 | 1.3 | 1.9 | 0.536 |
+| bare chain n=2000 | 7.3 | 12.2 | 8.4 | 1.7 |
+| dense p=1/4 n=5000 | 124 | 253 | 271 | 34.5 |
+| bare chain n=5000 | 124 | 251 | 128 | 34 |
+| complete n=2000 | 7.7 | 12.6 | 8.6 | 1.6 |
+
+`benchmarks/graph/dag_cover.cpp` also measures Floyd-Warshall and DFS on the
+additional n=2000 shapes; n=5000 remains unmeasured for these contenders.
+Reached-target skipping saves a whole bitset-row OR when its target's
+finished row is already contained. Shared CSR also avoids constructing the
+same closure adjacency for matching and cover separately.
+
+The DAG closure, chain-cover and stage tables were measured before the
+current matching engines; their matching columns are indicative only.
+Several chain-cover and stage rows vary between runs, with spreads up to
+1.60x.
 
 ## Pitfalls and notes
 
