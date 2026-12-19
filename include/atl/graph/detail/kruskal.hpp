@@ -154,7 +154,8 @@ namespace atl::graph::detail {
 			else if (highest < 4)
 				lockstep.template operator()<uint32>();
 			else
-				lockstep.template operator()<uint64>();
+				// Weights wider than 64 bits (e.g. __int128 in GNU modes) keep their full unsigned key.
+				lockstep.template operator()<std::conditional_t<(sizeof(W) > 8), std::make_unsigned_t<W>, uint64>>();
 			return true;
 		}
 		std::size_t first_pass = sizeof(W);
