@@ -1,3 +1,5 @@
+// TEMPORARY (sweep branch): default rows for the x86 variant comparison.
+#define ATL_BENCH_ROW_DEFAULT "random n=1e5 m=5e5 | ;layered unit 200x50 | ;bipartite unit 2e4+2e4 | ;grid 300x300 | ;dense high-cap n=2e3 m=4e5 | ;Washington Dinic killer n=8388608 | ;AC n=2048 | ;Washington Line-Moderate 32768x4 deg=91 | ;Washington RLG-Long 64x16384 | ;GENRMF-Wide a=147 b=12 | ;AK k=32768 | ;DTU superres n=43522 m=742732 | "
 /**
  * @file
  * @brief End-to-end maximum-flow latency including residual construction:
@@ -45,6 +47,29 @@ using atl::int64;
 using atl::uint32;
 
 namespace {
+	bool selected_row(std::string const &row) { return atl_bench::row_matches(row); }
+
+	// Prefix before ' | ' selects a family before allocating its generated input.
+	// A method-only substring continues to select that method across all families.
+	bool selected_family(std::string_view name) { return atl_bench::family_matches(name); }
+
+
+	template<typename Run>
+	void candidate_rows(std::size_t n, std::vector<g::flow_arc<int64>> const &edges, g::vertex_id source, g::vertex_id sink,
+						Run const &run, bool scaling, bool isap) {
+		run("by hlpp half", [&] { return ex::max_flow_by_hlpp_half(n, edges, source, sink).value; });
+		run("by hlpp work", [&] { return ex::max_flow_by_hlpp_work(n, edges, source, sink).value; });
+		run("by hlpp sink cut", [&] { return ex::max_flow_by_hlpp_sink_cut(n, edges, source, sink).value; });
+		run("by hlpp support", [&] { return ex::max_flow_by_hlpp_support(n, edges, source, sink).value; });
+		run("by hlpp direct", [&] { return ex::max_flow_by_hlpp_direct(n, edges, source, sink).value; });
+		run("by compact region", [&] { return ex::max_flow_by_compact_region(n, edges, source, sink).value; });
+		run("by compact linked", [&] { return ex::max_flow_by_compact_linked(n, edges, source, sink).value; });
+		run("by compact hlpp", [&] { return ex::max_flow_by_compact_hlpp(n, edges, source, sink).value; });
+		// Preserve the existing algorithm-family exclusions on hard shapes.
+		if (isap) run("by compact isap", [&] { return ex::max_flow_by_compact_isap(n, edges, source, sink).value; });
+		if (scaling) run("by compact scaling dinic", [&] { return ex::max_flow_by_compact_scaling_dinic(n, edges, source, sink).value; });
+	}
+
 	/** @brief Check and measure standard-family external solvers on identical input arcs. */
 	void external_rows(char const *name, std::size_t n, std::vector<g::flow_arc<int64>> const &edges,
 					   g::vertex_id source, g::vertex_id sink, int64 expected, bool timed = true) {
@@ -85,8 +110,8 @@ namespace {
 		};
 		auto check = [&](char const *method, std::string const &version, auto prepare) {
 			auto row = std::string(name) + " | " + method;
-			auto filter = std::getenv("ATL_BENCH_ROW");
-			if (filter && row.find(filter) == std::string::npos) return;
+			if (!atl_bench::row_matches(row)) return;
+			return; // TEMPORARY (sweep branch): external libraries are not part of this variant comparison.
 			// Optional exclusion for time-bounded local audits, before native preparation.
 			auto omit = std::getenv("ATL_BENCH_EXTERNAL_SKIP");
 			if (omit && *omit && row.find(omit) != std::string::npos) {
@@ -311,10 +336,12 @@ namespace {
 namespace {
 	void race(char const *name, std::size_t n, std::vector<g::flow_arc<int64>> edges,
 			  g::vertex_id s, g::vertex_id t) {
+		if (!selected_family(name)) return;
 		auto const expected = g::max_flow(n, edges, s, t).value;
 		auto run = [&]<typename Solve>(char const *label, Solve solve)
 			requires std::is_invocable_r_v<int64, Solve &>
 		{
+			if (!selected_row(std::string(name) + " | " + label)) return;
 			REQUIRE(std::invoke(solve) == expected);
 			atl_bench::measure(std::string(name) + " | " + label, solve);
 		};
@@ -323,11 +350,12 @@ namespace {
 		run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });
 		run("library", [&] { return g::max_flow(n, edges, s, t).value; });
 		run("library value", [&] { return g::max_flow_value(n, edges, s, t); });
+		candidate_rows(n, edges, s, t, run, true, true);
 		run("by discharge order capacity first", [&] { return max_flow_value_by_discharge_order<false, false>(n, edges, s, t); });
 		run("by discharge order direct debit", [&] { return max_flow_value_by_discharge_order<true, false>(n, edges, s, t); });
 		run("by discharge order height first", [&] { return max_flow_value_by_discharge_order<false, true>(n, edges, s, t); });
 		run("by discharge order direct debit height first", [&] { return max_flow_value_by_discharge_order<true, true>(n, edges, s, t); });
-		{
+		if (selected_row(std::string(name) + " | residual library") || selected_row(std::string(name) + " | residual by bucket grouping")) {
 			g::detail::residual<int64> const a(n, edges);
 			residual_by_bucket_grouping const b(n, edges);
 			REQUIRE((a.offset == b.offset && std::ranges::equal(a.head, b.head) && std::ranges::equal(a.mate, b.mate)
@@ -336,6 +364,7 @@ namespace {
 		auto build = [&]<typename Build>(char const *label, Build construct)
 			requires std::is_invocable_r_v<std::size_t, Build &>
 		{
+			if (!selected_row(std::string(name) + " | " + label)) return;
 			REQUIRE(std::invoke(construct) == 2 * edges.size());
 			atl_bench::measure(std::string(name) + " | " + label, construct);
 		};
@@ -418,12 +447,15 @@ TEST_CASE("max_flow standard families", "[max_flow][standard]") {
 		bool dinic = true, scaling = true, isap = true;
 	};
 
-	auto standard = [](char const *name, atl_bench::max_flow_input input, contenders keep = {}) {
+	auto standard = [](char const *name, auto make_input, contenders keep = {}) {
+		if (!selected_family(name)) return;
+		auto input = make_input();
 		auto const n = input.vertex_count;
 		auto const s = input.source, t = input.sink;
 		auto const &edges = input.arcs;
 		auto const expected = g::max_flow(n, edges, s, t).value;
 		auto run = [&](char const *label, auto solve) {
+			if (!selected_row(std::string(name) + " | " + label)) return;
 			REQUIRE(solve() == expected);
 			atl_bench::measure(std::string(name) + " | " + label, solve);
 		};
@@ -432,31 +464,32 @@ TEST_CASE("max_flow standard families", "[max_flow][standard]") {
 		if (keep.dinic) run("by dinic", [&] { return ex::max_flow_by_dinic(n, edges, s, t).value; });
 		if (keep.scaling) run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
 		if (keep.isap) run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });
+		candidate_rows(n, edges, s, t, run, keep.scaling, keep.isap);
 		external_rows(name, n, edges, s, t, expected);
 	};
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 0.58 s).
-	standard("GENRMF-Long a=32 b=1024", atl_bench::genrmf(32, 1024, 1, 10000, 13502460),
+	standard("GENRMF-Long a=32 b=1024", [] { return atl_bench::genrmf(32, 1024, 1, 10000, 13502460); },
 			 {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 1.52 s).
-	standard("GENRMF-Wide a=147 b=12", atl_bench::genrmf(147, 12, 1, 10000, 13502460),
+	standard("GENRMF-Wide a=147 b=12", [] { return atl_bench::genrmf(147, 12, 1, 10000, 13502460); },
 			 {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 0.28 s).
-	standard("Washington RLG-Long 64x16384", atl_bench::washington_rlg(64, 16384, 10000, 13502460),
+	standard("Washington RLG-Long 64x16384", [] { return atl_bench::washington_rlg(64, 16384, 10000, 13502460); },
 			 {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 1.34 s).
-	standard("Washington RLG-Wide 8192x64", atl_bench::washington_rlg(8192, 64, 10000, 13502460),
+	standard("Washington RLG-Wide 8192x64", [] { return atl_bench::washington_rlg(8192, 64, 10000, 13502460); },
 			 {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: scaling Dinic exceeds 12 s (value-only HLPP 0.25 s).
-	standard("Washington Line-Moderate 32768x4 deg=91", atl_bench::washington_line(32768, 4, 91, 13502460), {.scaling = false});
+	standard("Washington Line-Moderate 32768x4 deg=91", [] { return atl_bench::washington_line(32768, 4, 91, 13502460); }, {.scaling = false});
 	// ARM64 pilot: Dinic and ISAP exceed 12 s; capacity-scaling Dinic remains fast.
-	standard("Washington Dinic killer n=8388608", atl_bench::washington_dinic_killer(8388608), {.dinic = false, .isap = false});
+	standard("Washington Dinic killer n=8388608", [] { return atl_bench::washington_dinic_killer(8388608); }, {.dinic = false, .isap = false});
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s.
-	standard("Washington Goldberg killer k=4194304", atl_bench::washington_goldberg_killer(4194304),
+	standard("Washington Goldberg killer k=4194304", [] { return atl_bench::washington_goldberg_killer(4194304); },
 			 {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: Dinic, scaling Dinic and ISAP each exceed 12 s (library 7.01 s).
-	standard("AK k=32768", atl_bench::ak(32768), {.dinic = false, .scaling = false, .isap = false});
+	standard("AK k=32768", [] { return atl_bench::ak(32768); }, {.dinic = false, .scaling = false, .isap = false});
 	// ARM64 pilot: scaling Dinic takes 2.18 s versus Dinic's 0.079 s (>20x).
-	standard("AC n=2048", atl_bench::ac(2048, 13502460), {.scaling = false});
+	standard("AC n=2048", [] { return atl_bench::ac(2048, 13502460); }, {.scaling = false});
 }
 
 TEST_CASE("max_flow DTU super-resolution", "[max_flow][vision]") {

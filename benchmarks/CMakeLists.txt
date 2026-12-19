@@ -1,3 +1,9 @@
+# Standalone diagnostic driver: no Catch timing or input generation in cache regions.
+add_executable(${ATL_TARGET_PREFIX}max-flow-probe EXCLUDE_FROM_ALL
+               "${PROJECT_SOURCE_DIR}/experimental/max_flow_probe.cpp")
+target_link_libraries(${ATL_TARGET_PREFIX}max-flow-probe PRIVATE
+                      atl_experimental atl_project_options)
+
 add_custom_target(${ATL_TARGET_PREFIX}benchmarks COMMENT "Build all benchmarks.")
 
 include(ExternalGraph.cmake)

@@ -7,6 +7,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdlib>
+#include <string_view>
+#include <vector>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -117,6 +119,41 @@ namespace atl_bench::memory {
 }
 
 namespace atl_bench {
+	// TEMPORARY (sweep branch): ';'-separated row substrings; a compiled default applies when ATL_BENCH_ROW is unset.
+	inline std::vector<std::string> row_patterns() {
+		auto filter = std::getenv("ATL_BENCH_ROW");
+#ifdef ATL_BENCH_ROW_DEFAULT
+		std::string text = filter ? filter : ATL_BENCH_ROW_DEFAULT;
+#else
+		if (!filter) return {};
+		std::string text = filter;
+#endif
+		std::vector<std::string> out;
+		for (std::size_t at = 0;;) {
+			auto next = text.find(';', at);
+			out.push_back(text.substr(at, next - at));
+			if (next == std::string::npos) break;
+			at = next + 1;
+		}
+		return out;
+	}
+	inline bool row_matches(std::string_view name) {
+		auto patterns = row_patterns();
+		if (patterns.empty()) return true;
+		for (auto const &p : patterns)
+			if (name.find(p) != std::string_view::npos) return true;
+		return false;
+	}
+	inline bool family_matches(std::string_view name) {
+		auto patterns = row_patterns();
+		if (patterns.empty()) return true;
+		for (auto const &p : patterns) {
+			auto separator = p.find(" | ");
+			if (separator == std::string::npos || name.find(std::string_view(p).substr(0, separator)) != std::string_view::npos) return true;
+		}
+		return false;
+	}
+
 	/** @brief Register a timed row and emit one additional untimed memory pass.
 	 * ATL_BENCH_ROW optionally selects a row-name substring for short local runs.
 	 * ATL_BENCH_PROBE_ONLY skips timing, useful for isolated RSS audits.
@@ -124,8 +161,7 @@ namespace atl_bench {
 	template<typename Run>
 		requires std::invocable<Run &>
 	void measure(std::string const &name, Run run, bool external = false) {
-		auto filter = std::getenv("ATL_BENCH_ROW");
-		if (filter && name.find(filter) == std::string::npos) return;
+		if (!row_matches(name)) return;
 		if (external) memory::audit_rss(name, run);
 		auto stats = memory::probe(run);
 		std::cout << "ATL_BENCH_MEMORY\t" << stats.peak_bytes << '\t' << stats.allocations << '\t' << name << '\n';

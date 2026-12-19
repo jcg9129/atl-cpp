@@ -5,11 +5,14 @@
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <forward_list>
 #include <limits>
 #include <random>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <vector>
+#include "../../benchmarks/graph/inputs.hpp"
 #include "../expect_abort.hpp"
 
 namespace g = atl::graph;
@@ -387,4 +390,110 @@ TEST_CASE("flow reductions: unrelated ADL capacity and lower functions are ignor
 	REQUIRE((*feasible)[0] == 1);
 	REQUIRE(g::bounded_max_flow<int>(2, edges, 0, 1)->value == 2);
 	REQUIRE(g::bounded_min_flow<int>(2, edges, 0, 1)->value == 1);
+}
+
+namespace {
+	template<typename F>
+	void certify_candidates(std::size_t n, std::vector<g::flow_arc<F>> const &edges, g::vertex_id source, g::vertex_id sink) {
+		auto const reference = g::max_flow(n, edges, source, sink);
+		auto check = [&](auto const &result) {
+			REQUIRE(result.value == reference.value);
+			certify(n, edges, source, sink, result);
+			for (std::size_t i = 0; i < edges.size(); ++i)
+				if (edges[i].from == edges[i].to) REQUIRE(result.edge_flow[i] == 0);
+		};
+		check(ex::max_flow_by_hlpp_half(n, edges, source, sink));
+		check(ex::max_flow_by_hlpp_work(n, edges, source, sink));
+		check(ex::max_flow_by_hlpp_direct(n, edges, source, sink));
+		check(ex::max_flow_by_hlpp_support(n, edges, source, sink));
+		check(ex::max_flow_by_hlpp_sink_cut(n, edges, source, sink));
+		check(ex::max_flow_by_compact_isap(n, edges, source, sink));
+		check(ex::max_flow_by_compact_hlpp(n, edges, source, sink));
+		check(ex::max_flow_by_compact_linked(n, edges, source, sink));
+		check(ex::max_flow_by_compact_region(n, edges, source, sink));
+		if constexpr (std::integral<F>) check(ex::max_flow_by_compact_scaling_dinic(n, edges, source, sink));
+	}
+}
+
+TEST_CASE("max_flow: job1 candidates certify random networks", "[graph][max_flow_job1]") {
+	std::mt19937_64 rng(20261219);
+	for (int trial = 0; trial < 100; ++trial) {
+		auto const n = std::size_t(2 + rng() % 180);
+		std::vector<g::flow_arc<int64>> edges;
+		for (std::size_t j = 0, m = rng() % (8 * n); j < m; ++j)
+			edges.push_back({g::vertex_id(rng() % n), g::vertex_id(rng() % n), int64(rng() % (uint64(1) << (trial % 2 ? 45 : 4)))});
+		auto const source = g::vertex_id(rng() % n);
+		auto const sink = g::vertex_id((source + 1 + rng() % (n - 1)) % n);
+		certify_candidates(n, edges, source, sink);
+		if (trial < 20) {
+			std::vector<g::flow_arc<double>> dyadic;
+			for (auto const &edge : edges) dyadic.push_back({edge.from, edge.to, double(edge.capacity % 64) / 8});
+			certify_candidates(n, dyadic, source, sink);
+		}
+	}
+}
+
+TEST_CASE("max_flow: job1 candidates certify structured networks", "[graph][max_flow_job1]") {
+	auto check = [](atl_bench::max_flow_input input) {
+		for (int order = 0; order < 2; ++order) {
+			certify_candidates(input.vertex_count, input.arcs, input.source, input.sink);
+			std::ranges::reverse(input.arcs);
+		}
+	};
+	check(atl_bench::washington_dinic_killer(258));
+	check(atl_bench::washington_goldberg_killer(81));
+	check(atl_bench::ak(300));
+	check(atl_bench::ac(80, 13502460));
+	check(atl_bench::washington_rlg(8, 40, 10000, 13502460));
+	check(atl_bench::washington_line(40, 4, 12, 13502460));
+	check(atl_bench::genrmf(4, 8, 1, 10000, 13502460));
+	// Wide dead region forces a failed region-copy attempt; a long chain also
+	// checks iterative recovery and a huge source excess behind a tiny cut.
+	std::vector<g::flow_arc<int64>> edges{{0, 0, 17}, {0, 1, 1'000'000}, {1, 2, 1}, {2, 1, 9}, {0, 1, 0}};
+	for (g::vertex_id v = 2; v < 1999; ++v) edges.push_back({v, v + 1, 100});
+	certify_candidates(2000, edges, 0, 1999);
+	certify_candidates<int64>(2, {}, 0, 1);
+}
+
+TEST_CASE("max_flow: job1 range and computation type contracts", "[graph][max_flow_job1]") {
+	std::vector<g::flow_arc<int>> const edges{{0, 1, 10}, {1, 2, 4}, {0, 2, 2}};
+	std::forward_list<g::flow_arc<int>> const forward(edges.begin(), edges.end());
+	REQUIRE(ex::max_flow_by_hlpp_half<int64>(3, forward, 0, 2).value == 6);
+	REQUIRE(ex::max_flow_by_hlpp_work<int64>(3, forward, 0, 2).value == 6);
+	REQUIRE(ex::max_flow_by_hlpp_direct<int64>(3, forward, 0, 2).value == 6);
+	auto const view = std::span(edges);
+	REQUIRE(ex::max_flow_by_compact_isap<int64>(3, view, 0, 2).value == 6);
+	REQUIRE(ex::max_flow_by_compact_hlpp<int64>(3, view, 0, 2).value == 6);
+	REQUIRE(ex::max_flow_by_compact_scaling_dinic<int64>(3, view, 0, 2).value == 6);
+}
+
+TEST_CASE("max_flow: job1 diagnostic drain matches the library residual", "[graph][max_flow_job1]") {
+	std::mt19937 rng(20261220);
+	for (int trial = 0; trial < 20; ++trial) {
+		std::size_t const n = 100;
+		std::vector<g::flow_arc<int64>> edges;
+		for (int i = 0; i < 700; ++i) edges.push_back({g::vertex_id(rng() % n), g::vertex_id(rng() % n), int64(rng() % 1000)});
+		g::detail::residual<int64> reference(n, edges);
+		std::vector<int64> expected_excess(n, 0);
+		for (atl::uint32 a = reference.offset[0]; a < reference.offset[1]; ++a) {
+			if (reference.head[a] == 0) continue;
+			expected_excess[reference.head[a]] += reference.capacity[a];
+			reference.capacity[reference.mate[a]] += reference.capacity[a];
+			reference.capacity[a] = 0;
+		}
+		auto measured = reference;
+		auto measured_excess = expected_excess;
+		ex::detail::flow_counters value_counts, recovery_counts;
+		g::detail::push_relabel_drain(reference, expected_excess, 1, 0, 1);
+		ex::detail::drain<ex::detail::relabel_policy::baseline, true>(measured, measured_excess, 1, 0, 1, value_counts);
+		REQUIRE(reference.capacity == measured.capacity);
+		REQUIRE(expected_excess == measured_excess);
+		auto const reference_region = g::detail::drain_in_region(reference, expected_excess, 0, 1);
+		auto const measured_region = ex::detail::drain_region<ex::detail::relabel_policy::baseline, true>(measured, measured_excess, 0, 1, recovery_counts);
+		REQUIRE(reference_region == measured_region);
+		if (!reference_region) g::detail::push_relabel_drain(reference, expected_excess, 0, 0, 1);
+		if (!measured_region) ex::detail::drain<ex::detail::relabel_policy::baseline, true>(measured, measured_excess, 0, 0, 1, recovery_counts);
+		REQUIRE(reference.capacity == measured.capacity);
+		REQUIRE(expected_excess == measured_excess);
+	}
 }
