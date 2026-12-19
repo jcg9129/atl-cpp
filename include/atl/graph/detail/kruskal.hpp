@@ -41,7 +41,28 @@ namespace atl::graph::detail {
 		std::size_t active = 0;
 		for (auto const &count : counts)
 			if (std::ranges::find(count, ids.size()) == count.end()) ++active;
-		bool const cache = ids.size() >= 65536 && active > 1;
+		if (active == 1) {
+			// The input permutation is still identity. Regenerate each source ID
+			// instead of retaining a second m-element array for one scatter.
+			for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
+				auto &count = counts[pass];
+				if (std::ranges::find(count, ids.size()) != count.end()) continue;
+				std::size_t offset = 0;
+				for (auto &bucket : count) {
+					auto size = bucket;
+					bucket = offset;
+					offset += size;
+				}
+				for (std::size_t i = 0; i < ids.size(); ++i) {
+					auto id = vertex_id(i);
+					ids[count[std::size_t((key(id) >> (pass * 8)) & 255U)]++] = id;
+				}
+				return true;
+			}
+		}
+		// Small record sets stay cache-resident; byte-plane setup only pays off
+		// beyond that range. Keep large indirect scatters on cached planes.
+		bool const cache = ids.size() >= 524288 && active > 1;
 		bool useful = false;
 		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
 			if (std::ranges::find(counts[pass], ids.size()) != counts[pass].end()) continue;

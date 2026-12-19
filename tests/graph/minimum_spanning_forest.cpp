@@ -450,16 +450,19 @@ TEST_CASE("spanning forests: all integral byte widths and signs", "[graph]") {
 	std::mt19937_64 random(822); // NOLINT(bugprone-random-generator-seed): reproducible test cases.
 	auto exercise = [&]<typename W>() {
 		std::vector<g::arc<W>> list;
-		list.reserve(70002);
-		for (unsigned i = 0; i < 70000; ++i) list.push_back({id(i), id(i + 1), static_cast<W>(random())});
+		list.reserve(530002);
+		for (unsigned i = 0; i < 530000; ++i) list.push_back({id(i), id(i + 1), static_cast<W>(random())});
 		list.push_back({0, 1, (std::numeric_limits<W>::lowest)()});
 		list.push_back({1, 2, (std::numeric_limits<W>::max)()});
 		auto less = [](W a, W b) { return a < b; };
 		auto greater = [](W a, W b) { return a > b; };
-		REQUIRE(g::kruskal(70001, list).edge_ids == g::kruskal(70001, list, less).edge_ids);
-		REQUIRE(g::kruskal(70001, list, std::greater<>{}).edge_ids == g::kruskal(70001, list, greater).edge_ids);
+		auto prefix = std::span<g::arc<W> const>(list).first(70000);
+		REQUIRE(g::kruskal(70001, prefix).edge_ids == g::kruskal(70001, prefix, less).edge_ids);
+		REQUIRE(g::kruskal(70001, prefix, std::greater<>{}).edge_ids == g::kruskal(70001, prefix, greater).edge_ids);
+		REQUIRE(g::kruskal(530001, list).edge_ids == g::kruskal(530001, list, less).edge_ids);
+		REQUIRE(g::kruskal(530001, list, std::greater<>{}).edge_ids == g::kruskal(530001, list, greater).edge_ids);
 		for (auto &e : list) e.weight = static_cast<W>(7);
-		REQUIRE(g::kruskal(70001, list).edge_ids == g::kruskal(70001, list, less).edge_ids);
+		REQUIRE(g::kruskal(530001, list).edge_ids == g::kruskal(530001, list, less).edge_ids);
 	};
 	exercise.operator()<std::int8_t>();
 	exercise.operator()<std::uint8_t>();
@@ -787,4 +790,18 @@ TEST_CASE("spanning forests: review reconstruction roots and full-domain DSU rep
 	REQUIRE(sets.unite(7, 5));
 	REQUIRE(sets.find(4) == sets.find(6));
 	REQUIRE_FALSE(sets.unite(4, 6));
+}
+
+TEST_CASE("spanning forests: single active radix byte preserves ID ties", "[graph]") {
+	std::vector<g::arc<std::int64_t>> list;
+	for (id i = 0; i < 70000; ++i)
+		list.push_back({i, i + 1, (std::int64_t((i * 73U) % 251U) << 32) - (std::int64_t(1) << 50)});
+	auto less = [](auto a, auto b) { return a < b; };
+	auto greater = [](auto a, auto b) { return a > b; };
+	REQUIRE(g::kruskal(70001, list).edge_ids == g::kruskal(70001, list, less).edge_ids);
+	REQUIRE(g::kruskal(70001, list, std::greater<>{}).edge_ids == g::kruskal(70001, list, greater).edge_ids);
+	auto reconstructed = g::kruskal_reconstruction_forest(70001, list);
+	auto selected = g::kruskal(70001, list).edge_ids;
+	REQUIRE(reconstructed.merges.size() == selected.size());
+	for (std::size_t i = 0; i < selected.size(); ++i) REQUIRE(reconstructed.merges[i].id == selected[i]);
 }

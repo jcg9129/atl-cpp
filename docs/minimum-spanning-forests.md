@@ -91,8 +91,10 @@ from the beginning to recover an edge. Integral weights (except `bool`) with
 exactly `std::less<>` or `std::greater<>` use stable byte radix passes; signed
 keys flip the sign bit. An initial monotonicity check skips radix passes for ordered or reverse-ordered
 keys. A histogram pass identifies constant digits before allocating scratch.
-When multiple digits are needed, large inputs cache only nonconstant byte planes
-by original ID. Sized counts are validated before narrowing, and materialized
+A single active digit scatters regenerated input IDs directly into the permutation,
+without a second ID array. When multiple digits are needed, large inputs cache only nonconstant byte planes
+by original ID. Smaller inputs read keys directly during scatter to avoid cache
+setup and storage. Sized counts are validated before narrowing, and materialized
 sized ranges reserve their exact record count. Unsized random-access ranges
 whose difference type cannot represent `none` use the materialization path.
 Short lists use comparison sorting to avoid radix setup. Other weight or
@@ -261,3 +263,48 @@ ordinary arithmetic accumulators. Negative weights are supported. Floating weigh
 order: exclude NaNs for ordinary comparisons. Infinities may be actual edge
 weights if ordering and any requested accumulation remain meaningful. Avoid
 epsilon comparators whose equivalence is nontransitive.
+
+## Measured performance
+
+`benchmarks/graph/minimum_spanning_forest.cpp` compares whole algorithms with
+fresh working storage on each call. Every row reports peak live allocations
+through the common benchmark memory census. Input generation, file loading,
+external native graph construction, and one total-weight verification per
+contender happen outside timing. The memory column covers allocations made by
+the algorithm, excluding prepared input/native graphs; it is not process RSS.
+Returned results and total extraction are included. The hand-written Kruskal,
+array Prim, and XOR references return totals; atl also constructs its required
+edge-ID, parent, or selected-edge output. Assertions are disabled.
+
+Explicit-list inputs store `std::int64_t` weights, including the bounded-weight
+distributions. Rows compare `kruskal<std::int64_t>` with a hand-written ACL-style
+Kruskal that copies records, sorts by weight, and uses an int DSU with path
+compression and union by size. Optional external rows use Boost Graph
+`kruskal_minimum_spanning_tree` and `prim_minimum_spanning_tree`, LEMON `kruskal`,
+and OR-Tools `BuildKruskalMinimumSpanningTree` and
+`BuildPrimMinimumSpanningTree`. LEMON 1.3.1 has no native Prim API. External
+Prim adapters join disconnected components through a virtual root, discarding
+its edges from the total. Signed keys preserve the original weight order;
+full-range signed inputs use exact wide totals to avoid accumulator overflow.
+
+Inputs cover random sparse lists with large and small weights, a dense-ish
+list, a square grid, a shuffled chain, sorted and reverse-sorted weights,
+full-range int64 weights, and mostly isolated vertices. Real rows load
+`USA-road-t.NY.gr` and SNAP `web-NotreDame.txt` through `ATL_BENCH_DATA`. Road
+arcs are treated as undirected edges, retaining reverse and parallel records;
+SNAP edges receive deterministic random weights.
+Files must be unpacked; missing files skip only their own test cases.
+The expensive sorted/reverse and isolated-heavy external comparisons are
+opt-in with `[.large]`; the default run keeps the other workloads.
+
+Dense Prim uses complete graphs with cheap computed costs, compared with a
+hand-written array Prim. The smaller complete graph also compares external
+Prim on a materialized graph and LEMON Kruskal. The larger graph keeps only
+array implementations to bound materialization memory. Boruvka compares a
+binary-trie cut oracle on random 30-bit XOR costs with a hand-written
+sort/divide-and-conquer trie XOR-MST. Oracle construction and all phase work are
+timed. A plain sparse-list cut oracle is also compared with library Kruskal.
+Reconstruction compares the library forest with sorting, an int DSU, and a
+parent-array reconstruction tree. Their output representations differ, so
+memory comparisons include that difference. The local report records measured
+results; the server performance table will be added after the server run.
