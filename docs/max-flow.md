@@ -2,7 +2,8 @@
 
 Maximum flow routes capacity from a source to a sink and returns a feasible
 per-edge witness with a minimum-cut certificate. Use `max_flow_value` when
-only the value matters. Lower-bound wrappers solve circulations, supply/demand
+only the value matters. `max_flow_compact` and `max_flow_compact_value`
+opt into lower auxiliary memory with extra input accesses. Lower-bound wrappers solve circulations, supply/demand
 feasibility and signed source-to-sink extremal flows without cost machinery.
 
 ```cpp
@@ -25,7 +26,7 @@ are distinct from path `weight`. Output positions follow input iteration
 order, including parallel edges and loops. Input storage is neither modified
 nor retained; returned vectors own their storage.
 
-Every function has template parameters
+The network algorithms have template parameters
 `template<typename Flow = void, capacitated_edge_list EdgeList>`.
 `Flow = void` selects `capacity_t<EdgeList>`; an explicit type widens arithmetic.
 The selected type F must satisfy `flow_value`, be semiregular, accept implicit
@@ -38,6 +39,8 @@ Signedness comes from `numeric_limits`, including software `atl::int128`.
 | constexpr declaration | result and meaning |
 |---|---|
 | `auto max_flow(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `max_flow_result<F>`; full witness and cut |
+| `auto max_flow_compact(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `max_flow_result<F>`; compact full witness and cut |
+| `auto max_flow_compact_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | F; compact value without a witness |
 | `auto max_flow_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | F; value without a witness |
 | `auto feasible_flow(std::size_t n, EdgeList const &edges, std::vector<detail::flow_t<Flow, EdgeList>> b) -> std::optional<std::vector<detail::flow_t<Flow, EdgeList>>>` | flows with outgoing minus incoming flow equal to b[v]; nullopt if infeasible |
 | `auto bounded_max_flow(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `optional<max_flow_result<F>>`; maximum signed value |
@@ -55,8 +58,11 @@ struct max_flow_result {
 };
 ```
 
-For plain flow, `source_side[v]` is 0 or 1 according to residual reachability
-from the source. Feasibility plus saturated forward and empty backward edges
+For plain flow, `source_side[v]` is 0 or 1 according to membership in the
+source side of a minimum cut (no particular one). Callers needing a specific
+cut can search the residual graph themselves, see `residual_capacity` below.
+In particular, the returned set need not equal residual reachability from
+the source. Feasibility plus saturated forward and empty backward edges
 crossing this cut certify optimality. Minimum-cut edges are input edges leaving
 this set. In the standard bipartite matching reduction, with unit capacities
 on source-to-left, left-to-right and right-to-sink arcs, the left-to-right
@@ -77,6 +83,54 @@ reused; `std::move(b)` avoids its copy.
 
 Expected stdout:
 \include max-flow/bounds.out
+
+## Compact storage
+
+`max_flow_compact` and `max_flow_compact_value` have the same numeric and graph
+requirements as `max_flow` and `max_flow_value`, and additionally require a
+random-access, sized **const** input range. Contiguous storage is unnecessary;
+ranges returning edges by value are supported. The edge list and its underlying
+data must remain valid and unchanged throughout the call. A temporary owning
+range is safe for this synchronous call. The returned result owns all its
+storage and retains no references to the input.
+
+Compact mode keeps oriented edge ids and one flow per input edge. It reads
+endpoints and capacities through those ids, without residual copies of heads,
+capacities or mates, and moves the flow array into the result. This saves
+auxiliary memory at the cost of extra input accesses, which can increase run
+time depending on the edge representation and network. Both full-result forms
+return feasible maximum flows and use a label-gap minimum-cut certificate;
+value-only forms stop after the sink-directed preflow phase.
+
+## Searching the residual graph
+
+`residual_capacity(e, f, tail)` returns the residual capacity of edge e carrying
+flow f in the direction whose tail is `tail`. Like the flow algorithms, its
+optional `Flow` template parameter defaults to the edge capacity type. Specify
+`residual_capacity<Flow>` when the flow witness uses a wider computation type.
+Capacities and lower bounds are converted to that type before subtraction.
+The helper takes constant time and storage.
+
+- At `source(e)`, the result is `capacity(e) - f`.
+- At `target(e)`, it is `f - lower(e)`, with zero for an absent lower bound.
+- A self-loop selects the forward direction. Reachability searches can ignore
+  loops, since they cannot discover another vertex.
+
+The tail must be an endpoint (asserted), f must lie within the edge bounds, and
+conversions and arithmetic must be exact and representable as for `max_flow`.
+Member-based and `graph_traits` lower bounds are both supported.
+
+This hand-written BFS constructs an incidence CSR containing both directions
+of each input edge, with the input edge id as the stored weight. Searching
+from the source after a feasible maximum flow produces the inclusion-smallest
+source side among minimum cuts. The search costs O(n+m) time and heap storage.
+The same residual traversal applies to bounded maximum flows; their cut value
+subtracts incoming lower bounds as described above.
+
+\include max-flow/residual.cpp
+
+Expected stdout:
+\include max-flow/residual.out
 
 ## Complexity
 
@@ -119,8 +173,8 @@ that significand bound can round; use scaled integers and widen F when needed.
 ## Measured performance
 
 `benchmarks/graph/max_flow.cpp` compares two-phase highest-label push-relabel
-(HLPP), its value-only phase, Dinic, capacity-scaling Dinic and ISAP. It also
-isolates direct versus reverse-arc debit, height-first versus capacity-first
+(HLPP), its value-only phase, their compact counterparts, Dinic, capacity-scaling
+Dinic and ISAP. It also isolates direct versus reverse-arc debit, height-first versus capacity-first
 BFS tests, and residual bucket grouping versus scatter. Each sample includes
 construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
@@ -376,7 +430,16 @@ heights downward instead. A vertex relabeled during a sweep waits for the
 next round, letting excess merge at the head of
 such a chain. Runs that finish within the initial 16n attempts never sweep.
 
-The second phase roots the same engine at the source to drain stranded excess,
+After the first phase, an empty height level k below n defines the cut:
+vertices with height greater than k form its source side. Valid labels satisfy
+h(v) <= h(w)+1 on every residual arc v->w, so no residual arc leaves this
+side. The source has height n, the sink zero, and all nonterminal excess is
+on the high side. Recovery stays inside that side and preserves cut-edge
+flows; conservation then proves cut capacity equals the maximum value.
+This uses the existing labels and gap lists without a separate source BFS.
+
+If nonterminal excess remains, the second phase roots the same engine at
+the source to drain it,
 leaving a feasible witness. It first collects the vertices reachable in the
 residual from the source or from any non-sink vertex still holding excess.
 That region is
@@ -390,8 +453,9 @@ Lower bounds shift supplies by their forced divergence. A super-source and
 super-sink reduce feasibility to saturating all positive adjusted supply.
 Bounded extremals close the network with shortcuts in both directions, so
 negative feasible values remain discoverable. They remove the shortcuts and
-augment forward for a maximum or backward for a minimum; residual reachability
-provides the respective Gale-Hoffman cut equality. Tests verify conservation,
+augment forward for a maximum or backward for a minimum; the augmentation
+call's minimum-cut certificate provides the respective Gale-Hoffman cut equality.
+Tests verify conservation,
 bounds and cut equality and cross-check extremals with an independent cost
 engine.
 

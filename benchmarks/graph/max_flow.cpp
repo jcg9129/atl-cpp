@@ -322,7 +322,9 @@ namespace {
 		run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
 		run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });
 		run("library", [&] { return g::max_flow(n, edges, s, t).value; });
+		run("library compact", [&] { return g::max_flow_compact(n, edges, s, t).value; });
 		run("library value", [&] { return g::max_flow_value(n, edges, s, t); });
+		run("library compact value", [&] { return g::max_flow_compact_value(n, edges, s, t); });
 		run("by discharge order capacity first", [&] { return max_flow_value_by_discharge_order<false, false>(n, edges, s, t); });
 		run("by discharge order direct debit", [&] { return max_flow_value_by_discharge_order<true, false>(n, edges, s, t); });
 		run("by discharge order height first", [&] { return max_flow_value_by_discharge_order<false, true>(n, edges, s, t); });
@@ -428,7 +430,9 @@ TEST_CASE("max_flow standard families", "[max_flow][standard]") {
 			atl_bench::measure(std::string(name) + " | " + label, solve);
 		};
 		atl_bench::measure(std::string(name) + " | library", [&] { return g::max_flow(n, edges, s, t).value; });
+		run("library compact", [&] { return g::max_flow_compact(n, edges, s, t).value; });
 		run("library value", [&] { return g::max_flow_value(n, edges, s, t); });
+		run("library compact value", [&] { return g::max_flow_compact_value(n, edges, s, t); });
 		if (keep.dinic) run("by dinic", [&] { return ex::max_flow_by_dinic(n, edges, s, t).value; });
 		if (keep.scaling) run("by capacity scaling dinic", [&] { return ex::max_flow_by_capacity_scaling_dinic(n, edges, s, t).value; });
 		if (keep.isap) run("by isap", [&] { return ex::max_flow_by_isap(n, edges, s, t).value; });

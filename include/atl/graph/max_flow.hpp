@@ -25,7 +25,7 @@ namespace atl::graph {
 	struct max_flow_result {
 		Flow value{};					///< Net source-to-sink flow; bounded flows may be negative.
 		std::vector<Flow> edge_flow;	///< Flow on each edge in input iteration order.
-		std::vector<uint8> source_side; ///< One for vertices in the certificate's source set, zero otherwise.
+		std::vector<uint8> source_side; ///< Source-set indicator (one inside, zero outside); max_flow guarantees a minimum cut, no particular one.
 	};
 
 	namespace detail {
@@ -203,6 +203,60 @@ namespace atl::graph {
 		using flow_t = std::conditional_t<std::is_void_v<Flow>, capacity_t<EdgeList>, Flow>;
 	}
 
+	/**
+	 * @brief Residual capacity along an edge carrying flow f, in the direction with the given tail.
+	 * @tparam Flow Computation type; void selects the edge capacity type, as in max_flow.
+	 * @tparam Edge Capacitated edge, optionally with a lower bound.
+	 * @param e Input edge.
+	 * @param f Flow carried by e, expressed in the computation type.
+	 * @param tail Tail of the residual arc; a self-loop selects the forward direction.
+	 * @pre tail is an endpoint (asserted); f is within the edge bounds. Conversions
+	 * to the computation type are exact and residual arithmetic is representable.
+	 * @return capacity(e) - f forward; f - lower(e) backward, with absent lower bound zero.
+	 * @complexity O(1) time and storage. Capacity and lower are converted before subtraction.
+	 */
+	template<typename Flow = void, capacitated_edge Edge>
+		requires(flow_value<std::conditional_t<std::is_void_v<Flow>, edge_capacity_t<Edge>, Flow>>
+				 && requires(Edge const &e) {
+						std::conditional_t<std::is_void_v<Flow>, edge_capacity_t<Edge>, Flow>(graph::capacity(e));
+					} && (!bounded_capacitated_edge<Edge> || requires(Edge const &e) {
+						std::conditional_t<std::is_void_v<Flow>, edge_capacity_t<Edge>, Flow>(graph::lower(e));
+					}))
+	[[nodiscard]] constexpr auto residual_capacity(Edge const &e, std::conditional_t<std::is_void_v<Flow>, edge_capacity_t<Edge>, Flow> f, vertex_id tail) {
+		using F = std::conditional_t<std::is_void_v<Flow>, edge_capacity_t<Edge>, Flow>;
+		atl_assert(tail == graph::source(e) || tail == graph::target(e));
+		if (tail == graph::source(e)) return F(F(graph::capacity(e)) - f);
+		if constexpr (bounded_capacitated_edge<Edge>)
+			return F(f - F(graph::lower(e)));
+		else
+			return f;
+	}
+
+	namespace detail {
+		/** @brief Extract the phase-one minimum cut from an empty height level below n. */
+		[[nodiscard]] constexpr std::vector<uint8> label_gap_cut(std::vector<uint32> const &height,
+																 raw_vector<uint32> const &gap_next) {
+			auto const n = uint32(height.size());
+			// Search downward: long sink-distance chains usually leave n-1 empty.
+			uint32 k = n - 1;
+			while (k > 0 && gap_next[n + k] != n + k) --k;
+			atl_assert(k > 0); // the sink alone occupies level zero
+			// Valid labelling requires h(v) <= h(w)+1 on every residual arc v->w.
+			// An empty level k < n therefore leaves no residual arc from h>k to h<k.
+			// The source has height n and the sink height zero. Phase one ends with
+			// all remaining nonterminal excess at height n, hence on the high side.
+			// Phase two returns that excess to the source only along residual arcs
+			// inside the high side; its pushes cannot change flows across the cut.
+			// The resulting feasible flow saturates every outgoing cut edge and has
+			// zero flow on incoming cut edges, so its value equals the cut capacity.
+			// Such a gap exists: the unreachable source occupies n, leaving at most
+			// n-1 vertices to occupy the n levels below it.
+			std::vector<uint8> side(n);
+			for (uint32 v = 0; v < n; ++v) side[v] = uint8(height[v] > k);
+			return side;
+		}
+	}
+
 	namespace detail {
 		/**
 		 * @brief The HLPP engine both public entries share: push all excess
@@ -223,10 +277,11 @@ namespace atl::graph {
 		 * @param root Vertex toward which excess is drained.
 		 * @param still_a First vertex that never activates.
 		 * @param still_b Second vertex that never activates; excess reaching either stays there.
+		 * @param cut Optional phase-one label-gap certificate output, before draining back.
 		 */
 		template<flow_value F>
 		constexpr void push_relabel_drain(residual<F> &net, std::vector<F> &excess, vertex_id root, vertex_id still_a,
-										  vertex_id still_b) {
+										  vertex_id still_b, std::vector<uint8> *cut = nullptr) {
 			auto const n = uint32(net.offset.size() - 1);
 			std::vector<uint32> height(n, n), it(net.offset.begin(), net.offset.end() - 1);
 			std::vector<uint32> bucket_head(n, none);
@@ -376,6 +431,7 @@ namespace atl::graph {
 					}
 				}
 			}
+			if (cut != nullptr) *cut = label_gap_cut(height, gap_next);
 		}
 	}
 
@@ -457,6 +513,315 @@ namespace atl::graph {
 		}
 	}
 
+	namespace detail {
+		/** @brief Edge-id CSR residual borrowing endpoints and capacities, owning one flow per edge. */
+		template<flow_value F, typename EdgeList>
+		struct compact_residual {
+			EdgeList const &edges;			 ///< Input range, valid throughout the call.
+			std::vector<uint32> offset, arc; ///< CSR offsets and oriented edge ids.
+			std::vector<F> flow;			 ///< Owned per-input-edge flows.
+
+			/** @brief Build oriented edge ids and zero flows after checking sizes and edge preconditions. */
+			constexpr compact_residual(std::size_t n, EdgeList const &input) : edges(input) {
+				atl_assert(n < (std::size_t(1) << 31));
+				auto const m = checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
+				offset.assign(n + 1, 0);
+				for (auto const &e : edges) {
+					atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
+					++offset[graph::source(e) + 1];
+					++offset[graph::target(e) + 1];
+				}
+				for (std::size_t v = 0; v < n; ++v) offset[v + 1] += offset[v];
+				arc.resize(2 * m);
+				flow.assign(m, 0);
+				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
+				uint32 id = 0;
+				for (auto const &e : edges) {
+					arc[cursor[graph::source(e)]++] = id++;
+					arc[cursor[graph::target(e)]++] = id++;
+				}
+			}
+
+			/** @brief Read the caller's edge through its oriented id; value and proxy references are supported. */
+			[[nodiscard]] constexpr decltype(auto) edge(uint32 id) const {
+				return std::ranges::begin(edges)[std::ranges::range_difference_t<EdgeList const>(id / 2)];
+			}
+
+			/** @brief Head of a CSR slot's residual arc. */
+			[[nodiscard]] constexpr uint32 head(uint32 a) const {
+				uint32 const id = arc[a];
+				return id & 1 ? graph::source(edge(id)) : graph::target(edge(id));
+			}
+
+			/** @brief Tail of a CSR slot's residual arc. */
+			[[nodiscard]] constexpr uint32 tail(uint32 a) const {
+				uint32 const id = arc[a];
+				return id & 1 ? graph::target(edge(id)) : graph::source(edge(id));
+			}
+
+			/** @brief Forward or backward residual capacity computed from one input-edge flow. */
+			[[nodiscard]] constexpr F capacity(uint32 a) const {
+				uint32 const id = arc[a];
+				return id & 1 ? flow[id / 2] : F(graph::capacity(edge(id))) - flow[id / 2];
+			}
+
+			/** @brief Capacity of the paired arc, without storing a mate index. */
+			[[nodiscard]] constexpr F reverse_capacity(uint32 a) const {
+				uint32 const id = arc[a];
+				return id & 1 ? F(graph::capacity(edge(id))) - flow[id / 2] : flow[id / 2];
+			}
+
+			/** @brief Push through a slot by updating its input edge's flow. */
+			constexpr void push(uint32 a, F amount) {
+				uint32 const id = arc[a];
+				if (id & 1)
+					flow[id / 2] -= amount;
+				else
+					flow[id / 2] += amount;
+			}
+		};
+
+		/** @brief Baseline linked-gap HLPP over compact residual and region views. */
+		template<typename Net, flow_value F>
+		constexpr void compact_drain(Net &net, std::vector<F> &excess, vertex_id root, vertex_id still_a,
+									 vertex_id still_b, std::vector<uint8> *cut = nullptr) {
+			auto const n = uint32(net.offset.size() - 1);
+			std::vector<uint32> height(n, n), it(net.offset.begin(), net.offset.end() - 1);
+			std::vector<uint32> bucket_head(n, none);
+			// written before every read: entries on insertion, list heads by global_relabel
+			raw_vector<uint32> bucket_next(n), gap_next(std::size_t(2) * n), gap_prev(std::size_t(2) * n);
+			uint32 hi = 0, gap_highest = 0;
+
+			auto const enqueue = [&](uint32 v) {
+				bucket_next[v] = bucket_head[height[v]];
+				bucket_head[height[v]] = v;
+				hi = (std::max)(hi, height[v]);
+			};
+			auto const gap_insert = [&](uint32 v, uint32 h) {
+				gap_next[v] = gap_next[n + h];
+				gap_prev[v] = n + h;
+				gap_next[n + h] = v;
+				gap_prev[gap_next[v]] = v;
+				gap_highest = (std::max)(gap_highest, h);
+			};
+			auto const gap_erase = [&](uint32 v) {
+				gap_next[gap_prev[v]] = gap_next[v];
+				gap_prev[gap_next[v]] = gap_prev[v];
+			};
+			auto const push = [&](uint32 a, F amount) {
+				uint32 const w = net.head(a);
+				if (amount > 0 && excess[w] == 0 && w != still_a && w != still_b && height[w] < n)
+					enqueue(w);
+				net.push(a, amount);
+				excess[net.tail(a)] -= amount;
+				excess[w] += amount;
+			};
+
+			std::vector<uint32> queue;
+			queue.reserve(n);
+			auto const global_relabel = [&] {
+				std::ranges::fill(height, n); // unreachable to the root: dead
+				height[root] = 0;
+				queue.assign(1, root);
+				for (std::size_t at = 0; at < queue.size(); ++at) {
+					uint32 const w = queue[at];
+					for (uint32 a = net.offset[w]; a < net.offset[w + 1]; ++a) {
+						uint32 const x = net.head(a); // mate[a] is the arc x -> w
+						// the cheap label test first spares the scattered mate lookup
+						if (height[x] == n && x != root && net.reverse_capacity(a) > 0) {
+							height[x] = height[w] + 1;
+							queue.push_back(x);
+						}
+					}
+				}
+				std::ranges::fill(bucket_head, none);
+				for (uint32 h = 0; h < n; ++h) gap_next[n + h] = gap_prev[n + h] = n + h;
+				hi = gap_highest = 0;
+				for (uint32 v = 0; v < n; ++v) {
+					it[v] = net.offset[v];
+					if (height[v] < n) {
+						gap_insert(v, height[v]);
+						if (excess[v] > 0 && v != still_a && v != still_b) enqueue(v);
+					}
+				}
+			};
+			global_relabel();
+
+			uint32 lift = 0;
+			auto const discharge_pass = [&](uint32 u) {
+				auto const sweep = [&](uint32 from, uint32 to) {
+					for (uint32 a = from; a < to; ++a) {
+						if (net.capacity(a) <= 0) continue;
+						uint32 const hw = height[net.head(a)];
+						if (height[u] == hw + 1) {
+							push(a, (std::min)(excess[u], net.capacity(a)));
+							if (excess[u] == 0) {
+								it[u] = a;
+								return true;
+							}
+						} else if (hw + 1 < lift) {
+							lift = hw + 1;
+						}
+					}
+					return false;
+				};
+				lift = n;
+				return sweep(it[u], net.offset[u + 1]) || sweep(net.offset[u], it[u]);
+			};
+
+			// Highest-first order lets one unit at a time run down a chain
+			// that sits above the vertices still feeding it, which is
+			// quadratic on AK networks. After every 16n highest-first
+			// discharge attempts, a budget of n pops and height-cursor steps
+			// sweeps the heights downward instead;
+			// a vertex relabeled during the sweep waits for the next round,
+			// so excess arriving at a chain head merges before moving on.
+			uint32 relabels = 0, level = 0;
+			bool sweeping = false;
+			uint64 budget = uint64(16) * n;
+			for (;;) {
+				if (budget == 0) {
+					sweeping = !sweeping;
+					budget = sweeping ? uint64(n) : uint64(16) * n;
+					level = 0;
+				}
+				--budget;
+				while (hi > 0 && bucket_head[hi] == none) --hi;
+				if (sweeping) {
+					// cursor steps share the pop budget, so a sweep costs O(n)
+					while (level > 0 && bucket_head[level] == none) {
+						--level;
+						if (budget > 0) --budget;
+					}
+					if (level == 0) level = hi; // a round ended: restart from the top
+				} else {
+					level = hi;
+				}
+				uint32 const u = bucket_head[level];
+				if (u == none) break; // no live active vertex left
+				bucket_head[level] = bucket_next[u];
+				if (height[u] >= n) continue; // lifted to death while queued
+				while (excess[u] > 0 && !discharge_pass(u)) {
+					uint32 const prior_height = height[u];
+					gap_erase(u);
+					if (gap_next[n + prior_height] == n + prior_height) {
+						// gap: the whole stranded band above it dies at once
+						for (uint32 h = prior_height + 1; h <= gap_highest; ++h) {
+							for (uint32 v = gap_next[n + h]; v < n; v = gap_next[v]) height[v] = n;
+							gap_next[n + h] = gap_prev[n + h] = n + h;
+						}
+						gap_highest = prior_height - 1;
+						height[u] = n;
+						break;
+					}
+					if (lift >= n) {
+						height[u] = n; // no live target: dead
+						break;
+					}
+					height[u] = lift;
+					gap_insert(u, lift);
+					hi = (std::max)(hi, lift);
+					if (++relabels >= n) {
+						relabels = 0;
+						global_relabel();
+						level = 0;
+						break;
+					}
+					if (sweeping) {
+						enqueue(u);
+						break;
+					}
+				}
+			}
+			if (cut != nullptr) *cut = label_gap_cut(height, gap_next);
+		}
+
+		/** @brief Region-local CSR slots pointing into the original borrowed residual.
+		 * Capacities and input-edge flows are shared, so recovery needs no capacity
+		 * copy or copy-back and no reverse-arc index array. Outside heads are dead.
+		 */
+		template<typename Net>
+		struct compact_region {
+			Net &net;						  ///< Shared original residual.
+			std::vector<uint32> const &local; ///< Global-to-local vertex map.
+			std::vector<uint32> offset, arc;  ///< Region CSR offsets and original slots.
+			uint32 dead;					  ///< Extra unreachable vertex for outside heads.
+
+			/** @brief Build region CSR slots referring to the original residual, without capacity copies. */
+			constexpr compact_region(Net &network, std::vector<uint32> const &mapping, std::vector<uint32> const &vertices)
+				: net(network), local(mapping), offset(vertices.size() + 2, 0), dead(uint32(vertices.size())) {
+				std::size_t count = 0;
+				for (uint32 const v : vertices) count += net.offset[v + 1] - net.offset[v];
+				arc.reserve(count);
+				for (uint32 i = 0; i < dead; ++i) {
+					uint32 const v = vertices[i];
+					for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) arc.push_back(a);
+					offset[i + 1] = uint32(arc.size());
+				}
+				offset[dead + 1] = offset[dead];
+			}
+
+			/** @brief Head of a CSR slot's residual arc. */
+			[[nodiscard]] constexpr uint32 head(uint32 a) const {
+				uint32 const w = local[net.head(arc[a])];
+				return w == graph::none ? dead : w;
+			}
+
+			/** @brief Tail of a CSR slot's residual arc. */
+			[[nodiscard]] constexpr uint32 tail(uint32 a) const { return local[net.tail(arc[a])]; }
+
+			/** @brief Residual capacity in the shared original slot. */
+			[[nodiscard]] constexpr auto capacity(uint32 a) const { return net.capacity(arc[a]); }
+
+			/** @brief Paired residual capacity; arcs from the outside dead vertex remain empty. */
+			[[nodiscard]] constexpr auto reverse_capacity(uint32 a) const {
+				using F = decltype(net.capacity(arc[a]));
+				return head(a) == dead ? F(0) : net.reverse_capacity(arc[a]);
+			}
+
+			/** @brief Push through an original slot, updating the shared per-edge flow. */
+			template<typename F>
+			constexpr void push(uint32 a, F amount) { net.push(arc[a], amount); }
+		};
+
+		/** @brief Drain through a small closed region; fall back when its arc budget is exceeded. */
+		template<flow_value F, typename EdgeList>
+		constexpr bool compact_drain_region(compact_residual<F, EdgeList> &net, std::vector<F> &excess,
+											graph::vertex_id source, graph::vertex_id sink) {
+			auto const n = net.offset.size() - 1;
+			std::vector<uint32> local(n, graph::none), region{source};
+			local[source] = 0;
+			for (uint32 v = 0; v < n; ++v) {
+				if (v != sink && excess[v] > 0 && local[v] == graph::none) {
+					local[v] = uint32(region.size());
+					region.push_back(v);
+				}
+			}
+			std::size_t budget = net.arc.size() / 8;
+			for (std::size_t at = 0; at < region.size(); ++at) {
+				uint32 const v = region[at];
+				std::size_t const degree = net.offset[v + 1] - net.offset[v];
+				if (degree > budget) return false;
+				budget -= degree;
+				for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
+					uint32 const w = net.head(a);
+					if (net.capacity(a) > 0 && local[w] == graph::none) {
+						local[w] = uint32(region.size());
+						region.push_back(w);
+					}
+				}
+			}
+			if (local[sink] != graph::none) return false;
+			compact_region sub(net, local, region);
+			std::vector<F> sub_excess(region.size() + 1, 0);
+			for (std::size_t i = 0; i < region.size(); ++i) sub_excess[i] = excess[region[i]];
+			compact_drain(sub, sub_excess, 0, 0, 0);
+			for (std::size_t i = 0; i < region.size(); ++i) excess[region[i]] = sub_excess[i];
+			return true;
+		}
+
+	}
+
 	/**
 	 * @brief Maximum source-to-sink flow with per-edge flows and a minimum cut.
 	 * @tparam Flow Computation type; void selects the edge capacity type. It must
@@ -476,10 +841,11 @@ namespace atl::graph {
 	 * require every intermediate addition/subtraction to be representable exactly.
 	 * Dyadic inputs alone do not guarantee this at arbitrarily large magnitudes.
 	 * @return Owned result in input iteration order. edge_flow is feasible;
-	 * source_side is residual reachability from source, certifying a cut of value.
+	 * source_side certifies a minimum cut (no particular one); callers needing a
+	 * specific cut can search the residual graph themselves, see residual_capacity.
 	 * Self-loops carry zero. The input is neither modified nor retained.
 	 * @complexity O(n^2 sqrt(m) + nm + n) time (nm dominates only past n^2 arcs), O(n + m) heap storage and O(1) call stack.
-	 * Uses two highest-label push-relabel phases with gaps and global relabeling;
+	 * Uses up to two highest-label push-relabel phases with gaps and global relabeling;
 	 * no recursion per vertex, including on million-vertex paths. Allocation failures propagate.
 	 */
 	template<typename Flow = void, capacitated_edge_list EdgeList>
@@ -505,12 +871,17 @@ namespace atl::graph {
 			net.capacity[net.mate[a]] += net.capacity[a];
 			net.capacity[a] = 0;
 		}
-		detail::push_relabel_drain(net, excess, sink, source, sink);
-		if (!detail::drain_in_region(net, excess, source, sink))
+		detail::push_relabel_drain(net, excess, sink, source, sink, &r.source_side);
+		bool pending = false;
+		for (uint32 v = 0; v < n; ++v)
+			if (v != source && v != sink && excess[v] > 0) {
+				pending = true;
+				break;
+			}
+		if (pending && !detail::drain_in_region(net, excess, source, sink))
 			detail::push_relabel_drain(net, excess, source, source, sink);
 
 		r.value = excess[sink];
-		r.source_side = detail::source_side(net, source);
 		r.edge_flow = detail::edge_flows(net);
 		return r;
 	}
@@ -550,6 +921,114 @@ namespace atl::graph {
 			net.capacity[a] = 0;
 		}
 		detail::push_relabel_drain(net, excess, sink, source, sink);
+		return excess[sink];
+	}
+
+	/**
+	 * @brief Compact maximum source-to-sink flow with per-edge flows and a minimum cut.
+	 * @tparam Flow Computation type; void selects the edge capacity type. It must
+	 * model flow_value, be semiregular, accept implicit integer zero, and be constructible from scanned capacities.
+	 * bool is excluded because packed vector storage does not provide Flow references.
+	 * @tparam EdgeList Const random-access sized range of capacitated edges without lower bounds.
+	 * @param n Number of vertices; valid ids are [0, n), excluding none.
+	 * @param edges Directed edges; parallel edges and self-loops are supported.
+	 * @param source Source vertex.
+	 * @param sink Distinct sink vertex.
+	 * @pre source, sink < n < 2^31; at most UINT32_MAX/2 input edges;
+	 * endpoints < n and capacities nonnegative (asserted).
+	 * @pre Capacities convert exactly to Flow. Their sum over non-loop edges
+	 * leaving source fits `numeric_limits<Flow>::max()` (sum asserted).
+	 * Flow arithmetic and numeric_limits must model bounded real arithmetic.
+	 * Floating values and intermediate results must be finite; exact results
+	 * require every intermediate addition/subtraction to be representable exactly.
+	 * Dyadic inputs alone do not guarantee this at arbitrarily large magnitudes.
+	 * @return Owned result in input iteration order. edge_flow is feasible;
+	 * source_side certifies a minimum cut (no particular one); callers needing a
+	 * specific cut can search the residual graph themselves, see residual_capacity.
+	 * Self-loops carry zero. The input is neither modified nor retained.
+	 * Accesses endpoints and capacities through input edge ids, trading extra input
+	 * accesses for lower auxiliary memory. The edge list must remain valid and
+	 * unchanged during the call; the result owns its storage and retains no references.
+	 * @complexity O(n^2 sqrt(m) + nm + n) time (nm dominates only past n^2 arcs), O(n + m) heap storage and O(1) call stack.
+	 * Uses up to two highest-label push-relabel phases with gaps and global relabeling;
+	 * no recursion per vertex, including on million-vertex paths. Allocation failures propagate.
+	 */
+	template<typename Flow = void, capacitated_edge_list EdgeList>
+		requires(std::ranges::random_access_range<EdgeList const> && std::ranges::sized_range<EdgeList const>
+				 && detail::flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
+				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
+				 && !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>)
+	[[nodiscard]] constexpr auto max_flow_compact(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink) {
+		using F = detail::flow_t<Flow, EdgeList>;
+		atl_assert(source < n && sink < n && source != sink);
+		detail::compact_residual<F, EdgeList> net(n, edges);
+		max_flow_result<F> r;
+
+		std::vector<F> excess(n, 0);
+		// the preflow saturates every source arc at once, and that much
+		// excess can then gather at a single vertex
+		[[maybe_unused]] F saturated = 0;
+		for (uint32 a = net.offset[source]; a < net.offset[source + 1]; ++a) {
+			uint32 const w = net.head(a);
+			F const amount = net.capacity(a);
+			if (w == source || amount <= 0) continue;
+			atl_assert(amount <= (std::numeric_limits<F>::max)() - saturated && ((saturated += amount), true));
+			excess[w] += amount;
+			net.push(a, amount);
+		}
+		detail::compact_drain(net, excess, sink, source, sink, &r.source_side);
+		bool pending = false;
+		for (uint32 v = 0; v < n; ++v)
+			if (v != source && v != sink && excess[v] > 0) {
+				pending = true;
+				break;
+			}
+		if (pending && !detail::compact_drain_region(net, excess, source, sink))
+			detail::compact_drain(net, excess, source, source, sink);
+
+		r.value = excess[sink];
+		r.edge_flow = std::move(net.flow);
+		return r;
+	}
+
+	/**
+	 * @brief Compact maximum flow value using only the sink-directed preflow phase.
+	 * @tparam Flow Computation type, void for the capacity type; requirements as in atl::graph::max_flow.
+	 * @tparam EdgeList Const random-access sized range of capacitated edges without lower bounds.
+	 * @param n Number of vertices.
+	 * @param edges Directed capacity edges in stable iteration order.
+	 * @param source Source vertex.
+	 * @param sink Distinct sink vertex.
+	 * @pre All size, endpoint, conversion and arithmetic bounds of atl::graph::max_flow apply.
+	 * @return Maximum value, with no edge witness or cut certificate.
+	 * Accesses endpoints and capacities through input edge ids, trading extra input
+	 * accesses for lower auxiliary memory. The edge list must remain valid and
+	 * unchanged during the call; the result owns its storage and retains no references.
+	 * @complexity O(n^2 sqrt(m) + nm + n) time (nm dominates only past n^2 arcs), O(n + m) heap storage and O(1) call stack.
+	 */
+	template<typename Flow = void, capacitated_edge_list EdgeList>
+		requires(std::ranges::random_access_range<EdgeList const> && std::ranges::sized_range<EdgeList const>
+				 && detail::flow_network<detail::flow_t<Flow, EdgeList>, EdgeList>
+				 && !bounded_capacitated_edge<std::ranges::range_value_t<EdgeList const>>
+				 && !bounded_capacitated_edge<std::remove_cvref_t<std::ranges::range_reference_t<EdgeList const>>>)
+	[[nodiscard]] constexpr auto max_flow_compact_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink) {
+		using F = detail::flow_t<Flow, EdgeList>;
+		atl_assert(source < n && sink < n && source != sink);
+		detail::compact_residual<F, EdgeList> net(n, edges);
+
+		std::vector<F> excess(n, 0);
+		// the preflow saturates every source arc at once, and that much
+		// excess can then gather at a single vertex
+		[[maybe_unused]] F saturated = 0;
+		for (uint32 a = net.offset[source]; a < net.offset[source + 1]; ++a) {
+			uint32 const w = net.head(a);
+			F const amount = net.capacity(a);
+			if (w == source || amount <= 0) continue;
+			atl_assert(amount <= (std::numeric_limits<F>::max)() - saturated && ((saturated += amount), true));
+			excess[w] += amount;
+			net.push(a, amount);
+		}
+		detail::compact_drain(net, excess, sink, source, sink);
 		return excess[sink];
 	}
 
@@ -660,8 +1139,8 @@ namespace atl::graph {
 		 *        arcs in *both* directions (so feasibility is the true b-flow
 		 *        condition, not the folklore value >= 0 one), take any feasible
 		 *        flow, then push @p is_forward (maximize) or backward
-		 *        (minimize) in the shortcut-free residual. The final
-		 *        residual's reachability cut is the Gale-Hoffman certificate
+		 *        (minimize) in the shortcut-free residual. The augmentation's
+		 *        minimum-cut certificate gives the Gale-Hoffman equality
 		 *        either way.
 		 */
 		template<signed_flow_value F, capacitated_edge_list EdgeList>

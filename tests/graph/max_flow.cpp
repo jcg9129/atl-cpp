@@ -1,15 +1,20 @@
 #include <atl/experimental/graph/max_flow_variants.hpp>
 #include <atl/graph/concepts.hpp>
+#include <atl/types/int128.hpp>
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <deque>
+#include <forward_list>
 #include <limits>
 #include <random>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <vector>
+#include "../../benchmarks/graph/inputs.hpp"
 #include "../expect_abort.hpp"
 
 namespace g = atl::graph;
@@ -19,8 +24,8 @@ using atl::uint64;
 
 namespace {
 	/** @brief Feasibility and cut equality certify optimality by weak duality. */
-	template<g::signed_flow_value Flow>
-	void certify(std::size_t n, std::vector<g::flow_arc<Flow>> const &edges, g::vertex_id s,
+	template<g::signed_flow_value Flow, typename Capacity>
+	void certify(std::size_t n, std::vector<g::flow_arc<Capacity>> const &edges, g::vertex_id s,
 				 g::vertex_id t, g::max_flow_result<Flow> const &r) {
 		REQUIRE(r.edge_flow.size() == edges.size());
 		REQUIRE(r.source_side.size() == n);
@@ -28,7 +33,7 @@ namespace {
 		std::vector<Flow> net(n, 0);
 		for (std::size_t i = 0; i < edges.size(); ++i) {
 			REQUIRE(r.edge_flow[i] >= 0);
-			REQUIRE(r.edge_flow[i] <= edges[i].capacity);
+			REQUIRE(r.edge_flow[i] <= Flow(edges[i].capacity));
 			net[edges[i].from] -= r.edge_flow[i];
 			net[edges[i].to] += r.edge_flow[i];
 		}
@@ -41,11 +46,16 @@ namespace {
 		// edge empty has capacity == value: optimal
 		REQUIRE(r.source_side[s] == 1);
 		REQUIRE(r.source_side[t] == 0);
+		Flow cut_capacity = 0;
 		for (std::size_t i = 0; i < edges.size(); ++i) {
-			if (r.source_side[edges[i].from] && !r.source_side[edges[i].to])
-				REQUIRE(r.edge_flow[i] == edges[i].capacity);
-			if (!r.source_side[edges[i].from] && r.source_side[edges[i].to]) REQUIRE(r.edge_flow[i] == 0);
+			if (r.source_side[edges[i].from] && !r.source_side[edges[i].to]) {
+				REQUIRE(g::residual_capacity<Flow>(edges[i], r.edge_flow[i], edges[i].from) == 0);
+				cut_capacity += Flow(edges[i].capacity);
+			}
+			if (!r.source_side[edges[i].from] && r.source_side[edges[i].to])
+				REQUIRE(g::residual_capacity<Flow>(edges[i], r.edge_flow[i], edges[i].to) == 0);
 		}
+		REQUIRE(cut_capacity == r.value);
 	}
 }
 
@@ -103,7 +113,11 @@ TEST_CASE("max_flow: random networks are certified optimal", "[graph]") {
 	REQUIRE(is.value == ek.value);
 	certify(n, edges, s, t, is);
 
+	auto const compact = g::max_flow_compact(n, edges, s, t);
+	certify(n, edges, s, t, compact);
+	REQUIRE(g::max_flow_compact_value(n, edges, s, t) == compact.value);
 	auto const hl = g::max_flow(n, edges, s, t);
+	REQUIRE(compact.value == hl.value);
 	REQUIRE(hl.value == ek.value);
 	certify(n, edges, s, t, hl);
 
@@ -134,7 +148,11 @@ TEST_CASE("max_flow: mid-size networks with wide capacities are certified for ev
 	g::vertex_id t = g::vertex_id(rng() % n);
 	while (t == s) t = g::vertex_id(rng() % n);
 
+	auto const compact = g::max_flow_compact(n, edges, s, t);
+	certify(n, edges, s, t, compact);
+	REQUIRE(g::max_flow_compact_value(n, edges, s, t) == compact.value);
 	auto const hl = g::max_flow(n, edges, s, t);
+	REQUIRE(compact.value == hl.value);
 	certify(n, edges, s, t, hl);
 	auto const check = [&](g::max_flow_result<int64> const &r) {
 		REQUIRE(r.value == hl.value);
@@ -174,6 +192,8 @@ TEST_CASE("max_flow: dyadic floating-point capacities are exact", "[graph]") {
 		certify(n, edges, s, t, r);
 	};
 	check(g::max_flow(n, edges, s, t));
+	check(g::max_flow_compact(n, edges, s, t));
+	REQUIRE(g::max_flow_compact_value(n, edges, s, t) == want);
 	check(ex::max_flow_by_edmonds_karp(n, edges, s, t));
 	check(ex::max_flow_by_dinic(n, edges, s, t));
 	check(ex::max_flow_by_isap(n, edges, s, t));
@@ -194,6 +214,7 @@ TEST_CASE("max_flow: canonical networks", "[graph]") {
 		auto const both = solve(std::size_t(2), par, 0, 1);
 		REQUIRE(both.value == 5);
 		REQUIRE(both.edge_flow == std::vector<int>{2, 3});
+		certify(2, par, 0, 1, both);
 
 		std::vector<g::flow_arc<int>> dia{{0, 1, 10}, {0, 2, 10}, {1, 2, 1}, {1, 3, 10}, {2, 3, 10}};
 		auto const cross = solve(std::size_t(4), dia, 0, 3);
@@ -204,7 +225,7 @@ TEST_CASE("max_flow: canonical networks", "[graph]") {
 		auto const cut_off = solve(std::size_t(4), split, 0, 3);
 		REQUIRE(cut_off.value == 0);
 		REQUIRE(cut_off.edge_flow == std::vector<int>{0, 0});
-		REQUIRE(cut_off.source_side == std::vector<atl::uint8>{1, 1, 0, 0});
+		certify(4, split, 0, 3, cut_off);
 
 		std::vector<g::flow_arc<int>> loops{{0, 0, 9}, {0, 1, 2}, {1, 0, 5}};
 		auto const looped = solve(std::size_t(2), loops, 0, 1);
@@ -218,6 +239,7 @@ TEST_CASE("max_flow: canonical networks", "[graph]") {
 		certify(8, bip, 0, 7, match);
 	};
 	run([](std::size_t n, std::vector<g::flow_arc<int>> const &e, g::vertex_id s, g::vertex_id t) { return g::max_flow(n, e, s, t); });
+	run([](std::size_t n, std::vector<g::flow_arc<int>> const &e, g::vertex_id s, g::vertex_id t) { return g::max_flow_compact(n, e, s, t); });
 	run([](std::size_t n, std::vector<g::flow_arc<int>> const &e, g::vertex_id s, g::vertex_id t) { return ex::max_flow_by_edmonds_karp(n, e, s, t); });
 	run([](std::size_t n, std::vector<g::flow_arc<int>> const &e, g::vertex_id s, g::vertex_id t) { return ex::max_flow_by_dinic(n, e, s, t); });
 	run([](std::size_t n, std::vector<g::flow_arc<int>> const &e, g::vertex_id s, g::vertex_id t) { return ex::max_flow_by_isap(n, e, s, t); });
@@ -258,9 +280,12 @@ TEST_CASE("max_flow: million-vertex paths use heap storage", "[graph]") {
 		REQUIRE(std::ranges::all_of(result.edge_flow, [](int flow) { return flow == 1; }));
 		REQUIRE(result.source_side.size() == n);
 		REQUIRE(result.source_side.front() == 1);
-		REQUIRE(std::ranges::count(result.source_side, atl::uint8(1)) == 1);
+		REQUIRE(result.source_side.back() == 0);
+		certify(n, edges, 0, n - 1, result);
 	};
 	check(g::max_flow(n, edges, 0, n - 1));
+	check(g::max_flow_compact(n, edges, 0, n - 1));
+	REQUIRE(g::max_flow_compact_value(n, edges, 0, n - 1) == 1);
 	REQUIRE(g::max_flow_value(n, edges, 0, n - 1) == 1);
 	check(ex::max_flow_by_edmonds_karp(n, edges, 0, n - 1));
 	check(ex::max_flow_by_dinic(n, edges, 0, n - 1));
@@ -304,6 +329,10 @@ TEST_CASE("max_flow: AK networks are certified after the downward sweep rounds",
 			auto const result = g::max_flow(n, arcs, 0, 1);
 			REQUIRE(result.value == 2 * int64(k) + 3);
 			certify(n, arcs, 0, 1, result);
+			auto const compact = g::max_flow_compact(n, arcs, 0, 1);
+			REQUIRE(compact.value == result.value);
+			certify(n, arcs, 0, 1, compact);
+			REQUIRE(g::max_flow_compact_value(n, arcs, 0, 1) == result.value);
 			REQUIRE(g::max_flow_value(n, arcs, 0, 1) == 2 * int64(k) + 3);
 			std::ranges::reverse(arcs); // the same network in the opposite arc order
 		}
@@ -330,6 +359,10 @@ TEST_CASE("max_flow: excess behind a small cut drains back through its own regio
 		}
 		auto const result = g::max_flow(n, arcs, s, t);
 		certify(n, arcs, s, t, result);
+		auto const compact = g::max_flow_compact(n, arcs, s, t);
+		REQUIRE(compact.value == result.value);
+		certify(n, arcs, s, t, compact);
+		REQUIRE(g::max_flow_compact_value(n, arcs, s, t) == result.value);
 		REQUIRE(result.value == ex::max_flow_by_dinic(n, arcs, s, t).value);
 	}
 }
@@ -341,6 +374,10 @@ TEST_CASE("max_flow: exact dyadic arithmetic at the double significand bound", "
 	auto const r = g::max_flow(4, edges, 0, 3);
 	REQUIRE(r.value == 0x1p50 - 0.125);
 	certify(4, edges, 0, 3, r);
+	auto const compact = g::max_flow_compact(4, edges, 0, 3);
+	REQUIRE(compact.value == r.value);
+	certify(4, edges, 0, 3, compact);
+	REQUIRE(g::max_flow_compact_value(4, edges, 0, 3) == r.value);
 	REQUIRE(g::max_flow_value(4, edges, 0, 3) == r.value);
 	REQUIRE(ex::max_flow_by_edmonds_karp(4, edges, 0, 3).value == r.value);
 	REQUIRE(ex::max_flow_by_dinic(4, edges, 0, 3).value == r.value);
@@ -388,3 +425,183 @@ TEST_CASE("flow reductions: unrelated ADL capacity and lower functions are ignor
 	REQUIRE(g::bounded_max_flow<int>(2, edges, 0, 1)->value == 2);
 	REQUIRE(g::bounded_min_flow<int>(2, edges, 0, 1)->value == 1);
 }
+
+namespace {
+	/** @brief Check both representations and both value paths against Edmonds-Karp. */
+	template<typename F>
+	void certify_compact(std::size_t n, std::vector<g::flow_arc<F>> const &edges, g::vertex_id source, g::vertex_id sink) {
+		auto const reference = ex::max_flow_by_edmonds_karp(n, edges, source, sink);
+		certify(n, edges, source, sink, reference);
+		auto check = [&](auto const &result) {
+			REQUIRE(result.value == reference.value);
+			certify(n, edges, source, sink, result);
+			for (std::size_t i = 0; i < edges.size(); ++i)
+				if (edges[i].from == edges[i].to) REQUIRE(result.edge_flow[i] == 0);
+		};
+		check(g::max_flow(n, edges, source, sink));
+		check(g::max_flow_compact(n, edges, source, sink));
+		REQUIRE(g::max_flow_value(n, edges, source, sink) == reference.value);
+		REQUIRE(g::max_flow_compact_value(n, edges, source, sink) == reference.value);
+	}
+
+	template<typename R>
+	concept compact_accepts = requires(R const &edges) { g::max_flow_compact(2, edges, 0, 1); };
+
+	template<typename R>
+	concept compact_value_accepts = requires(R const &edges) { g::max_flow_compact_value(2, edges, 0, 1); };
+}
+
+static_assert(compact_accepts<std::vector<g::flow_arc<int>>>);
+static_assert(!compact_accepts<std::forward_list<g::flow_arc<int>>>);
+static_assert(!compact_value_accepts<std::forward_list<g::flow_arc<int>>>);
+static_assert(!compact_accepts<std::vector<g::bounded_flow_arc<int>>>);
+static_assert(!compact_accepts<std::vector<g::flow_arc<bool>>>);
+
+TEST_CASE("max_flow: label-gap and compact certificates on random multigraphs", "[graph]") {
+	std::mt19937_64 rng(20261219);
+	for (int trial = 0; trial < 100; ++trial) {
+		auto const n = std::size_t(2 + rng() % 180);
+		std::vector<g::flow_arc<int64>> edges;
+		for (std::size_t j = 0, m = rng() % (8 * n); j < m; ++j)
+			edges.push_back({g::vertex_id(rng() % n), g::vertex_id(rng() % n), int64(rng() % (uint64(1) << (trial % 2 ? 45 : 4)))});
+		auto const source = g::vertex_id(rng() % n);
+		auto const sink = g::vertex_id((source + 1 + rng() % (n - 1)) % n);
+		certify_compact(n, edges, source, sink);
+		if (trial < 20) {
+			std::vector<g::flow_arc<double>> dyadic;
+			std::vector<g::flow_arc<float>> integral_float;
+			for (auto const &edge : edges) {
+				dyadic.push_back({edge.from, edge.to, double(edge.capacity % 64) / 8});
+				integral_float.push_back({edge.from, edge.to, float(edge.capacity % 16)});
+			}
+			certify_compact(n, dyadic, source, sink);
+			certify_compact(n, integral_float, source, sink);
+		}
+	}
+}
+
+TEST_CASE("max_flow: label-gap and compact certificates on structured networks", "[graph]") {
+	auto check = [](atl_bench::max_flow_input input) {
+		for (int order = 0; order < 2; ++order) {
+			certify_compact(input.vertex_count, input.arcs, input.source, input.sink);
+			std::ranges::reverse(input.arcs);
+		}
+	};
+	check(atl_bench::washington_dinic_killer(258));
+	check(atl_bench::washington_goldberg_killer(81));
+	check(atl_bench::ak(300));
+	check(atl_bench::ac(80, 13502460));
+	check(atl_bench::washington_rlg(8, 40, 10000, 13502460));
+	check(atl_bench::washington_line(40, 4, 12, 13502460));
+	check(atl_bench::genrmf(4, 8, 1, 10000, 13502460));
+	std::vector<g::flow_arc<int64>> edges{{0, 0, 17}, {0, 1, 1'000'000}, {1, 2, 1}, {2, 1, 9}, {0, 1, 0}};
+	for (g::vertex_id v = 2; v < 1999; ++v) edges.push_back({v, v + 1, 100});
+	certify_compact(2000, edges, 0, 1999);
+	certify_compact<int64>(2, {}, 0, 1);
+	certify_compact<int64>(6, {{0, 1, 0}, {0, 0, 3}, {2, 3, 5}, {4, 5, 0}}, 0, 5);
+}
+
+TEST_CASE("max_flow: compact ranges and widened arithmetic", "[graph]") {
+	std::vector<g::flow_arc<int>> const edges{{0, 1, 10}, {1, 2, 4}, {0, 2, 2}};
+	std::forward_list<g::flow_arc<int>> const forward(edges.begin(), edges.end());
+	REQUIRE(g::max_flow<int64>(3, forward, 0, 2).value == 6);
+	certify(3, edges, 0, 2, g::max_flow<int64>(3, forward, 0, 2));
+	REQUIRE(g::max_flow_value<int64>(3, forward, 0, 2) == 6);
+	auto const view = std::span(edges);
+	REQUIRE(g::max_flow_compact<int64>(3, view, 0, 2).value == 6);
+	certify(3, edges, 0, 2, g::max_flow_compact<int64>(3, view, 0, 2));
+	REQUIRE(g::max_flow_compact_value<int64>(3, view, 0, 2) == 6);
+	std::deque<g::flow_arc<int>> const noncontiguous(edges.begin(), edges.end());
+	REQUIRE(g::max_flow_compact<int64>(3, noncontiguous, 0, 2).value == 6);
+	certify(3, edges, 0, 2, g::max_flow_compact<int64>(3, noncontiguous, 0, 2));
+	REQUIRE(g::max_flow_compact_value<int64>(3, noncontiguous, 0, 2) == 6);
+	auto const by_value = edges | std::views::transform([](auto edge) { return edge; });
+	REQUIRE(g::max_flow_compact<int64>(3, by_value, 0, 2).value == 6);
+	certify(3, edges, 0, 2, g::max_flow_compact<int64>(3, by_value, 0, 2));
+	REQUIRE(g::max_flow_compact_value<int64>(3, by_value, 0, 2) == 6);
+	REQUIRE(g::max_flow_compact(2, std::vector<g::flow_arc<int>>{{0, 1, 3}}, 0, 1).edge_flow == std::vector<int>{3});
+
+	atl::int128 const huge = atl::int128(1) << 90;
+	certify_compact<atl::int128>(4, {{0, 1, huge}, {0, 2, huge}, {1, 3, huge - 1}, {2, 3, huge}}, 0, 3);
+}
+
+TEST_CASE("max_flow: compact and default share asserted preconditions", "[graph]") {
+	std::array<g::flow_arc<int>, 0> const empty{};
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow(2, empty, 0, 0); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_value(2, empty, 0, 0); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact(2, empty, 0, 0); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value(2, empty, 0, 0); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact((std::numeric_limits<std::size_t>::max)(), empty, 0, 1); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value((std::numeric_limits<std::size_t>::max)(), empty, 0, 1); }));
+	auto const excessive = std::views::iota(uint64(0), uint64(1) << 31)
+						 | std::views::transform([](uint64) { return g::flow_arc<int>{0, 1, 1}; });
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact(2, excessive, 0, 1); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value(2, excessive, 0, 1); }));
+	std::vector<g::flow_arc<int>> const invalid{{0, 2, 1}};
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact(2, invalid, 0, 1); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value(2, invalid, 0, 1); }));
+	std::vector<g::flow_arc<int>> const negative{{0, 1, -1}};
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact(2, negative, 0, 1); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value(2, negative, 0, 1); }));
+	int64 const huge = 5'000'000'000'000'000'000LL;
+	std::vector<g::flow_arc<int64>> const overflowing{{0, 1, huge}, {0, 2, huge}, {1, 3, 7}, {2, 3, 8}};
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact(4, overflowing, 0, 3); }));
+	REQUIRE(atl_test::aborts([&] { (void)g::max_flow_compact_value(4, overflowing, 0, 3); }));
+}
+
+namespace residual_capacity_audit {
+	/** @brief Lower-bounded edge accessed entirely through graph_traits. */
+	struct edge {
+		g::vertex_id start, finish; ///< Endpoints.
+		unsigned minimum, maximum;	///< Capacity bounds.
+	};
+}
+
+template<>
+struct atl::graph::graph_traits<residual_capacity_audit::edge> {
+	/** @brief Source endpoint. */
+	static constexpr auto source(residual_capacity_audit::edge const &e) { return e.start; }
+
+	/** @brief Target endpoint. */
+	static constexpr auto target(residual_capacity_audit::edge const &e) { return e.finish; }
+
+	/** @brief Upper bound. */
+	static constexpr auto capacity(residual_capacity_audit::edge const &e) { return e.maximum; }
+
+	/** @brief Lower bound. */
+	static constexpr auto lower(residual_capacity_audit::edge const &e) { return e.minimum; }
+};
+
+TEST_CASE("residual_capacity: directions, self-loops, bounds and computation types", "[graph]") {
+	constexpr g::flow_arc<int> plain{1, 2, 9};
+	static_assert(g::residual_capacity(plain, 4, 1) == 5);
+	static_assert(g::residual_capacity(plain, 4, 2) == 4);
+	static_assert(std::same_as<decltype(g::residual_capacity<int64>(plain, 4, 1)), int64>);
+	REQUIRE(g::residual_capacity(plain, 9, 1) == 0);
+	REQUIRE(g::residual_capacity(plain, 0, 2) == 0);
+	constexpr g::flow_arc<int> loop{1, 1, 9};
+	static_assert(g::residual_capacity(loop, 4, 1) == 5);
+	constexpr g::bounded_flow_arc<int> bounded{1, 2, 3, 9};
+	static_assert(g::residual_capacity(bounded, 4, 1) == 5);
+	static_assert(g::residual_capacity(bounded, 4, 2) == 1);
+	constexpr g::bounded_flow_arc<int> bounded_loop{1, 1, 3, 9};
+	static_assert(g::residual_capacity(bounded_loop, 4, 1) == 5);
+	constexpr residual_capacity_audit::edge adapted{1, 2, 3, 9};
+	static_assert(g::residual_capacity<int64>(adapted, 4, 1) == 5);
+	static_assert(g::residual_capacity<int64>(adapted, 4, 2) == 1);
+	constexpr g::bounded_flow_arc<unsigned> wide{1, 2, 3'000'000'000u, 4'000'000'000u};
+	static_assert(g::residual_capacity<int64>(wide, int64(3'500'000'000), 1) == 500'000'000);
+	static_assert(g::residual_capacity<int64>(wide, int64(3'500'000'000), 2) == 500'000'000);
+	constexpr g::flow_arc<double> floating{0, 1, 1.5};
+	static_assert(g::residual_capacity(floating, 0.5, 0) == 1.0);
+	static_assert(g::residual_capacity(floating, 0.5, 1) == 0.5);
+	REQUIRE(atl_test::aborts([&] { (void)g::residual_capacity(plain, 4, 0); }));
+}
+
+static_assert([] {
+	std::array<g::flow_arc<int>, 3> const edges{{{0, 1, 9}, {1, 2, 3}, {0, 2, 2}}};
+	auto const result = g::max_flow_compact(3, edges, 0, 2);
+	return result.value == 5 && result.source_side[0] && !result.source_side[2]
+		&& result.edge_flow[0] == 3 && result.edge_flow[1] == 3 && result.edge_flow[2] == 2
+		&& g::max_flow_compact_value(3, edges, 0, 2) == 5;
+}());
