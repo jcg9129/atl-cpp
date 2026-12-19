@@ -8,14 +8,10 @@
 namespace atl::graph::detail {
 	struct forest_builtin_sort {};
 
-	// Preserve addressable member weights: graph::weight intentionally copies
-	// scalar members to support bit-fields. Trait accessors retain precedence.
+	// graph::weight copies scalar weights (so bit-fields work) and references the rest.
 	template<typename E>
 	constexpr decltype(auto) forest_project_weight(E const &e) {
-		if constexpr (!detail::traits_weight<E> && requires { &e.weight; })
-			return (e.weight);
-		else
-			return graph::weight(e);
+		return graph::weight(e);
 	}
 
 	template<typename R>
@@ -36,9 +32,10 @@ namespace atl::graph::detail {
 		}
 	};
 
+	// Any random-access range is projected in place: weights are returned by value unless
+	// both the record and graph::weight's result are lvalues.
 	template<typename R>
-	concept forest_projectable_range = std::ranges::random_access_range<R const>
-									&& (!std::is_lvalue_reference_v<std::ranges::range_reference_t<R const>> || forest_reference_weight_v<R>);
+	concept forest_projectable_range = std::ranges::random_access_range<R const>;
 
 	template<typename R>
 	using forest_materialized_t = std::vector<arc<list_weight_t<R>>>;

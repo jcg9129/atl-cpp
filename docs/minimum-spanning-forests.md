@@ -130,7 +130,7 @@ kruskal(vertex_id n, R const &edges, std::vector<vertex_id> &out,
 These overloads require weights ordered by `std::ranges::less`, including its
 `std::totally_ordered` requirement. The internal `detail::kruskal_sorter<Sorter, R>`
 concept tests lvalue invocation with `std::span<vertex_id>`, `std::ranges::less`,
-and the actual weight projection types for indexed and materialized input.
+and the actual weight projection types for in-place and materialized input.
 `detail::forest_sorter_input` combines that with the ordinary input and sum
 requirements. The sorter need not be copyable or movable; its return value is ignored.
 
@@ -143,10 +143,9 @@ std::invoke(sorter, std::span<vertex_id>(ids), std::ranges::less{}, weight_of);
 
 The span is passed as a prvalue and `weight_of` as an lvalue. `weight_of(id)`
 returns either `W const&` or `W`; which one is unspecified, so sorters should
-accept both (the standard range algorithms do). Addressable member
-weights are referenced directly; lvalue records with value-returning trait
-accessors or bit-field weights materialize once so the projection can safely
-return a reference. The built-in comparator overload keeps its indexed path. The sorter is
+accept both (the standard range algorithms do). Random-access input is
+projected in place: scalar weights (including bit-fields) are returned by
+value, other weights by reference when the record is an lvalue. The sorter is
 invoked as an lvalue. The span and projection are valid only during the call.
 Empty input and `n <= 1` skip the sorter; singleton forward input does not
 materialize records and still validates endpoints in debug builds.

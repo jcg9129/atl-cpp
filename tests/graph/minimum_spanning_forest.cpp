@@ -839,7 +839,7 @@ namespace {
 	[[maybe_unused]] auto const weight_less = [](int a, int b) { return a < b; };
 	using projection = g::detail::forest_weight_projection<edges>;
 	static_assert(std::copyable<projection>);
-	static_assert(std::same_as<std::invoke_result_t<projection, id>, int const &>);
+	static_assert(std::same_as<std::invoke_result_t<projection, id>, int>);
 	static_assert(g::detail::kruskal_sorter<counting_sorter, edges>);
 	static_assert(g::detail::kruskal_sorter<counting_sorter &, edges>);
 	static_assert(g::detail::kruskal_sorter<decltype(std::ranges::sort), edges>);
@@ -1154,7 +1154,7 @@ TEST_CASE("spanning forests: reconstruction reserves the merge bound and emits c
 	REQUIRE(sparse.roots.back() == 1001);
 }
 
-TEST_CASE("spanning forests: sorter projections safely reference materialized bit fields", "[graph]") {
+TEST_CASE("spanning forests: sorter projections copy bit-field weights", "[graph]") {
 	struct bit_edge {
 		id from;
 		id to;
@@ -1163,7 +1163,7 @@ TEST_CASE("spanning forests: sorter projections safely reference materialized bi
 
 	std::array<bit_edge, 3> list{{{0, 1, 3}, {1, 2, 1}, {0, 2, 2}}};
 	auto sorter = [](auto ids, auto comp, auto proj) {
-		static_assert(std::same_as<std::invoke_result_t<decltype(proj), id>, unsigned const &>);
+		static_assert(std::same_as<std::invoke_result_t<decltype(proj), id>, unsigned>);
 		std::ranges::stable_sort(ids, comp, proj);
 	};
 	REQUIRE(g::kruskal<int>(3, list, sorter).total == 3);
