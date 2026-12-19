@@ -90,13 +90,128 @@ Expected stdout:
 ## Complexity
 
 Write L and R for the side counts, m for input edges, and q for closure edges.
-With V=L+R, the uncapped auction has a conservative O(V²(V+m)) worst-case
-bound; its layered finish is O(V + m sqrt(V)). Storage is O(V+m). Each finite
-bid increases one left level, global relabeling never lowers valid levels,
-and finite levels remain O(V), bounding bids by O(V²). This conservative bound
-does not claim the tighter bound of auction algorithms that cap their bidding phase.
+With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
+storage. Two independent resumable engines share the immutable CSR:
+
+- A uses main's uncapped right-first auction, with FIFO bidder order,
+  first-minimum tie selection and vertex-period global relabels. Half-distance
+  storage preserves every decision of the uncapped auction.
+- B uses left-first greedy initialization followed by textbook forward
+  Hopcroft-Karp with a globally shortest free-right cutoff.
+
+A runs alone for a fixed initial allowance S. If it remains unfinished, B
+allocates its own matching, and the scheduler alternates B and A at a fixed
+A:B work ratio r:1. Geometric slices grow by a fixed factor. These constants
+are independent of adjacency, density, degree distribution and intermediate
+matching progress. The first engine to finish supplies the result; no matching
+or scratch is transferred between engines. B allocates its search scratch only
+if greedy initialization fails to reach the cardinality limit or match every
+nonisolated left. Its id list uses 32-bit vertex ids. Left ids are implicit
+only when every left is nonisolated. If exactly one left is isolated, a
+stored missing id maps active positions directly to vertex ids without visiting
+that isolated row in a phase. For multiple isolated lefts, B stores their ids
+instead of active ids when their count is at most a quarter of the active
+count; sequential active positions skip these gaps.
+The public CSR builder returns a single edge directly when its nonisolated
+counts prove a cardinality bound of one.
+
+A unit charges an edge inspection or a vertex, queue or stack operation,
+including relabel initialization. Long rows reserve chunks outside the edge
+loop. The first consecutive right bidders reserve an affordable CSR prefix
+using offset differences, with resumable state only for its boundary row.
+The reservation interval is bounded by the remaining units, so one-unit slices
+require constant reservation work.
+Every traversal and path flip has explicit persistent state and can
+pause within a row or an augmenting path. Completion checks that need no work
+are recognized before suspension. Allocation and initial array setup cost O(V),
+separately from charged search work. The optional internal observer identifies
+whether B started, the winning engine and charged work per slice. Greedy work
+has its own hook; the legacy auction/relabel hook reports whole-row estimates,
+while `engine_work` reports actual charged work. The public API has no
+scheduler or algorithm policy parameters. All internal observer hooks must
+return normally; throwing hooks do not have a recovery guarantee.
+
+Let A and B also denote the charged work each engine needs alone. Apart from
+initial array setup and final-slice rounding, total work is bounded by
+
+```
+min((1 + 1/r) A + S, (r + 1) B + S).
+```
+
+B runs first within each pair of slices. If B finishes, A has received at most
+r times B's work plus its initial allowance. If A finishes, B is at most one
+slice ahead of its proportional share. The explicit rounding term is at most
+one final B slice; geometric growth bounds it by a constant fraction of prior
+work plus the first slice and integer rounding. Thus the race preserves a
+comparison to its standalone uncapped auction on every graph, including
+families where both former capped racers needed many HK phases. This is a
+charged-work statement; instruction comparisons with main also depend on
+each engine's cost per unit.
+
+A starts with exact zero labels, omitting the redundant relabel before any
+bid, and relabels after each vertex-count period of queue pops. There is no
+edge-work trigger, auction cap or HK handoff. Outside an in-progress global
+relabel, labels are nondecreasing lower bounds on half the alternating
+distance from free lefts; a finite stale label does not guarantee current
+reachability. A shortest alternating path to a reachable left is simple and
+traverses at most L-1 matched edges. Thus a half-distance lower bound at least
+L proves unreachability. Labels are unsaturated: bidding selects the first
+minimum finite label and raises it by one; a free left keeps label zero.
+Finite labels at or above L remain eligible to preserve FIFO pops and relabel
+timing. A completed relabel sets finite labels to at most L-1, and each of the
+next L+R pops increases the largest finite label by at most one. Finite labels
+therefore remain at most 2L+R-1. When 2L+R <= UINT32_MAX, labels use uint32
+with UINT32_MAX as infinity; otherwise they use uint64 with UINT64_MAX as
+infinity. Width selection happens outside search loops. During a suspended
+global relabel, labels are partially initialized BFS workspace and the
+lower-bound invariant need not hold. An unmatched right discarded because all
+its neighbors have infinite labels cannot reach a free left. When the
+free-right queue empties, no augmenting path remains. Reaching the minimum of
+the two side counts and the edge count also proves maximum cardinality. The
+public CSR construction counts nonisolated vertices during its existing prefix
+sums and tightens that limit further. Closure matching obtains the same counts
+while building its transpose. An engine with a zero cardinality limit
+constructs only its result arrays. The terminal HK verification in main
+therefore needs no augmentations and is unnecessary here. A reserves its left
+queue at the first relabel, before changing relabel state. Allocation failure
+preserves its completed bidding progress so that the engine can resume. Later
+relabels reuse the queue, level and ring buffers. A alone has main's
+conservative O(V²(V+m)) bound; the scheduler's worst-case bound comes from B.
+
+B counts nonisolated lefts during greedy. With multiple isolated lefts, it
+collects active ids or, for a dense active set, the smaller list of isolated
+ids. With one isolated left, active positions skip its stored id; with none,
+ids are implicit. Each phase visits only nonisolated lefts. It then runs
+forward BFS and current-edge DFS. BFS stops at the globally shortest
+free-right layer, and DFS augments exclusively at that terminal layer. There
+is no permanent retirement or reverse reachability pass. Each phase finds a
+maximal collection of vertex-disjoint shortest augmenting paths, so the
+shortest length strictly increases. After O(sqrt(V)) phases, each augmenting
+path uses Omega(sqrt(V)) vertices. The symmetric difference with a maximum
+matching then contains only O(sqrt(V)) disjoint augmenting paths, so at most
+that many more productive phases remain. Each phase scans edges a constant
+number of times over at most m nonisolated lefts. The initial scans cost O(V).
+Phase initialization and root selection visit only active lefts; skipping a
+stored gap list also costs O(active), because the gap count is at most a
+quarter of the active count. B consequently takes O(V + m sqrt(V)) time,
+including greedy initialization. Since B receives a fixed positive work share
+after a fixed prefix, the race has the same worst-case bound. Both engines use
+O(V) scratch beyond the shared CSR. A owns two pair arrays, width-selected
+half-distance labels, a deferred left queue and a right ring. B adds two
+independent pair arrays and, only when HK is necessary, arrays for the
+queue/stack, distances and current edges. Both engines use 16-bit queue
+entries when all left ids fit below the 16-bit sentinel. B uses 16-bit
+distances when L-1 or R is below that sentinel: a simple path to a reached
+left uses at most min(L-1, R) matched edges. Other buffers retain 32-bit
+entries. Current-edge offsets remain 32-bit. A 32-bit active-id or gap-id list
+is added only when more than one left is isolated. Search loops use typed
+views with no per-access representation selection. B's queue is sized for
+nonisolated lefts; its id list uses the selected count. After the first
+relabel and HK setup, subsequent phases require no allocations. Searches and
+path flips use explicit heap stacks.
+
 The three matching companions take O(L + R + m) time and storage. Path cover
-has matching's bound with L=R=n. Reconstruction takes O(n) time and storage.
+takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
 
 Chain cover dispatches using only the vertex and input edge counts. Closure
 is selected when the input has at least n²/9 edges (about two ninths of all
@@ -111,7 +226,7 @@ O(n+m) heap storage. This includes O(m+n²) time for flow decomposition. It
 avoids storing reachability, so a long chain still uses linear storage.
 
 The closure branch takes conservative
-O(n + m + (n+m) ceil(n/64) + n²(n+q)) time and
+O(n + m + (n+m) ceil(n/64) + q sqrt(n)) time and
 O(n ceil(n/64) + m + q) heap storage. Materializing q closure edges is part of
 the cost, even when the bitset computation is cheap. Matching stores both CSR
 directions, with two uint32 targets per closure edge; the closure bitset is
@@ -148,46 +263,46 @@ Documented only: iteration remains stable through a call, and a supplied
 matching is valid, mutually consistent and maximum for that graph. Its size
 field must agree with its pairs. The cover-size assertion detects a nonmaximum
 **valid** matching; it does not validate arbitrary malformed arrays. Reconstruct
-only unmodified links describing a partition. Auction levels and relabel
-periods use uint64; between relabels levels are below 4L+2R+2. No arithmetic
-assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
+only unmodified links describing a partition. Auction relabel periods use
+uint64; labels use unsaturated uint32 or uint64 half-distances, with the
+width selected from the finite-label bound above. Bidding ignores only
+infinite labels.
+No arithmetic assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
 ## Measured performance
 
-`benchmarks/graph/bipartite_matching.cpp` measures a complete matching including
-adjacency construction. The library uses auction bidding plus a Hopcroft-Karp
-finish; contenders use greedy Hopcroft-Karp, per-root Kuhn, pass-structured
-Kuhn, a full bid scan, a scan stopping at level zero, or a max_flow reduction.
-The max_flow comparison includes its network construction and certificate.
+`benchmarks/graph/bipartite_matching.cpp` measures complete matching,
+including adjacency construction, against the standalone matching contenders
+and a max-flow reduction. `benchmarks/graph/dag_cover.cpp` also isolates
+matching on the closure's prebuilt CSR. Input order and which engine finishes
+can affect performance even when cardinality is identical. Compare the same
+operation and input across implementations; include allocation counts and
+separate setup from matching when interpreting profiles.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+Intel Xeon Platinum 8280 (4 vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-19.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain).
+Minimum of the per-run means, milliseconds; 25 samples per row.
 
 | shape | library | by bid scan full | by bid scan level zero | by kuhn passes | by hopcroft karp | by kuhn | by max flow |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| random L=R=1e5 m=2e5 | 11.2 / 12.6 | 10.8 / 11.8 | 12.7 / 12.8 | 14 / 13.9 | 14.1 / 13.9 | 10.6 / 10.1 | 72.3 / 55.3 |
-| band L=R=66000 | 1.7 / 2 | 1.5 / 1.8 | 1.1 / 1.6 | 0.528 / 0.767 | 0.5 / 0.703 | 0.513 / 0.705 | 15.1 / 18.1 |
-| line L=R=1e5 | 1.3 / 1.8 | 1.2 / 1.6 | 1.1 / 1.7 | 0.504 / 0.698 | 0.453 / 0.684 | 0.467 / 0.666 | 7.8 / 9.9 |
-| augmented cycle L=R=66000 | 26.1 / 31.5 | 24 / 28.5 | 32.3 / 34.4 | 305 / 320 | 303 / 338 | 1220 / 1280 | 547 / 509 |
-| skewed L=1e5 R=1e3 | 3 / 3.3 | 3.1 / 3.2 | 2.9 / 3 | 2.3 / 2.4 | 2.4 / 2.4 | 351 / 445 | 22.9 / 23 |
-| dense L=R=3000 m=1e6 | 4 / 4.4 | 3.7 / 3.8 | 3 / 3.3 | 1.2 / 1.7 | 1.8 / 2.3 | 1.4 / 1.7 | 56.5 / 56.2 |
-| dense L=R=3000 m=3e6 | 20.4 / 23.2 | 19 / 20.2 | 17.8 / 18.7 | 8.2 / 8.4 | 9.3 / 9.6 | 8.3 / 7.8 | 199 / 209 |
-| complete L=R=2000 | 14.7 / 18.8 | 12.7 / 16 | 11.8 / 15.3 | 4.7 / 6.9 | 4.8 / 6.4 | 4.8 / 5.4 | 274 / 326 |
+| random L=R=1e5 m=2e5 | 16.1 | 19.7 | 22.4 | 20.3 | 20 | 14.4 | 122 |
+| band L=R=66000 | 2.3 | 3.1 | 2.6 | 1.2 | 1.1 | 1.2 | 29.5 |
+| line L=R=1e5 | 1.4 | 2.2 | 2.4 | 1.1 | 0.965 | 1.1 | 14.3 |
+| augmented cycle L=R=66000 | 40.3 | 39.9 | 47 | 407 | 466 | 1669 | 1389 |
+| skewed L=1e5 R=1e3 | 2.1 | 4.9 | 4.7 | 3.8 | 3.6 | 987 | 48.2 |
+| dense L=R=3000 m=1e6 | 14.4 | 15 | 13.9 | 4.8 | 6.2 | 5.2 | 97.4 |
+| dense L=R=3000 m=3e6 | 70.6 | 77 | 75.7 | 26.6 | 29.7 | 26.9 | 359 |
+| complete L=R=2000 | 50.3 | 54.2 | 54 | 17.2 | 18.8 | 17.5 | 490 |
+| parallel stars L=4e4 R=2 m=8e4 | 0.346 | 980 | 1440 | 0.537 | 0.482 | 0.521 | 3.4 |
 
-The augmented-cycle library row is 303/26.1 = 11.61 times faster than
-Hopcroft-Karp plain (338/31.5 = 10.73 native), but loses to the full bid
-scan (26.1/31.5 versus 24/28.5 ms). On dense m=3e6 it loses to
-Hopcroft-Karp by 20.4/9.3 = 2.19 times plain and 23.2/9.6 = 2.42 native.
-The level-zero scan loses to the library on random inputs (12.7/12.8 versus
-11.2/12.6 ms) and augmented cycles (32.3/34.4 versus 26.1/31.5 ms), but
-beats it on band, line, skewed, dense and complete inputs. Per-pass Kuhn
-takes 2.3/2.4 ms on skewed sides versus per-root Kuhn's 351/445 ms; the
-library takes 3/3.3 ms. The library also loses to per-root Kuhn on random
-inputs (11.2/12.6 versus 10.6/10.1 ms). Band and line favor the pure
-matching contenders, as do dense and complete graphs.
+The bid scans are auction-only contenders; on parallel stars they take
+980 and 1440 ms against the library's 0.346 ms, which is the family the
+greedy plus Hopcroft-Karp engine exists for. Augmented cycles favor the
+auction engine: Hopcroft-Karp takes 466 ms against the library's 40.3 ms.
+The library still loses to the pure Hopcroft-Karp and Kuhn contenders on
+band, line, dense and complete inputs (dense m=3e6: 70.6 versus 26.6 ms for
+per-pass Kuhn), and to per-root Kuhn on random inputs (16.1 versus 14.4 ms).
 
 ### DAG closure and chain covers
 
@@ -198,7 +313,7 @@ DFS. It also isolates two-direction matching CSR construction, matching and
 independent-set stages, and complete chain covers sharing CSR or rebuilding
 from arc lists. Inputs are constructed outside the timed regions.
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -213,7 +328,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | by floyd warshall | 9.1 | 17.8 | 18 | not measured yet | not measured yet | not measured yet |
 | by dfs | 9.2 | 92.6 | 7 | not measured yet | not measured yet | not measured yet |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -237,7 +352,7 @@ shapes; DFS takes 8.9, 89.5 and 6.9 ms respectively. Plain sparse closure
 favors topological bitsets over the library (0.773 versus 0.812 ms); native
 favors the library (0.628 versus 0.68 ms).
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -256,7 +371,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | bare chain n=5000 | 115 / 108 | 222 / 217 |
 | complete n=2000 | 9.5 / 9.4 | 31.1 / 31.9 |
 
-AMD EPYC-Milan (Hetzner ccx23, 4 dedicated vCPU), x86-64 Linux,
+AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
 GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-25.
 Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
 `-march=native -O2 -g -DNDEBUG -std=c++23` (native).
@@ -280,10 +395,10 @@ Reached-target skipping saves a whole bitset-row OR when its target's
 finished row is already contained. Shared CSR also avoids constructing the
 same closure adjacency for matching and cover separately.
 
-Random, skewed and dense matching comparisons include rows that vary
-between runs (spreads up to 1.58x); the quoted minima alone do not establish
-stable rankings there. Several chain-cover and stage rows also vary,
-with spreads up to 1.60x.
+The DAG closure, chain-cover and stage tables were measured before the
+current matching engines; their matching columns are indicative only.
+Several chain-cover and stage rows vary between runs, with spreads up to
+1.60x.
 
 ## Pitfalls and notes
 
@@ -301,16 +416,19 @@ library entry, with the same endpoint/count bounds and unspecified ties.
 They are runtime contenders, use explicit DFS stacks, and take O(L+R+m)
 storage. The Kuhn forms have O(L+R+Lm) worst-case time; the layered contender
 takes O(L+R+m sqrt(L+R)) time. Tests use an independent unit-capacity
-max_flow reduction as the cardinality oracle, certify pairs and covers,
-and classify edges by force/delete recomputation.
+max_flow reduction and a simple augmenting-path oracle for cardinality,
+certify pairs and covers, and classify edges by force/delete recomputation.
 
 ## How it works
 
-The auction phase queues free right vertices. Each bids for a minimum-level
-left neighbor, steals its partner and raises that left level by two. Exact
-levels are periodically rebuilt from free left vertices. Hopcroft-Karp then
-finishes from that partial matching, with full BFS labels and explicit-stack
-augmentations. Adjacencies are stable CSR arrays in both directions.
+Engine A queues free right vertices. Each bids for a minimum-level left
+neighbor, steals its partner and raises that left half-distance by one. Exact levels
+are periodically rebuilt from free left vertices. A finishes when its queue
+empties or reaches its cardinality limit. Engine B starts with a left-first
+greedy matching and runs forward HK from that independent seed, stopping BFS at the
+shortest free-right layer and restricting explicit-stack augmentations to that
+layer. A fixed work scheduler resumes the two engines until one finishes.
+Adjacencies are stable CSR arrays in both directions.
 
 An alternating BFS from free left vertices finds Z. The cover is L minus Z together
 with R intersect Z; its complement is independent. Equality of the cover and
