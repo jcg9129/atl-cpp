@@ -11,8 +11,8 @@ namespace atl::graph {
 			using W = detail::cost_weight_t<F>;
 			parent.assign(n, none);
 			constexpr bool compact = std::is_arithmetic_v<W> && std::is_trivially_copyable_v<W> && !std::same_as<W, bool>;
-			using Result = std::remove_cvref_t<std::invoke_result_t<F &, vertex_id, vertex_id>>;
-			if constexpr (compact && !std::same_as<Result, std::optional<W>>
+			using CostResult = std::remove_cvref_t<std::invoke_result_t<F &, vertex_id, vertex_id>>;
+			if constexpr (compact && !std::same_as<CostResult, std::optional<W>>
 						  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
 				// Plain array Prim: keys start at the worst value, and a vertex whose parent is
 				// `none` has no edge yet. Because `none` exceeds every vertex, the tie rule
@@ -116,7 +116,7 @@ namespace atl::graph {
 	 * @brief Array Prim over undirected costs W or optional<W>; nullopt means absent.
 	 * Calls cost(i,j) only for i<j, at most once per pair. Roots are smallest members;
 	 * equivalent costs use normalized endpoint pairs. Clears/refills parent, retaining capacity.
-	 * @pre Comparator is a strict weak order; requested accumulation does not overflow.
+	 * @pre Comparator is a strict weak order on the costs (no NaN costs); requested accumulation does not overflow.
 	 * @return Components and optional acceptance-order total initialized with Sum{}. Root parents are `none`.
 	 * @complexity O(n^2) time plus cost calls, O(n) memory; arithmetic keys use compact storage.
 	 */
