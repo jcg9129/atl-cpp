@@ -43,6 +43,7 @@ namespace atl::graph {
 			struct reference {
 				Value &value;
 
+				// NOLINTNEXTLINE(google-explicit-constructor): a proxy reference reads as its id, like std::vector<bool>::reference
 				constexpr operator uint32() const {
 					return value == (std::numeric_limits<Value>::max)() ? none : uint32(value);
 				}
