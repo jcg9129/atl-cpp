@@ -19,14 +19,16 @@ namespace atl::graph {
 						auto scan_info = std::move(info);
 						auto remaining = n;
 						for (auto current = order; current != order + count; ++current) {
-							if constexpr (Prefetch && std::integral<detail::list_weight_t<R>> && !std::same_as<detail::list_weight_t<R>, bool> && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
-								if constexpr (std::is_lvalue_reference_v<decltype(at(vertex_id{}))>) {
+							if constexpr (Prefetch && std::integral<detail::list_weight_t<R>> && !std::same_as<detail::list_weight_t<R>, bool> && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>> || std::same_as<Compare, std::ranges::less>)) {
+#if defined(__GNUC__) || defined(__clang__)
+								if (!std::is_constant_evaluated()) {
 									if (order + count - current > 16) {
 										auto const &future = at(current[16]);
 										sets.prefetch(graph::source(future));
 										sets.prefetch(graph::target(future));
 									}
 								}
+#endif
 							}
 							auto const &e = at(*current);
 							if (sets.unite(graph::source(e), graph::target(e))) {
@@ -76,22 +78,22 @@ namespace atl::graph {
 			return {info.components, std::move(info.total), std::move(out)};
 	}
 
-	/** @brief Caller-supplied sorting; sorter receives the identity ID span and its const order once, unless empty or n<=1.
-	 * @pre Sorter leaves a permutation sorted by the supplied weight/ID order; checked by atl_assert.
+	/** @brief Caller-supplied sorting; sorter receives the identity ID span, ranges::less, and a weight projection once, unless empty or n<=1.
+	 * @pre Sorter leaves a permutation sorted non-decreasingly by weight under ranges::less; checked by atl_assert.
 	 * @complexity Sorter cost plus O(m+n+m alpha(n)) time and O(m+n) library memory, excluding sorter scratch.
 	 */
-	template<typename Sum = void, typename R, typename Compare, typename Sorter>
-		requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
-	constexpr forest_info<Sum> kruskal(vertex_id n, R const &edges, std::vector<vertex_id> &out, Compare comp, Sorter &&sorter) {
-		return detail::kruskal_impl<Sum>(n, edges, out, comp, sorter);
+	template<typename Sum = void, typename R, typename Sorter>
+		requires detail::forest_sorter_input<R, Sum, Sorter>
+	constexpr forest_info<Sum> kruskal(vertex_id n, R const &edges, std::vector<vertex_id> &out, Sorter &&sorter) {
+		return detail::kruskal_impl<Sum>(n, edges, out, std::ranges::less{}, sorter);
 	}
 
 	/** @brief Owning Kruskal with caller-supplied sorting; same contract as its caller-output overload. */
-	template<typename Sum = void, typename R, typename Compare, typename Sorter>
-		requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
-	constexpr kruskal_result<Sum> kruskal(vertex_id n, R const &edges, Compare comp, Sorter &&sorter) {
+	template<typename Sum = void, typename R, typename Sorter>
+		requires detail::forest_sorter_input<R, Sum, Sorter>
+	constexpr kruskal_result<Sum> kruskal(vertex_id n, R const &edges, Sorter &&sorter) {
 		std::vector<vertex_id> out;
-		auto info = detail::kruskal_impl<Sum>(n, edges, out, comp, sorter);
+		auto info = detail::kruskal_impl<Sum>(n, edges, out, std::ranges::less{}, sorter);
 		if constexpr (std::same_as<Sum, void>)
 			return {info.components, std::move(out)};
 		else

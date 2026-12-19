@@ -4,18 +4,62 @@
 #include <cstddef>
 #include <ranges>
 
-namespace atl::graph {
-	namespace detail {
-		// Representative of the unspecified const edge-ID order passed to a sorter.
-		struct kruskal_less {
-			constexpr bool operator()(vertex_id a, vertex_id b) const { return a < b; }
-		};
+namespace atl::graph::detail {
+	struct forest_builtin_sort {};
 
-		struct forest_builtin_sort {};
+	// Preserve addressable member weights: graph::weight intentionally copies
+	// scalar members to support bit-fields. Trait accessors retain precedence.
+	template<typename E>
+	constexpr decltype(auto) forest_project_weight(E const &e) {
+		if constexpr (!detail::traits_weight<E> && requires { &e.weight; })
+			return (e.weight);
+		else
+			return graph::weight(e);
+	}
 
-		// Lvalue-invocable sorter of an ID span using an unspecified const strict weak order.
-		template<typename Sorter>
-		concept kruskal_sorter = std::invocable<Sorter &, std::span<vertex_id>, detail::kruskal_less const &>;
+	template<typename R>
+	inline constexpr bool forest_reference_weight_v = std::is_lvalue_reference_v<
+		decltype(detail::forest_project_weight(std::declval<std::ranges::range_reference_t<R const>>()))>;
+
+	// The concept and invocation use this exact projection, including its iterator's
+	// copy/assignment properties. Prvalue records must not expose dangling weights.
+	template<typename R>
+	struct forest_weight_projection {
+		std::ranges::iterator_t<R const> first;
+		using W = list_weight_t<R>;
+		using result_type = std::conditional_t<std::is_lvalue_reference_v<std::ranges::range_reference_t<R const>> && forest_reference_weight_v<R>, W const &, W>;
+
+		constexpr result_type operator()(vertex_id id) const {
+			auto &&e = first[std::ranges::range_difference_t<R const>(id)];
+			return detail::forest_project_weight(e);
+		}
+	};
+
+	template<typename R>
+	concept forest_projectable_range = std::ranges::random_access_range<R const>
+									&& (!std::is_lvalue_reference_v<std::ranges::range_reference_t<R const>> || forest_reference_weight_v<R>);
+
+	template<typename R>
+	using forest_materialized_t = std::vector<arc<list_weight_t<R>>>;
+
+	template<typename Sorter, typename R>
+	concept kruskal_sorter =
+		std::invocable<Sorter &, std::span<vertex_id>, std::ranges::less, forest_weight_projection<forest_materialized_t<R>> &>
+		&& (!forest_projectable_range<R>
+			|| std::invocable<Sorter &, std::span<vertex_id>, std::ranges::less, forest_weight_projection<R> &>);
+
+	template<typename R, typename Sum, typename Sorter>
+	concept forest_sorter_input = forest_input<R, Sum, std::ranges::less> && kruskal_sorter<Sorter, R>;
+
+	template<typename R>
+	constexpr bool forest_valid_endpoints(vertex_id n, R const &edges) {
+		auto it = std::ranges::begin(edges);
+		auto last = std::ranges::end(edges);
+		for (; it != last; ++it) {
+			auto &&e = *it;
+			if (graph::source(e) >= n || graph::target(e) >= n) return false;
+		}
+		return true;
 	}
 }
 
@@ -78,25 +122,36 @@ namespace atl::graph::detail {
 		// Small record sets stay cache-resident; byte-plane setup only pays off
 		// beyond that range. Keep large indirect scatters on cached planes.
 		bool const cache = ids.size() >= 524288 && active > 1;
-		bool useful = false;
+		std::size_t first_pass = sizeof(W);
 		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
 			if (std::ranges::find(counts[pass], ids.size()) != counts[pass].end()) continue;
-			useful = true;
-			if (cache) {
+			if (first_pass == sizeof(W))
+				first_pass = pass;
+			else if (cache)
 				bytes[pass].resize(ids.size());
-			}
 		}
-		if (!useful) return false;
+		if (first_pass == sizeof(W)) return false;
+		std::vector<vertex_id> buffer(ids.size());
 		if (cache) {
-			for (auto id : ids) {
+			auto &count = counts[first_pass];
+			std::size_t offset = 0;
+			for (auto &bucket : count) {
+				auto size = bucket;
+				bucket = offset;
+				offset += size;
+			}
+			// Identity input lets the first scatter share the remaining-plane pass.
+			for (std::size_t i = 0; i < ids.size(); ++i) {
+				auto id = vertex_id(i);
 				auto value = key(id);
-				for (std::size_t pass = 0; pass < sizeof(W); ++pass)
+				buffer[count[std::size_t((value >> (first_pass * 8)) & 255U)]++] = id;
+				for (std::size_t pass = first_pass + 1; pass < sizeof(W); ++pass)
 					if (!bytes[pass].empty()) bytes[pass][id] = uint8((value >> (pass * 8)) & 255U);
 			}
+			ids.swap(buffer);
 		}
-		std::vector<vertex_id> buffer(ids.size());
 
-		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
+		for (std::size_t pass = cache ? first_pass + 1 : first_pass; pass < sizeof(W); ++pass) {
 			auto &count = counts[pass];
 			if (std::ranges::find(count, ids.size()) != count.end()) continue;
 			std::size_t offset = 0;
@@ -121,9 +176,9 @@ namespace atl::graph::detail {
 	constexpr void forest_sorted_indexed(vertex_id n, R const &edges, std::size_t count, Compare const &comp, Scan const &scan, Sorter &sorter) {
 		auto const first = std::ranges::begin(edges);
 		auto at = [first](vertex_id id) -> decltype(auto) { return first[std::ranges::range_difference_t<R const>(id)]; };
-		atl_assert(std::ranges::all_of(edges, [n](auto const &e) { return graph::source(e) < n && graph::target(e) < n; }));
-		auto indices = std::views::iota(vertex_id(0), n <= 1 ? vertex_id(0) : vertex_id(count));
-		std::vector<vertex_id> ids(indices.begin(), indices.end());
+		atl_assert(detail::forest_valid_endpoints(n, edges));
+		std::vector<vertex_id> ids(n <= 1 ? 0 : count);
+		for (std::size_t i = 0; i < ids.size(); ++i) ids[i] = vertex_id(i);
 		using W = list_weight_t<R>;
 		bool indirect = true;
 		auto const less = [&](vertex_id a, vertex_id b) {
@@ -136,14 +191,17 @@ namespace atl::graph::detail {
 		};
 		if constexpr (!std::same_as<std::remove_cvref_t<Sorter>, detail::forest_builtin_sort>) {
 			if (!ids.empty()) {
-				std::invoke(sorter, std::span<vertex_id>(ids), less);
+				auto weight_of = detail::forest_weight_projection<R>{first};
+				std::invoke(sorter, std::span<vertex_id>(ids), std::ranges::less{}, weight_of);
 				atl_assert(([&] {
 					std::vector<bool> seen(ids.size());
 					for (auto id : ids) {
 						if (std::size_t(id) >= ids.size() || seen[id]) return false;
 						seen[id] = true;
 					}
-					return std::ranges::is_sorted(ids, less);
+					for (std::size_t i = 1; i < ids.size(); ++i)
+						if (std::ranges::less{}(weight_of(ids[i]), weight_of(ids[i - 1]))) return false;
+					return true;
 				})());
 			}
 		} else {
@@ -164,7 +222,7 @@ namespace atl::graph::detail {
 			} else
 				std::ranges::sort(ids, less);
 		}
-		std::invoke(scan, ids, at, indirect);
+		std::invoke(scan, ids, at, indirect && std::ranges::contiguous_range<R const>);
 	}
 
 	template<typename Size>
@@ -180,15 +238,34 @@ namespace atl::graph::detail {
 	constexpr void forest_sorted(vertex_id n, R const &edges, Compare const &comp, Scan const &scan, Sorter &&sorter = {}) {
 		using Difference = std::ranges::range_difference_t<R const>;
 		std::size_t count = 0;
+		if (n <= 1) {
+			if constexpr (std::ranges::sized_range<R const>) {
+				static_cast<void>(detail::forest_checked_count(std::ranges::size(edges)));
+				atl_assert(detail::forest_valid_endpoints(n, edges));
+			} else {
+				auto it = std::ranges::begin(edges);
+				auto last = std::ranges::end(edges);
+				for (; it != last; ++it) {
+					atl_assert(count < none);
+					++count;
+					atl_assert(graph::source(*it) < n && graph::target(*it) < n);
+				}
+			}
+			detail::forest_materialized_t<R> empty;
+			detail::forest_sorted_indexed(n, empty, 0, comp, scan, sorter);
+			return;
+		}
 		if constexpr (std::ranges::sized_range<R const>) {
 			count = detail::forest_checked_count(std::ranges::size(edges));
-			if constexpr (std::ranges::random_access_range<R const>) {
+			if constexpr (std::ranges::random_access_range<R const>
+						  && (std::same_as<std::remove_cvref_t<Sorter>, detail::forest_builtin_sort> || forest_projectable_range<R>)) {
 				if (uint64(count) <= uint64((std::numeric_limits<Difference>::max)())) {
 					detail::forest_sorted_indexed(n, edges, count, comp, scan, sorter);
 					return;
 				}
 			}
-		} else if constexpr (std::ranges::random_access_range<R const> && (std::numeric_limits<Difference>::digits >= std::numeric_limits<vertex_id>::digits)) {
+		} else if constexpr (std::ranges::random_access_range<R const>
+							 && (std::same_as<std::remove_cvref_t<Sorter>, detail::forest_builtin_sort> || forest_projectable_range<R>) && (std::numeric_limits<Difference>::digits >= std::numeric_limits<vertex_id>::digits)) {
 			count = detail::forest_checked_count(std::ranges::distance(edges));
 			detail::forest_sorted_indexed(n, edges, count, comp, scan, sorter);
 			return;

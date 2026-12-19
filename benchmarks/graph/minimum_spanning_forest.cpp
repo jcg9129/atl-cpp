@@ -102,9 +102,8 @@ namespace {
 		REQUIRE(by_kruskal(n, edges) == expected);
 		atl_bench::measure(name + " | library", [&] { return library_kruskal(n, edges, wide); });
 		if (name == "random n=1000000 m=4n w<1000000000") {
-			auto sorter = [](auto ids, auto less) { std::sort(ids.begin(), ids.end(), less); };
-			REQUIRE(total(g::kruskal<weight>(n, edges, std::less<>{}, sorter).total) == expected);
-			atl_bench::measure(name + " | library with std::sort sorter", [&] { return g::kruskal<weight>(n, edges, std::less<>{}, sorter).total; });
+			REQUIRE(total(g::kruskal<weight>(n, edges, std::ranges::sort).total) == expected);
+			atl_bench::measure(name + " | library with std::ranges::sort sorter", [&] { return g::kruskal<weight>(n, edges, std::ranges::sort).total; });
 		}
 		atl_bench::measure(name + " | by ACL-style Kruskal", [&] { return by_kruskal(n, edges); });
 		externals(name, n, edges, expected);

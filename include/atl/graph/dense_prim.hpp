@@ -34,7 +34,13 @@ namespace atl::graph {
 					if (used[v]) continue;
 					if (root == none) root = v;
 					auto lo = (std::min)(v, chosen), hi = (std::max)(v, chosen);
-					std::optional<W> candidate = std::invoke(cost, vertex_id(lo), vertex_id(hi));
+					auto candidate = [&]() -> std::optional<W> {
+						using Result = std::remove_cvref_t<std::invoke_result_t<F &, vertex_id, vertex_id>>;
+						if constexpr (std::same_as<Result, std::optional<W>>)
+							return std::invoke(cost, vertex_id(lo), vertex_id(hi));
+						else
+							return std::optional<W>(std::in_place, std::invoke(cost, vertex_id(lo), vertex_id(hi)));
+					}();
 					if (candidate && (parent[v] == none || before(*candidate, weight_at(v)) || (chosen < parent[v] && !before(weight_at(v), *candidate)))) {
 						if constexpr (compact)
 							key[v] = *candidate;

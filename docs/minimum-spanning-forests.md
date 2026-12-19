@@ -65,11 +65,12 @@ template<typename Sum = void, typename R, typename Compare = std::less<>>
 constexpr kruskal_result<Sum>
 kruskal(vertex_id n, R const &edges, Compare comp = {});
 
-template<typename Sum = void, typename R, typename Compare = std::less<>>
-    requires detail::forest_input<R, Sum, Compare>
+template<typename Sum = void, typename R, typename Compare = std::less<>,
+         typename Out = std::vector<vertex_id>>
+    requires std::same_as<Out, std::vector<vertex_id>>
+          && detail::forest_input<R, Sum, Compare>
 constexpr forest_info<Sum>
-kruskal(vertex_id n, R const &edges,
-        std::vector<vertex_id> &out, Compare comp = {});
+kruskal(vertex_id n, R const &edges, Out &out, Compare comp = {});
 ```
 
 `R` is a `weighted_edge_list`: a const forward range whose elements support
@@ -92,8 +93,8 @@ exactly `std::less<>` or `std::greater<>` use stable byte radix passes; signed
 keys flip the sign bit. An initial monotonicity check skips radix passes for ordered or reverse-ordered
 keys. A histogram pass identifies constant digits before allocating scratch.
 A single active digit scatters regenerated input IDs directly into the permutation,
-without a second ID array. When multiple digits are needed, large inputs cache only nonconstant byte planes
-by original ID. Smaller inputs read keys directly during scatter to avoid cache
+without a second ID array. When multiple digits are needed, large inputs scatter the first active digit
+while generating the remaining nonconstant byte planes by original ID. Smaller inputs read keys directly during scatter to avoid cache
 setup and storage. Sized counts are validated before narrowing, and materialized
 sized ranges reserve their exact record count. Unsized random-access ranges
 whose difference type cannot represent `none` use the materialization path.
@@ -103,53 +104,81 @@ comparator equivalent to `std::less<>` therefore gives identical IDs.
 
 ### Caller-supplied sorting
 
-Pass a sorter object after an explicit comparator to replace the built-in sort:
+Pass a standard range sorting algorithm directly to replace the built-in sort:
 
 ```cpp
-auto sorter = [](auto ids, auto less) { std::ranges::sort(ids, less); };
-auto forest = atl::graph::kruskal<std::int64_t>(n, edges, std::less<>{}, sorter);
+auto forest = atl::graph::kruskal<std::int64_t>(n, edges, std::ranges::sort);
+auto stable = atl::graph::kruskal<std::int64_t>(n, edges, std::ranges::stable_sort);
 std::vector<atl::graph::vertex_id> out;
-auto info = atl::graph::kruskal<std::int64_t>(n, edges, out, std::less<>{}, sorter);
-auto hierarchy = atl::graph::kruskal_reconstruction_forest(n, edges, std::less<>{}, sorter);
+auto info = atl::graph::kruskal<std::int64_t>(n, edges, out, std::ranges::stable_sort);
+auto hierarchy = atl::graph::kruskal_reconstruction_forest(n, edges, std::ranges::stable_sort);
 ```
 
 ```cpp
-template<typename Sum = void, typename R, typename Compare, typename Sorter>
-    requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
+template<typename Sum = void, typename R, typename Sorter>
+    requires detail::forest_sorter_input<R, Sum, Sorter>
 constexpr kruskal_result<Sum>
-kruskal(vertex_id n, R const &edges, Compare comp, Sorter &&sorter);
+kruskal(vertex_id n, R const &edges, Sorter &&sorter);
 
-template<typename Sum = void, typename R, typename Compare, typename Sorter>
-    requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
+template<typename Sum = void, typename R, typename Sorter>
+    requires detail::forest_sorter_input<R, Sum, Sorter>
 constexpr forest_info<Sum>
 kruskal(vertex_id n, R const &edges, std::vector<vertex_id> &out,
-        Compare comp, Sorter &&sorter);
+        Sorter &&sorter);
 ```
 
-The sorter constraint (an internal concept) requires invocability with
-`std::span<vertex_id>` and an unspecified callable type representing a const
-strict weak order on edge IDs. Accept that order with a generic parameter.
-The sorter is taken by forwarding reference and invoked as an lvalue; it need
-not be copyable or movable, and its return value is ignored.
+These overloads require weights ordered by `std::ranges::less`, including its
+`std::totally_ordered` requirement. The internal `detail::kruskal_sorter<Sorter, R>`
+concept tests lvalue invocation with `std::span<vertex_id>`, `std::ranges::less`,
+and the actual weight projection types for indexed and materialized input.
+`detail::forest_sorter_input` combines that with the ordinary input and sum
+requirements. The sorter need not be copyable or movable; its return value is ignored.
 
-After the usual count checks, endpoint validation, and any forward-range
-materialization, the library builds the identity permutation `0..m-1` and calls
-`std::invoke(sorter, std::span<vertex_id>(ids), less)` exactly once. Empty input
-and `n <= 1` skip the sorter after validation, matching the built-in path.
-The span and order are valid only during the call. For edge IDs `a` and `b`,
-`less(a,b)` is `comp(weight(a),weight(b))`, then
-`!comp(weight(b),weight(a)) && a < b`. This gives a strict total order on IDs
-with the existing tie rule. The sorter must leave the span as a permutation
-sorted by that order. Debug `atl_assert` checks validate ID bounds, uniqueness,
-and adjacent order before the scan; disabled assertions add no release work.
+After the usual count checks, debug endpoint validation, and any forward-range
+materialization, atl builds the identity permutation `0..m-1` and calls exactly once:
 
-This overload can use a parallel sort, or copy an already computed permutation
-into the span when the edge order and comparator are unchanged. It bypasses
-both built-in comparison sorting and radix sorting. Results, totals, components,
-output reuse, and the DSU scan follow the same rules as the built-in overloads.
+```cpp
+std::invoke(sorter, ids, std::ranges::less{}, weight_of);
+```
+
+Here `ids` is a `std::span<vertex_id>` and `weight_of(id)` returns `W const&`
+when the range yields lvalues, otherwise a weight by value. Addressable member
+weights are referenced directly; lvalue records with value-returning trait
+accessors or bit-field weights materialize once so the projection can safely
+return a reference. The built-in comparator overload keeps its indexed path. The sorter is
+invoked as an lvalue. The span and projection are valid only during the call.
+Empty input and `n <= 1` skip the sorter; singleton forward input does not
+materialize records and still validates endpoints in debug builds.
+
+The sorter must leave IDs as a permutation sorted non-decreasingly by weight
+under `std::ranges::less`. Kruskal accepts edges in exactly the order left by
+the sorter. Ties follow that order: `std::ranges::stable_sort` gives exactly
+the built-in IDs, totals, components, and reconstruction merges because IDs
+start increasing. `std::ranges::sort` leaves tie order unspecified while still
+producing a minimum forest. Debug `atl_assert` checks validate bounds,
+uniqueness, and adjacent `!(weight_of(ids[i+1]) < weight_of(ids[i]))` before
+the scan; disabled assertions add no release work.
+
+This can reduce peak memory relative to the built-in radix, use a parallel
+sort adapter, or copy a previously computed order into the span. For example:
+
+```cpp
+auto parallel_adapter = [](auto ids, auto comp, auto proj) {
+    std::sort(ids.begin(), ids.end(), [&](auto a, auto b) {
+        return std::invoke(comp, std::invoke(proj, a), std::invoke(proj, b));
+    });
+};
+```
+
+A wrapper that sorts with `std::ranges::greater{}` violates the non-decreasing
+weight precondition. Use the comparator overload, such as
+`kruskal(n, edges, std::greater<>{})`, to request a maximum forest.
+
 The library takes O(m+n+m alpha(n)) time plus the sorter's cost and O(m+n)
-auxiliary memory plus the sorter's storage. Temporary library validation storage
-is released before DSU construction; the caller controls any retained sorter storage.
+auxiliary memory plus sorter storage. Temporary debug validation storage is
+released before DSU construction. The comparator caller-output overload above
+requires `Out` to be exactly `std::vector<vertex_id>`; derived vectors do not
+satisfy that constraint.
 
 ## Dense costs: array Prim
 
@@ -169,7 +198,10 @@ dense_prim(vertex_id n, F &&cost,
 `cost(i,j)` returns `W` for a complete graph or `std::optional<W>` with an
 empty optional for an absent edge. Calls always have `i < j`; every unordered
 pair is called at most once. Costs need no infinity value or arithmetic when
-no total is requested. The implementation uses arrays and linear scans.
+no total is requested. Weight payloads must be unqualified copyable types other
+than `std::in_place_t` and `std::nullopt_t`, so internal optional and vector
+storage is valid. A plain weight always denotes a present edge, even if it
+provides a conversion to an empty optional. The implementation uses arrays and linear scans.
 
 `parent[v] == none` marks a root; each tree is rooted at its smallest vertex.
 Every other entry identifies the selected edge `{parent[v],v}`. Equivalent
@@ -259,17 +291,17 @@ constexpr kruskal_reconstruction_result<detail::list_weight_t<R>>
 kruskal_reconstruction_forest(vertex_id n, R const &edges, Compare comp = {});
 
 
-template<typename R, typename Compare, typename Sorter>
-    requires detail::forest_input<R, void, Compare> && detail::kruskal_sorter<Sorter>
+template<typename R, typename Sorter>
+    requires detail::forest_sorter_input<R, void, Sorter>
 constexpr kruskal_reconstruction_result<detail::list_weight_t<R>>
 kruskal_reconstruction_forest(vertex_id n, R const &edges,
-                              Compare comp, Sorter &&sorter);
+                              Sorter &&sorter);
 ```
 
 Only an owning overload is provided. Original vertices are leaves `[0,n)`;
 merge `i` creates node `n+i`. Its children are existing reconstruction roots,
 ordered by node ID. Its ID and weight identify the same acceptance event as
-ordinary Kruskal. Final roots are sorted by node ID. Equal weights form a
+ordinary Kruskal. Final roots are sorted by node ID. With built-in sorting or a stable sorter, equal weights form a
 deterministic binary refinement of the connectivity hierarchy.
 
 For distinct connected vertices under the default comparator, their LCA's
@@ -300,7 +332,8 @@ Assertions add no release work when `ATL_ASSERT` is disabled. Empty edge lists a
 sorting after endpoint validation. Sorting scratch is released before the DSU
 is constructed. The DSU uses signed 32-bit sizes when the vertex count fits,
 and 32-bit parents with byte ranks over the full vertex domain. Reconstruction
-emits its roots in linear time and reserves their exact count. Dense Prim
+emits its roots in linear time, skips root search when connected, and reserves
+`min(m,n-1)` merge records and the exact root count. Dense Prim
 combines relaxation and next-edge selection in one scan per step; trivially
 copyable non-bool arithmetic weights use compact key storage.
 

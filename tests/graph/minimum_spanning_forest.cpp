@@ -497,6 +497,7 @@ TEST_CASE("spanning forests: adapted edges prvalue ranges and forward materializ
 	REQUIRE(g::kruskal<int>(3, adapted).total == -2);
 	REQUIRE(g::kruskal(3, adapted).edge_ids == std::vector<id>{1, 2});
 	REQUIRE(g::kruskal_reconstruction_forest(3, adapted).merges[1].id == 2);
+	REQUIRE(g::kruskal<int>(3, adapted, std::ranges::stable_sort).edge_ids == g::kruskal(3, adapted).edge_ids);
 
 	struct ordered_key {
 		int value;
@@ -794,6 +795,7 @@ TEST_CASE("spanning forests: review reconstruction roots and full-domain DSU rep
 
 TEST_CASE("spanning forests: single active radix byte preserves ID ties", "[graph]") {
 	std::vector<g::arc<std::int64_t>> list;
+	list.reserve(70000);
 	for (id i = 0; i < 70000; ++i)
 		list.push_back({i, i + 1, (std::int64_t((i * 73U) % 251U) << 32) - (std::int64_t(1) << 50)});
 	auto less = [](auto a, auto b) { return a < b; };
@@ -809,92 +811,137 @@ TEST_CASE("spanning forests: single active radix byte preserves ID ties", "[grap
 namespace {
 	struct counting_sorter {
 		unsigned calls = 0;
-
 		counting_sorter() = default;
 		counting_sorter(counting_sorter const &) = delete;
 		counting_sorter(counting_sorter &&) = delete;
 		counting_sorter &operator=(counting_sorter const &) = delete;
 		counting_sorter &operator=(counting_sorter &&) = delete;
 
-		template<typename Less>
-		void operator()(std::span<id> ids, Less const &less) & {
-			static_assert(std::strict_weak_order<Less const &, id, id>);
+		template<typename Compare, std::copyable Projection>
+		void operator()(std::span<id> ids, Compare comp, Projection proj) & {
 			++calls;
 			for (std::size_t i = 0; i < ids.size(); ++i) REQUIRE(ids[i] == id(i));
-			std::ranges::sort(ids, less);
+			std::ranges::stable_sort(ids, comp, proj);
 		}
 	};
 
 	struct rvalue_sorter {
-		template<typename Less>
-		void operator()(std::span<id>, Less) && {}
+		template<typename Compare, typename Projection>
+		void operator()(std::span<id>, Compare, Projection) && {}
 	};
 
-	static_assert(g::detail::kruskal_sorter<counting_sorter>);
-	static_assert(g::detail::kruskal_sorter<counting_sorter &>);
-	static_assert(!g::detail::kruskal_sorter<rvalue_sorter>);
-	static_assert(!g::detail::kruskal_sorter<int>);
-	static_assert(!g::detail::kruskal_sorter<std::less<>>);
-	static_assert(requires(edges const &list, std::vector<id> &out, counting_sorter &sorter) {
-		{ g::kruskal(3, list) } -> std::same_as<g::kruskal_result<>>;
-		{ g::kruskal(3, list, std::less<>{}) } -> std::same_as<g::kruskal_result<>>;
-		{ g::kruskal(3, list, out) } -> std::same_as<g::forest_info<>>;
-		{ g::kruskal(3, list, out, std::less<>{}) } -> std::same_as<g::forest_info<>>;
-		{ g::kruskal(3, list, std::less<>{}, sorter) } -> std::same_as<g::kruskal_result<>>;
-		{ g::kruskal(3, list, out, std::less<>{}, sorter) } -> std::same_as<g::forest_info<>>;
-		{ g::kruskal<int>(3, list, std::less<>{}, sorter) } -> std::same_as<g::kruskal_result<int>>;
-		{ g::kruskal<int>(3, list, out, std::less<>{}, sorter) } -> std::same_as<g::forest_info<int>>;
-		{ g::kruskal_reconstruction_forest(3, list, std::less<>{}, sorter) } -> std::same_as<g::kruskal_reconstruction_result<int>>;
-	});
+	auto const parallel_sorter = [](auto ids, auto comp, auto proj) {
+		// NOLINTNEXTLINE(modernize-use-ranges): models an execution-policy std::sort adapter.
+		std::sort(ids.begin(), ids.end(), [&](auto a, auto b) {
+			return std::invoke(comp, std::invoke(proj, a), std::invoke(proj, b));
+		});
+	};
+	[[maybe_unused]] auto const weight_less = [](int a, int b) { return a < b; };
+	using projection = g::detail::forest_weight_projection<edges>;
+	static_assert(std::copyable<projection>);
+	static_assert(std::same_as<std::invoke_result_t<projection, id>, int const &>);
+	static_assert(g::detail::kruskal_sorter<counting_sorter, edges>);
+	static_assert(g::detail::kruskal_sorter<counting_sorter &, edges>);
+	static_assert(g::detail::kruskal_sorter<decltype(std::ranges::sort), edges>);
+	static_assert(g::detail::kruskal_sorter<decltype(std::ranges::stable_sort), edges>);
+	static_assert(g::detail::kruskal_sorter<decltype(parallel_sorter), edges>);
+	static_assert(!g::detail::kruskal_sorter<rvalue_sorter, edges>);
+	static_assert(!g::detail::kruskal_sorter<int, edges>);
+	static_assert(!g::detail::kruskal_sorter<std::less<>, edges>);
+	static_assert(!g::detail::kruskal_sorter<std::greater<>, edges>);
+	static_assert(!g::detail::kruskal_sorter<decltype(weight_less), edges>);
+	static_assert(!g::detail::forest_input<edges, void, decltype(std::ranges::sort)>);
+	static_assert(!g::detail::forest_input<edges, void, decltype(std::ranges::stable_sort)>);
+	static_assert(!g::detail::forest_input<edges, void, decltype(parallel_sorter)>);
 
-	template<typename R, typename Compare>
-	void verify_sorter(id n, R const &list, Compare comp) {
-		auto expected = g::kruskal<std::int64_t>(n, list, comp);
-		counting_sorter sorter;
-		auto const expected_calls = list.empty() ? 0U : 1U;
-		auto result = g::kruskal<std::int64_t>(n, list, comp, sorter);
-		REQUIRE(sorter.calls == expected_calls);
-		REQUIRE(result.edge_ids == expected.edge_ids);
+	template<typename Callable>
+	concept forest_calls = requires(edges const &list, std::vector<id> &out, Callable &&call) {
+		{ g::kruskal(3, list, call) } -> std::same_as<g::kruskal_result<>>;
+		{ g::kruskal(3, list, out, call) } -> std::same_as<g::forest_info<>>;
+		{ g::kruskal<int>(3, list, call) } -> std::same_as<g::kruskal_result<int>>;
+		{ g::kruskal<int>(3, list, out, call) } -> std::same_as<g::forest_info<int>>;
+		{ g::kruskal_reconstruction_forest(3, list, call) } -> std::same_as<g::kruskal_reconstruction_result<int>>;
+	};
+	static_assert(forest_calls<counting_sorter>);
+	static_assert(forest_calls<decltype(std::ranges::sort)>);
+	static_assert(forest_calls<decltype(std::ranges::stable_sort)>);
+	static_assert(forest_calls<decltype(parallel_sorter)>);
+	static_assert(forest_calls<decltype(weight_less)>);
+	static_assert(forest_calls<std::less<>>);
+	static_assert(forest_calls<std::greater<>>);
+
+	template<typename Sorter>
+	concept old_sorter_calls = requires(edges const &list, Sorter &sorter) {
+		g::kruskal(3, list, std::less<>{}, sorter);
+		g::kruskal_reconstruction_forest(3, list, std::less<>{}, sorter);
+	};
+	static_assert(!old_sorter_calls<counting_sorter>);
+
+	struct derived_ids : std::vector<id> {};
+
+	template<typename Out>
+	concept accepts_output = requires(edges const &list, Out &out) { g::kruskal(3, list, out); };
+	static_assert(!accepts_output<derived_ids>); // Documented exact Out constraint.
+
+	template<typename R, typename Sorter>
+	void verify_sorter(id n, R const &list, Sorter &&sorter, bool stable) {
+		auto expected = g::kruskal<std::int64_t>(n, list);
+		auto result = g::kruskal<std::int64_t>(n, list, sorter);
 		REQUIRE(result.total == expected.total);
 		REQUIRE(result.components == expected.components);
+		if (stable) REQUIRE(result.edge_ids == expected.edge_ids);
+		edges records(list.begin(), list.end());
+		partition sets(n);
+		std::int64_t total = 0;
+		for (auto selected : result.edge_ids) {
+			REQUIRE(selected < records.size());
+			auto const &e = records[selected];
+			REQUIRE(sets.unite(e.from, e.to));
+			total += e.weight;
+		}
+		REQUIRE(total == result.total);
+		REQUIRE(result.edge_ids.size() == n - result.components);
 		std::vector<id> out(10, g::none);
 		out.reserve(512);
-		auto const capacity = out.capacity();
-		auto info = g::kruskal<std::int64_t>(n, list, out, comp, sorter);
-		REQUIRE(sorter.calls == 2 * expected_calls);
-		REQUIRE(out == expected.edge_ids);
+		auto capacity = out.capacity();
+		auto info = g::kruskal<std::int64_t>(n, list, out, sorter);
 		REQUIRE(out.capacity() == capacity);
 		REQUIRE(info.total == expected.total);
 		REQUIRE(info.components == expected.components);
-		auto hierarchy = g::kruskal_reconstruction_forest(n, list, comp, sorter);
-		REQUIRE(sorter.calls == 3 * expected_calls);
-		auto reference = g::kruskal_reconstruction_forest(n, list, comp);
-		REQUIRE(hierarchy.roots == reference.roots);
+		if (stable) REQUIRE(out == expected.edge_ids);
+		auto hierarchy = g::kruskal_reconstruction_forest(n, list, sorter);
+		auto reference = g::kruskal_reconstruction_forest(n, list);
+		REQUIRE(hierarchy.roots.size() == expected.components);
 		REQUIRE(hierarchy.merges.size() == reference.merges.size());
+		std::int64_t merge_total = 0;
 		for (std::size_t i = 0; i < reference.merges.size(); ++i) {
 			auto const &actual = hierarchy.merges[i];
-			auto const &wanted = reference.merges[i];
-			REQUIRE(actual.left == wanted.left);
-			REQUIRE(actual.right == wanted.right);
-			REQUIRE(actual.id == wanted.id);
-			REQUIRE(actual.weight == wanted.weight);
+			merge_total += actual.weight;
+			if (stable) {
+				auto const &wanted = reference.merges[i];
+				REQUIRE(actual.left == wanted.left);
+				REQUIRE(actual.right == wanted.right);
+				REQUIRE(actual.id == wanted.id);
+				REQUIRE(actual.weight == wanted.weight);
+			}
 		}
+		REQUIRE(merge_total == expected.total);
+		if (stable) REQUIRE(hierarchy.roots == reference.roots);
 	}
 
 	constexpr bool constant_sorter_forest() {
 		std::array<edge, 3> list{{{0, 1, 4}, {0, 2, -2}, {1, 2, 3}}};
-		auto sorter = [](auto ids, auto less) { std::ranges::sort(ids, less); };
-		auto result = g::kruskal<int>(3, list, std::less<>{}, sorter);
+		auto result = g::kruskal<int>(3, list, std::ranges::sort);
 		std::vector<id> out;
-		auto info = g::kruskal<int>(3, list, out, std::less<>{}, sorter);
-		auto hierarchy = g::kruskal_reconstruction_forest(3, list, std::less<>{}, sorter);
+		auto info = g::kruskal<int>(3, list, out, std::ranges::sort);
+		auto hierarchy = g::kruskal_reconstruction_forest(3, list, std::ranges::sort);
 		return result.total == 1 && info.total == 1 && out == result.edge_ids && hierarchy.merges[0].id == 1 && hierarchy.merges[1].id == 2;
 	}
 
 	static_assert(constant_sorter_forest());
 }
 
-TEST_CASE("spanning forests: caller sorters match built-in order on random and forward ranges", "[graph]") {
+TEST_CASE("spanning forests: standard range sorters and parallel adapter", "[graph]") {
 	std::mt19937 random(4704); // NOLINT(bugprone-random-generator-seed): reproducible test cases.
 	for (unsigned trial = 0; trial < 50; ++trial) {
 		auto n = id(2 + random() % 40);
@@ -902,13 +949,15 @@ TEST_CASE("spanning forests: caller sorters match built-in order on random and f
 		auto count = random() % 401;
 		for (unsigned i = 0; i < count; ++i) list.push_back({id(random() % n), id(random() % n), int(random() % 21) - 10});
 		std::forward_list<edge> forward(list.begin(), list.end());
-		auto custom = [](int a, int b) { return a / 3 < b / 3; };
-		verify_sorter(n, list, std::less<>{});
-		verify_sorter(n, list, std::greater<>{});
-		verify_sorter(n, list, custom);
-		verify_sorter(n, forward, std::less<>{});
-		verify_sorter(n, forward, std::greater<>{});
-		verify_sorter(n, forward, custom);
+		counting_sorter sorter;
+		verify_sorter(n, list, sorter, true);
+		REQUIRE(sorter.calls == (list.empty() ? 0U : 3U));
+		verify_sorter(n, list, std::ranges::stable_sort, true);
+		verify_sorter(n, list, std::ranges::sort, false);
+		verify_sorter(n, list, parallel_sorter, false);
+		verify_sorter(n, forward, std::ranges::stable_sort, true);
+		verify_sorter(n, forward, std::ranges::sort, false);
+		verify_sorter(n, forward, parallel_sorter, false);
 	}
 }
 
@@ -916,72 +965,207 @@ TEST_CASE("spanning forests: caller sorter can reuse a precomputed order", "[gra
 	edges list{{0, 1, 8}, {1, 2, -3}, {2, 3, 4}, {0, 3, -3}, {1, 1, 0}, {3, 4, 4}};
 	std::vector<id> order{1, 3, 4, 2, 5, 0};
 	unsigned calls = 0;
-	auto sorter = [&](auto ids, auto const &) {
+	auto sorter = [&](auto ids, auto, auto) {
 		++calls;
 		std::ranges::copy(order, ids.begin());
 	};
-	auto expected = g::kruskal<int>(6, list);
-	auto result = g::kruskal<int>(6, list, std::less<>{}, sorter);
-	REQUIRE(result.edge_ids == expected.edge_ids);
-	REQUIRE(result.total == expected.total);
-	REQUIRE(result.components == expected.components);
-	std::vector<id> out;
-	auto info = g::kruskal<int>(6, list, out, std::less<>{}, sorter);
-	REQUIRE(out == expected.edge_ids);
-	REQUIRE(info.total == expected.total);
-	REQUIRE(info.components == expected.components);
-	auto hierarchy = g::kruskal_reconstruction_forest(6, list, std::less<>{}, sorter);
-	REQUIRE(hierarchy.roots == g::kruskal_reconstruction_forest(6, list).roots);
-	REQUIRE(hierarchy.merges.size() == expected.edge_ids.size());
-	for (std::size_t i = 0; i < hierarchy.merges.size(); ++i) REQUIRE(hierarchy.merges[i].id == expected.edge_ids[i]);
+	verify_sorter(6, list, sorter, true);
 	REQUIRE(calls == 3);
-	REQUIRE(g::kruskal(6, list, std::less<>{}, sorter).edge_ids == expected.edge_ids);
-	REQUIRE(g::kruskal(6, list, out, std::less<>{}, sorter).components == expected.components);
-	REQUIRE(out == expected.edge_ids);
+	auto reverse_ties = [](auto ids, auto, auto) { std::ranges::reverse(ids); };
+	REQUIRE(g::kruskal(3, edges{{0, 1, 1}, {1, 2, 1}}, reverse_ties).edge_ids == std::vector<id>{1, 0});
 }
 
 TEST_CASE("spanning forests: caller sorter invocation and trivial forests", "[graph]") {
 	counting_sorter sorter;
 	for (id n : {0U, 1U, 5U}) {
 		std::vector<id> out{g::none};
-		auto result = g::kruskal<int>(n, edges{}, std::less<>{}, sorter);
+		auto result = g::kruskal<int>(n, edges{}, sorter);
 		REQUIRE(result.components == n);
 		REQUIRE(result.total == 0);
 		REQUIRE(result.edge_ids.empty());
-		REQUIRE(g::kruskal(n, edges{}, out, std::less<>{}, sorter).components == n);
+		REQUIRE(g::kruskal(n, edges{}, out, sorter).components == n);
 		REQUIRE(out.empty());
-		REQUIRE(g::kruskal_reconstruction_forest(n, edges{}, std::less<>{}, sorter).roots.size() == n);
+		REQUIRE(g::kruskal_reconstruction_forest(n, edges{}, sorter).roots.size() == n);
 	}
 	edges loops{{0, 0, -1}, {0, 0, -2}};
-	REQUIRE(g::kruskal(1, loops, std::less<>{}, sorter).edge_ids.empty());
+	REQUIRE(g::kruskal(1, loops, sorter).edge_ids.empty());
 	std::vector<id> out{g::none};
-	REQUIRE(g::kruskal(1, loops, out, std::less<>{}, sorter).components == 1);
+	REQUIRE(g::kruskal(1, loops, out, sorter).components == 1);
 	REQUIRE(out.empty());
-	REQUIRE(g::kruskal_reconstruction_forest(1, loops, std::less<>{}, sorter).roots == std::vector<id>{0});
+	REQUIRE(g::kruskal_reconstruction_forest(1, loops, sorter).roots == std::vector<id>{0});
 	REQUIRE(sorter.calls == 0);
-	REQUIRE(g::kruskal(2, edges{{0, 1, 3}}, std::less<>{}, sorter).edge_ids == std::vector<id>{0});
+	REQUIRE(g::kruskal(2, edges{{0, 1, 3}}, sorter).edge_ids == std::vector<id>{0});
 	REQUIRE(sorter.calls == 1);
-	REQUIRE(g::kruskal(2, edges{{0, 0, 3}}, std::less<>{}, counting_sorter{}).components == 2);
-	REQUIRE(g::kruskal(2, edges{{0, 1, 3}}, immobile_less{}, sorter).components == 1);
-	REQUIRE(g::kruskal_reconstruction_forest(2, edges{{0, 1, 3}}, immobile_less{}, counting_sorter{}).merges.size() == 1);
+	REQUIRE(g::kruskal(2, edges{{0, 0, 3}}, counting_sorter{}).components == 2);
 }
 
 TEST_CASE("spanning forests: invalid caller sorter orders and permutations abort", "[graph]") {
 	edges list{{0, 1, 3}, {1, 2, 1}, {0, 2, 2}};
-	auto wrong_order = [](auto, auto) {};
-	auto duplicate = [](auto ids, auto less) {
-		std::ranges::sort(ids, less);
+	auto wrong_order = [](auto, auto, auto) {};
+	auto duplicate = [](auto ids, auto comp, auto proj) {
+		std::ranges::sort(ids, comp, proj);
 		ids[1] = ids[0]; // Still nondecreasing; only the permutation check catches this.
 	};
-	auto out_of_range = [](auto ids, auto) { ids[0] = g::none; };
-	auto reversed_ties = [](auto ids, auto) { std::ranges::reverse(ids); };
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, edges{{0, 1, 1}, {1, 2, 1}}, std::less<>{}, reversed_ties)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, std::less<>{}, wrong_order)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal_reconstruction_forest(3, list, std::less<>{}, wrong_order)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, std::less<>{}, duplicate)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal_reconstruction_forest(3, list, std::less<>{}, duplicate)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, std::less<>{}, out_of_range)); }));
+	auto out_of_range = [](auto ids, auto, auto) { ids[0] = g::none; };
+	auto maximum = [](auto ids, auto, auto proj) { std::ranges::sort(ids, std::ranges::greater{}, proj); };
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, wrong_order)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal_reconstruction_forest(3, list, wrong_order)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, duplicate)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal_reconstruction_forest(3, list, duplicate)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, out_of_range)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, maximum)); }));
 	std::vector<id> out;
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, out, std::less<>{}, duplicate)); }));
-	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(0, edges{{0, 0, 0}}, std::less<>{}, wrong_order)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(3, list, out, duplicate)); }));
+	REQUIRE(atl_test::aborts([&] { static_cast<void>(g::kruskal(0, edges{{0, 0, 0}}, wrong_order)); }));
+}
+
+namespace {
+	struct nullable_weight {
+		int value;
+
+		// NOLINTNEXTLINE(google-explicit-constructor): regression for an implicit nullable conversion.
+		operator std::optional<nullable_weight>() && { return std::nullopt; }
+	};
+
+	[[maybe_unused]] auto const equivalent_weights = [](auto const &, auto const &) { return false; };
+	[[maybe_unused]] auto const reserved_cost = [](id, id) { return std::in_place; };
+	[[maybe_unused]] auto const null_cost = [](id, id) { return std::nullopt; };
+	[[maybe_unused]] auto const volatile_cost = [](id, id) { return std::optional<int volatile>(std::in_place, 7); };
+	[[maybe_unused]] auto const const_cost = [](id, id) { return std::optional<int const>(std::in_place, 7); };
+	static_assert(!g::detail::dense_forest_cost<decltype(reserved_cost), void, decltype(equivalent_weights)>);
+	static_assert(!g::detail::dense_forest_cost<decltype(null_cost), void, decltype(equivalent_weights)>);
+	static_assert(!g::detail::dense_forest_cost<decltype(volatile_cost), void, std::less<>>);
+	static_assert(!g::detail::dense_forest_cost<decltype(const_cost), void, std::less<>>);
+
+	struct boxed_edge {
+		edge value;
+
+		// NOLINTNEXTLINE(google-explicit-constructor): iterator common-reference conversion.
+		boxed_edge(edge const &e) : value(e) {}
+	};
+
+	struct proxy_iterator {
+		using value_type = boxed_edge;
+		using difference_type = std::ptrdiff_t;
+		using iterator_concept = std::random_access_iterator_tag;
+		using iterator_category = std::random_access_iterator_tag;
+		edge const *p{};
+
+		edge const &operator*() const { return *p; }
+
+		edge const &operator[](difference_type i) const { return p[i]; }
+
+		proxy_iterator &operator++() {
+			++p;
+			return *this;
+		}
+
+		proxy_iterator &operator--() {
+			--p;
+			return *this;
+		}
+
+		proxy_iterator operator++(int) {
+			auto previous = *this;
+			++*this;
+			return previous;
+		}
+
+		proxy_iterator operator--(int) {
+			auto previous = *this;
+			--*this;
+			return previous;
+		}
+
+		proxy_iterator &operator+=(difference_type d) {
+			p += d;
+			return *this;
+		}
+
+		proxy_iterator &operator-=(difference_type d) {
+			p -= d;
+			return *this;
+		}
+
+		[[maybe_unused]] friend proxy_iterator operator+(proxy_iterator a, difference_type d) { return a += d; }
+
+		[[maybe_unused]] friend proxy_iterator operator+(difference_type d, proxy_iterator a) { return a += d; }
+
+		[[maybe_unused]] friend proxy_iterator operator-(proxy_iterator a, difference_type d) { return a -= d; }
+
+		[[maybe_unused]] friend difference_type operator-(proxy_iterator a, proxy_iterator b) { return a.p - b.p; }
+
+		auto operator<=>(proxy_iterator const &) const = default;
+	};
+
+	static_assert(std::random_access_iterator<proxy_iterator>);
+	using proxy_range = std::ranges::subrange<proxy_iterator>;
+	static_assert(!g::weighted_edge_list<proxy_range>); // Review reproducer is outside the public input concept.
+}
+
+TEST_CASE("spanning forests: plain Prim weights cannot convert to absent edges", "[graph]") {
+	auto cost = [](id, id) { return nullable_weight{-1}; };
+	auto comp = [](nullable_weight const &a, nullable_weight const &b) { return a.value < b.value; };
+	REQUIRE(g::dense_prim(2, cost, comp).components == 1);
+	REQUIRE(g::dense_prim(2, cost, comp).parent == std::vector<id>{g::none, 0});
+	auto optional_cost = [](id, id) { return std::optional<nullable_weight>{}; };
+	REQUIRE(g::dense_prim(2, optional_cost, comp).components == 2);
+}
+
+TEST_CASE("spanning forests: actual proxy references validate in debug", "[graph]") {
+	std::array<edge, 3> list{{{0, 1, 3}, {1, 2, 1}, {0, 2, 2}}};
+	proxy_range range(proxy_iterator{list.data()}, proxy_iterator{list.data() + list.size()});
+	REQUIRE(g::detail::forest_valid_endpoints(3, range));
+	REQUIRE_FALSE(g::detail::forest_valid_endpoints(2, range));
+}
+
+TEST_CASE("spanning forests: noncontiguous lvalue projections have no prefetch accesses", "[graph]") {
+	std::array<edge, 64> list{};
+	unsigned calls = 0;
+	auto view = list | std::views::transform([&](auto &e) -> decltype(auto) { ++calls; return (e); });
+	auto identity = [](auto, auto, auto) {};
+	REQUIRE(g::kruskal(2, view, identity).components == 2);
+	// Debug: endpoint traversal, 63 adjacent pairs, then the 64-edge scan.
+	REQUIRE(calls == 64 + 2 * 63 + 64);
+	auto generated = std::views::iota(0, 3) | std::views::transform([](int i) { return edge{0, id(i % 2), i}; });
+	using Generated = decltype(generated);
+	using Projection = g::detail::forest_weight_projection<Generated>;
+	static_assert(std::same_as<std::invoke_result_t<Projection, id>, int>);
+	REQUIRE(g::kruskal<int>(2, generated, std::ranges::stable_sort).total == 1);
+}
+
+TEST_CASE("spanning forests: singleton forward inputs still validate endpoints", "[graph]") {
+	std::forward_list<edge> loops(4096, edge{0, 0, 1});
+	REQUIRE(g::kruskal(1, loops, std::ranges::stable_sort).components == 1);
+	REQUIRE(g::kruskal_reconstruction_forest(1, loops).roots == std::vector<id>{0});
+	REQUIRE(atl_test::aborts([] { static_cast<void>(g::kruskal(1, std::forward_list<edge>{{0, 1, 3}})); }));
+	REQUIRE(atl_test::aborts([] { static_cast<void>(g::kruskal_reconstruction_forest(0, std::forward_list<edge>{{0, 0, 3}})); }));
+}
+
+TEST_CASE("spanning forests: reconstruction reserves the merge bound and emits connected root", "[graph]") {
+	auto chain = std::views::iota(id(0), id(513)) | std::views::transform([](id i) { return edge{i, i + 1, 1}; });
+	auto result = g::kruskal_reconstruction_forest(514, chain);
+	REQUIRE(result.merges.size() == 513);
+	REQUIRE(result.merges.capacity() == 513);
+	REQUIRE(result.roots == std::vector<id>{1026});
+	auto sparse = g::kruskal_reconstruction_forest(1000, edges{{0, 1, 1}, {2, 3, 2}});
+	REQUIRE(sparse.merges.capacity() == 2);
+	REQUIRE(sparse.roots.size() == 998);
+	REQUIRE(sparse.roots.back() == 1001);
+}
+
+TEST_CASE("spanning forests: sorter projections safely reference materialized bit fields", "[graph]") {
+	struct bit_edge {
+		id from;
+		id to;
+		unsigned weight : 5;
+	};
+
+	std::array<bit_edge, 3> list{{{0, 1, 3}, {1, 2, 1}, {0, 2, 2}}};
+	auto sorter = [](auto ids, auto comp, auto proj) {
+		static_assert(std::same_as<std::invoke_result_t<decltype(proj), id>, unsigned const &>);
+		std::ranges::stable_sort(ids, comp, proj);
+	};
+	REQUIRE(g::kruskal<int>(3, list, sorter).total == 3);
+	REQUIRE(g::kruskal_reconstruction_forest(3, list, sorter).merges.back().id == 2);
 }

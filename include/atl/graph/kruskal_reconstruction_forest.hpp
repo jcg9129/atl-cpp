@@ -30,6 +30,7 @@ namespace atl::graph {
 					for (vertex_id v = 0; v < n; ++v) result.roots.push_back(v);
 					return;
 				}
+				result.merges.reserve((std::min)(ids.size(), std::size_t(n - 1)));
 				detail::with_forest_dsu(n, [&](auto &sets) {
 					std::vector<vertex_id> top(n);
 					for (vertex_id v = 0; v < n; ++v) top[v] = v;
@@ -45,11 +46,15 @@ namespace atl::graph {
 						top[sets.link_roots(a, b)] = node;
 						if (result.merges.size() == std::size_t(n - 1)) break;
 					}
+					if (result.merges.size() == std::size_t(n - 1)) {
+						result.roots.push_back(vertex_id(uint64(n) + uint64(result.merges.size()) - 1));
+						return;
+					}
 					result.roots.reserve(std::size_t(n) - result.merges.size());
 					// Emit leaves first; reuse the root mapping to mark consumed internal nodes.
 					for (vertex_id v = 0; v < n; ++v)
 						if (sets.find(v) == v && top[v] < n) result.roots.push_back(top[v]);
-					std::ranges::fill(top, vertex_id(0));
+					std::ranges::fill(std::span(top).first(result.merges.size()), vertex_id(0));
 					for (auto const &merge : result.merges) {
 						if (merge.left >= n) top[merge.left - n] = 1;
 						if (merge.right >= n) top[merge.right - n] = 1;
@@ -80,10 +85,10 @@ namespace atl::graph {
 	}
 
 	/** @brief Reconstruction with caller-supplied sorting; same sorter contract as kruskal. */
-	template<typename R, typename Compare, typename Sorter>
-		requires detail::forest_input<R, void, Compare> && detail::kruskal_sorter<Sorter>
+	template<typename R, typename Sorter>
+		requires detail::forest_sorter_input<R, void, Sorter>
 	constexpr kruskal_reconstruction_result<detail::list_weight_t<R>> kruskal_reconstruction_forest(
-		vertex_id n, R const &edges, Compare comp, Sorter &&sorter) {
-		return detail::kruskal_reconstruction_impl(n, edges, comp, sorter);
+		vertex_id n, R const &edges, Sorter &&sorter) {
+		return detail::kruskal_reconstruction_impl(n, edges, std::ranges::less{}, sorter);
 	}
 }

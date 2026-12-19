@@ -116,7 +116,11 @@ namespace atl::graph {
 		template<typename F>
 		using cost_weight_t = typename forest_cost<std::remove_cvref_t<std::invoke_result_t<F &, vertex_id, vertex_id>>>::type;
 		template<typename F, typename Sum, typename Compare>
-		concept dense_forest_cost = std::invocable<F &, vertex_id, vertex_id> && forest_types<cost_weight_t<F>, Sum, Compare>;
+		concept dense_forest_cost = std::invocable<F &, vertex_id, vertex_id>
+								 && std::same_as<cost_weight_t<F>, std::remove_cv_t<cost_weight_t<F>>>
+								 && !std::same_as<cost_weight_t<F>, std::in_place_t>
+								 && !std::same_as<cost_weight_t<F>, std::nullopt_t>
+								 && forest_types<cost_weight_t<F>, Sum, Compare>;
 		template<typename Oracle, typename W, typename Compare>
 		concept forest_oracle = requires(Oracle &oracle, std::span<vertex_id const> component,
 										 std::span<std::optional<cut_edge<W>>> best, Compare const &comp) {
