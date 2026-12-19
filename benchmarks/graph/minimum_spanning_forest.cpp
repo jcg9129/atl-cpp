@@ -8,6 +8,7 @@
 #include <atl/graph/dense_prim.hpp>
 #include <atl/graph/kruskal.hpp>
 #include <atl/graph/kruskal_reconstruction_forest.hpp>
+#include <atl/graph/minimum_spanning_forest_variants.hpp>
 #include <algorithm>
 #include <bit>
 #include <catch2/catch.hpp>
@@ -28,6 +29,7 @@
 
 namespace g = atl::graph;
 namespace native = mst_bench::external;
+namespace ex = atl::experimental;
 using vertex = g::vertex_id;
 using weight = std::int64_t;
 using edge = g::arc<weight>;
@@ -97,6 +99,18 @@ namespace {
 #endif
 	}
 
+	template<ex::mst_order Order>
+	void variant_race(std::string const &name, std::string const &variant, vertex n, std::vector<edge> const &edges, bool wide) {
+		auto reference = g::kruskal(n, edges);
+		auto run = [&] {
+			if (wide) return ex::kruskal_by_sorted_endpoints<Order, total>(n, edges).total;
+			return total(ex::kruskal_by_sorted_endpoints<Order, weight>(n, edges).total);
+		};
+		REQUIRE(ex::kruskal_by_sorted_endpoints<Order>(n, edges).edge_ids == reference.edge_ids);
+		REQUIRE(run() == library_kruskal(n, edges, wide));
+		atl_bench::measure(name + " | by " + variant, run);
+	}
+
 	void race(std::string const &name, vertex n, std::vector<edge> const &edges, bool wide = false) {
 		auto expected = library_kruskal(n, edges, wide);
 		REQUIRE(by_kruskal(n, edges) == expected);
@@ -106,6 +120,11 @@ namespace {
 			atl_bench::measure(name + " | library with std::ranges::sort sorter", [&] { return g::kruskal<weight>(n, edges, std::ranges::sort).total; });
 		}
 		atl_bench::measure(name + " | by ACL-style Kruskal", [&] { return by_kruskal(n, edges); });
+		variant_race<ex::mst_order::pair_radix>(name, "pair radix endpoints", n, edges, wide);
+		variant_race<ex::mst_order::planes>(name, "planes endpoints", n, edges, wide);
+		variant_race<ex::mst_order::comparison>(name, "comparison endpoints", n, edges, wide);
+		variant_race<ex::mst_order::hybrid>(name, "size hybrid endpoints", n, edges, wide);
+		variant_race<ex::mst_order::radix11>(name, "11-bit radix endpoints", n, edges, wide);
 		externals(name, n, edges, expected);
 	}
 
@@ -355,6 +374,13 @@ TEST_CASE("Dense Prim contenders", "[minimum_spanning_forest]") {
 		REQUIRE(array_prim(n) == expected);
 		atl_bench::measure(name + " | library", [&] { return g::dense_prim<weight>(n, cost); });
 		atl_bench::measure(name + " | by array Prim", [&] { return array_prim(n); });
+		auto parent = g::dense_prim(n, cost).parent;
+		REQUIRE(ex::dense_prim_by_two_scan<false, weight>(n, cost).parent == parent);
+		REQUIRE(ex::dense_prim_by_two_scan<true, weight>(n, cost).parent == parent);
+		REQUIRE(ex::dense_prim_by_two_scan<false, weight>(n, cost).total == expected);
+		REQUIRE(ex::dense_prim_by_two_scan<true, weight>(n, cost).total == expected);
+		atl_bench::measure(name + " | by two-scan Prim", [&] { return ex::dense_prim_by_two_scan<false, weight>(n, cost); });
+		atl_bench::measure(name + " | by equal-ties Prim", [&] { return ex::dense_prim_by_two_scan<true, weight>(n, cost); });
 		if (n == 2000) {
 			std::vector<edge> edges;
 			edges.reserve(std::size_t(n) * (n - 1) / 2);
@@ -408,6 +434,23 @@ TEST_CASE("Kruskal reconstruction contenders", "[minimum_spanning_forest]") {
 	REQUIRE(a == total(g::kruskal<weight>(1'000'000, edges).total));
 	atl_bench::measure("reconstruction n=1000000 m=4000000 | library", [&] { return g::kruskal_reconstruction_forest(1'000'000, edges); });
 	atl_bench::measure("reconstruction n=1000000 m=4000000 | by sort DSU parent array", [&] { return by_reconstruction(1'000'000, edges); });
+	auto contender = [&]<ex::mst_order Order>(std::string const &variant) {
+		auto run = [&] { return ex::reconstruction_by_sorted_endpoints<Order>(1'000'000, edges); };
+		auto result = run();
+		REQUIRE(result.roots == library.roots);
+		REQUIRE(result.merges.size() == library.merges.size());
+		for (std::size_t i = 0; i < result.merges.size(); ++i) {
+			REQUIRE(result.merges[i].left == library.merges[i].left);
+			REQUIRE(result.merges[i].right == library.merges[i].right);
+			REQUIRE(result.merges[i].id == library.merges[i].id);
+			REQUIRE(result.merges[i].weight == library.merges[i].weight);
+		}
+		atl_bench::measure("reconstruction n=1000000 m=4000000 | by " + variant, run);
+	};
+	contender.template operator()<ex::mst_order::pair_radix>("pair radix endpoints");
+	contender.template operator()<ex::mst_order::planes>("planes endpoints");
+	contender.template operator()<ex::mst_order::radix11>("11-bit radix endpoints");
+	contender.template operator()<ex::mst_order::hybrid>("size hybrid endpoints");
 }
 
 TEST_CASE("MST external adapter edge cases", "[minimum_spanning_forest]") {
