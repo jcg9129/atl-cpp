@@ -4,6 +4,21 @@
 #include <cstddef>
 #include <ranges>
 
+namespace atl::graph {
+	namespace detail {
+		// Representative of the unspecified const edge-ID order passed to a sorter.
+		struct kruskal_less {
+			constexpr bool operator()(vertex_id a, vertex_id b) const { return a < b; }
+		};
+
+		struct forest_builtin_sort {};
+
+		// Lvalue-invocable sorter of an ID span using an unspecified const strict weak order.
+		template<typename Sorter>
+		concept kruskal_sorter = std::invocable<Sorter &, std::span<vertex_id>, detail::kruskal_less const &>;
+	}
+}
+
 namespace atl::graph::detail {
 	// Stable byte passes preserve increasing IDs among equivalent integral keys.
 	template<typename W, typename Key>
@@ -102,8 +117,8 @@ namespace atl::graph::detail {
 		return true;
 	}
 
-	template<typename R, typename Compare, typename Scan>
-	constexpr void forest_sorted_indexed(vertex_id n, R const &edges, std::size_t count, Compare const &comp, Scan const &scan) {
+	template<typename R, typename Compare, typename Scan, typename Sorter>
+	constexpr void forest_sorted_indexed(vertex_id n, R const &edges, std::size_t count, Compare const &comp, Scan const &scan, Sorter &sorter) {
 		auto const first = std::ranges::begin(edges);
 		auto at = [first](vertex_id id) -> decltype(auto) { return first[std::ranges::range_difference_t<R const>(id)]; };
 		atl_assert(std::ranges::all_of(edges, [n](auto const &e) { return graph::source(e) < n && graph::target(e) < n; }));
@@ -111,33 +126,44 @@ namespace atl::graph::detail {
 		std::vector<vertex_id> ids(indices.begin(), indices.end());
 		using W = list_weight_t<R>;
 		bool indirect = true;
-		auto comparison_sort = [&] {
-			std::ranges::sort(ids, [&](vertex_id a, vertex_id b) {
-				auto &&ea = at(a);
-				auto &&eb = at(b);
-				W const &wa = graph::weight(ea);
-				W const &wb = graph::weight(eb);
-				if (std::invoke(comp, wa, wb)) return true;
-				if (std::invoke(comp, wb, wa)) return false;
-				return a < b;
-			});
+		auto const less = [&](vertex_id a, vertex_id b) {
+			auto &&ea = at(a);
+			auto &&eb = at(b);
+			W const &wa = graph::weight(ea);
+			W const &wb = graph::weight(eb);
+			if (std::invoke(comp, wa, wb)) return true;
+			return !std::invoke(comp, wb, wa) && a < b;
 		};
-		if constexpr (std::integral<W> && !std::same_as<W, bool>
-					  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
-			if (ids.size() < 256)
-				comparison_sort();
-			else {
-				using U = std::make_unsigned_t<W>;
-				auto key = [&](vertex_id id) {
-					U value = static_cast<U>(graph::weight(at(id)));
-					if constexpr (std::is_signed_v<W>) value ^= U(U(1) << (sizeof(W) * 8 - 1));
-					if constexpr (std::same_as<Compare, std::greater<>>) value = U(~value);
-					return value;
-				};
-				indirect = detail::forest_radix<W>(ids, key);
+		if constexpr (!std::same_as<std::remove_cvref_t<Sorter>, detail::forest_builtin_sort>) {
+			if (!ids.empty()) {
+				std::invoke(sorter, std::span<vertex_id>(ids), less);
+				atl_assert(([&] {
+					std::vector<bool> seen(ids.size());
+					for (auto id : ids) {
+						if (std::size_t(id) >= ids.size() || seen[id]) return false;
+						seen[id] = true;
+					}
+					return std::ranges::is_sorted(ids, less);
+				})());
 			}
-		} else
-			comparison_sort();
+		} else {
+			if constexpr (std::integral<W> && !std::same_as<W, bool>
+						  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
+				if (ids.size() < 256)
+					std::ranges::sort(ids, less);
+				else {
+					using U = std::make_unsigned_t<W>;
+					auto key = [&](vertex_id id) {
+						U value = static_cast<U>(graph::weight(at(id)));
+						if constexpr (std::is_signed_v<W>) value ^= U(U(1) << (sizeof(W) * 8 - 1));
+						if constexpr (std::same_as<Compare, std::greater<>>) value = U(~value);
+						return value;
+					};
+					indirect = detail::forest_radix<W>(ids, key);
+				}
+			} else
+				std::ranges::sort(ids, less);
+		}
 		std::invoke(scan, ids, at, indirect);
 	}
 
@@ -150,21 +176,21 @@ namespace atl::graph::detail {
 	}
 
 	// Materialized vectors enter the indexed body directly, including on 32-bit hosts.
-	template<typename R, typename Compare, typename Scan>
-	constexpr void forest_sorted(vertex_id n, R const &edges, Compare const &comp, Scan const &scan) {
+	template<typename R, typename Compare, typename Scan, typename Sorter = detail::forest_builtin_sort>
+	constexpr void forest_sorted(vertex_id n, R const &edges, Compare const &comp, Scan const &scan, Sorter &&sorter = {}) {
 		using Difference = std::ranges::range_difference_t<R const>;
 		std::size_t count = 0;
 		if constexpr (std::ranges::sized_range<R const>) {
 			count = detail::forest_checked_count(std::ranges::size(edges));
 			if constexpr (std::ranges::random_access_range<R const>) {
 				if (uint64(count) <= uint64((std::numeric_limits<Difference>::max)())) {
-					detail::forest_sorted_indexed(n, edges, count, comp, scan);
+					detail::forest_sorted_indexed(n, edges, count, comp, scan, sorter);
 					return;
 				}
 			}
 		} else if constexpr (std::ranges::random_access_range<R const> && (std::numeric_limits<Difference>::digits >= std::numeric_limits<vertex_id>::digits)) {
 			count = detail::forest_checked_count(std::ranges::distance(edges));
-			detail::forest_sorted_indexed(n, edges, count, comp, scan);
+			detail::forest_sorted_indexed(n, edges, count, comp, scan, sorter);
 			return;
 		}
 		std::vector<arc<list_weight_t<R>>> records;
@@ -176,6 +202,6 @@ namespace atl::graph::detail {
 			atl_assert(records.size() < none);
 			records.push_back({graph::source(e), graph::target(e), graph::weight(e)});
 		}
-		detail::forest_sorted_indexed(n, records, records.size(), comp, scan);
+		detail::forest_sorted_indexed(n, records, records.size(), comp, scan, sorter);
 	}
 }

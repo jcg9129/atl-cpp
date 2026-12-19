@@ -101,6 +101,11 @@ namespace {
 		auto expected = library_kruskal(n, edges, wide);
 		REQUIRE(by_kruskal(n, edges) == expected);
 		atl_bench::measure(name + " | library", [&] { return library_kruskal(n, edges, wide); });
+		if (name == "random n=1000000 m=4n w<1000000000") {
+			auto sorter = [](auto ids, auto less) { std::sort(ids.begin(), ids.end(), less); };
+			REQUIRE(total(g::kruskal<weight>(n, edges, std::less<>{}, sorter).total) == expected);
+			atl_bench::measure(name + " | library with std::sort sorter", [&] { return g::kruskal<weight>(n, edges, std::less<>{}, sorter).total; });
+		}
 		atl_bench::measure(name + " | by ACL-style Kruskal", [&] { return by_kruskal(n, edges); });
 		externals(name, n, edges, expected);
 	}
@@ -280,6 +285,9 @@ TEST_CASE("Kruskal small contenders", "[minimum_spanning_forest]") {
 TEST_CASE("Kruskal sparse contenders", "[minimum_spanning_forest]") {
 	for (std::uint64_t bound : {100ULL, 1'000'000'000ULL})
 		race("random n=1000000 m=4n w<" + std::to_string(bound), 1'000'000, random_edges(1'000'000, 4'000'000, bound));
+}
+
+TEST_CASE("Kruskal dense-ish contenders", "[minimum_spanning_forest]") {
 	race("dense-ish n=20000 m=2000000", 20'000, random_edges(20'000, 2'000'000, 1'000'000'000));
 }
 

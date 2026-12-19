@@ -101,6 +101,56 @@ Short lists use comparison sorting to avoid radix setup. Other weight or
 comparator types use comparison sorting with the same ID tie rule. A custom
 comparator equivalent to `std::less<>` therefore gives identical IDs.
 
+### Caller-supplied sorting
+
+Pass a sorter object after an explicit comparator to replace the built-in sort:
+
+```cpp
+auto sorter = [](auto ids, auto less) { std::ranges::sort(ids, less); };
+auto forest = atl::graph::kruskal<std::int64_t>(n, edges, std::less<>{}, sorter);
+std::vector<atl::graph::vertex_id> out;
+auto info = atl::graph::kruskal<std::int64_t>(n, edges, out, std::less<>{}, sorter);
+auto hierarchy = atl::graph::kruskal_reconstruction_forest(n, edges, std::less<>{}, sorter);
+```
+
+```cpp
+template<typename Sum = void, typename R, typename Compare, typename Sorter>
+    requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
+constexpr kruskal_result<Sum>
+kruskal(vertex_id n, R const &edges, Compare comp, Sorter &&sorter);
+
+template<typename Sum = void, typename R, typename Compare, typename Sorter>
+    requires detail::forest_input<R, Sum, Compare> && detail::kruskal_sorter<Sorter>
+constexpr forest_info<Sum>
+kruskal(vertex_id n, R const &edges, std::vector<vertex_id> &out,
+        Compare comp, Sorter &&sorter);
+```
+
+The sorter constraint (an internal concept) requires invocability with
+`std::span<vertex_id>` and an unspecified callable type representing a const
+strict weak order on edge IDs. Accept that order with a generic parameter.
+The sorter is taken by forwarding reference and invoked as an lvalue; it need
+not be copyable or movable, and its return value is ignored.
+
+After the usual count checks, endpoint validation, and any forward-range
+materialization, the library builds the identity permutation `0..m-1` and calls
+`std::invoke(sorter, std::span<vertex_id>(ids), less)` exactly once. Empty input
+and `n <= 1` skip the sorter after validation, matching the built-in path.
+The span and order are valid only during the call. For edge IDs `a` and `b`,
+`less(a,b)` is `comp(weight(a),weight(b))`, then
+`!comp(weight(b),weight(a)) && a < b`. This gives a strict total order on IDs
+with the existing tie rule. The sorter must leave the span as a permutation
+sorted by that order. Debug `atl_assert` checks validate ID bounds, uniqueness,
+and adjacent order before the scan; disabled assertions add no release work.
+
+This overload can use a parallel sort, or copy an already computed permutation
+into the span when the edge order and comparator are unchanged. It bypasses
+both built-in comparison sorting and radix sorting. Results, totals, components,
+output reuse, and the DSU scan follow the same rules as the built-in overloads.
+The library takes O(m+n+m alpha(n)) time plus the sorter's cost and O(m+n)
+auxiliary memory plus the sorter's storage. Temporary library validation storage
+is released before DSU construction; the caller controls any retained sorter storage.
+
 ## Dense costs: array Prim
 
 ```cpp
@@ -207,6 +257,13 @@ template<typename R, typename Compare = std::less<>>
     requires detail::forest_input<R, void, Compare>
 constexpr kruskal_reconstruction_result<detail::list_weight_t<R>>
 kruskal_reconstruction_forest(vertex_id n, R const &edges, Compare comp = {});
+
+
+template<typename R, typename Compare, typename Sorter>
+    requires detail::forest_input<R, void, Compare> && detail::kruskal_sorter<Sorter>
+constexpr kruskal_reconstruction_result<detail::list_weight_t<R>>
+kruskal_reconstruction_forest(vertex_id n, R const &edges,
+                              Compare comp, Sorter &&sorter);
 ```
 
 Only an owning overload is provided. Original vertices are leaves `[0,n)`;
