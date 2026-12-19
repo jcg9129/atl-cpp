@@ -1211,3 +1211,32 @@ TEST_CASE("spanning forests: radix is limited to standard-width integral weights
 #endif
 	SUCCEED();
 }
+
+TEST_CASE("spanning forests: dense Prim fast path equals the general path", "[graph]") {
+	std::mt19937 rng(20261220);
+	auto check = [&]<typename W>(std::vector<W> const &values) {
+		for (int round = 0; round < 200; ++round) {
+			auto const n = id(1 + rng() % 9);
+			std::vector<W> table(std::size_t(n) * n);
+			for (auto &x : table) x = values[rng() % values.size()];
+			auto cost = [&](id i, id j) { return table[std::size_t(i) * n + j]; };
+			auto ascending = [](W const &a, W const &b) { return a < b; };
+			auto descending = [](W const &a, W const &b) { return b < a; };
+			auto fast_min = g::dense_prim(n, cost, std::less<>{});
+			auto slow_min = g::dense_prim(n, cost, ascending);
+			REQUIRE(fast_min.parent == slow_min.parent);
+			REQUIRE(fast_min.components == slow_min.components);
+			auto fast_max = g::dense_prim(n, cost, std::greater<>{});
+			auto slow_max = g::dense_prim(n, cost, descending);
+			REQUIRE(fast_max.parent == slow_max.parent);
+			REQUIRE(fast_max.components == slow_max.components);
+		}
+	};
+	constexpr double inf = (std::numeric_limits<double>::infinity)();
+	check(std::vector<double>{-inf, -1.0, 0.0, 0.0, 2.5, inf});
+	check(std::vector<int>{(std::numeric_limits<int>::lowest)(), -1, 0, 0, 7, (std::numeric_limits<int>::max)()});
+	check(std::vector<std::uint8_t>{0, 1, 1, 255});
+	REQUIRE(g::dense_prim(3, [](id, id) { return inf; }).components == 1);
+	REQUIRE(g::dense_prim(3, [](id, id) { return (std::numeric_limits<int>::max)(); }, std::less<>{}).components == 1);
+	REQUIRE(g::dense_prim(3, [](id, id) { return (std::numeric_limits<int>::lowest)(); }, std::greater<>{}).components == 1);
+}
