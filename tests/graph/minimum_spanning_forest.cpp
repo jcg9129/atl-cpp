@@ -1169,3 +1169,11 @@ TEST_CASE("spanning forests: sorter projections safely reference materialized bi
 	REQUIRE(g::kruskal<int>(3, list, sorter).total == 3);
 	REQUIRE(g::kruskal_reconstruction_forest(3, list, sorter).merges.back().id == 2);
 }
+
+TEST_CASE("spanning forests: sorter may consume its projection argument", "[graph]") {
+	std::vector<g::arc<int>> edges{{0, 1, 9}, {0, 1, 1}, {1, 2, 5}};
+	auto consuming = [](auto ids, auto less, auto &projection) { std::ranges::stable_sort(ids, less, std::exchange(projection, {})); };
+	auto forest = g::kruskal<std::int64_t>(3, edges, consuming);
+	CHECK(forest.edge_ids == std::vector<g::vertex_id>{1, 2});
+	CHECK(forest.total == 6);
+}

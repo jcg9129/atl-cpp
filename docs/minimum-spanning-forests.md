@@ -138,17 +138,26 @@ After the usual count checks, debug endpoint validation, and any forward-range
 materialization, atl builds the identity permutation `0..m-1` and calls exactly once:
 
 ```cpp
-std::invoke(sorter, ids, std::ranges::less{}, weight_of);
+std::invoke(sorter, std::span<vertex_id>(ids), std::ranges::less{}, weight_of);
 ```
 
-Here `ids` is a `std::span<vertex_id>` and `weight_of(id)` returns `W const&`
-when the range yields lvalues, otherwise a weight by value. Addressable member
+The span is passed as a prvalue and `weight_of` as an lvalue. `weight_of(id)`
+returns either `W const&` or `W`; which one is unspecified, so sorters should
+accept both (the standard range algorithms do). Addressable member
 weights are referenced directly; lvalue records with value-returning trait
 accessors or bit-field weights materialize once so the projection can safely
 return a reference. The built-in comparator overload keeps its indexed path. The sorter is
 invoked as an lvalue. The span and projection are valid only during the call.
 Empty input and `n <= 1` skip the sorter; singleton forward input does not
 materialize records and still validates endpoints in debug builds.
+
+Overload resolution tells a sorter from a comparator by trying both call
+shapes, so pass sorters and comparators with fixed parameter lists (as the
+standard algorithms and ordinary lambdas have). A fully variadic generic lambda
+such as `[](auto&&... args) { ... }` can make that probe instantiate its body
+and fail to compile; wrap it in a lambda with explicit parameters. Pointer
+weights are not supported by the sorter overloads, because a range algorithm
+called with two pointers also looks like a comparator.
 
 The sorter must leave IDs as a permutation sorted non-decreasingly by weight
 under `std::ranges::less`. Kruskal accepts edges in exactly the order left by

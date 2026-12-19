@@ -2,6 +2,7 @@
 #include <atl/graph/detail/spanning_forest.hpp>
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <ranges>
 
 namespace atl::graph::detail {
@@ -192,7 +193,9 @@ namespace atl::graph::detail {
 		if constexpr (!std::same_as<std::remove_cvref_t<Sorter>, detail::forest_builtin_sort>) {
 			if (!ids.empty()) {
 				auto weight_of = detail::forest_weight_projection<R>{first};
-				std::invoke(sorter, std::span<vertex_id>(ids), std::ranges::less{}, weight_of);
+				// The sorter gets its own copy: the debug check below must not depend on what it did to it.
+				auto sorter_projection = weight_of;
+				std::invoke(sorter, std::span<vertex_id>(ids), std::ranges::less{}, sorter_projection);
 				atl_assert(([&] {
 					std::vector<bool> seen(ids.size());
 					for (auto id : ids) {
@@ -243,13 +246,15 @@ namespace atl::graph::detail {
 				static_cast<void>(detail::forest_checked_count(std::ranges::size(edges)));
 				atl_assert(detail::forest_valid_endpoints(n, edges));
 			} else {
-				auto it = std::ranges::begin(edges);
-				auto last = std::ranges::end(edges);
-				for (; it != last; ++it) {
-					atl_assert(count < none);
-					++count;
-					atl_assert(graph::source(*it) < n && graph::target(*it) < n);
-				}
+				// Debug-only traversal: release builds do not walk an unsized range they will not use.
+				atl_assert(([&] {
+					std::size_t seen = 0;
+					for (auto it = std::ranges::begin(edges), last = std::ranges::end(edges); it != last; ++it, ++seen) {
+						auto &&e = *it;
+						if (seen >= std::size_t(none) || graph::source(e) >= n || graph::target(e) >= n) return false;
+					}
+					return true;
+				})());
 			}
 			detail::forest_materialized_t<R> empty;
 			detail::forest_sorted_indexed(n, empty, 0, comp, scan, sorter);
