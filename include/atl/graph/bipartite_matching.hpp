@@ -35,33 +35,54 @@ namespace atl::graph {
 			constexpr void operator()(bool, uint64) const noexcept {}
 		};
 
-		// Compact vertex ids/distances when every finite value is below uint16's
-		// sentinel. The wide representation keeps the full public vertex range.
+		// A typed view selects storage before entering search loops.
+		template<typename Value>
+		struct matching_index_view {
+			std::vector<Value> &values;
+
+			struct reference {
+				Value &value;
+
+				constexpr operator uint32() const {
+					return value == (std::numeric_limits<Value>::max)() ? none : uint32(value);
+				}
+
+				constexpr reference &operator=(uint32 next) {
+					value = Value(next);
+					return *this;
+				}
+			};
+
+			constexpr reference operator[](std::size_t position) { return {values[position]}; }
+
+			constexpr std::size_t size() const { return values.size(); }
+
+			constexpr bool empty() const { return values.empty(); }
+
+			constexpr uint32 back() const {
+				return values.back() == (std::numeric_limits<Value>::max)() ? none : uint32(values.back());
+			}
+
+			constexpr void reserve(std::size_t count) { values.reserve(count); }
+
+			constexpr void clear() { values.clear(); }
+
+			constexpr void push_back(uint32 value) { values.push_back(Value(value)); }
+
+			constexpr void pop_back() { values.pop_back(); }
+		};
+
+		// Compact ids/distances; hot loops use a matching_index_view instead.
 		struct matching_index_buffer {
 			bool narrow = false;
 			std::vector<uint16> compact;
 			std::vector<uint32> large;
 
-			struct reference {
-				matching_index_buffer &buffer;
-				std::size_t position;
-
-				constexpr operator uint32() const {
-					if (!buffer.narrow) return buffer.large[position];
-					uint32 const value = buffer.compact[position];
-					return value == (std::numeric_limits<uint16>::max)() ? none : value;
-				}
-
-				constexpr reference &operator=(uint32 value) {
-					if (buffer.narrow)
-						buffer.compact[position] = uint16(value);
-					else
-						buffer.large[position] = value;
-					return *this;
-				}
-			};
-
-			constexpr reference operator[](std::size_t position) { return {*this, position}; }
+			constexpr uint32 operator[](std::size_t position) const {
+				if (!narrow) return large[position];
+				uint32 const value = compact[position];
+				return value == (std::numeric_limits<uint16>::max)() ? none : value;
+			}
 
 			constexpr std::size_t size() const { return narrow ? compact.size() : large.size(); }
 
@@ -69,7 +90,7 @@ namespace atl::graph {
 
 			constexpr bool empty() const { return size() == 0; }
 
-			constexpr uint32 back() const { return narrow ? uint32(compact.back()) : large.back(); }
+			constexpr uint32 back() const { return (*this)[size() - 1]; }
 
 			constexpr void reserve(std::size_t count) {
 				if (narrow)
@@ -98,13 +119,6 @@ namespace atl::graph {
 				else
 					large.push_back(value);
 			}
-
-			constexpr void pop_back() {
-				if (narrow)
-					compact.pop_back();
-				else
-					large.pop_back();
-			}
 		};
 
 		// Each engine owns its matching and scratch. A slice may end inside a
@@ -126,21 +140,29 @@ namespace atl::graph {
 				flip,
 				done
 			};
-			static constexpr uint32 infinite = none;
+
+			static constexpr bool needs_wide_labels(std::size_t l, std::size_t r) {
+				return 2 * uint64(l) + r > (std::numeric_limits<uint32>::max)();
+			}
+
 			std::size_t left, right, limit;
 			std::vector<uint32> const &lo, &lt, &ro, &rt;
 			bool auction_first;
 			bipartite_matching_result result;
-			// Half-distances: finite reachable labels are below left.
+			// Unsaturated half-distances; width is chosen once at construction.
 			std::vector<uint32> level;
+			std::vector<uint64> level_large;
+			bool wide_labels;
 			matching_index_buffer queue, dist;
 			std::vector<uint32> ring, cursor, active;
 			step state;
 			uint64 ticks = 0;
 			std::size_t head = 0, tail = 0, live = 0, at = 0, kept = 0, root_at = 0, active_count = 0;
 			uint32 edge = 0, vertex = 0, bidder = 0, best = none, shortest = none, chosen = none, root = 0;
-			uint32 best_level = infinite;
-			bool row_open = false, initial_rights = true, all_left_active = false;
+			uint64 best_level = 0;
+			bool row_open = false, initial_rights = true, all_left_active = false, one_left_isolated = false, active_gaps = false;
+			std::size_t phase_gap = 0, root_gap = 0;
+			uint32 isolated_left = none;
 
 			constexpr matching_engine(std::size_t l, std::size_t r, std::vector<uint32> const &left_offset,
 									  std::vector<uint32> const &left_target, std::vector<uint32> const &right_offset,
@@ -148,12 +170,17 @@ namespace atl::graph {
 									  std::size_t cardinality_limit = (std::numeric_limits<std::size_t>::max)())
 				: left(l), right(r), limit((std::min)({l, r, left_target.size(), cardinality_limit})), lo(left_offset), lt(left_target), ro(right_offset), rt(right_target),
 				  auction_first(use_auction), result{0, std::vector<uint32>(l, none), std::vector<uint32>(r, none)},
-				  state(use_auction ? step::auction : step::greedy) {
-				queue.narrow = dist.narrow = left <= (std::numeric_limits<uint16>::max)();
+				  wide_labels(needs_wide_labels(l, r)), state(use_auction ? step::auction : step::greedy) {
+				queue.narrow = left <= (std::numeric_limits<uint16>::max)();
+				// A reached left has at most right matched edges on a simple path.
+				dist.narrow = queue.narrow || right < (std::numeric_limits<uint16>::max)();
 				if (limit == 0) {
 					state = step::done;
 				} else if (use_auction) {
-					level.resize(left);
+					if (wide_labels)
+						level_large.resize(left);
+					else
+						level.resize(left);
 					ring.resize(right + 1);
 					for (uint32 w = 0; w < right; ++w) ring[w] = w;
 					tail = live = right;
@@ -171,11 +198,11 @@ namespace atl::graph {
 				++live;
 			}
 
-			// Main's FIFO right-first auction, discarding certified unreachable
-			// bidders at the half-distance cutoff; relabels keep the vertex period.
+			// Main's uncapped FIFO auction and vertex-period relabel clock.
 			// Reserve whole rows outside the minimum-label edge loop.
-			template<typename ObserveWork>
-			constexpr void auction_slice(uint64 &allowance, ObserveWork &observe) {
+			template<typename ObserveWork, typename Label, typename Index>
+			constexpr void auction_slice(uint64 &allowance, ObserveWork &observe, std::vector<Label> &labels, matching_index_view<Index> pending) {
+				constexpr Label infinity = (std::numeric_limits<Label>::max)();
 				auto *ml = result.left_pair.data();
 				auto *mr = result.right_pair.data();
 				uint64 units = allowance;
@@ -187,7 +214,7 @@ namespace atl::graph {
 						// Reserve before touching relabel state; on failure all local
 						// auction progress must still be committed for resumption.
 						try {
-							queue.reserve(left);
+							pending.reserve(left);
 						} catch (...) {
 							head = local_head;
 							tail = local_tail;
@@ -203,21 +230,21 @@ namespace atl::graph {
 							break;
 						}
 						units -= 2 * uint64(left);
-						std::ranges::fill(level, infinite);
-						queue.clear();
+						std::ranges::fill(labels, infinity);
+						pending.clear();
 						for (uint32 l = 0; l < left; ++l)
 							if (ml[l] == none) {
-								level[l] = 0;
-								queue.push_back(l);
+								labels[l] = 0;
+								pending.push_back(l);
 							}
-						for (std::size_t pos = 0; pos < queue.size(); ++pos) {
-							uint32 const l = queue[pos];
+						for (std::size_t pos = 0; pos < pending.size(); ++pos) {
+							uint32 const l = pending[pos];
 							units -= 1 + uint64(lo[l + 1] - lo[l]);
 							for (uint32 k = lo[l]; k < lo[l + 1]; ++k) {
 								uint32 const u = mr[lt[k]];
-								if (u != none && level[u] > level[l] + 1) {
-									level[u] = level[l] + 1;
-									queue.push_back(u);
+								if (u != none && labels[u] > labels[l] + 1) {
+									labels[u] = labels[l] + 1;
+									pending.push_back(u);
 								}
 							}
 						}
@@ -247,10 +274,10 @@ namespace atl::graph {
 							uint32 const w = uint32(local_head++);
 							--local_live;
 							uint32 selected = none;
-							uint32 minimum_level = uint32(left);
+							Label minimum_level = infinity;
 							for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
-								if (level[rt[k]] < minimum_level) {
-									minimum_level = level[rt[k]];
+								if (labels[rt[k]] < minimum_level) {
+									minimum_level = labels[rt[k]];
 									selected = rt[k];
 								}
 							if (selected == none) continue;
@@ -264,7 +291,7 @@ namespace atl::graph {
 								++size;
 							ml[selected] = w;
 							mr[w] = selected;
-							level[selected] = minimum_level + 1;
+							labels[selected] = minimum_level + 1;
 						}
 						uint64 const work = uint64(local_head - begin) + ro[local_head] - ro[begin];
 						units -= work;
@@ -286,10 +313,10 @@ namespace atl::graph {
 						if (++local_head == ring.size()) local_head = 0;
 						--local_live;
 						uint32 selected = none;
-						uint32 minimum_level = uint32(left);
+						Label minimum_level = infinity;
 						for (uint32 k = ro[w]; k < ro[w + 1]; ++k)
-							if (level[rt[k]] < minimum_level) {
-								minimum_level = level[rt[k]];
+							if (labels[rt[k]] < minimum_level) {
+								minimum_level = labels[rt[k]];
 								selected = rt[k];
 							}
 						if (selected == none) continue;
@@ -303,7 +330,7 @@ namespace atl::graph {
 							++size;
 						ml[selected] = w;
 						mr[w] = selected;
-						level[selected] = minimum_level + 1;
+						labels[selected] = minimum_level + 1;
 					}
 					units -= reserved - credit;
 					if (units == 0 || local_live == 0 || size == limit) break;
@@ -320,7 +347,7 @@ namespace atl::graph {
 					observe(true, work);
 					edge = ro[bidder];
 					best = none;
-					best_level = uint32(left);
+					best_level = infinity;
 					state = step::bid;
 					break;
 				}
@@ -347,7 +374,10 @@ namespace atl::graph {
 					if (!row_open) {
 						--units;
 						begin = lo[pos];
-						if (lo[pos] != lo[pos + 1]) ++kept;
+						if (lo[pos] != lo[pos + 1])
+							++kept;
+						else
+							isolated_left = uint32(pos);
 					}
 					uint32 const end = begin + uint32((std::min)(units, uint64(lo[pos + 1] - begin)));
 					uint32 k = begin;
@@ -378,38 +408,41 @@ namespace atl::graph {
 					state = step::done;
 				else if (pos == left) {
 					active_count = kept;
-					// Implicit ids also avoid an almost-full active list.
-					all_left_active = kept >= left - left / 2;
+					// Implicit ids are safe only when every left is active.
+					all_left_active = kept == left;
 					if (all_left_active) active_count = left;
-					if (!all_left_active) active.resize(kept);
+					one_left_isolated = kept + 1 == left;
+					active_gaps = left - kept <= kept / 4;
+					if (!all_left_active && !one_left_isolated) active.resize(active_gaps ? left - kept : kept);
 					queue.reserve(kept);
 					dist.resize(left);
 					cursor.resize(left);
 					at = kept = 0;
-					state = all_left_active ? step::phase_init : step::collect_left;
+					state = all_left_active || one_left_isolated ? step::phase_init : step::collect_left;
 				}
 			}
 
 			// Units charge edge inspections and vertex/queue/stack operations.
 			// Long scans reserve a chunk outside their edge loop.
-			template<typename ObserveWork>
-			constexpr bool run(uint64 units, ObserveWork &observe) {
+			template<typename ObserveWork, typename Label, typename Index, typename Distance>
+			constexpr bool run_typed(uint64 units, ObserveWork &observe, std::vector<Label> &labels, matching_index_view<Index> pending, matching_index_view<Distance> distances) {
+				constexpr Label infinity = (std::numeric_limits<Label>::max)();
 				uint64 const allowance = units;
 				auto &ml = result.left_pair;
 				auto &mr = result.right_pair;
 				while (units != 0 && state != step::done && result.size != limit) {
 					switch (state) {
 					case step::auction:
-						auction_slice(units, observe);
+						auction_slice(units, observe, labels, pending);
 						break;
 					case step::bid: {
 						uint32 const end = edge + uint32((std::min)(units, uint64(ro[bidder + 1] - edge)));
 						units -= end - edge;
-						uint32 minimum_level = best_level;
+						Label minimum_level = Label(best_level);
 						uint32 selected = best;
 						for (uint32 k = edge; k < end; ++k)
-							if (level[rt[k]] < minimum_level) {
-								minimum_level = level[rt[k]];
+							if (labels[rt[k]] < minimum_level) {
+								minimum_level = labels[rt[k]];
 								selected = rt[k];
 							}
 						edge = end;
@@ -425,7 +458,7 @@ namespace atl::graph {
 								++result.size;
 							ml[best] = bidder;
 							mr[bidder] = best;
-							level[best] = best_level + 1;
+							labels[best] = Label(best_level + 1);
 						}
 						state = result.size == limit ? step::done : step::auction;
 						break;
@@ -433,11 +466,11 @@ namespace atl::graph {
 					case step::relabel_clear: {
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
 						units -= end - at;
-						std::fill(level.begin() + at, level.begin() + end, infinite);
+						std::fill(labels.begin() + at, labels.begin() + end, infinity);
 						at = end;
 						if (at == left) {
 							at = 0;
-							queue.clear();
+							pending.clear();
 							state = step::relabel_seed;
 						}
 						break;
@@ -447,8 +480,8 @@ namespace atl::graph {
 						units -= end - at;
 						for (; at < end; ++at)
 							if (ml[at] == none) {
-								level[at] = 0;
-								queue.push_back(uint32(at));
+								labels[at] = 0;
+								pending.push_back(uint32(at));
 							}
 						if (at == left) {
 							at = 0;
@@ -459,13 +492,13 @@ namespace atl::graph {
 					}
 					case step::relabel_bfs: {
 						if (!row_open) {
-							if (at == queue.size()) {
+							if (at == pending.size()) {
 								ticks = 0;
 								state = step::auction;
 								break;
 							}
 							--units;
-							vertex = queue[at++];
+							vertex = pending[at++];
 							edge = lo[vertex];
 							row_open = true;
 						}
@@ -473,9 +506,9 @@ namespace atl::graph {
 						units -= end - edge;
 						for (; edge < end; ++edge) {
 							uint32 const u = mr[lt[edge]];
-							if (u != none && level[u] > level[vertex] + 1) {
-								level[u] = level[vertex] + 1;
-								queue.push_back(u);
+							if (u != none && labels[u] > labels[vertex] + 1) {
+								labels[u] = labels[vertex] + 1;
+								pending.push_back(u);
 							}
 						}
 						if (edge == lo[vertex + 1]) row_open = false;
@@ -488,14 +521,14 @@ namespace atl::graph {
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(left - at)));
 						units -= end - at;
 						for (; at < end; ++at)
-							if (lo[at] != lo[at + 1]) active[kept++] = uint32(at);
+							if ((lo[at] != lo[at + 1]) != active_gaps) active[kept++] = uint32(at);
 						if (at == left) {
 							active.resize(kept);
-							active_count = kept;
+							active_count = active_gaps ? left - kept : kept;
 							ring.clear();
 							at = 0;
 							state = step::phase_init;
-							queue.clear();
+							pending.clear();
 						}
 						break;
 					}
@@ -505,6 +538,7 @@ namespace atl::graph {
 							break;
 						}
 						if (at == 0) {
+							phase_gap = 0;
 							observe(false, 1);
 							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(active_count);
 							shortest = none;
@@ -512,12 +546,12 @@ namespace atl::graph {
 						std::size_t const end = at + std::size_t((std::min)(units, uint64(active_count - at)));
 						units -= end - at;
 						for (; at < end; ++at) {
-							uint32 const l = all_left_active ? uint32(at) : active[at];
-							dist[l] = none;
+							uint32 const l = active_left(at, phase_gap);
+							distances[l] = none;
 							cursor[l] = lo[l];
-							if (ml[l] == none && lo[l] != lo[l + 1]) {
-								dist[l] = 0;
-								queue.push_back(l);
+							if (ml[l] == none) {
+								distances[l] = 0;
+								pending.push_back(l);
 							}
 						}
 						if (at == active_count) {
@@ -529,15 +563,15 @@ namespace atl::graph {
 					}
 					case step::forward: {
 						if (!row_open) {
-							if (at == queue.size() || dist[queue[at]] >= shortest) {
-								queue.clear();
+							if (at == pending.size() || distances[pending[at]] >= shortest) {
+								pending.clear();
 								at = kept = 0;
 								state = shortest == none ? step::done : step::roots;
-								root_at = 0;
+								root_at = root_gap = 0;
 								break;
 							}
 							--units;
-							vertex = queue[at++];
+							vertex = pending[at++];
 							edge = lo[vertex];
 							row_open = true;
 							if constexpr (requires { observe.hk_work(uint64{}); }) observe.hk_work(lo[vertex + 1] - edge);
@@ -545,13 +579,14 @@ namespace atl::graph {
 						}
 						uint32 const end = edge + uint32((std::min)(units, uint64(lo[vertex + 1] - edge)));
 						units -= end - edge;
+						uint32 const next = distances[vertex] + 1;
 						for (; edge < end; ++edge) {
-							uint32 const u = mr[lt[edge]], next = dist[vertex] + 1;
+							uint32 const u = mr[lt[edge]];
 							if (u == none)
 								shortest = (std::min)(shortest, next);
-							else if (dist[u] == none && next < shortest) {
-								dist[u] = next;
-								queue.push_back(u);
+							else if (distances[u] == none && next < shortest) {
+								distances[u] = next;
+								pending.push_back(u);
 							}
 						}
 						if (edge == lo[vertex + 1]) row_open = false;
@@ -564,43 +599,44 @@ namespace atl::graph {
 						}
 						if (root_at == active_count) {
 							at = 0;
-							queue.clear();
+							pending.clear();
 							state = step::phase_init;
 							break;
 						}
 						--units;
-						root = all_left_active ? uint32(root_at) : active[root_at];
+						root = active_left(root_at, root_gap);
 						++root_at;
-						if (ml[root] != none || dist[root] == none) break;
-						queue.push_back(root);
+						if (ml[root] != none || distances[root] == none) break;
+						pending.push_back(root);
 						state = step::dfs;
 						break;
 					}
 					case step::dfs: {
-						if (queue.empty()) {
+						if (pending.empty()) {
 							state = step::roots;
 							break;
 						}
-						uint32 const l = queue.back();
+						uint32 const l = pending.back();
 						if (cursor[l] == lo[l + 1]) {
 							--units;
-							dist[l] = none;
-							queue.pop_back();
+							distances[l] = none;
+							pending.pop_back();
 							break;
 						}
 						uint32 const begin = cursor[l];
 						uint32 const end = begin + uint32((std::min)(units, uint64(lo[l + 1] - begin)));
+						uint32 const next = distances[l] + 1;
 						while (cursor[l] < end) {
-							uint32 const w = lt[cursor[l]++], u = mr[w], next = dist[l] + 1;
+							uint32 const w = lt[cursor[l]++], u = mr[w];
 							if (u == none) {
 								if (next != shortest) continue;
 								chosen = w;
 								state = step::flip;
-								if constexpr (requires { observe.hk_augment(root, queue.size()); }) observe.hk_augment(root, queue.size());
+								if constexpr (requires { observe.hk_augment(root, pending.size()); }) observe.hk_augment(root, pending.size());
 								break;
 							}
-							if (dist[u] == next && next < shortest) {
-								queue.push_back(u);
+							if (distances[u] == next && next < shortest) {
+								pending.push_back(u);
 								break;
 							}
 						}
@@ -609,16 +645,16 @@ namespace atl::graph {
 						break;
 					}
 					case step::flip: {
-						std::size_t const count = std::size_t((std::min)(units, uint64(queue.size())));
+						std::size_t const count = std::size_t((std::min)(units, uint64(pending.size())));
 						units -= count;
 						for (std::size_t i = 0; i < count; ++i) {
-							uint32 const l = queue.back(), old = ml[l];
-							queue.pop_back();
+							uint32 const l = pending.back(), old = ml[l];
+							pending.pop_back();
 							ml[l] = chosen;
 							mr[chosen] = l;
 							chosen = old;
 						}
-						if (queue.empty()) {
+						if (pending.empty()) {
 							++result.size;
 							state = result.size == limit ? step::done : step::roots;
 						}
@@ -630,9 +666,36 @@ namespace atl::graph {
 				}
 				if (result.size == limit || (state == step::auction && live == 0)
 					|| (state == step::phase_init && active_count == 0)
-					|| (state == step::forward && !row_open && at == queue.size() && shortest == none)) state = step::done;
+					|| (state == step::forward && !row_open && at == pending.size() && shortest == none)) state = step::done;
 				if constexpr (requires { observe.engine_work(auction_first, uint64{}); }) observe.engine_work(auction_first, allowance - units);
 				return state == step::done;
+			}
+
+			constexpr uint32 active_left(std::size_t position, std::size_t &gap) const {
+				if (all_left_active) return uint32(position);
+				if (one_left_isolated) return uint32(position + std::size_t(position >= isolated_left));
+				if (active_gaps) {
+					uint32 l = uint32(position + gap);
+					while (gap < active.size() && l == active[gap]) {
+						++gap;
+						++l;
+					}
+					return l;
+				}
+				return active[position];
+			}
+
+			template<typename ObserveWork, typename Label>
+			constexpr bool run_labels(uint64 units, ObserveWork &observe, std::vector<Label> &labels) {
+				if (queue.narrow) return run_typed(units, observe, labels, matching_index_view<uint16>{queue.compact}, matching_index_view<uint16>{dist.compact});
+				if (dist.narrow) return run_typed(units, observe, labels, matching_index_view<uint32>{queue.large}, matching_index_view<uint16>{dist.compact});
+				return run_typed(units, observe, labels, matching_index_view<uint32>{queue.large}, matching_index_view<uint32>{dist.large});
+			}
+
+			template<typename ObserveWork>
+			constexpr bool run(uint64 units, ObserveWork &observe) {
+				if (wide_labels) return run_labels(units, observe, level_large);
+				return run_labels(units, observe, level);
 			}
 		};
 
@@ -694,8 +757,10 @@ namespace atl::graph {
 	 * The greedy plus Hopcroft-Karp engine supplies the worst-case bound.
 	 * O(left + right + m)
 	 * heap storage. All searches use queues or explicit stacks, including on
-	 * million-vertex alternating paths. Auction labels use uint32 half-distances;
-	 * labels at least `left` prove unreachability. Relabel periods use uint64.
+	 * million-vertex alternating paths. Unsaturated half-distance labels use uint32
+	 * when 2*left+right fits below or equals UINT32_MAX, and uint64 otherwise.
+	 * Outside an in-progress global relabel, labels at least `left` prove
+	 * unreachability. Relabel periods use uint64.
 	 * Allocation failures propagate.
 	 */
 	template<edge_list EdgeList>

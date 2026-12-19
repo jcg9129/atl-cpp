@@ -1615,7 +1615,7 @@ TEST_CASE("bipartite_matching: sparse certificates stop before the initial queue
 	}
 }
 
-TEST_CASE("bipartite_matching: random auction slices preserve bids and certify saturated labels", "[graph][matching-scheduler]") {
+TEST_CASE("bipartite_matching: random auction slices preserve every uncapped reference decision", "[graph][matching-scheduler]") {
 	std::mt19937 rng(831);
 	for (unsigned sample = 0; sample < 1000; ++sample) {
 		uint32 const left = 1 + uint32(rng() % 12), right = 1 + uint32(rng() % 12);
@@ -1630,7 +1630,6 @@ TEST_CASE("bipartite_matching: random auction slices preserve bids and certify s
 		uint64 const period = uint64(left) + right, infinity = (std::numeric_limits<uint64>::max)();
 		uint64 ticks = period;
 		std::size_t head = 0;
-		bool saturated = false;
 		while (head < bidders.size() && reference.size < (std::min)(left, right)) {
 			if (ticks == period) {
 				std::ranges::fill(labels, infinity);
@@ -1662,7 +1661,6 @@ TEST_CASE("bipartite_matching: random auction slices preserve bids and certify s
 					minimum = labels[best];
 				}
 			if (best == g::none) continue;
-			saturated |= minimum >= 2 * uint64(left);
 			uint32 const old = reference.left_pair[best];
 			if (old == g::none)
 				++reference.size;
@@ -1694,13 +1692,13 @@ TEST_CASE("bipartite_matching: random auction slices preserve bids and certify s
 			REQUIRE(++calls < 100000);
 		}
 		CHECK(engine.result.size == reference.size);
-		if (!saturated) {
-			CHECK(engine.result.left_pair == reference.left_pair);
-			CHECK(engine.result.right_pair == reference.right_pair);
-		}
-		// Saturation can stop otherwise pointless steals in unreachable components.
-		// Slicing must still preserve every decision of an uninterrupted run.
+		CHECK(engine.result.left_pair == reference.left_pair);
+		CHECK(engine.result.right_pair == reference.right_pair);
+		// Exercise the otherwise impractically large graph's label fallback too.
 		g::detail::matching_engine whole(left, right, csr.lo, csr.lt, csr.ro, csr.rt, true);
+		whole.wide_labels = true;
+		whole.level_large.resize(left);
+		whole.level.clear();
 		REQUIRE(whole.run((std::numeric_limits<uint64>::max)(), observe));
 		CHECK(engine.result.left_pair == whole.result.left_pair);
 		CHECK(engine.result.right_pair == whole.result.right_pair);
@@ -1751,7 +1749,7 @@ TEST_CASE("bipartite_matching: charged scheduler inequalities include setup slic
 	}
 }
 
-TEST_CASE("bipartite_matching: saturated half-distances discard unreachable bidders", "[graph][matching-scheduler]") {
+TEST_CASE("bipartite_matching: unsaturated half-distances preserve the relabel clock", "[graph][matching-scheduler]") {
 	std::vector<g::arc<>> edges{{0, 0}, {0, 1}, {0, 2}};
 	matching_csr_test csr(2, 3, edges);
 	g::detail::matching_engine engine(2, 3, csr.lo, csr.lt, csr.ro, csr.rt, true);
@@ -1759,13 +1757,13 @@ TEST_CASE("bipartite_matching: saturated half-distances discard unreachable bidd
 	CHECK(engine.queue.capacity() == 0);
 	while (!engine.run(1, observe)) {
 	}
-	CHECK(engine.level[0] == 2);
-	CHECK(engine.queue.capacity() == 0);
+	CHECK(engine.level[0] == g::none);
+	CHECK(engine.queue.capacity() >= 2);
 	CHECK(engine.result.size == 1);
 	certify(2, 3, edges, engine.result);
 }
 
-TEST_CASE("bipartite_matching: dense implicit lefts skip isolated rows", "[graph][matching-scheduler]") {
+TEST_CASE("bipartite_matching: isolated lefts are collected once for HK", "[graph][matching-scheduler]") {
 	for (uint32 isolated : {0u, 2u, 7u}) {
 		std::vector<g::arc<>> edges;
 		for (uint32 l = 0; l < 8; ++l)
@@ -1775,9 +1773,14 @@ TEST_CASE("bipartite_matching: dense implicit lefts skip isolated rows", "[graph
 		g::detail::matching_work_observer observe;
 		while (!engine.run(1, observe)) {
 		}
-		CHECK(engine.all_left_active);
+		CHECK_FALSE(engine.all_left_active);
+		CHECK(engine.one_left_isolated);
 		CHECK(engine.active.capacity() == 0);
-		CHECK(engine.queue.capacity() <= 7);
+		CHECK(engine.active_count == 7);
+		std::size_t gap = 0;
+		for (uint32 i = 0; i < 7; ++i) CHECK(engine.active_left(i, gap) == i + uint32(i >= isolated));
+		CHECK(engine.queue.capacity() >= engine.active_count);
+		CHECK(engine.queue.size() <= engine.active_count);
 		CHECK(engine.result.size == 1);
 		certify(8, 2, edges, engine.result);
 	}
@@ -1813,5 +1816,112 @@ TEST_CASE("bipartite_matching: compact HK sentinel boundary supports deep flips"
 		CHECK(engine.dist.narrow == (n == 65535u));
 		REQUIRE(engine.result.size == n);
 		certify(n, n, edges, engine.result);
+	}
+}
+
+TEST_CASE("bipartite_matching: compact buffer decodes its sentinel consistently", "[graph][matching-scheduler]") {
+	for (bool narrow : {false, true}) {
+		g::detail::matching_index_buffer buffer;
+		buffer.narrow = narrow;
+		buffer.push_back(g::none);
+		CHECK(buffer[0] == g::none);
+		CHECK(buffer.back() == buffer[0]);
+	}
+}
+
+TEST_CASE("bipartite_matching: unsaturated label width includes the last finite value", "[graph][matching-scheduler]") {
+	using engine = g::detail::matching_engine;
+	constexpr uint32 infinity = (std::numeric_limits<uint32>::max)();
+	CHECK_FALSE(engine::needs_wide_labels(1, infinity - 2));
+	CHECK(engine::needs_wide_labels(1, infinity - 1));
+	CHECK_FALSE(engine::needs_wide_labels(infinity / 2, 1));
+	CHECK(engine::needs_wide_labels(infinity / 2, 2));
+}
+
+TEST_CASE("bipartite_matching: compact distances support wide left ids", "[graph][matching-scheduler]") {
+	std::vector<g::arc<>> edges{{99998, 0}, {99998, 1}, {99999, 0}};
+	matching_csr_test csr(100000, 2, edges);
+	g::detail::matching_engine engine(100000, 2, csr.lo, csr.lt, csr.ro, csr.rt, false);
+	g::detail::matching_work_observer observe;
+	while (!engine.run(4096, observe)) {
+	}
+	CHECK_FALSE(engine.queue.narrow);
+	CHECK(engine.dist.narrow);
+	CHECK(engine.dist.size() == 100000);
+	CHECK(engine.result.size == 2);
+	certify(100000, 2, edges, engine.result);
+}
+
+TEST_CASE("bipartite_matching: unreachable bidders preserve the uncapped relabel period", "[graph][matching-scheduler]") {
+	for (uint32 s : {4u, 8u, 12u}) {
+		uint32 const k = s * s, d = k * k, n = s * (s + 3) / 2;
+		uint32 const left = k + 5 + n, right = d + left;
+		std::vector<g::arc<>> edges;
+		for (uint32 j = 0; j < d; ++j) edges.push_back({0, j});
+		edges.push_back({1, d});
+		edges.push_back({1, d + 1});
+		for (uint32 j = 0; j < k + 2; ++j) {
+			uint32 const w = d + 2 + j;
+			if (j == k - 1) {
+				edges.push_back({k + 1, w});
+				edges.push_back({k + 2, w});
+			} else {
+				for (uint32 i = 0; i < k; ++i) edges.push_back({2 + i, w});
+			}
+		}
+		edges.push_back({k + 3, d + k + 4});
+		for (uint32 j = 0; j < d; ++j) edges.push_back({k + 4, d + k + 4});
+		uint32 l = k + 5, r = d + k + 5;
+		for (uint32 t = 1; t <= s; ++t) {
+			edges.push_back({l + t, r});
+			for (uint32 j = 0; j < t; ++j) {
+				edges.push_back({l + j, r + j});
+				edges.push_back({l + j, r + j + 1});
+			}
+			l += t + 1;
+			r += t + 1;
+		}
+		matching_csr_test csr(left, right, edges);
+
+		struct observer {
+			uint64 work = 0;
+
+			void operator()(bool, uint64) const {}
+
+			void engine_work(bool, uint64 count) { work += count; }
+		} observe;
+
+		g::detail::matching_engine engine(left, right, csr.lo, csr.lt, csr.ro, csr.rt, true);
+		REQUIRE(engine.run((std::numeric_limits<uint64>::max)(), observe));
+		CHECK(engine.result.size == left - 1);
+		CHECK(observe.work == 9 * uint64(d) + 9 * uint64(left) + 4 * uint64(k) + 2 * uint64(s) + 17 + 2 * uint64(left) * k);
+	}
+}
+
+TEST_CASE("bipartite_matching: dense gap ids resume across HK roots and phases", "[graph][matching-scheduler]") {
+	for (auto holes : {std::pair{0u, 1u}, std::pair{0u, 13u}, std::pair{4u, 5u}, std::pair{5u, 9u}}) {
+		auto const id = [&](uint32 i) {
+			if (i >= holes.first) ++i;
+			if (i >= holes.second) ++i;
+			return i;
+		};
+		std::vector<g::arc<>> edges;
+		for (uint32 i = 0; i < 11; ++i) {
+			edges.push_back({id(i), i});
+			edges.push_back({id(i), i + 1});
+		}
+		edges.push_back({id(11), 0});
+		matching_csr_test csr(14, 12, edges);
+		g::detail::matching_engine engine(14, 12, csr.lo, csr.lt, csr.ro, csr.rt, false);
+		g::detail::matching_work_observer observe;
+		while (!engine.run(1, observe)) {
+		}
+		CHECK(engine.active_gaps);
+		CHECK(engine.active.size() == 2);
+		CHECK(engine.active_count == 12);
+		std::size_t gap = 0;
+		for (uint32 i = 0; i < 12; ++i) CHECK(engine.active_left(i, gap) == id(i));
+		CHECK(engine.result.size == 12);
+		certify(14, 12, edges, engine.result);
 	}
 }

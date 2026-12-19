@@ -94,8 +94,8 @@ With V=L+R, matching takes O(V + m sqrt(V)) worst-case time and O(V+m)
 storage. Two independent resumable engines share the immutable CSR:
 
 - A uses main's uncapped right-first auction, with FIFO bidder order,
-  first-minimum tie selection and vertex-period global relabels. Saturated
-  labels permit earlier discarding of proved unreachable bidders.
+  first-minimum tie selection and vertex-period global relabels. Half-distance
+  storage preserves every decision of the uncapped auction.
 - B uses left-first greedy initialization followed by textbook forward
   Hopcroft-Karp with a globally shortest free-right cutoff.
 
@@ -106,8 +106,12 @@ are independent of adjacency, density, degree distribution and intermediate
 matching progress. The first engine to finish supplies the result; no matching
 or scratch is transferred between engines. B allocates its search scratch only
 if greedy initialization fails to reach the cardinality limit or match every
-nonisolated left. Its active-left list uses 32-bit vertex ids and is implicit
-when at least half the lefts are nonisolated; isolated rows are then skipped.
+nonisolated left. Its id list uses 32-bit vertex ids. Left ids are implicit
+only when every left is nonisolated. If exactly one left is isolated, a
+stored missing id maps active positions directly to vertex ids without visiting
+that isolated row in a phase. For multiple isolated lefts, B stores their ids
+instead of active ids when their count is at most a quarter of the active
+count; sequential active positions skip these gaps.
 The public CSR builder returns a single edge directly when its nonisolated
 counts prove a cardinality bound of one.
 
@@ -142,56 +146,69 @@ work plus the first slice and integer rounding. Thus the race preserves a
 comparison to its standalone uncapped auction on every graph, including
 families where both former capped racers needed many HK phases. This is a
 charged-work statement; instruction comparisons with main also depend on
-saturation and each engine's cost per unit.
+each engine's cost per unit.
 
 A starts with exact zero labels, omitting the redundant relabel before any
 bid, and relabels after each vertex-count period of queue pops. There is no
-edge-work trigger, auction cap or HK handoff. Between completed relabels and
-whenever bidding is enabled, labels are nondecreasing lower bounds on half the
-alternating distance from free lefts; a finite stale label does not guarantee
-current reachability. A shortest alternating path to a reachable left is simple
-and traverses at most L-1 matched edges. Thus a half-distance lower bound at
-least L proves unreachability. Labels use uint32, with L as a bidding cutoff
-and `none` for cleared unreachable labels. Bidding selects only labels below L;
-a free left keeps label zero. An unmatched right discarded because all its
-neighbors have infinite labels cannot reach a free left. When the free-right
-queue empties, no augmenting path remains. Reaching the minimum of the two
-side counts and the edge count also proves maximum cardinality. The public
-CSR construction counts nonisolated vertices
-during its existing prefix sums and tightens that limit further. Closure
-matching obtains the same counts while building its transpose. An engine
-with a zero cardinality limit constructs only its result arrays. The terminal
-HK verification in main therefore needs no augmentations and is unnecessary
-here. A reserves its left queue at the first relabel, before changing relabel
-state. Allocation failure preserves its completed bidding progress so that the
-engine can resume. Later relabels reuse the queue, level and ring buffers.
-A alone has main's conservative O(V²(V+m)) bound; the scheduler's worst-case
-bound comes from B.
+edge-work trigger, auction cap or HK handoff. Outside an in-progress global
+relabel, labels are nondecreasing lower bounds on half the alternating
+distance from free lefts; a finite stale label does not guarantee current
+reachability. A shortest alternating path to a reachable left is simple and
+traverses at most L-1 matched edges. Thus a half-distance lower bound at least
+L proves unreachability. Labels are unsaturated: bidding selects the first
+minimum finite label and raises it by one; a free left keeps label zero.
+Finite labels at or above L remain eligible to preserve FIFO pops and relabel
+timing. A completed relabel sets finite labels to at most L-1, and each of the
+next L+R pops increases the largest finite label by at most one. Finite labels
+therefore remain at most 2L+R-1. When 2L+R <= UINT32_MAX, labels use uint32
+with UINT32_MAX as infinity; otherwise they use uint64 with UINT64_MAX as
+infinity. Width selection happens outside search loops. During a suspended
+global relabel, labels are partially initialized BFS workspace and the
+lower-bound invariant need not hold. An unmatched right discarded because all
+its neighbors have infinite labels cannot reach a free left. When the
+free-right queue empties, no augmenting path remains. Reaching the minimum of
+the two side counts and the edge count also proves maximum cardinality. The
+public CSR construction counts nonisolated vertices during its existing prefix
+sums and tightens that limit further. Closure matching obtains the same counts
+while building its transpose. An engine with a zero cardinality limit
+constructs only its result arrays. The terminal HK verification in main
+therefore needs no augmentations and is unnecessary here. A reserves its left
+queue at the first relabel, before changing relabel state. Allocation failure
+preserves its completed bidding progress so that the engine can resume. Later
+relabels reuse the queue, level and ring buffers. A alone has main's
+conservative O(V²(V+m)) bound; the scheduler's worst-case bound comes from B.
 
-B counts nonisolated lefts during greedy and collects their ids only when
-fewer than half the lefts are nonisolated. Otherwise implicit ids scan at most
-twice the number of nonisolated lefts per phase. It then runs forward BFS and
-current-edge DFS. BFS stops at the globally shortest free-right layer, and DFS
-augments exclusively at that terminal layer. There is no permanent retirement
-or reverse reachability pass. Each phase finds a maximal collection of
-vertex-disjoint shortest augmenting paths, so the shortest length strictly
-increases. After O(sqrt(V)) phases, each augmenting path uses Omega(sqrt(V))
-vertices. The symmetric difference with a maximum matching then contains only
-O(sqrt(V)) disjoint augmenting paths, so at most that many more productive
-phases remain. Each phase scans edges a constant number of times over at most
-m nonisolated lefts; isolated vertices cost only O(V) at setup. B consequently
-takes O(V + m sqrt(V)) time, including greedy initialization. Since B receives
-a fixed positive work share after a fixed prefix, the race has the same
-worst-case bound. Both engines use O(V) scratch beyond the shared CSR. A owns
-two pair arrays, 32-bit half-distance labels, a deferred left queue and a right
-ring. B adds two independent pair arrays and, only when HK is necessary,
-arrays for the queue/stack, distances and current edges. Both engines use 16-bit queue entries when all left ids
-fit below the 16-bit sentinel; B then also uses 16-bit distances. Larger
-graphs retain 32-bit entries. Current-edge offsets remain 32-bit. A 32-bit
-active-left list is added only when fewer than half the lefts are nonisolated.
-B's list and queue are sized for nonisolated lefts. After the first relabel
-and HK setup, subsequent phases require no allocations. Searches and path
-flips use explicit heap stacks.
+B counts nonisolated lefts during greedy. With multiple isolated lefts, it
+collects active ids or, for a dense active set, the smaller list of isolated
+ids. With one isolated left, active positions skip its stored id; with none,
+ids are implicit. Each phase visits only nonisolated lefts. It then runs
+forward BFS and current-edge DFS. BFS stops at the globally shortest
+free-right layer, and DFS augments exclusively at that terminal layer. There
+is no permanent retirement or reverse reachability pass. Each phase finds a
+maximal collection of vertex-disjoint shortest augmenting paths, so the
+shortest length strictly increases. After O(sqrt(V)) phases, each augmenting
+path uses Omega(sqrt(V)) vertices. The symmetric difference with a maximum
+matching then contains only O(sqrt(V)) disjoint augmenting paths, so at most
+that many more productive phases remain. Each phase scans edges a constant
+number of times over at most m nonisolated lefts. The initial scans cost O(V).
+Phase initialization and root selection visit only active lefts; skipping a
+stored gap list also costs O(active), because the gap count is at most a
+quarter of the active count. B consequently takes O(V + m sqrt(V)) time,
+including greedy initialization. Since B receives a fixed positive work share
+after a fixed prefix, the race has the same worst-case bound. Both engines use
+O(V) scratch beyond the shared CSR. A owns two pair arrays, width-selected
+half-distance labels, a deferred left queue and a right ring. B adds two
+independent pair arrays and, only when HK is necessary, arrays for the
+queue/stack, distances and current edges. Both engines use 16-bit queue
+entries when all left ids fit below the 16-bit sentinel. B uses 16-bit
+distances when L-1 or R is below that sentinel: a simple path to a reached
+left uses at most min(L-1, R) matched edges. Other buffers retain 32-bit
+entries. Current-edge offsets remain 32-bit. A 32-bit active-id or gap-id list
+is added only when more than one left is isolated. Search loops use typed
+views with no per-access representation selection. B's queue is sized for
+nonisolated lefts; its id list uses the selected count. After the first
+relabel and HK setup, subsequent phases require no allocations. Searches and
+path flips use explicit heap stacks.
 
 The three matching companions take O(L + R + m) time and storage. Path cover
 takes O(n + m sqrt(n)) time. Reconstruction takes O(n) time and storage.
@@ -247,7 +264,9 @@ matching is valid, mutually consistent and maximum for that graph. Its size
 field must agree with its pairs. The cover-size assertion detects a nonmaximum
 **valid** matching; it does not validate arbitrary malformed arrays. Reconstruct
 only unmodified links describing a partition. Auction relabel periods use
-uint64; labels use uint32 half-distances and bidding ignores labels at least L.
+uint64; labels use unsaturated uint32 or uint64 half-distances, with the
+width selected from the finite-label bound above. Bidding ignores only
+infinite labels.
 No arithmetic assumes 64-bit size_t. Graphs and results otherwise use their own owning vectors.
 
 ## Measured performance
@@ -285,7 +304,7 @@ certify pairs and covers, and classify edges by force/delete recomputation.
 ## How it works
 
 Engine A queues free right vertices. Each bids for a minimum-level left
-neighbor, steals its partner and raises that left level by two. Exact levels
+neighbor, steals its partner and raises that left half-distance by one. Exact levels
 are periodically rebuilt from free left vertices. A finishes when its queue
 empties or reaches its cardinality limit. Engine B starts with a left-first
 greedy matching and runs forward HK from that independent seed, stopping BFS at the
