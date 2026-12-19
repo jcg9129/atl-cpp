@@ -5,12 +5,15 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
+#include <compare>
 #include <cstdint>
 #include <forward_list>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -553,4 +556,235 @@ TEST_CASE("spanning forests: disconnected reconstruction and maximum merge order
 	REQUIRE(reverse.merges[0].id == 1);
 	REQUIRE(reverse.merges[1].id == 0);
 	REQUIRE(reverse.roots == std::vector<id>{4, 5, 6, 7});
+}
+
+namespace mst_review {
+	using namespace atl::graph;
+
+	struct less : std::less<> {};
+
+	template<typename Sum>
+	forest_info<Sum> kruskal(vertex_id n, std::vector<arc<int>> const &, std::vector<vertex_id> &, less) { return {n}; }
+
+	template<typename Sum, typename F>
+	forest_info<Sum> dense_prim(vertex_id n, F &&, std::vector<vertex_id> &, less) { return {n}; }
+
+	template<typename W, typename Sum, typename O>
+	forest_info<Sum> boruvka(vertex_id n, O &&, std::vector<selected_edge> &, less) { return {n}; }
+}
+
+namespace {
+	struct narrow_iterator {
+		using value_type = g::arc<int>;
+		using difference_type = signed char;
+		using iterator_concept = std::random_access_iterator_tag;
+
+		int p = 0;
+
+		value_type operator*() const { return {0, 1, 1}; }
+
+		value_type operator[](difference_type) const { return **this; }
+
+		narrow_iterator &operator++() {
+			++p;
+			return *this;
+		}
+
+		narrow_iterator operator++(int) {
+			auto z = *this;
+			++*this;
+			return z;
+		}
+
+		narrow_iterator &operator--() {
+			--p;
+			return *this;
+		}
+
+		narrow_iterator operator--(int) {
+			auto z = *this;
+			--*this;
+			return z;
+		}
+
+		narrow_iterator &operator+=(difference_type d) {
+			p += d;
+			return *this;
+		}
+
+		narrow_iterator &operator-=(difference_type d) {
+			p -= d;
+			return *this;
+		}
+
+		[[maybe_unused]] friend narrow_iterator operator+(narrow_iterator i, difference_type d) { return i += d; }
+
+		[[maybe_unused]] friend narrow_iterator operator+(difference_type d, narrow_iterator i) { return i += d; }
+
+		[[maybe_unused]] friend narrow_iterator operator-(narrow_iterator i, difference_type d) { return i -= d; }
+
+		[[maybe_unused]] friend difference_type operator-(narrow_iterator a, narrow_iterator b) {
+			return static_cast<difference_type>(a.p - b.p);
+		}
+
+		bool operator==(narrow_iterator const &) const = default;
+		auto operator<=>(narrow_iterator const &) const = default;
+
+		friend bool operator==(narrow_iterator i, std::default_sentinel_t) {
+			return i.p == 256;
+		}
+	};
+
+	struct sized_narrow_range {
+		std::uint64_t count = std::uint64_t(g::none) + 1;
+
+		narrow_iterator begin() const { return {}; }
+
+		std::default_sentinel_t end() const { return {}; }
+
+		std::uint64_t size() const { return count; }
+	};
+
+	struct immobile_less : std::less<> {
+		immobile_less() = default;
+		immobile_less(immobile_less const &) = delete;
+		immobile_less(immobile_less &&) = delete;
+	};
+
+	struct explicit_total {
+		int value;
+
+		explicit explicit_total(int x = 17) : value(x) {}
+
+		explicit_total &operator+=(explicit_total const &x) {
+			value += x.value;
+			return *this;
+		}
+	};
+
+	static_assert(std::default_initializable<explicit_total> && std::movable<explicit_total>);
+
+	struct lookup_range {
+		std::forward_list<edge> values{{0, 1, 3}};
+
+		auto begin() { return values.begin(); }
+
+		auto end() { return values.end(); }
+	};
+
+	auto begin(lookup_range const &r) { return r.values.begin(); }
+
+	auto end(lookup_range const &r) { return r.values.end(); }
+
+	static_assert(std::ranges::forward_range<lookup_range const>);
+
+	struct category_cost {
+		static int value(id a, id b) { return a ? 2 : (b == 1 ? 10 : 1); }
+
+		int operator()(id &&a, id &&b) const { return value(a, b); }
+
+		double operator()(id const &a, id const &b) const { return value(a, b) / 20.0; }
+	};
+
+	struct decision {
+		bool value;
+
+		// NOLINTNEXTLINE(google-explicit-constructor): boolean-testable requires implicit conversion.
+		operator bool() const & { return value; }
+
+		// NOLINTNEXTLINE(google-explicit-constructor): boolean-testable requires implicit conversion.
+		operator bool() && { return false; }
+	};
+
+	struct reference_less {
+		decision yes{true}, no{false};
+
+		decision const &operator()(int const &a, int const &b) const { return a < b ? yes : no; }
+	};
+
+	static_assert(std::strict_weak_order<reference_less const &, int const &, int const &>);
+
+	struct category_less {
+		bool operator()(int const &a, int const &b) const { return a < b; }
+
+		bool operator()(int &a, int &b) const { return a > b; }
+	};
+}
+
+TEST_CASE("spanning forests: review callback categories and comparison references", "[graph]") {
+	auto p = g::dense_prim<int>(3, category_cost{});
+	REQUIRE(g::dense_prim<int>(3, [](id a, id b) { return a == 0 && b == 1; }).total == 0);
+	REQUIRE(p.parent == std::vector<id>{g::none, 2, 0});
+	REQUIRE(p.total == 3);
+	REQUIRE(g::dense_prim(3, [](id &&a, id &&b) { return category_cost::value(a, b); }).parent == p.parent);
+	REQUIRE(g::dense_prim<int>(3, category_cost{}, reference_less{}).total == 3);
+	edges list{{0, 1, 1}, {0, 1, 2}};
+	REQUIRE(g::kruskal(2, std::span{list}, category_less{}).edge_ids == std::vector<id>{0});
+	REQUIRE(g::kruskal(2, list, reference_less{}).edge_ids == std::vector<id>{0});
+	auto oracle = [](auto &component, auto &best, auto const &) {
+		REQUIRE(component.size() == 2);
+		best[0] = g::cut_edge<int>{{0, 1, 3}};
+		best[1] = g::cut_edge<int>{{0, 1, 3}};
+	};
+	REQUIRE(g::boruvka<int>(2, oracle).components == 1);
+}
+
+TEST_CASE("spanning forests: review checked wide counts and ranges lookup", "[graph]") {
+	auto range = std::ranges::subrange(narrow_iterator{}, std::default_sentinel);
+	static_assert(std::ranges::random_access_range<decltype(range) const>);
+	static_assert(!std::ranges::sized_range<decltype(range) const>);
+	REQUIRE(g::kruskal(2, range).edge_ids == std::vector<id>{0});
+	REQUIRE(g::kruskal(2, sized_narrow_range{256}).edge_ids == std::vector<id>{0});
+	REQUIRE(g::kruskal_reconstruction_forest(2, range).merges.size() == 1);
+	REQUIRE(atl_test::aborts([] { static_cast<void>(g::kruskal(2, sized_narrow_range{})); }));
+	REQUIRE(g::kruskal(2, lookup_range{}).edge_ids == std::vector<id>{0});
+	REQUIRE(g::kruskal_reconstruction_forest(2, lookup_range{}).merges.size() == 1);
+}
+
+TEST_CASE("spanning forests: ordered radix input keeps equivalent IDs stable", "[graph]") {
+	edges list;
+	for (id i = 0; i < 1024; ++i) list.push_back({i % 19, (i * 7 + 1) % 19, int(i % 13) - 6});
+	std::ranges::sort(list, {}, &edge::weight);
+	for (unsigned pass = 0; pass < 2; ++pass) {
+		REQUIRE(g::kruskal(19, list).edge_ids == acceptance(19, list, std::less<>{}));
+		REQUIRE(g::kruskal(19, list, std::greater<>{}).edge_ids == acceptance(19, list, std::greater<>{}));
+		std::ranges::reverse(list);
+	}
+}
+
+TEST_CASE("spanning forests: review qualified shared bodies and explicit totals", "[graph]") {
+	edges list{{0, 1, 3}};
+	auto cost = [](id, id) { return 3; };
+	auto oracle = [](auto &, auto &best, auto const &) { best[0] = g::cut_edge<int>{{0, 1, 3}}; };
+	REQUIRE(g::kruskal(2, list, mst_review::less{}).components == 1);
+	REQUIRE(g::dense_prim(2, cost, mst_review::less{}).components == 1);
+	REQUIRE(g::boruvka<int>(2, oracle, mst_review::less{}).components == 1);
+	REQUIRE(g::kruskal(2, list, immobile_less{}).components == 1);
+	REQUIRE(g::dense_prim(2, cost, immobile_less{}).components == 1);
+	REQUIRE(g::boruvka<int>(2, oracle, immobile_less{}).components == 1);
+	REQUIRE(g::kruskal_reconstruction_forest(2, list, immobile_less{}).merges.size() == 1);
+	REQUIRE(g::kruskal<explicit_total>(2, list).total.value == 20);
+	REQUIRE(g::dense_prim<explicit_total>(2, cost).total.value == 20);
+	REQUIRE((g::boruvka<int, explicit_total>(2, oracle).total.value == 20));
+	REQUIRE(g::kruskal<explicit_total>(0, edges{}).total.value == 17);
+	REQUIRE(g::kruskal<explicit_total>(3, edges{}).total.value == 17);
+	REQUIRE(g::dense_prim<explicit_total>(0, cost).total.value == 17);
+	REQUIRE((g::boruvka<int, explicit_total>(0, oracle).total.value == 17));
+	std::vector<id> out;
+	REQUIRE(g::kruskal<explicit_total>(2, list, out, immobile_less{}).total.value == 20);
+	REQUIRE(g::dense_prim<explicit_total>(2, cost, out, immobile_less{}).total.value == 20);
+	std::vector<g::selected_edge> selected;
+	REQUIRE((g::boruvka<int, explicit_total>(2, oracle, selected, immobile_less{}).total.value == 20));
+}
+
+TEST_CASE("spanning forests: review reconstruction roots and full-domain DSU representation", "[graph]") {
+	auto result = g::kruskal_reconstruction_forest(id(1) << 18, edges{});
+	REQUIRE(result.roots.size() == (id(1) << 18));
+	for (std::size_t i = 0; i < result.roots.size(); ++i) REQUIRE(result.roots[i] == id(i));
+	g::detail::forest_dsu<false> sets(8);
+	REQUIRE(sets.unite(7, 6));
+	REQUIRE(sets.unite(5, 4));
+	REQUIRE(sets.unite(7, 5));
+	REQUIRE(sets.find(4) == sets.find(6));
+	REQUIRE_FALSE(sets.unite(4, 6));
 }

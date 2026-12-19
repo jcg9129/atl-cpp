@@ -3,55 +3,66 @@
 #include <memory>
 
 namespace atl::graph {
+	namespace detail {
+		template<typename Sum = void, typename F, typename Compare = std::less<>>
+			requires detail::dense_forest_cost<F, Sum, Compare>
+		constexpr forest_info<Sum> dense_prim_impl(vertex_id n, F &&cost, std::vector<vertex_id> &parent, Compare const &comp) {
+			using W = detail::cost_weight_t<F>;
+			parent.assign(n, none);
+			constexpr bool compact = std::is_arithmetic_v<W> && std::is_trivially_copyable_v<W> && !std::same_as<W, bool>;
+			using Key = std::conditional_t<compact, W, std::optional<W>>;
+			std::vector<Key> key(n);
+			std::vector<uint8> used(n);
+			auto info = detail::make_forest_info<Sum>(0);
+			auto pair = [&](vertex_id v) { return std::pair{(std::min)(v, parent[v]), (std::max)(v, parent[v])}; };
+			auto before = [&](W const &a, W const &b) -> decltype(auto) { return std::invoke(comp, a, b); };
+			auto weight_at = [&](vertex_id v) -> W const & {
+				if constexpr (compact)
+					return key[v];
+				else
+					return *key[v];
+			};
+			vertex_id chosen = n == 0 ? none : vertex_id(0);
+			for (vertex_id step = 0; step < n; ++step) {
+				if (parent[chosen] == none)
+					++info.components;
+				else
+					detail::forest_add(info, weight_at(chosen));
+				used[chosen] = 1;
+				vertex_id next = none, root = none;
+				for (vertex_id v = 0; v < n; ++v) {
+					if (used[v]) continue;
+					if (root == none) root = v;
+					auto lo = (std::min)(v, chosen), hi = (std::max)(v, chosen);
+					std::optional<W> candidate = std::invoke(cost, vertex_id(lo), vertex_id(hi));
+					if (candidate && (parent[v] == none || before(*candidate, weight_at(v)) || (chosen < parent[v] && !before(weight_at(v), *candidate)))) {
+						if constexpr (compact)
+							key[v] = *candidate;
+						else
+							key[v] = std::move(candidate);
+						parent[v] = chosen;
+					}
+					if (parent[v] != none && (next == none || before(weight_at(v), weight_at(next)) || (parent[v] != parent[next] && !before(weight_at(next), weight_at(v)) && pair(v) < pair(next)))) next = v;
+				}
+				chosen = next == none ? root : next;
+			}
+			return info;
+		}
+
+	}
+
 	/**
 	 * @brief Array Prim over undirected costs W or optional<W>; nullopt means absent.
 	 * Calls cost(i,j) only for i<j, at most once per pair. Roots are smallest members;
 	 * equivalent costs use normalized endpoint pairs. Clears/refills parent, retaining capacity.
 	 * @pre Comparator is a strict weak order; requested accumulation does not overflow.
-	 * @return Components and optional acceptance-order total. Root parents are `none`.
-	 * @complexity O(n^2) time plus cost calls, O(n) memory.
+	 * @return Components and optional acceptance-order total initialized with Sum{}. Root parents are `none`.
+	 * @complexity O(n^2) time plus cost calls, O(n) memory; arithmetic keys use compact storage.
 	 */
 	template<typename Sum = void, typename F, typename Compare = std::less<>>
 		requires detail::dense_forest_cost<F, Sum, Compare>
 	constexpr forest_info<Sum> dense_prim(vertex_id n, F &&cost, std::vector<vertex_id> &parent, Compare comp = {}) {
-		using W = detail::cost_weight_t<F>;
-		parent.assign(n, none);
-		std::vector<std::optional<W>> key(n);
-		std::vector<bool> used(n);
-		forest_info<Sum> info{};
-		auto pair = [&](vertex_id v) { return std::pair{(std::min)(v, parent[v]), (std::max)(v, parent[v])}; };
-		auto before = [&](W const &a, W const &b) { return std::invoke(std::as_const(comp), a, b); };
-		for (vertex_id step = 0; step < n; ++step) {
-			vertex_id chosen = none, root = none;
-			W const *chosen_weight = nullptr;
-			for (vertex_id v = 0; v < n; ++v) {
-				if (used[v]) continue;
-				if (root == none) root = v;
-				auto const &entry = key[v];
-				if (entry && (chosen_weight == nullptr || before(*entry, *chosen_weight) || (!before(*chosen_weight, *entry) && pair(v) < pair(chosen)))) {
-					chosen = v;
-					chosen_weight = std::addressof(*entry);
-				}
-			}
-			if (chosen == none) {
-				chosen = root;
-				++info.components;
-			} else
-				detail::forest_add(info, *chosen_weight);
-			used[chosen] = true;
-			for (vertex_id v = 0; v < n; ++v) {
-				if (used[v]) continue;
-				std::optional<W> candidate = std::invoke(cost, (std::min)(v, chosen), (std::max)(v, chosen));
-				if (!candidate) continue;
-				auto endpoints = std::pair{(std::min)(v, chosen), (std::max)(v, chosen)};
-				auto &current = key[v];
-				if (!current || before(*candidate, *current) || (!before(*current, *candidate) && endpoints < pair(v))) {
-					current = std::move(candidate);
-					parent[v] = chosen;
-				}
-			}
-		}
-		return info;
+		return detail::dense_prim_impl<Sum>(n, std::forward<F>(cost), parent, comp);
 	}
 
 	/** @brief Owning array-Prim result; same contracts and complexity as the caller-output overload. */
@@ -59,7 +70,7 @@ namespace atl::graph {
 		requires detail::dense_forest_cost<F, Sum, Compare>
 	constexpr dense_prim_result<Sum> dense_prim(vertex_id n, F &&cost, Compare comp = {}) {
 		std::vector<vertex_id> out;
-		auto info = dense_prim<Sum>(n, std::forward<F>(cost), out, std::move(comp));
+		auto info = detail::dense_prim_impl<Sum>(n, std::forward<F>(cost), out, comp);
 		if constexpr (std::same_as<Sum, void>)
 			return {info.components, std::move(out)};
 		else

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <concepts>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -127,33 +128,81 @@ namespace atl::graph {
 			if constexpr (!std::same_as<Sum, void>) info.total += static_cast<Sum>(w);
 		}
 
-		// A signed 64-bit size/parent covers every valid 32-bit vertex count.
+		template<typename Sum>
+		constexpr forest_info<Sum> make_forest_info(vertex_id count) {
+			if constexpr (std::same_as<Sum, void>)
+				return {count};
+			else
+				return {count, Sum{}};
+		}
+
+		// Small domains use signed sizes; the full domain uses parents and byte ranks.
+		template<bool Compact>
 		class forest_dsu {
-			std::vector<int64> data_;
+			using entry = std::conditional_t<Compact, int32, vertex_id>;
+			std::vector<entry> data_;
+			std::vector<uint8> rank_;
 
 		public:
-			constexpr explicit forest_dsu(vertex_id n) : data_(n, int64(-1)) {}
+			constexpr explicit forest_dsu(vertex_id n) : data_(n, entry(-1)) {
+				if constexpr (!Compact) {
+					rank_.resize(n);
+					for (vertex_id v = 0; v < n; ++v) data_[v] = v;
+				}
+			}
 
 			constexpr vertex_id find(vertex_id v) {
-				vertex_id root = v;
-				while (data_[root] >= 0) root = vertex_id(data_[root]);
-				while (data_[v] >= 0) {
-					auto next = vertex_id(data_[v]);
-					data_[v] = int64(root);
-					v = next;
+				if constexpr (Compact) {
+					if (data_[v] < 0) return v;
+					return vertex_id(data_[v] = int32(find(vertex_id(data_[v]))));
+				} else {
+					while (data_[v] != v) {
+						data_[v] = data_[data_[v]];
+						v = data_[v];
+					}
+					return v;
 				}
-				return root;
+			}
+
+			constexpr vertex_id link_roots(vertex_id a, vertex_id b) {
+				if constexpr (Compact) {
+					if (data_[a] > data_[b]) std::swap(a, b);
+					data_[a] += data_[b];
+					data_[b] = int32(a);
+				} else {
+					if (rank_[a] < rank_[b]) std::swap(a, b);
+					data_[b] = a;
+					if (rank_[a] == rank_[b]) ++rank_[a];
+				}
+				return a;
 			}
 
 			constexpr bool unite(vertex_id a, vertex_id b) {
 				a = find(a);
 				b = find(b);
 				if (a == b) return false;
-				if (data_[a] > data_[b]) std::swap(a, b);
-				data_[a] += data_[b];
-				data_[b] = int64(a);
+				link_roots(a, b);
 				return true;
 			}
+
+			constexpr void prefetch(vertex_id v) const {
+#if defined(__GNUC__) || defined(__clang__)
+				if (!std::is_constant_evaluated()) __builtin_prefetch(data_.data() + v, 0, 1);
+#else
+				static_cast<void>(v);
+#endif
+			}
 		};
+
+		template<typename F>
+		constexpr decltype(auto) with_forest_dsu(vertex_id n, F const &f) {
+			if (n <= vertex_id((std::numeric_limits<int32>::max)())) {
+				forest_dsu<true> sets(n);
+				return std::invoke(f, sets);
+			} else {
+				forest_dsu<false> sets(n);
+				return std::invoke(f, sets);
+			}
+		}
 	}
 }

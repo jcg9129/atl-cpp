@@ -84,11 +84,17 @@ then by increasing ID among equivalent weights. Self-loops are ignored;
 parallel edges remain distinct. There are exactly `n - components` accepted IDs.
 No adjacency-graph overload assigns artificial IDs to duplicated directions.
 
-Random-access input sorts a 32-bit ID permutation. Forward-only input
-materializes endpoint/weight records once and then sorts IDs, without advancing
+Random-access input sorts a 32-bit ID permutation when the edge count is
+representable by its iterator offsets. Other input materializes endpoint/weight
+records once with a checked count and then sorts IDs, without advancing
 from the beginning to recover an edge. Integral weights (except `bool`) with
 exactly `std::less<>` or `std::greater<>` use stable byte radix passes; signed
-keys flip the sign bit. Constant byte passes are skipped; large inputs cache byte planes by original ID.
+keys flip the sign bit. An initial monotonicity check skips radix passes for ordered or reverse-ordered
+keys. A histogram pass identifies constant digits before allocating scratch.
+When multiple digits are needed, large inputs cache only nonconstant byte planes
+by original ID. Sized counts are validated before narrowing, and materialized
+sized ranges reserve their exact record count. Unsized random-access ranges
+whose difference type cannot represent `none` use the materialization path.
 Short lists use comparison sorting to avoid radix setup. Other weight or
 comparator types use comparison sorting with the same ID tie rule. A custom
 comparator equivalent to `std::less<>` therefore gives identical IDs.
@@ -231,8 +237,13 @@ Expected stdout:
 
 Kruskal stops its sorted scan after `n-1` unions. Debug endpoint validation
 still covers every record, including self-loops and records past that stop.
-Assertions add no release work when `ATL_ASSERT` is disabled. Sorting and
-allocation still occur for empty or singleton forests with explicit records.
+Assertions add no release work when `ATL_ASSERT` is disabled. Empty edge lists avoid DSU construction. Empty and singleton forests skip
+sorting after endpoint validation. Sorting scratch is released before the DSU
+is constructed. The DSU uses signed 32-bit sizes when the vertex count fits,
+and 32-bit parents with byte ranks over the full vertex domain. Reconstruction
+emits its roots in linear time and reserves their exact count. Dense Prim
+combines relaxation and next-edge selection in one scan per step; trivially
+copyable non-bool arithmetic weights use compact key storage.
 
 Vertices are `[0,n)`, with `n <= none`. Explicit edge count must satisfy
 `m <= none`, so no edge ID equals the sentinel. Every explicit endpoint is
@@ -242,10 +253,11 @@ a wider integer type before assigning internal IDs. Accumulator overflow and
 ordering laws are documented preconditions, without runtime overflow checks.
 
 For `n==0`, results have zero components, no edges/parents/merges/roots, and
-zero total if requested; no cost or oracle is called. For `n==1`, there is one
+`Sum{}` as the total if requested; no cost or oracle is called. For `n==1`, there is one
 component, no chosen edges, and dense parent `none`. Empty edge lists yield
 isolated vertices, including any vertices beyond all observed endpoints.
-Negative weights are supported. Floating weights must obey a strict weak
+Any forest with no accepted edges retains total `Sum{}`, which is zero for
+ordinary arithmetic accumulators. Negative weights are supported. Floating weights must obey a strict weak
 order: exclude NaNs for ordinary comparisons. Infinities may be actual edge
 weights if ordering and any requested accumulation remain meaningful. Avoid
 epsilon comparators whose equivalence is nontransitive.

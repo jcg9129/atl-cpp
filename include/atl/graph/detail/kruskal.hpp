@@ -7,23 +7,59 @@
 namespace atl::graph::detail {
 	// Stable byte passes preserve increasing IDs among equivalent integral keys.
 	template<typename W, typename Key>
-	constexpr void forest_radix(std::vector<vertex_id> &ids, Key const &key) {
-		if (ids.size() < 2) return;
-		std::vector<vertex_id> buffer(ids.size());
+	constexpr bool forest_radix(std::vector<vertex_id> &ids, Key const &key) {
+		if (ids.size() < 2) return false;
+
+		bool ordered = true, reversed = true;
+		auto previous = key(ids.front());
+		for (std::size_t i = 1; i < ids.size(); ++i) {
+			auto value = key(ids[i]);
+			if (value < previous) ordered = false;
+			if (previous < value) reversed = false;
+			if (!ordered && !reversed) break;
+			previous = value;
+		}
+		if (ordered) return false;
+		if (reversed) {
+			std::size_t output = 0;
+			for (std::size_t last = ids.size(); last != 0;) {
+				auto first = last - 1;
+				auto value = key(vertex_id(first));
+				while (first != 0 && key(vertex_id(first - 1)) == value) --first;
+				for (auto i = first; i < last; ++i) ids[output++] = vertex_id(i);
+				last = first;
+			}
+			return false;
+		}
 		std::array<std::array<std::size_t, 256>, sizeof(W)> counts{};
 		std::array<std::vector<uint8>, sizeof(W)> bytes;
-		bool const cache = ids.size() >= 65536;
-		if (cache)
-			for (auto &row : bytes) row.resize(ids.size());
-		// Count all bytes while the input is still in sequential ID order.
 		for (auto id : ids) {
 			auto value = key(id);
-			for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
-				auto byte = uint8((value >> (pass * 8)) & 255U);
-				++counts[pass][byte];
-				if (cache) bytes[pass][id] = byte;
+			for (std::size_t pass = 0; pass < sizeof(W); ++pass)
+				++counts[pass][std::size_t((value >> (pass * 8)) & 255U)];
+		}
+		std::size_t active = 0;
+		for (auto const &count : counts)
+			if (std::ranges::find(count, ids.size()) == count.end()) ++active;
+		bool const cache = ids.size() >= 65536 && active > 1;
+		bool useful = false;
+		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
+			if (std::ranges::find(counts[pass], ids.size()) != counts[pass].end()) continue;
+			useful = true;
+			if (cache) {
+				bytes[pass].resize(ids.size());
 			}
 		}
+		if (!useful) return false;
+		if (cache) {
+			for (auto id : ids) {
+				auto value = key(id);
+				for (std::size_t pass = 0; pass < sizeof(W); ++pass)
+					if (!bytes[pass].empty()) bytes[pass][id] = uint8((value >> (pass * 8)) & 255U);
+			}
+		}
+		std::vector<vertex_id> buffer(ids.size());
+
 		for (std::size_t pass = 0; pass < sizeof(W); ++pass) {
 			auto &count = counts[pass];
 			if (std::ranges::find(count, ids.size()) != count.end()) continue;
@@ -42,56 +78,83 @@ namespace atl::graph::detail {
 			}
 			ids.swap(buffer);
 		}
+		return true;
 	}
 
-	template<typename R, typename Compare, typename Accept>
-	constexpr void forest_sorted(vertex_id n, R const &edges, Compare const &comp, Accept &&accept) {
-		if constexpr (std::ranges::random_access_range<R const>) {
-			auto const distance = std::ranges::distance(edges);
-			using Count = std::common_type_t<decltype(distance), uint64>;
-			atl_assert(distance >= 0 && Count(distance) <= Count(none));
-			auto const first = std::ranges::begin(edges);
-			auto at = [&](vertex_id id) -> decltype(auto) { return first[std::ranges::range_difference_t<R const>(id)]; };
-			atl_assert(std::ranges::all_of(edges, [n](auto const &e) { return graph::source(e) < n && graph::target(e) < n; }));
-			std::vector<vertex_id> ids(static_cast<std::size_t>(distance));
-			for (std::size_t i = 0; i < ids.size(); ++i) ids[i] = vertex_id(i);
-			using W = list_weight_t<R>;
-			auto comparison_sort = [&] {
-				std::ranges::sort(ids, [&](vertex_id a, vertex_id b) {
-					auto &&ea = at(a);
-					auto &&eb = at(b);
-					decltype(auto) wa = graph::weight(ea);
-					decltype(auto) wb = graph::weight(eb);
-					if (std::invoke(comp, wa, wb)) return true;
-					if (std::invoke(comp, wb, wa)) return false;
-					return a < b;
-				});
-			};
-			if constexpr (std::integral<W> && !std::same_as<W, bool>
-						  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
-				if (ids.size() < 256)
-					comparison_sort();
-				else {
-					using U = std::make_unsigned_t<W>;
-					auto key = [&](vertex_id id) {
-						U value = static_cast<U>(graph::weight(at(id)));
-						if constexpr (std::is_signed_v<W>) value ^= U(U(1) << (sizeof(W) * 8 - 1));
-						if constexpr (std::same_as<Compare, std::greater<>>) value = U(~value);
-						return value;
-					};
-					forest_radix<W>(ids, key);
-				}
-			} else
+	template<typename R, typename Compare, typename Scan>
+	constexpr void forest_sorted_indexed(vertex_id n, R const &edges, std::size_t count, Compare const &comp, Scan const &scan) {
+		auto const first = std::ranges::begin(edges);
+		auto at = [first](vertex_id id) -> decltype(auto) { return first[std::ranges::range_difference_t<R const>(id)]; };
+		atl_assert(std::ranges::all_of(edges, [n](auto const &e) { return graph::source(e) < n && graph::target(e) < n; }));
+		auto indices = std::views::iota(vertex_id(0), n <= 1 ? vertex_id(0) : vertex_id(count));
+		std::vector<vertex_id> ids(indices.begin(), indices.end());
+		using W = list_weight_t<R>;
+		bool indirect = true;
+		auto comparison_sort = [&] {
+			std::ranges::sort(ids, [&](vertex_id a, vertex_id b) {
+				auto &&ea = at(a);
+				auto &&eb = at(b);
+				W const &wa = graph::weight(ea);
+				W const &wb = graph::weight(eb);
+				if (std::invoke(comp, wa, wb)) return true;
+				if (std::invoke(comp, wb, wa)) return false;
+				return a < b;
+			});
+		};
+		if constexpr (std::integral<W> && !std::same_as<W, bool>
+					  && (std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
+			if (ids.size() < 256)
 				comparison_sort();
-			for (auto id : ids)
-				if (!std::invoke(accept, id, at(id))) break;
-		} else {
-			std::vector<arc<list_weight_t<R>>> records;
-			for (auto const &e : edges) {
-				atl_assert(records.size() < none);
-				records.push_back({graph::source(e), graph::target(e), graph::weight(e)});
+			else {
+				using U = std::make_unsigned_t<W>;
+				auto key = [&](vertex_id id) {
+					U value = static_cast<U>(graph::weight(at(id)));
+					if constexpr (std::is_signed_v<W>) value ^= U(U(1) << (sizeof(W) * 8 - 1));
+					if constexpr (std::same_as<Compare, std::greater<>>) value = U(~value);
+					return value;
+				};
+				indirect = detail::forest_radix<W>(ids, key);
 			}
-			forest_sorted(n, records, comp, std::forward<Accept>(accept));
+		} else
+			comparison_sort();
+		std::invoke(scan, ids, at, indirect);
+	}
+
+	template<typename Size>
+	constexpr std::size_t forest_checked_count(Size size) {
+		if constexpr (std::numeric_limits<Size>::is_signed) atl_assert(size >= Size(0));
+		using Count = std::common_type_t<Size, uint64>;
+		atl_assert(Count(size) <= Count(none));
+		return std::size_t(size);
+	}
+
+	// Materialized vectors enter the indexed body directly, including on 32-bit hosts.
+	template<typename R, typename Compare, typename Scan>
+	constexpr void forest_sorted(vertex_id n, R const &edges, Compare const &comp, Scan const &scan) {
+		using Difference = std::ranges::range_difference_t<R const>;
+		std::size_t count = 0;
+		if constexpr (std::ranges::sized_range<R const>) {
+			count = detail::forest_checked_count(std::ranges::size(edges));
+			if constexpr (std::ranges::random_access_range<R const>) {
+				if (uint64(count) <= uint64((std::numeric_limits<Difference>::max)())) {
+					detail::forest_sorted_indexed(n, edges, count, comp, scan);
+					return;
+				}
+			}
+		} else if constexpr (std::ranges::random_access_range<R const> && (std::numeric_limits<Difference>::digits >= std::numeric_limits<vertex_id>::digits)) {
+			count = detail::forest_checked_count(std::ranges::distance(edges));
+			detail::forest_sorted_indexed(n, edges, count, comp, scan);
+			return;
 		}
+		std::vector<arc<list_weight_t<R>>> records;
+		if constexpr (std::ranges::sized_range<R const>) records.reserve(count);
+		auto it = std::ranges::begin(edges);
+		auto last = std::ranges::end(edges);
+		for (; it != last; ++it) {
+			auto const &e = *it;
+			atl_assert(records.size() < none);
+			records.push_back({graph::source(e), graph::target(e), graph::weight(e)});
+		}
+		detail::forest_sorted_indexed(n, records, records.size(), comp, scan);
 	}
 }
