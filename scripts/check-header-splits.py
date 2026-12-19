@@ -60,6 +60,13 @@ def check(root, forbidden_headers=(), forbidden_names=(), required_names=()):
 
 
 def main():
+    forest_headers = tuple(f"atl/graph/{name}.hpp" for name in
+                           ("kruskal", "dense_prim", "boruvka", "kruskal_reconstruction_forest"))
+    for header in forest_headers:
+        forbidden = tuple(other for other in forest_headers if other != header)
+        if header.endswith(("dense_prim.hpp", "boruvka.hpp")):
+            forbidden += ("atl/graph/detail/kruskal.hpp",)
+        check("include/" + header, forbidden)
     scaling_headers = ("atl/graph/min_cost_flow_cost_scaling.hpp",
                        "atl/graph/min_cost_flow_capacity_scaling.hpp")
     check("include/atl/graph/min_cost_flow.hpp", scaling_headers)
