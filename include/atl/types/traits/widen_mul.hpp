@@ -65,8 +65,8 @@ namespace atl::traits {
 	 *        every product exactly.
 	 *
 	 * Chosen by SIZE and signedness, not by spelling, so every 8-byte integer
-	 * widens to the 128-bit type — `long` and `long long` alike, on LP64 and
-	 * LLP64. When no wider type exists (`int128` itself or any non-integer type) `type` is @p T
+	 * widens to the 128-bit type: eight-byte `long` on LP64 and eight-byte
+	 * `long long` on LP64 and LLP64. Four-byte `long` on LLP64 widens to 64 bits. When no wider type exists (`int128` itself or any non-integer type) `type` is @p T
 	 * itself, so the product is NOT guaranteed to fit: callers test
 	 * `atl::traits::has_widen_mul_v<T>` and take a fallback path (see mul_mod_unchecked /
 	 * static_modulus::mul). cv-qualifiers are ignored.

@@ -54,3 +54,16 @@ TEST_CASE("csr: customized boolean adjacency cannot back contiguous storage", "[
 	STATIC_REQUIRE(g::adjacency_edge<bool>);
 	STATIC_REQUIRE_FALSE(g::detail::csr_edge<bool>);
 }
+
+namespace {
+	struct rvalue_vertex {
+		operator g::vertex_id() && { return 1; } // NOLINT(google-explicit-constructor): test requires implicit conversion
+	};
+
+	struct lvalue_vertex {
+		operator g::vertex_id() & { return 1; } // NOLINT(google-explicit-constructor): test requires implicit conversion
+	};
+
+	static_assert(!g::vertex_range<rvalue_vertex[1]>);
+	static_assert(g::vertex_range<lvalue_vertex[1]>);
+}

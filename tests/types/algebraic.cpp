@@ -72,3 +72,13 @@ namespace {
 	static_assert(atl::fill_function<both_fills, int>);
 	static_assert(!atl::fill_function<invalid_position_fill, int>);
 }
+
+namespace {
+	struct member_operation {
+		member_operation add(member_operation const &) const { return {}; }
+	};
+
+	static_assert(atl::binary_operation<decltype(&member_operation::add), member_operation>);
+	static_assert(atl::binary_operation<decltype([](int a, int b) mutable { return a + b; }), int>);
+	static_assert(atl::tag_order<void const> && atl::fold_order<void volatile>);
+}

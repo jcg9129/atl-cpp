@@ -22,11 +22,11 @@ namespace atl::graph {
 	/**
 	 * @brief A range of vertex ids — parent arrays, vertex subsets, orderings.
 	 *
-	 * Any element type convertible to @ref atl::graph::vertex_id qualifies, so a range of
+	 * Any dereferenced element expression convertible to @ref atl::graph::vertex_id qualifies, so a range of
 	 * `int` or `int64` is accepted and converted: its values must already be
 	 * valid ids (or @ref atl::graph::none), as the conversion itself narrows silently.
 	 */
 	template<typename R>
 	concept vertex_range = std::ranges::input_range<R>
-						&& std::convertible_to<std::ranges::range_value_t<R>, vertex_id>;
+						&& std::convertible_to<std::ranges::range_reference_t<R>, vertex_id>;
 }

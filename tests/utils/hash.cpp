@@ -208,11 +208,11 @@ namespace hash_test {
 	struct throwing_conversion {};
 
 	struct converted {
-		operator atl::uint64() const noexcept { return 42; }
+		operator atl::uint64() const noexcept { return 42; } // NOLINT(google-explicit-constructor): test requires implicit conversion
 	};
 
 	struct throws_conversion {
-		operator atl::uint64() const { return 42; }
+		operator atl::uint64() const { return 42; } // NOLINT(google-explicit-constructor): test requires implicit conversion
 	};
 }
 
@@ -300,7 +300,7 @@ TEST_CASE("hash: custom composite calls", "[hash]") {
 	int value = 17;
 	REQUIRE(atl::hash<std::tuple<int &>>{}(std::tie(value)) == atl::hash<std::tuple<int>>{}({value}));
 	REQUIRE(atl::hash<std::pair<bool const, int>>{}({true, 1}) == atl::hash<std::pair<bool, int>>{}({true, 1}));
-	REQUIRE(atl::hash<std::pair<key const, int>>{}({{7}, 1}) == std::size_t(atl::detail::hash_combine(7, atl::hash<int>{}(1))));
+	REQUIRE(atl::hash<std::pair<key const, int>>{}({{7}, 1}) == std::size_t(atl::detail::hash_combine(atl::detail::hash_combine(atl::detail::hash_seed(), 7), atl::hash<int>{}(1))));
 	REQUIRE(atl::hash<std::vector<key>>{}({{1}, {2}}) == atl::hash<std::vector<key>>{}({{1}, {2}}));
 	REQUIRE(atl::hash<std::array<key, 2>>{}({{{1}, {2}}}) == atl::hash<std::array<key, 2>>{}({{{1}, {2}}}));
 }
@@ -331,4 +331,72 @@ TEST_CASE("hash: wide floats use value bytes and canonical zeros", "[hash]") {
 		REQUIRE(h(original) == h(altered));
 		REQUIRE(atl::hash<std::pair<long double, int>>{}({original, 1}) == atl::hash<std::pair<long double, int>>{}({altered, 1}));
 	}
+}
+
+namespace app {
+	struct A {
+		operator atl::uint64() const noexcept(false) { // NOLINT(google-explicit-constructor): test requires implicit conversion
+			return 1;
+		}
+	};
+
+	void hash_word(A) noexcept;
+
+	struct B {
+		operator unsigned char() const noexcept { // NOLINT(google-explicit-constructor): test requires implicit conversion
+			return 1;
+		}
+
+		explicit operator atl::uint64() const = delete;
+	};
+
+	template<class R>
+	struct Key {};
+}
+
+template<class R>
+struct atl::hash<app::Key<R>> {
+	R operator()(app::Key<R> const &) const noexcept {
+		return {};
+	}
+};
+
+template<class R>
+using Array = std::array<app::Key<R>, 1>;
+
+template<class R>
+concept Accepted = requires(Array<R> const &a) {
+	atl::hash<Array<R>>{}(a);
+};
+
+static_assert(!Accepted<app::A>);
+static_assert(Accepted<app::B>);
+
+TEST_CASE("hash: composite implicit conversions and enum documentation", "[hash]") {
+	Array<app::B> values{};
+	REQUIRE(atl::hash<decltype(values)>{}(values) == atl::hash<decltype(values)>{}(values));
+	enum class E : unsigned { one = 1 };
+	E const e = E::one;
+	REQUIRE(atl::hash<E>{}(e) == atl::hash<std::underlying_type_t<E>>{}(static_cast<std::underlying_type_t<E>>(e)));
+}
+
+struct K {
+	unsigned value;
+	bool operator==(K const &) const = default;
+};
+
+template<>
+struct atl::hash<K> {
+	atl::uint64 operator()(K const &k) const noexcept {
+		return k.value;
+	}
+};
+
+TEST_CASE("hash: non-packed pairs include the seed independently of custom elements", "[hash]") {
+	std::pair<K, K> const value{K{1}, K{2}};
+	atl::set_hash_seed(42);
+	// Use the unqualified declared pair type, as ordinary table keys do.
+	auto const before = atl::hash<std::pair<K, K>>{}(value);
+	atl::set_hash_seed(43);
+	REQUIRE(atl::hash<std::pair<K, K>>{}(value) != before);
 }

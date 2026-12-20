@@ -12,7 +12,7 @@ namespace atl::detail {
 
 namespace atl {
 	/**
-	 * @brief A binary operation `op(a, b)` on two `T`s whose result is convertible
+	 * @brief A binary operation `std::invoke(op, a, b)` on two `T`s whose result is convertible
 	 *        to `R`.
 	 *
 	 * @tparam Op The operation type (e.g. std::plus<>, std::multiplies<>, a lambda).
@@ -20,8 +20,9 @@ namespace atl {
 	 * @tparam R  The result type. Defaults to `T`, i.e. a *closed* operation
 	 *            `T x T -> T` (the case reducing structures need).
 	 *
-	 * Checked on `Op const &`: the structures call `op` from const members, so a
-	 * `mutable` lambda is rejected here rather than inside their bodies.
+	 * Checked with std::invoke semantics on `Op const &`, including member pointers.
+	 * A callable must be invocable through that const reference; captureless mutable
+	 * lambdas may qualify through conversion to a function pointer.
 	 *
 	 * @note The algebraic laws are preconditions on the caller, stated by each
 	 *       structure: a monoid (`op` associative, with the supplied identity)
@@ -108,8 +109,8 @@ namespace atl {
 	 *        the position-aware `fill(lo, hi)` for `[lo, hi)`, with a result
 	 *        convertible to `S`.
 	 *
-	 * Checked on `Fill const &` (the structure calls it from const members), so a
-	 * `mutable` lambda is rejected here rather than failing inside the body.
+	 * Checked with std::invoke semantics on `Fill const &`; a callable must be
+	 * invocable through that const reference. Captureless mutable lambdas may qualify.
 	 * The position-aware form wins whenever it is invocable; its result must
 	 * convert to `S`, otherwise the callable is rejected. The width form is
 	 * considered only when the position-aware form is not invocable.
@@ -143,7 +144,7 @@ namespace atl {
 	inline constexpr commutative_tags_t commutative_tags{};
 
 	/**
-	 * @brief A tag-order mode of the lazy-tag structures: `void` (tags may not
+	 * @brief A tag-order mode of the lazy-tag structures: possibly cv-qualified `void` (tags may not
 	 *        commute; the default) or @ref atl::commutative_tags_t.
 	 */
 	template<typename TagOrder>
@@ -168,7 +169,7 @@ namespace atl {
 	inline constexpr commutative_fold_t commutative_fold{};
 
 	/**
-	 * @brief A fold-order mode: `void` (the fold may not commute; the default)
+	 * @brief A fold-order mode: possibly cv-qualified `void` (the fold may not commute; the default)
 	 *        or @ref atl::commutative_fold_t.
 	 */
 	template<typename FoldOrder>

@@ -51,16 +51,20 @@ kept between calls, so a loop of sorts reallocates them only when one must grow;
 themselves are gathered into one element-typed buffer per call (moved, not
 copied) and moved back. Realising the permutation in place by cycle-walking its
 scatter (`counting_sort_by_cycle_walk` in the benchmark) lost: its swaps land at
-random positions, and the gather is 1.5× to 5.2× faster (see Measured
+random positions, and the gather is 2.78× to 7.65× faster (see Measured
 performance). Not `constexpr`, because of the thread-local scratch.
 
 **Preconditions.** Asserted: the key span is `< 2³¹` (it sizes the bucket
-array, so a key range that is not actually small is a bug, not a silent huge
-allocation; reach for a comparison sort there instead) and the range holds fewer
+array and is a representational limit, not a practical allocation bound) and the range holds fewer
 than 2³² elements (indices are `uint32`). Documented only: `proj` must be
 equality-preserving, as it is called three times per element (min/max scan,
 count, scatter); and the sort is not reentrant on one thread, so neither `proj`
 nor an element's move may itself call `counting_sort`.
+The count buffer alone needs `(span + 2) * sizeof(uint32)` bytes, up to
+8 GiB + 4 bytes at the permitted maximum, even for two elements. The permutation
+needs `n * sizeof(uint32)` bytes and the element buffer needs `n * sizeof(value_type)`
+bytes; retained capacity can be larger. Choose a practical memory budget before
+sorting sparse keys; use a comparison sort when the span is too large.
 
 **The bucket primitive underneath.** `counting_sort` is built on
 `atl::detail::bucket_by_key(bucket_count, key, offsets, order)`, the lower layer
@@ -71,6 +75,10 @@ order (`order`, bucket `b` at `order[offsets[b] .. offsets[b + 1])`). It needs n
 min/max scan, allocates nothing, and is `constexpr`. The hand-rolled
 count/prefix-sum/scatter builds in the graph headers are candidates to move onto
 it, each only once its own benchmark shows no regression.
+The output spans must be disjoint (asserted at runtime), and writes to them must not alter
+key results. The callback receives a `size_t` prvalue through `std::invoke` and
+must return an integral or registered-integer value; its original value is checked
+before conversion to `size_t`.
 
 Uses: a radix-sort pass, bucketing tree vertices by depth, sweep-line events by
 coordinate, any stable "sort by a small integer key" where the log factor and

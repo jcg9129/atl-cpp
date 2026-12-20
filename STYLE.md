@@ -132,8 +132,9 @@ concrete software classes are always defined for differential testing; see
 portable word primitives independently of the aliases. `ATL_FORCE_FALLBACKS`
 selects both, including on MSVC. Configuration switches must match across
 translation units (inline definitions and, for alias selection, ABI).
-Constant evaluation always uses portable primitive bodies;
-runtime intrinsics are guarded by compiler and architecture (MSVC x64, ARM64,
+Constant evaluation uses native integer arithmetic when that backend is enabled;
+intrinsic-only backends use portable primitive bodies during constant evaluation.
+Runtime intrinsics are guarded by compiler and architecture (MSVC x64, ARM64,
 or portable x86). The platform-only `<intrin.h>` include is necessarily guarded
 at file scope; preserve that guard during amalgamation. Preserve both branches
 of the portable implementation. The `no-int128` and `fallbacks` presets run the

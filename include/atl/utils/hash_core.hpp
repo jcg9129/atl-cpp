@@ -123,7 +123,7 @@ namespace atl {
 
 	/**
 	 * @brief Enums hash as their underlying value (`hash<E>{}(e) ==
-	 *        hash<std::underlying_type_t<E>>{}(e)`). The conversion is harmless
+	 *        hash<std::underlying_type_t<E>>{}(static_cast<std::underlying_type_t<E>>(e))`). The conversion is harmless
 	 *        here, although atl::traits::make_signed/make_unsigned reject enums
 	 *        in arithmetic contexts.
 	 */
@@ -165,8 +165,7 @@ namespace atl {
 
 		template<typename Key, typename Argument = Key const &>
 		concept hash_element = requires(Argument value) {
-			{ hash<Key>{}(value) } -> std::convertible_to<uint64>;
-			{ hash_word(hash<Key>{}(value)) } noexcept;
+			{ atl::detail::hash_word(hash<Key>{}(value)) } noexcept;
 		};
 
 		template<typename A, typename B>
@@ -293,7 +292,8 @@ namespace atl {
 	/**
 	 * @brief Vectors, length included: a buffer of integers other than `bool`
 	 *        as bytes in one pass, anything else folding `hash<T>` per element
-	 *        (which respects value equality, e.g. `-0.0 == 0.0`). O(size).
+	 *        (which respects value equality, e.g. `-0.0 == 0.0`).
+	 *        O(size) combines plus element hash costs, or O(size * sizeof(T)) bytes.
 	 */
 	template<typename T>
 		requires(detail::hash_buffer_element<T> || detail::hash_element<T>)
@@ -309,7 +309,7 @@ namespace atl {
 		}
 	};
 
-	/** @brief Arrays, as the vector hash with the length `N`. O(N). */
+	/** @brief Arrays, as the vector hash with length `N` and the same element-dependent costs. */
 	template<typename T, std::size_t N>
 		requires(detail::hash_buffer_element<T> || detail::hash_element<T>)
 	struct hash<std::array<T, N>> {

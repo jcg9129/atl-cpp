@@ -34,12 +34,14 @@ Fixed-width names for the built-in arithmetic types, from `<atl/types/alias.hpp>
 | `atl::float32` / `float64` | `float` / `double` |
 
 There is deliberately no `float128`: `long double` is 80-bit x87 on x86,
-binary128 on AArch64 and plain `double` on MSVC, so no alias could promise the width.
+binary128 on some AArch64 ABIs, binary64 on Apple arm64, and plain `double` on MSVC, so no alias could promise the width.
 
 ## Concepts
 
-Integer concepts from `<atl/types/concepts.hpp>`, which — unlike `std::integral` —
-recognise the 128-bit types and deliberately exclude `bool` and the character types.
+Integer concepts from `<atl/types/concepts.hpp>` consistently recognise the native
+and software 128-bit types and deliberately exclude `bool` and the character types.
+Standard-library recognition of native extended integers varies by implementation
+and language mode.
 
 | concept | satisfied by |
 |---|---|
@@ -50,9 +52,11 @@ recognise the 128-bit types and deliberately exclude `bool` and the character ty
 | `atl::static_mod_int<Z>` | a `modular_integer` whose `Z::mod()` is a constant expression (`mod_int`, not `dynamic_mod_int`) |
 
 From `<atl/types/algebraic.hpp>`. Each checks that the call is well-formed, on a
-`const` callable unless noted (the structures call them from const members, so a
-`mutable` lambda is rejected at the boundary), and that the result converts to the
-stated type:
+`const` callable unless noted, using `std::invoke` semantics (including member
+pointers), and that the result converts to the stated type. The callable must be
+invocable through a const reference; captureless mutable lambdas may qualify
+through conversion to a function pointer. The table uses ordinary call notation
+as shorthand for `std::invoke`:
 
 | concept | call | used by |
 |---|---|---|
@@ -67,7 +71,7 @@ stated type:
 > **Note.** A concept checks only that the *call* is well-formed. The algebraic laws
 > are preconditions on the caller, stated by each structure: a monoid (associative
 > with an identity) for `segment_tree`, a commutative monoid for
-> `binary_indexed_tree`, an idempotent commutative operation for `sparse_table`, a
+> `binary_indexed_tree`, an associative, idempotent commutative operation for `sparse_table`, a
 > group (`op(a, inverse(a)) == identity`) for the group structures. Lazy structures
 > need `action` to distribute over the element operation
 > (`map(f, op(a, b)) == op(map(f, a), map(f, b))`) and to respect tag composition.
@@ -82,7 +86,7 @@ structure can exploit it. Both are unchecked, like every algebraic law:
 
 Pass the value as the first constructor argument (it deduces the mode) or the type as
 the trailing template argument; `atl::tag_order<T>` and `atl::fold_order<T>` accept
-`void` (no promise, the default) or the tag type.
+possibly cv-qualified `void` (no promise, the default) or the exact tag type.
 
 ## Integer traits
 
@@ -99,7 +103,7 @@ alias.
 | `make_unsigned<T>` / `make_unsigned_t<T>` | the unsigned counterpart of `T` (cv preserved; handles `int128`/`uint128`) |
 
 > **Note.** `make_signed`/`make_unsigned` have no `type` for unsupported types (including `bool`, floats,
-> classes and enums), so requires-expression probes fail by substitution.
+> unregistered classes and enums; registered integer classes are supported), so requires-expression probes fail by substitution.
 > Convert an enum to an explicit integer first rather than have arithmetic silently run
 > on its underlying type.
 
@@ -154,7 +158,7 @@ pattern); `tests/types/forward_like.cpp` covers either branch, and `ATL_FORCE_FA
 | `atl::sorted_unique_t` / `atl::sorted_unique` | `<atl/types/tags.hpp>` | constructor tag: the input range is already strictly increasing under the container's comparator; the order is asserted, not sorted |
 | `atl::graph::vertex_id` | `<atl/types/vertex.hpp>` | `uint32`; vertices are dense ids in `[0, vertex_count(g))` |
 | `atl::graph::none` | `<atl/types/vertex.hpp>` | `uint32(-1)`: "no vertex / no edge / unreached" in results |
-| `atl::graph::vertex_range<R>` | `<atl/types/vertex.hpp>` | an input range whose elements convert to `vertex_id`; a wider element type narrows silently, so its values must already be valid ids |
+| `atl::graph::vertex_range<R>` | `<atl/types/vertex.hpp>` | an input range whose dereferenced expressions convert to `vertex_id`; a wider element type narrows silently, so its values must already be valid ids |
 
 ## Internal utility headers
 
@@ -198,8 +202,8 @@ packing and integer byte-buffer paths never call element hashers and do not
 require them. The customization's call must accept the actual element reference.
 
 The random seed is drawn once during static initialization (a plain global, so
-hashing pays no guard check: 5-8% faster `flat_hash_set` lookups on x86-64 than
-a function-local seed). It stays fixed until `set_hash_seed(uint64)` changes
+hashing pays no guard check; the displayed x86-64 rows give about 1.18–1.52×
+the lookup throughput of a function-local seed). It stays fixed until `set_hash_seed(uint64)` changes
 it. Call that function from `main` or later, before building any table that
 uses the seed; no thread may hash or change the seed concurrently with that
 call. Changing it invalidates previously computed hashes and table placement.

@@ -51,3 +51,6 @@ TEST_CASE("next_bits_combination at the top of wide types", "[bits]") {
 	REQUIRE(atl::next_bits_combination(atl::uint128(1) << 64) == atl::uint128(1) << 65);
 	REQUIRE(atl::next_bits_combination(atl::uint128(0b11) << 126) == 0);
 }
+
+static_assert(atl::next_bits_combination<unsigned const>(1u) == 2u);
+static_assert(atl::next_bits_combination<atl::uint128 const>(atl::uint128(1)) == 2);

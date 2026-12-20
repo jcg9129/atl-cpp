@@ -73,13 +73,13 @@ namespace atl {
 	}
 
 	/**
-	 * @brief An input range whose references implicitly convert to the chosen word type.
+	 * @brief An input range with non-floating references that implicitly convert to the chosen word type.
 	 * @tparam R The candidate range, including reference qualification.
 	 * @tparam Word The conversion destination.
 	 */
 	template<typename R, typename Word>
 	concept word_range =
-		std::ranges::input_range<R> && std::convertible_to<std::ranges::range_reference_t<R>, Word>;
+		std::ranges::input_range<R> && !std::floating_point<std::remove_cvref_t<std::ranges::range_reference_t<R>>> && std::convertible_to<std::ranges::range_reference_t<R>, Word>;
 
 	/**
 	 * @brief The linear span over GF(2) of a set of `Word`s (bit vectors of
@@ -139,7 +139,9 @@ namespace atl {
 		 */
 		template<word_range<Word> R>
 		constexpr explicit xor_basis(R &&values) {
-			for (auto &&value : values) insert(Word(value));
+			auto iterator = std::ranges::begin(values);
+			auto const end = std::ranges::end(values);
+			for (; iterator != end; ++iterator) insert(Word(std::forward<std::ranges::range_reference_t<R>>(*iterator)));
 		}
 
 		/**

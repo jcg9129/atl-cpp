@@ -36,12 +36,12 @@ namespace atl::detail {
 	constexpr void radix_sort(std::vector<keyed_position<Key>> &keys) {
 		std::size_t const n = keys.size();
 		if (n == 0) return;
-		atl_assert(n <= std::numeric_limits<uint32>::max());
+		atl_assert(n <= (std::numeric_limits<uint32>::max)());
 		// A digit as wide as the key keeps every bit; spelled with if constexpr so no
 		// truncating cast is instantiated for narrow keys.
 		constexpr Key mask = [] {
 			if constexpr (DigitBits >= int(sizeof(Key)) * 8)
-				return std::numeric_limits<Key>::max();
+				return (std::numeric_limits<Key>::max)();
 			else
 				return Key((uint32(1) << DigitBits) - 1);
 		}();

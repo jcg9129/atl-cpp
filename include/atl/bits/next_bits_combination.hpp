@@ -3,6 +3,7 @@
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <bit>
+#include <type_traits>
 
 namespace atl {
 	/**
@@ -23,7 +24,8 @@ namespace atl {
 	 */
 	template<unsigned_integral T>
 	constexpr T next_bits_combination(T x) noexcept {
-		T const r = lowest_one(x);
+		using Word = std::remove_cv_t<T>;
+		Word const r = atl::lowest_one(Word(x));
 		if (x == 0 || x > T(~T(0)) - r) return 0; // x + r would carry out of T
 		int shift;
 		if constexpr (sizeof(T) <= sizeof(uint64))
@@ -35,7 +37,7 @@ namespace atl {
 		}
 		// Counting x overlaps the addition rather than extending its dependency chain.
 		// Splitting the shift avoids a count equal to the word width.
-		x += r;
-		return T(x | (T(lowest_one(x) - r) >> shift >> 1));
+		Word const moved = Word(x + r);
+		return Word(moved | (Word(atl::lowest_one(moved) - r) >> shift >> 1));
 	}
 }

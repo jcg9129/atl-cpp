@@ -3,6 +3,8 @@
 #include <atl/types/traits/integral.hpp>
 #include <atl/types/traits/widen_mul.hpp>
 #include <atl/utils/floor_midpoint.hpp>
+#include <atl/utils/hash_core.hpp>
+#include <atl/utils/hash_seed.hpp>
 #include <array>
 #include <catch2/catch.hpp>
 #include <cmath>
@@ -15,6 +17,8 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
+#include <vector>
 #include "../expect_abort.hpp"
 
 namespace {
@@ -36,7 +40,12 @@ namespace {
 	static_assert(!has_addition<unsigned_integer, double> && !has_addition<double, signed_integer>);
 	static_assert(!has_addition<signed_integer, unscoped> && !has_addition<unscoped, unsigned_integer>);
 	static_assert(!has_addition<signed_integer, scoped>);
-	static_assert(!has_three_way<unsigned_integer, int> && !has_three_way<int, unsigned_integer>);
+	static_assert(has_three_way<unsigned_integer, int> && has_three_way<int, unsigned_integer>);
+	static_assert((unsigned_integer{1} <=> 0) > 0 && (0 <=> unsigned_integer{1}) < 0);
+	static_assert((unsigned_integer{} <=> 0) == 0);
+#if defined(__SIZEOF_INT128__)
+	static_assert((__uint128_t{1} <=> 0) > 0 && (0 <=> __uint128_t{1}) < 0);
+#endif
 	static_assert(!has_three_way<signed_integer, unsigned_integer> && !has_three_way<unsigned_integer, signed_integer>);
 	static_assert(!has_three_way<signed_integer, bool> && !has_three_way<bool, unsigned_integer>);
 	static_assert(has_three_way<signed_integer, unsigned long long> && has_three_way<unsigned_integer, unsigned long long>);
@@ -183,7 +192,7 @@ namespace {
 		static_assert(std::same_as<decltype(left | right), Expected>);
 		static_assert(std::same_as<decltype(left ^ right), Expected>);
 		static_assert(std::same_as<std::common_type_t<Left, Right>, Expected>);
-		static_assert(has_three_way<Left, Right> == requires { native(left) <=> native(right); });
+		static_assert(atl::detail::is_three_way_integer_pair<Left, Right> == requires { native(left) <=> native(right); });
 		auto const a = native(left);
 		auto const b = native(right);
 		matches(left + right, __uint128_t(a) + __uint128_t(b));
@@ -198,7 +207,7 @@ namespace {
 		REQUIRE((left <= right) == (a <= b));
 		REQUIRE((left > right) == (a > b));
 		REQUIRE((left >= right) == (a >= b));
-		if constexpr (has_three_way<Left, Right>) REQUIRE((left <=> right) == (a <=> b));
+		if constexpr (atl::detail::is_three_way_integer_pair<Left, Right>) REQUIRE((left <=> right) == (a <=> b));
 #define CHECK_MIXED_COMPOUND(operation)                   \
 	{                                                     \
 		auto value = left;                                \
@@ -730,4 +739,77 @@ TEST_CASE("software integer preconditions", "[int128]") {
 	REQUIRE(atl_test::aborts([] { (void)signed_integer(0x1p127); }));
 	REQUIRE(atl_test::aborts([] { (void)signed_integer(0x1p127); }));
 	REQUIRE(atl_test::aborts([] { (void)signed_integer(-0x1.0000000000001p127); }));
+}
+
+TEST_CASE("software hash spreads the 32768-key byte family", "[int128]") {
+	std::unordered_set<unsigned_integer> keys;
+	keys.reserve(32768);
+	for (unsigned mask = 0; mask < 32768; ++mask) {
+		unsigned_integer key{};
+		for (unsigned index = 0; index < 15; ++index)
+			key += unsigned_integer{(mask >> index & 1u) != 0 ? 1u : 0x8300u} << (8 * index);
+		keys.insert(key);
+	}
+	REQUIRE(keys.size() == 32768);
+	for (std::size_t index = 0; index < keys.bucket_count(); ++index) REQUIRE(keys.bucket_size(index) <= 10);
+	// Unseeded and constexpr, like std::hash of built-in integers.
+	STATIC_REQUIRE(std::hash<unsigned_integer>{}(unsigned_integer{123, 456}) == std::hash<unsigned_integer>{}(unsigned_integer{123, 456}));
+	REQUIRE(std::hash<unsigned_integer>{}(unsigned_integer{123, 456}) != std::hash<unsigned_integer>{}(unsigned_integer{456, 123}));
+}
+
+#if defined(__cpp_lib_format)
+TEST_CASE("software formatter reuse resets every parse field", "[int128]") {
+	std::formatter<unsigned_integer, char> formatter;
+	std::format_parse_context first{"*<+#04x}"};
+	formatter.parse(first);
+	std::format_parse_context second{"2d}"};
+	formatter.parse(second);
+	REQUIRE(formatter.width == 2);
+	REQUIRE(formatter.fill[0] == ' ');
+	REQUIRE(formatter.fill_size == 1);
+	REQUIRE(formatter.alignment == '>');
+	REQUIRE(formatter.sign == '-');
+	REQUIRE(formatter.presentation == 'd');
+	REQUIRE_FALSE(formatter.has_alternate_form);
+	REQUIRE_FALSE(formatter.has_zero_padding);
+	REQUIRE_FALSE(formatter.has_alignment);
+	std::format_parse_context dynamic{"{1}x}", 2};
+	formatter.parse(dynamic);
+	REQUIRE(formatter.width_argument == 1);
+	std::format_parse_context empty{"}"};
+	formatter.parse(empty);
+	REQUIRE(formatter.width_argument == -1);
+	REQUIRE(formatter.width == 0);
+	REQUIRE(formatter.presentation == 'd');
+}
+
+TEST_CASE("software formatter rejects malformed width grammar", "[int128]") {
+	for (auto specification : {"005d}", "00{}d}", "{01}d}", "{00}d}", "1{}d}", "{x}d}", "{1d}", "2147483648d}", "{2147483648}d}"}) {
+		std::formatter<unsigned_integer, char> formatter;
+		std::format_parse_context context{specification, 2};
+		REQUIRE_THROWS_AS(formatter.parse(context), std::format_error);
+	}
+	for (auto specification : {L"005d}", L"00{}d}", L"{01}d}", L"{00}d}"}) {
+		std::formatter<unsigned_integer, wchar_t> formatter;
+		std::wformat_parse_context context{specification, 2};
+		REQUIRE_THROWS_AS(formatter.parse(context), std::format_error);
+	}
+	STATIC_REQUIRE(std::is_default_constructible_v<std::formatter<unsigned_integer, char>>);
+}
+#endif
+
+namespace {
+	template<class T>
+	concept compares_negative_constant = requires { typename std::bool_constant<((T{} <=> -1) == 0)>; };
+	static_assert(!compares_negative_constant<unsigned_integer>);
+#if defined(__SIZEOF_INT128__)
+	static_assert(!compares_negative_constant<__uint128_t>);
+#endif
+	static_assert(atl::detail::divide_words({0, 2}, {1, 1}).quotient.low == 1);
+}
+
+TEST_CASE("software unsigned compares with representable signed constants", "[int128]") {
+	unsigned_integer runtime{2};
+	REQUIRE((runtime <=> 0) > 0);
+	REQUIRE((0 <=> runtime) < 0);
 }

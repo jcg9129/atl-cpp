@@ -76,10 +76,10 @@ namespace atl::detail {
 			return length;
 		}
 
-		/** @brief Parse integer presentation, including static and dynamic width. */
-		constexpr auto parse(std::basic_format_parse_context<Character> &context) {
+	private:
+		/** @brief Parse a nonempty specification into freshly reset state. */
+		constexpr auto parse_nonempty(std::basic_format_parse_context<Character> &context) {
 			auto iterator = context.begin(), end = context.end();
-			if (iterator == end || *iterator == Character('}')) return iterator;
 			int const length = fill_length(iterator, end);
 			auto next = iterator;
 			for (int index = 0; index < length; ++index) ++next;
@@ -103,9 +103,10 @@ namespace atl::detail {
 				has_zero_padding = true;
 				++iterator;
 			}
+			if (iterator != end && *iterator == Character('0')) throw std::format_error("leading zero in integer width");
 			while (iterator != end && *iterator >= Character('0') && *iterator <= Character('9')) {
 				int const digit = int(*iterator++ - Character('0'));
-				if (width > (std::numeric_limits<int>::max() - digit) / 10) throw std::format_error("integer width overflow");
+				if (width > ((std::numeric_limits<int>::max)() - digit) / 10) throw std::format_error("integer width overflow");
 				width = width * 10 + digit;
 			}
 			if (iterator != end && *iterator == Character('{')) {
@@ -113,15 +114,17 @@ namespace atl::detail {
 				++iterator;
 				if (iterator != end && *iterator == Character('}')) {
 					auto const argument = context.next_arg_id();
-					if (argument > static_cast<std::size_t>(std::numeric_limits<int>::max())) throw std::format_error("width argument overflow");
+					if (argument > static_cast<std::size_t>((std::numeric_limits<int>::max)())) throw std::format_error("width argument overflow");
 					width_argument = static_cast<int>(argument);
 				} else {
 					width_argument = 0;
 					bool has_digit = false;
+					bool const starts_with_zero = iterator != end && *iterator == Character('0');
 					while (iterator != end && *iterator >= Character('0') && *iterator <= Character('9')) {
+						if (has_digit && starts_with_zero) throw std::format_error("leading zero in width argument");
 						has_digit = true;
 						int const digit = int(*iterator++ - Character('0'));
-						if (width_argument > (std::numeric_limits<int>::max() - digit) / 10) throw std::format_error("width argument overflow");
+						if (width_argument > ((std::numeric_limits<int>::max)() - digit) / 10) throw std::format_error("width argument overflow");
 						width_argument = width_argument * 10 + digit;
 					}
 					if (!has_digit) throw std::format_error("invalid width argument");
@@ -139,6 +142,15 @@ namespace atl::detail {
 			return iterator;
 		}
 
+	public:
+		/** @brief Reset all state and parse integer presentation, including static and dynamic width. */
+		constexpr auto parse(std::basic_format_parse_context<Character> &context) {
+			*this = software_integer_formatter{};
+			auto const iterator = context.begin();
+			if (iterator == context.end() || *iterator == Character('}')) return iterator;
+			return this->parse_nonempty(context);
+		}
+
 		/** @brief Render a magnitude and sign, then place padding according to the parsed specification.
 		 * @note Not constexpr because standard format contexts are runtime facilities.
 		 */
@@ -153,7 +165,7 @@ namespace atl::detail {
 						if constexpr (std::is_signed_v<Argument>) {
 							if (argument < 0) throw std::format_error("invalid integer width");
 						}
-						if (static_cast<unsigned long long>(argument) > static_cast<unsigned long long>(std::numeric_limits<int>::max())) throw std::format_error("invalid integer width");
+						if (static_cast<unsigned long long>(argument) > static_cast<unsigned long long>((std::numeric_limits<int>::max)())) throw std::format_error("invalid integer width");
 						return int(argument);
 					} else
 						throw std::format_error("noninteger width");
