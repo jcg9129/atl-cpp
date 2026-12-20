@@ -215,7 +215,9 @@ namespace atl::detail {
 	concept points_polynomial_range = std::ranges::input_range<Polynomials const>
 								   && prime_mod_int_range<std::ranges::range_value_t<Polynomials const>>;
 
-	/** @brief Consume and normalize factors, checking the total nonzero product length. */
+	/** @brief Consume and normalize factors, stopping at a zero and checking the total nonzero product length.
+	 * @complexity O(L + k) time and memory for k visited factors with L raw coefficients; trimmed capacities remain.
+	 */
 	template<points_polynomial_range Polynomials>
 	[[nodiscard]] constexpr auto points_factors(Polynomials const &polynomials) {
 		using Coefficient = series_coefficient_t<std::ranges::range_value_t<Polynomials const>>;
@@ -547,7 +549,7 @@ namespace atl::detail {
 
 		constexpr std::span<Coefficient const> points() const { return points_; }
 
-		/** @brief Evaluate arbitrary-length input, first reducing it at the root when necessary.
+		/** @brief Evaluate input by Horner for count <= cutoff_; larger trees first reduce long inputs at the root.
 		 * With `uses_remainders` the descent divides by the child products instead of using middle products.
 		 * @pre Polynomial length <= maximum_series_length.
 		 */
@@ -577,8 +579,9 @@ namespace atl::detail {
 			return values;
 		}
 
-		/** @brief Interpolate using derivative weights and a shared upward combination.
-		 * @pre values.size() == point_count(); derivative values are nonzero (distinct points).
+		/** @brief Use Newton interpolation for count <= cutoff_; otherwise derivative weights and an upward combination.
+		 * @pre values.size() == point_count(); points are distinct (checked by pairwise differences in the Newton
+		 * branch and nonzero root-product derivative values otherwise).
 		 */
 		[[nodiscard]] constexpr std::vector<Coefficient> interpolate(std::span<Coefficient const> values, bool uses_remainders = false) const {
 			std::size_t const count = points_.size();

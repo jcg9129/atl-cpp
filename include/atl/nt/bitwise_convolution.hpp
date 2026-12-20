@@ -161,10 +161,9 @@ namespace atl {
 		 *        one radix-2 sweep per remaining bit. The order of the bits
 		 *        does not matter, the per-bit maps commute.
 		 *
-		 * Raced at n = 20 against plain bit-outer, radix-4 and blocked +
-		 * radix-4 (experimental/atl/experimental/nt/bitwise_convolution_variants.hpp):
-		 * the four orders sit within about 10% of each other on every shape,
-		 * and this one has the lowest total in both flag configurations.
+		 * Compared with plain bit-outer, radix-4 and blocked radix-4 in
+		 * experimental/atl/experimental/nt/bitwise_convolution_variants.hpp.
+		 * The guide records the comparisons; this order remains provisional.
 		 */
 		template<std::random_access_iterator It, butterfly_of<std::iter_value_t<It>> Butterfly>
 			requires std::invocable<Butterfly const &, std::iter_reference_t<It>, std::iter_reference_t<It>>
@@ -265,6 +264,7 @@ namespace atl {
 	/**
 	 * @brief Subset zeta transform, in place: `f[S] <- sum of f[T] over T ⊆ S`.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted)
 	 * @complexity O(n 2^n) additions for `|f| = 2^n`
@@ -278,6 +278,7 @@ namespace atl {
 	 * @brief Subset Möbius transform, the inverse of `subset_zeta:`
 	 *        `f[S] <- sum of (-1)^|S \ T| f[T] over T ⊆ S`.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted)
 	 * @complexity O(n 2^n)
@@ -290,6 +291,7 @@ namespace atl {
 	/**
 	 * @brief Superset zeta transform, in place: `f[S] <- sum of f[T] over T ⊇ S`.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted)
 	 * @complexity O(n 2^n)
@@ -302,6 +304,7 @@ namespace atl {
 	/**
 	 * @brief Superset Möbius transform, the inverse of @ref atl::superset_zeta.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted)
 	 * @complexity O(n 2^n)
@@ -316,6 +319,7 @@ namespace atl {
 	 *        `f[S] <- sum of (-1)^|S ∩ T| f[T] over all T`. Applying it twice
 	 *        multiplies by 2^n.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted)
 	 * @complexity O(n 2^n)
@@ -329,6 +333,7 @@ namespace atl {
 	 * @brief The inverse Walsh–Hadamard transform: the transform again, then
 	 *        division by 2^n.
 	 * @param f Mutable mask-indexed values; T{} is the additive identity.
+	 * @pre Logical positions refer to distinct, stable objects; writing one does not change another.
 	 * @pre Arithmetic obeys the documented group laws with no signed overflow.
 	 *      `|f|` is a power of two (asserted); a modular element type has an
 	 *      odd modulus (asserted); for signed integers every entry of the

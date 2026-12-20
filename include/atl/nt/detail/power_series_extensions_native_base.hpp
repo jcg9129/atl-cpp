@@ -40,6 +40,7 @@ namespace atl {
 		/**
 		 * @brief Read a whole polynomial, normalized; trailing zeros are dropped without being stored.
 		 * @pre The normalized length is at most `maximum_series_length` (asserted); trailing zeros may exceed it.
+		 * @complexity O(L) time and O(n) storage for raw length L and normalized length n.
 		 */
 		template<prime_mod_int_range Range>
 		[[nodiscard]] constexpr auto series_polynomial(Range const &polynomial) -> std::vector<series_coefficient_t<Range>> {

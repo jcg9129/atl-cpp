@@ -24,11 +24,11 @@ namespace atl::detail {
 	/**
 	 * @brief Working rectangles have only a constant-factor expansion over the public precision cap.
 	 *
-	 * Composition at precision n never needs more than 8n: at halving k the width is `ceil(n / 2^k)` and the
-	 * numerator and denominator have at most `2^k` and `2^k + 1` rows, whatever the outer length (rows are also
-	 * truncated to it), so every packed rectangle, product and fallback product is below `8n`. Transform sizes are
-	 * rounded up only while they stay within `maximum_series_length`; larger products are blocked. Hence there is
-	 * no joint bound on outer length times precision, and the public length cap keeps every level within this limit.
+	 * At precision n, unrounded packed products stay below 8n coefficients and power-of-two rounding below 16n.
+	 * These bounds exclude outer-polynomial storage. At halving k the width is `ceil(n / 2^k)` and the numerator
+	 * and denominator have at most `2^k` and `2^k + 1` rows, also truncated to the outer length. Transforms are
+	 * used only within `maximum_series_length`; larger products are blocked. No joint bound on outer length
+	 * times precision is needed, and the public length cap keeps every level within this work limit.
 	 */
 	inline constexpr std::size_t composition_work_limit = 32 * maximum_series_length;
 	static_assert(maximum_series_length <= (std::numeric_limits<std::size_t>::max)() / 64);
@@ -61,7 +61,8 @@ namespace atl::detail {
 	}
 
 	/** @brief Insert an empty x-block between y-rows so univariate products cannot carry into the next row.
-	 * @pre Positive width; a nonempty rectangle has an integral number of rows; packed length is within the work cap.
+	 * @pre `0 < width <= maximum_series_length`; the rectangle has an integral number of rows.
+	 *      For nonempty rectangles, `2 * rows * width <= composition_work_limit` (a conservative allocation bound).
 	 */
 	template<static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> composition_pack(std::span<Coefficient const> rectangle, std::size_t width) {
@@ -76,7 +77,8 @@ namespace atl::detail {
 	}
 
 	/** @brief Extract one x-parity from a packed product, retaining only the required rectangle.
-	 * @pre Positive width and row count, parity 0 or 1, sufficient packed input, and bounded output rectangle.
+	 * @pre `0 < width <= maximum_series_length`, positive row count, and parity 0 or 1.
+	 *      `2 * rows * width <= composition_work_limit`; input has at least `(2 * rows - 1) * width` entries.
 	 */
 	template<static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> composition_extract(std::span<Coefficient const> product,
@@ -128,8 +130,11 @@ namespace atl::detail {
 	/** @brief Graeffe halving of x and doubling of y, after Kinoshita–Li (2024), Algorithm 1, implemented from the rational identity.
 	 * At roots w,-w, Q(-w) is an adjacent spectral entry. Q(w)Q(-w) and the
 	 * selected numerator parity need only half-size inverse transforms. The fallback path divides by no two.
-	 * @pre width > 1; rectangles have width columns; denominator has one more row than numerator unless y-truncated;
-	 * count is positive and at most maximum_series_length; packed work fits composition_work_limit.
+	 * @pre `1 < width <= maximum_series_length`; rectangles have width columns and the denominator is nonempty.
+	 * An empty numerator is allowed when preparing only the denominator. Otherwise the denominator has one more
+	 * row than the numerator unless y-truncated. Count is positive and at most maximum_series_length; packing
+	 * obeys composition_pack's conservative bounds. The packed numerator is no larger than the packed denominator,
+	 * which is at most composition_work_limit / 2.
 	 */
 	template<ntt_engine Engine, bool IsOptimized, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr composition_graeffe_result<Coefficient> composition_graeffe(

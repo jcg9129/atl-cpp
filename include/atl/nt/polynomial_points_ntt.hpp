@@ -60,7 +60,9 @@ namespace atl {
 	 * @return The normalized product: `{1}` for an empty list, empty when any factor is zero.
 	 * @pre Every factor's length, trailing zeros included, is at most `maximum_series_length`, and the total
 	 *      degree of a nonzero product is below it (asserted). The number of factors is unrestricted; factors after a zero are not read.
-	 * @complexity O(M(d) log k) for `k` factors of total degree `d`. Race pending.
+	 * @complexity O(L + k + M(D + 1) log(k + 1)) time and O(L + k + D + 1) memory, for k visited factors,
+	 *             L raw coefficients read and total normalized degree D before any zero factor. Storage includes
+	 *             retained raw factor capacities; M includes constant-size base cases.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, detail::points_polynomial_range Polynomials>
 	[[nodiscard]] constexpr auto polynomial_product(Polynomials const &polynomials) {
@@ -127,8 +129,8 @@ namespace atl {
 
 		/**
 		 * @brief The fixed points, exactly as given to the constructor: caller order, duplicates included, no padding.
-		 * @return A view of `point_count()` points owned by the tree, valid until the tree is destroyed or assigned
-		 *         to, moved from, or swapped.
+		 * @return A view of `point_count()` points. Views follow their storage on moves and swaps; assignment or
+		 *         destruction of the tree that then owns the storage invalidates them. A moved-from tree is valid and empty.
 		 * @note Deleted on rvalues, where the view would dangle at once.
 		 */
 		[[nodiscard]] constexpr std::span<Coefficient const> points() const & { return storage_.points(); }
@@ -139,8 +141,8 @@ namespace atl {
 		/**
 		 * @brief Evaluate a polynomial at every fixed point.
 		 * @tparam Polynomial Input range of `Coefficient`.
-		 * @param polynomial Coefficients in increasing degree order; a polynomial longer than the point count is
-		 *        first reduced modulo the root product.
+		 * @param polynomial Coefficients in increasing degree order. At most 32 points use Horner directly on this
+		 *        input. Larger trees first reduce a longer polynomial modulo the root product.
 		 * @return One value per point, in point order, duplicates included.
 		 * @pre The polynomial length is at most `maximum_series_length` (asserted).
 		 */
@@ -155,8 +157,8 @@ namespace atl {
 		 * @tparam Values Input range of `Coefficient`.
 		 * @param values One value per point, in point order.
 		 * @return Exactly `point_count()` coefficients, trailing zeros included; empty for no points.
-		 * @pre `values.size() == point_count()` and the points are distinct; distinctness is checked through the
-		 *      derivative of the root product being nonzero at every point (both asserted).
+		 * @pre `values.size() == point_count()` and distinct points (both asserted). At most 32 points use pairwise
+		 *      differences in Newton interpolation; larger trees check nonzero root-product derivative values.
 		 */
 		template<prime_mod_int_range Values>
 			requires std::same_as<Coefficient, series_coefficient_t<Values>>
@@ -191,8 +193,8 @@ namespace atl {
 	 * @param points The distinct interpolation points.
 	 * @param values The value at each point, in the same order.
 	 * @return Exactly `n` coefficients, trailing zeros included; empty for `n = 0`.
-	 * @pre Equal input lengths, at most `maximum_series_length`; the points are distinct, checked through the
-	 *      derivative of the root product being nonzero at every point (all asserted).
+	 * @pre Equal input lengths, at most `maximum_series_length`, and distinct points (all asserted). At most 32
+	 *      points use pairwise differences in Newton interpolation; larger trees check nonzero derivative values.
 	 * @complexity O(M(n) log n) time and O(n log n) memory. Race pending.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Points, prime_mod_int_range Values>

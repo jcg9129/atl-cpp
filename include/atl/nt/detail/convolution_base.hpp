@@ -102,11 +102,11 @@ namespace atl {
 
 		/**
 		 * @brief One friendly-prime convolution of raw residue arrays (planned
-		 *        sizes; result truncated to `need`), the tuned composition: naive
-		 *        under the measured cutoff, overlap-add blocking for lopsided
-		 *        inputs, one padded transform otherwise. With `is_square` the two
-		 *        inputs are the same sequence and one forward transform serves
-		 *        both.
+		 *        sizes; result has `n + m - 1` entries): overlap-add blocking for
+		 *        lopsided inputs, one padded transform otherwise. Public drivers
+		 *        handle the schoolbook cutoff before calling this kernel. With
+		 *        `is_square` the inputs are the same sequence; an accessible engine
+		 *        `square` operation is used, otherwise a copy and ordinary convolve.
 		 */
 		template<ntt_engine Engine, ntt_modulus Z, residue_accessor<Z> GetA,
 				 residue_accessor<Z> GetB>
@@ -183,6 +183,7 @@ namespace atl {
 	 *        Pointwise spectrum products correspond to cyclic convolution.
 	 * @tparam Engine Raw NTT engine; constant evaluation uses atl::scalar_ntt.
 	 * @param a Writable sized random-access range of static modular integers.
+	 * @pre Positions are independently writable: writing one must not change another.
 	 * @complexity O(n log n) time and O(n) auxiliary storage.
 	 * @pre `size` is a power of two dividing `Z::mod() - 1` (asserted). The
 	 *      modulus must be an odd PRIME of at most 30 bits — a constraint,
@@ -214,6 +215,7 @@ namespace atl {
 	 *        1/n scaling out).
 	 * @tparam Engine Raw NTT engine; constant evaluation uses atl::scalar_ntt.
 	 * @param a Writable sized random-access range of static modular integers.
+	 * @pre Positions are independently writable: writing one must not change another.
 	 * @pre Nonzero power-of-two length dividing `Z::mod() - 1` (asserted).
 	 * @complexity O(n log n) time and O(n) auxiliary storage.
 	 */

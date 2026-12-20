@@ -126,6 +126,8 @@ The library loses the modular Walsh transform to radix-4 (11.5/12.2 versus
 
 ## Pitfalls and notes
 
+In-place transforms require distinct, stable objects at every logical position;
+writing one position must not change another. Noncontiguous ranges are allowed.
 The transforms reject empty ranges; products handle empty inputs as described
 above. Padding changes the mask universe. Unsigned forward Walsh is valid,
 but cannot be inverted by division modulo a power of two. An inverse integer

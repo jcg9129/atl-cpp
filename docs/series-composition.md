@@ -3,9 +3,9 @@
 Composition of formal power series over a prime field, with series as plain
 `std::vector`s of coefficients in increasing degree order: `f(g(x))` modulo `x^n`, the
 power projection `sum_j w_j [x^j] g(x)^i` for `i < count` (the transpose of
-composition), and the compositional inverse `h` with `f(h(x)) = x`. Composition and
-reversion take `O(M(n) log n)`, where the classical methods take `O(n^2)` products or
-`O(sqrt(n) M(n))`. Reach for them when a problem substitutes one series into
+composition), and the compositional inverse `h` with `f(h(x)) = x`. Composition
+takes `O(M(n) log n)` when the outer length is `O(n)`; reversion has the same bound.
+Classical methods take `O(n^2)` products or `O(sqrt(n) M(n))`. Reach for them when a problem substitutes one series into
 another, counts through Lagrange inversion, or needs the functional inverse of a
 series. For `exp`, `log`, powers and roots of a series use [Power series](power-series.md)
 instead.
@@ -53,8 +53,11 @@ experimental comparison API.
 
 - Inputs are any `prime_mod_int_range` (vectors, arrays, spans, lists, views, even
   single-pass input ranges), read once through a const reference and never modified;
-  paired ranges have the same coefficient type. Absent coefficients are zero and
-  coefficients beyond an explicitly stated precision are ignored.
+  paired ranges have the same coefficient type. Two arguments must not share
+  single-pass traversal state: consuming either must leave the other's requested
+  coefficients available. Ordinary vector or span aliasing is allowed.
+  Absent coefficients are zero; coefficients beyond an explicitly stated
+  precision are ignored.
 - Results are exactly the requested number of coefficients, trailing zeros included.
 - Everything is `constexpr`. The free functions take a leading
   `ntt_engine Engine = default_ntt_engine`; an engine that does not support the modulus
@@ -121,7 +124,7 @@ For outer length `m`, precision `n` and `M(n)` the cost of a length-`n` product:
 | Function | Time | Memory |
 |---|---|---|
 | `series_composition` | `O(M(m) log(m + 1) + M(n) log(n + 1))` | `O(m + n log(n + 1))` |
-| `series_power_projection` | `O(M(n) log(n + 1) + M(count))`; `O(count M(n))` for `count <= 8` | `O(n + count)` |
+| `series_power_projection` | `O(M(n) log(n + 1) + M(count))`; `O(n + count + count M(n))` for `count <= 8` | `O(n + count)` |
 | `series_compositional_inverse` | `O(M(n) log(n + 1))` | `O(n log(n + 1))` |
 
 The outer term of the composition bound covers a possible Taylor shift. Packed products
@@ -135,8 +138,10 @@ Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
 
 - The whole outer length, the weight length, `length` and `count` are at most
   `maximum_series_length`. There is no joint bound on the outer length times the
-  precision: every working array of a composition at precision `n` stays below `8n`
-  coefficients whatever the outer length, so the per-argument caps are the whole contract.
+  precision. At precision `n`, unrounded packed products stay below `8n`
+  coefficients and power-of-two rounding stays below `16n`. These bounds exclude
+  outer-polynomial storage. Larger products are blocked within the series cap;
+  the per-argument caps are the whole contract.
 - Reversion: `f[0] == 0` for a positive length, and `f[1] != 0` from length two.
 
 Documented only: the coefficient type obeys the modular-integer laws.
@@ -147,8 +152,8 @@ Both flag sets are measured; adoption decisions remain open. Every library choic
 provisional default and every contender is an `atl::experimental`
 function named `<function>_by_<method>`.
 The provisional cutoffs are 8 for tiny schoolbook composition, 16 for the outer length
-below which fast-product Horner replaces the transposed projection, and 8 for the count
-up to which the projection runs repeated products; they are starting choices, not
+at or below which fast-product Horner replaces the transposed projection after
+normalization, and 8 for the count up to which the projection runs repeated products; they are starting choices, not
 measured winners.
 
 | Operation | Library default | Contenders (`<atl/experimental/nt/series_composition_variants.hpp>`) |
@@ -193,8 +198,8 @@ cutoffs across sizes.
   may be included in either order before use.
 - The outer range is the whole polynomial, never truncated to `length` before use; pass
   only the coefficients you mean.
-- Reversion of a series with `f[1] == 0` has no solution; the check is active only under
-  `-DATL_ASSERT`.
+- At precision at least two, reversion of a series with `f[1] == 0` has no
+  solution; the check is active only under `-DATL_ASSERT`.
 - The projection's precision is the weight length, not `count`: to read `[x^j] g^i` for
   `j < n` pass `n` weights.
 - Composition and projection are transposes of each other:
@@ -238,7 +243,8 @@ degree `d` returns these moments; reversing and scaling them recovers `(t / g)^d
 constant is normalized, raised to the power `-1 / d` in the field (valid because `d < p`) and
 scaled by `1 / f[1]`. Beyond `p` Newton's method computes `h = f(g)` once per step and uses
 `f'(g) = h' / g'` to avoid a second composition; the residual vanishes below the old
-precision, so multiplying it by that quotient appends exactly the new coefficients.
+precision, so subtracting the residual divided by `h' / g'` appends exactly the
+new coefficients. Equivalently, the correction is `-(h - x) g' / h'`.
 
 **Contenders.** Brent and Kung (1978), first algorithm: baby powers `g^i` for `i` up to
 `sqrt(m)`, a classical rectangular matrix product, and giant steps by `g^sqrt(m)`. Johansson

@@ -77,6 +77,8 @@ namespace atl {
 	 *        precision budget; this is for the scenarios that genuinely
 	 *        want doubles (signals, geometry sums, custom splits).
 	 * @pre `std::ranges::size(a)` is a power of two (asserted).
+	 * @pre Positions are independently writable: writing one must not change another.
+	 * @pre Samples and all intermediate components remain finite, including butterflies before inverse scaling.
 	 * @param a Mutable complex samples; length n is nonzero.
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
@@ -115,6 +117,8 @@ namespace atl {
 	/**
 	 * @brief The inverse of @ref atl::fft (conjugation trick + 1/n scaling).
 	 * @pre `std::ranges::size(a)` is a power of two (asserted).
+	 * @pre Positions are independently writable: writing one must not change another.
+	 * @pre Samples and all intermediate components remain finite, including butterflies before inverse scaling.
 	 * @param a Mutable complex samples; length n is nonzero.
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).

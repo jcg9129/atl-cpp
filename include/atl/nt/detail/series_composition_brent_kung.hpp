@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace atl::detail {
-	/** @brief Ceiling square root for baby-step/giant-step block counts without floating-point narrowing.
+	/** @brief `max(1, ceil(sqrt(length)))` for baby-step/giant-step block counts without floating-point narrowing.
 	 * @pre length <= maximum_series_length.
 	 */
 	[[nodiscard]] constexpr std::size_t composition_block_size(std::size_t length) {

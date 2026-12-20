@@ -14,10 +14,10 @@
 #include <vector>
 
 namespace atl::detail {
-	/** @brief Provisional size up to which a dyadic block is multiplied directly; race pending (swept over 16..128). */
+	/** @brief Provisional size up to which a dyadic block is multiplied directly; contenders sweep it over 16..128. */
 	inline constexpr std::size_t online_convolution_cutoff = 32;
 
-	/** @brief Relaxed multiplication contenders; race pending. */
+	/** @brief Relaxed multiplication contenders compared in the online-convolution guide. */
 	enum class online_product_algorithm {
 		/** @brief Dyadic rectangles; the spectra of the stationary blocks are kept until the stream ends. */
 		cached,
@@ -222,6 +222,8 @@ namespace atl::detail {
 		}
 
 		/** @brief Start a semi-relaxed stream against a whole kernel, copied and normalized.
+		 * Complete stationary blocks above the cutoff are pretransformed when their transform size is supported.
+		 * A supported incomplete block above the cutoff is deferred until its diagonal is used.
 		 * @pre `0 < cutoff <= maximum_series_length / 2` and the normalized kernel length is at most `maximum_series_length` (asserted).
 		 */
 		template<prime_mod_int_range Range>
@@ -309,6 +311,8 @@ namespace atl::detail {
 		 * The pending outputs reach at most `min(2 count - 1, maximum_series_length)` entries: a push at count `t`
 		 * schedules blocks of at most `t / 2`, whose outputs end below `2t - 1` and never past the cap.
 		 * @pre `count <= maximum_series_length` (asserted).
+		 * @complexity O(size() + K) coefficient relocations, with K the normalized kernel length for a fixed stream,
+		 *             zero otherwise. The spectrum index has O(log(size() + K + 1)) entries and reserves O(log(count + 1)).
 		 */
 		constexpr void reserve(std::size_t count) {
 			atl_assert(count <= maximum_series_length);

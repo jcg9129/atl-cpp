@@ -171,7 +171,12 @@ also accepts composite and even moduli. Mutating transforms require writable ran
 
 Documented-only: valid raw buffers, canonical or lazy residue ranges as specified,
 nonaliasing of the two raw convolve buffers, and consistent modular arithmetic.
+In-place transforms require independently writable positions: writing one position
+must not change any other position. Noncontiguous ranges are allowed.
 For floating arithmetic use finite samples, round-to-nearest, and no fast-math.
+Every intermediate component must remain finite, including the unnormalized
+butterflies before inverse scaling. Finite inputs and a representable final
+result alone do not ensure this.
 Raw FFTs are approximate and have no general exact-integer rounding guarantee.
 The integer split's supported envelope is modulus <= 2^30 and at most 2^17
 points per transform. This limit is a measured numerical bound with a 2x margin
@@ -272,18 +277,16 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 1e9+7, square 2^19 (now Garner) | not measured yet | — | — |
 | 2^32−5, balanced 2^19 × 2^19 (Garner) | 192 / 205 | — | 45.6 / 45 |
 | 2^32−5, square 2^19 (Garner) | 130 / 137 | — | 37.2 / 37.6 |
-| uint64 three-prime, balanced 2^19 × 2^19 | 123 / 125 | — | — |
-| uint64 three-prime, square 2^19 | 78.8 / 81.4 | — | — |
+| uint64 small-coefficient, balanced 2^19 × 2^19 | 123 / 125 | — | — |
+| uint64 small-coefficient, square 2^19 | 78.8 / 81.4 | — | — |
 
 The 1e9+7 balanced and square 2^19 inputs have planned size 2^20, above the
 FFT split's measured numerical bound of 2^17, so they use three-prime Garner.
-`benchmarks/nt/convolution.cpp` measures 183/191 ms balanced and 121/122 ms
-square. FFT splitting is not exact there for worst-case inputs.
+The table leaves those cells unmeasured. FFT splitting is not exact there for
+worst-case inputs.
 
-The dedicated large-coefficient uint64 three-prime shapes take
-182/191 ms balanced and 119/123 ms square. The table's
-123/125 and 78.8/81.4 ms uint64 rows are the separate small-coefficient
-workloads; they do not measure the dedicated three-prime shapes.
+The uint64 rows are small-coefficient workloads. They do not measure the
+dedicated large-coefficient three-prime shapes.
 
 On balanced products the scalar default loses to conv8 by
 59.5/10.2 = 5.83 times plain and 62.6/10.4 = 6.02 native; simd is
@@ -308,8 +311,13 @@ for balanced 2^32−5 products and 3.49/3.64 times for squares.
 ## Pitfalls and notes
 
 Equal contents in separate buffers are treated as a product. Identical contiguous
-storage and length, or the same range object, uses one forward transform for a
-square. The integer entry's coefficient limit is smaller than UINT64_MAX.
+storage and length, or the same range object, is recognized as a square.
+The NTT path uses the engine's optional `square` operation when available;
+an engine without it receives a copied second buffer and an ordinary product.
+The standard engines use one forward transform per prime for a square.
+The FFT split also reuses one forward transform.
+The integer entry's sufficient coefficient bound permits `UINT64_MAX`, but can
+reject sparse inputs whose actual coefficients would fit.
 Use modular convolution for signed values reduced modulo a static modulus.
 For polynomial-series operations, see [formal power series](power-series.md).
 

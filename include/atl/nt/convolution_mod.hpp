@@ -143,7 +143,9 @@ namespace atl {
 	 *      `min(n,m) max(a) max(b) < 167772161*469762049*998244353` (asserted).
 	 * @complexity O((n+m) log(n+m)) time, O(n+m) storage. Constant evaluation
 	 *             uses O(nm) for moduli without a suitable direct transform.
-	 * @note Identical storage uses one forward transform per prime or FFT split.
+	 * @note Identical storage uses the engine's optional square operation, or a copied second buffer and ordinary
+	 *       convolve if it is unavailable. On NTT paths, standard engines use one forward transform per prime for a square;
+	 *       the FFT split also reuses one forward transform.
 	 *       Constant evaluation uses scalar transforms or naive multiplication.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, mod_int_range A, mod_int_range B>

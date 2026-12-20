@@ -110,7 +110,8 @@ namespace atl {
 	 * @param second As `first`.
 	 * @return The monic gcd, empty for two zero inputs; for one zero input, the other made monic.
 	 * @pre The normalized lengths are at most `maximum_series_length` (asserted); trailing zeros may exceed it.
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases.
 	 * @note Recursive half-gcd with a provisional Euclidean leaf size of 64.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range First, prime_mod_int_range Second>
@@ -134,7 +135,8 @@ namespace atl {
 	 * @param second As `first`.
 	 * @return A `polynomial_extended_gcd_result`; every polynomial is normalized.
 	 * @pre The normalized lengths are at most `maximum_series_length` (asserted).
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range First, prime_mod_int_range Second>
 		requires std::same_as<series_coefficient_t<First>, series_coefficient_t<Second>>
@@ -154,8 +156,8 @@ namespace atl {
 	 * @param modulus Coefficients of the modulus; trailing zeros are ignored.
 	 * @return The normalized inverse, or `nullopt`.
 	 * @pre The normalized lengths are at most `maximum_series_length` and the modulus has degree at least one (both asserted).
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length; only the cofactor of the value
-	 *             is accumulated. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases. Only the cofactor of the value is accumulated.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Value, prime_mod_int_range Modulus>
 		requires std::same_as<series_coefficient_t<Value>, series_coefficient_t<Modulus>>

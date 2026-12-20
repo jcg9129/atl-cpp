@@ -63,8 +63,9 @@ namespace atl {
 		 * @brief Newton driver: lift a state correct modulo `x^middle` to `x^length` by doubling.
 		 *
 		 * Calls `step(state, middle, next)` with `next = min(length, 2 * middle)`; the step must write only the
-		 * coefficient interval `[middle, next)` and leave the lower part unchanged. Auxiliary series in the state
-		 * obey the same precision invariant. Only the last step may be shorter than a doubling.
+		 * coefficient interval `[middle, next)` of the main series and leave its lower part unchanged. The callback
+		 * defines auxiliary precision requirements; the square-root callback may leave its discarded reciprocal at
+		 * the previous precision on the final step. Only the last step may be shorter than a doubling.
 		 * @pre `middle <= length <= maximum_series_length`; unless `middle == length`, `middle` is a positive power
 		 *      of two (asserted).
 		 */

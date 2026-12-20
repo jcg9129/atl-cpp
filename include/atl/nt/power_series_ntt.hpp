@@ -53,10 +53,11 @@ namespace atl {
 	 * @param denominator Coefficients in increasing degree order; missing coefficients are zero.
 	 * @param length Number of output coefficients.
 	 * @return Exactly `length` coefficients.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre `length <= maximum_series_length`; for positive `length`, the denominator's constant is nonzero (asserted).
 	 * @complexity O(M(length)) field work and O(length) memory.
-	 * @note Above the Newton cutoff the denominator is inverted only to half precision and the last step is
-	 *       fused; race pending.
+	 * @note At length at most 64 a full inverse is computed. Above that cutoff the inverse has
+	 *       `bit_floor(length - 1)` coefficients and the last step is fused.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Numerator, prime_mod_int_range Denominator>
 		requires std::same_as<series_coefficient_t<Numerator>, series_coefficient_t<Denominator>>
@@ -161,8 +162,8 @@ namespace atl {
 	 * @return Exactly `length` coefficients, or nullopt. An all-zero input gives zeros. In odd characteristic the
 	 *         input needs an even valuation `2s` and a leading coefficient that is a square; the root's leading
 	 *         coefficient is the smaller scalar root (`atl::square_root_mod`), and the last `s` coefficients, which
-	 *         the input does not determine, are zero. In characteristic two the result is `g[i] = f[2i]` and every
-	 *         odd-indexed coefficient of the input below `length` must vanish.
+	 *         the input does not determine, are zero. In characteristic two, `g[i] = f[2i]` for `2i < length` and
+	 *         zero otherwise; every odd-indexed input coefficient below `length` must vanish.
 	 * @pre `length <= maximum_series_length` (asserted). There is no bound by the characteristic.
 	 * @complexity O(M(length)) field work and O(length) memory, plus one scalar square root in odd characteristic.
 	 * @note Coupled Newton iteration on the shared driver; race pending.
@@ -184,9 +185,11 @@ namespace atl {
 	 * @param numerator The whole dividend; trailing zeros are ignored.
 	 * @param denominator The whole divisor; trailing zeros are ignored.
 	 * @return The unique quotient and remainder, both normalized (the zero polynomial is empty).
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre The divisor is not the zero polynomial, also for a zero dividend, and the normalized input lengths are at
 	 *      most `maximum_series_length` (asserted); trailing zeros may exceed it.
-	 * @complexity O(M(n)) field work and O(n) memory for n the dividend length; schoolbook below a provisional cutoff.
+	 * @complexity O(A + B + M(a)) total time and O(a + b) memory, for raw input lengths A, B and normalized
+	 *             lengths a, b, with constant-size base cases. Small divisors or quotients use schoolbook division.
 	 * @note Reversed-series inverse and a low product; race pending.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Numerator, prime_mod_int_range Denominator>
@@ -239,6 +242,7 @@ namespace atl {
 	 * @param denominator Coefficients in increasing degree order; missing coefficients are zero.
 	 * @param length Number of output coefficients; there is no transform cap.
 	 * @return Exactly `length` coefficients, the same as `series_division`; no bound by the characteristic.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre For positive `length`, the denominator's constant is nonzero (asserted).
 	 * @complexity O(length * (s + 1)) field work and O(length + s) memory, for s nonconstant nonzero denominator terms.
 	 */

@@ -10,8 +10,8 @@
 
 namespace atl {
 	/**
-	 * @brief Tables of factorials, inverse factorials and integer inverses in a prime field, for indices
-	 *        `0..maximum_index()`; `extend` grows them.
+	 * @brief Factorials and inverse factorials for `0..maximum_index()`, and integer inverses for
+	 *        `1..maximum_index()` in a prime field; `extend` grows the tables.
 	 * @tparam Coefficient Static prime-modulus integer type.
 	 * @complexity O(maximum_index) field operations and storage, plus one modular inversion per construction or
 	 *             growing `extend`.
@@ -26,7 +26,7 @@ namespace atl {
 
 	public:
 		/**
-		 * @brief Build every entry for indices `0..maximum_index` with one inversion.
+		 * @brief Build factorials through maximum_index and inverses of positive integers through that index.
 		 * @param maximum_index Largest queryable index.
 		 * @pre `maximum_index < Coefficient::mod()`, because p! is zero and cannot be inverted, and
 		 *      `maximum_index < std::vector<Coefficient>::max_size()` (asserted when the table grows).
@@ -61,7 +61,7 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Ensure every entry for indices `0..maximum_index` exists; a smaller index changes nothing.
+		 * @brief Extend factorials and positive-integer inverses through maximum_index; a smaller index changes nothing.
 		 *
 		 * Only the new suffix is computed: factorials forward from the old top, one inversion of the new top
 		 * factorial, and inverse factorials and integer inverses backward down to the old top. Existing entries
