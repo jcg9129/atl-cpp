@@ -270,8 +270,9 @@ namespace atl::graph {
 		 * Phase 1 roots at the sink: on termination the preflow delivers the
 		 * maximum value. Phase 2 roots at the source: every vertex still
 		 * holding excess can reach it through the reverse arcs of the flow
-		 * that filled it, so no live vertex dies and the drain-back leaves a
-		 * valid maximum flow.
+		 * that filled it, so no vertex can become unreachable while it still
+		 * holds excess (a vertex that has returned all of its excess may), and
+		 * the drain-back leaves a valid maximum flow.
 		 * @param net Residual network, updated in place.
 		 * @param excess Nonnegative vertex excesses, updated in place.
 		 * @param root Vertex toward which excess is drained.
@@ -517,16 +518,20 @@ namespace atl::graph {
 		/** @brief Edge-id CSR residual borrowing endpoints and capacities, owning one flow per edge. */
 		template<flow_value F, typename EdgeList>
 		struct compact_residual {
-			EdgeList const &edges;			 ///< Input range, valid throughout the call.
-			std::vector<uint32> offset, arc; ///< CSR offsets and oriented edge ids.
-			std::vector<F> flow;			 ///< Owned per-input-edge flows.
+			EdgeList const &edges;						   ///< Input range, valid throughout the call.
+			std::ranges::iterator_t<EdgeList const> first; ///< Start of the input range, indexed by edge id.
+			std::vector<uint32> offset, arc;			   ///< CSR offsets and oriented edge ids.
+			std::vector<F> flow;						   ///< Owned per-input-edge flows.
 
 			/** @brief Build oriented edge ids and zero flows after checking sizes and edge preconditions. */
-			constexpr compact_residual(std::size_t n, EdgeList const &input) : edges(input) {
+			constexpr compact_residual(std::size_t n, EdgeList const &input) : edges(input), first(std::ranges::begin(input)) {
 				atl_assert(n < (std::size_t(1) << 31));
-				auto const m = checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
+				auto const m = detail::checked_edge_count(edges, (std::numeric_limits<uint32>::max)() / 2);
 				offset.assign(n + 1, 0);
-				for (auto const &e : edges) {
+				// std::ranges::begin/end, as in edge(), so every pass walks the same sequence.
+				auto const last = std::ranges::end(edges);
+				for (auto it = std::ranges::begin(edges); it != last; ++it) {
+					auto const &e = *it;
 					atl_assert(graph::source(e) < n && graph::target(e) < n && graph::capacity(e) >= 0);
 					++offset[graph::source(e) + 1];
 					++offset[graph::target(e) + 1];
@@ -536,7 +541,8 @@ namespace atl::graph {
 				flow.assign(m, 0);
 				std::vector<uint32> cursor(offset.begin(), offset.end() - 1);
 				uint32 id = 0;
-				for (auto const &e : edges) {
+				for (auto it = std::ranges::begin(edges); it != last; ++it) {
+					auto const &e = *it;
 					arc[cursor[graph::source(e)]++] = id++;
 					arc[cursor[graph::target(e)]++] = id++;
 				}
@@ -544,7 +550,7 @@ namespace atl::graph {
 
 			/** @brief Read the caller's edge through its oriented id; value and proxy references are supported. */
 			[[nodiscard]] constexpr decltype(auto) edge(uint32 id) const {
-				return std::ranges::begin(edges)[std::ranges::range_difference_t<EdgeList const>(id / 2)];
+				return first[std::ranges::range_difference_t<EdgeList const>(id / 2)];
 			}
 
 			/** @brief Head of a CSR slot's residual arc. */
