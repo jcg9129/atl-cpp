@@ -298,7 +298,7 @@ TEST_CASE("bitwise_convolution: internal padding ignores ADL hijacks", "[nt][aud
 	CHECK(atl::xor_convolution(a, a)[0] == 9);
 }
 
-#if defined(__GLIBCXX__) && defined(__SIZEOF_INT128__) && !defined(ATL_NO_INT128)
+#if defined(__GLIBCXX__) && ATL_HAS_INT128
 namespace bitwise_audit {
 	struct Oversized : std::array<int, 1> {
 		atl::uint128 size() const { return (atl::uint128(1) << std::numeric_limits<std::size_t>::digits) + 1; }

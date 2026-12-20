@@ -492,7 +492,7 @@ TEST_CASE("fft: roots assert their power of two requirement", "[nt][audit]") {
 	CHECK(atl::detail::fft_roots(8).size() >= 8);
 }
 
-#if defined(__GLIBCXX__) && defined(__SIZEOF_INT128__) && !defined(ATL_NO_INT128)
+#if defined(__GLIBCXX__) && ATL_HAS_INT128
 namespace convolution_audit {
 	template<typename T>
 	struct Oversized : std::array<T, 1> {
