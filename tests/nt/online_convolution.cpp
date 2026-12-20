@@ -347,6 +347,18 @@ TEST_CASE("online_convolution: allocation failures preserve retryable streams", 
 	online_audit::failure_retries<atl::mod_int32<1000000007>, true>();
 }
 
+TEST_CASE("online_convolution: reserved pushes of zero blocks do not allocate", "[nt][audit]") {
+	using F = atl::mod_int32<998244353>;
+	constexpr std::size_t count = 1024; // spans several block sizes above the direct cutoff
+	atl::online_convolution<F> stream;
+	stream.reserve(count);
+	// Zero stationary blocks need no transform, so every push stays within the reserved buffers.
+	CHECK_FALSE(audit_allocations::fails_after(0, [&] {
+		for (std::size_t i = 0; i < count; ++i) (void)stream.push(F(0), F(0));
+	}));
+	CHECK(stream.size() == count);
+}
+
 TEST_CASE("online_convolution: constructor ignores ADL polynomial hijack", "[nt][audit]") {
 	online_audit::Kernel kernel;
 	kernel.push_back(online_audit::F(3));

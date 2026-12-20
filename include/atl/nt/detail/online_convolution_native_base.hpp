@@ -10,6 +10,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -106,7 +107,7 @@ namespace atl::detail {
 		 * @pre `block_size` is a power of two, at most half of `size()`, and divides it (asserted).
 		 */
 		constexpr void schedule(std::size_t block_size, std::vector<Coefficient> &pending,
-								std::vector<online_block_spectra<Coefficient>> &pending_spectra) const {
+								online_block_spectra<Coefficient> &staged, std::size_t &staged_level) const {
 			std::size_t const count = left_.size();
 			atl_assert(std::has_single_bit(block_size) && block_size <= count / 2 && count % block_size == 0);
 			std::size_t const offset = count - block_size;
@@ -139,8 +140,7 @@ namespace atl::detail {
 			if constexpr (points_transform_coefficient<Coefficient>) {
 				if (atl::detail::points_can_transform<Coefficient>(2 * block_size)) {
 					std::size_t const level = std::size_t(std::countr_zero(block_size));
-					auto const &cache = spectra_[level];
-					auto &next_cache = pending_spectra[level];
+					[[maybe_unused]] auto const &cache = spectra_[level];
 					auto first = transform(left_block);
 					auto second = [&] {
 						if constexpr (IsFixed && Algorithm == online_product_algorithm::cached)
@@ -149,24 +149,24 @@ namespace atl::detail {
 					}();
 					if (is_diagonal) {
 						if constexpr (Algorithm == online_product_algorithm::cached) {
-							next_cache.left = first;
-							next_cache.right = second;
+							// A push meets at most one diagonal (count == 2 * block_size): stage its spectra.
+							staged.left = first;
+							staged.right = second;
+							staged_level = level;
 						}
 						for (std::size_t i = 0; i < first.size(); ++i) first[i] *= second[i];
 					} else {
-						if constexpr (Algorithm == online_product_algorithm::uncached) {
-							next_cache.left = transform(left_prefix);
-							next_cache.right = transform(right_prefix);
-						}
-						auto const &stationary = Algorithm == online_product_algorithm::uncached ? next_cache : cache;
-						for (std::size_t i = 0; i < first.size(); ++i) first[i] = first[i] * stationary.right[i] + second[i] * stationary.left[i];
+						auto const combine = [&](online_block_spectra<Coefficient> const &stationary) {
+							for (std::size_t i = 0; i < first.size(); ++i)
+								first[i] = first[i] * stationary.right[i] + second[i] * stationary.left[i];
+						};
+						if constexpr (Algorithm == online_product_algorithm::uncached)
+							combine(online_block_spectra<Coefficient>{transform(left_prefix), transform(right_prefix)});
+						else
+							combine(cache);
 					}
 					atl::inverse_ntt<Engine>(first);
 					for (std::size_t i = 0; i < length; ++i) pending[i] += first[i];
-					if constexpr (Algorithm == online_product_algorithm::uncached) {
-						next_cache.left.clear();
-						next_cache.right.clear();
-					}
 					return;
 				}
 			}
@@ -243,11 +243,12 @@ namespace atl::detail {
 
 		/** @brief Append the next input(s) and return the Cauchy coefficient of index `size() - 1`; `right` is ignored for a fixed kernel.
 		 * @pre `size() < maximum_series_length` (asserted).
-		 * @note An allocation failure leaves the logical stream unchanged; retrying the push is valid.
+		 * @note An allocation failure leaves the logical stream unchanged; retrying the push is valid. Coefficient
+		 *       construction, copies and arithmetic must not throw (the built-in modular types never do).
 		 */
 		[[nodiscard]] constexpr Coefficient push(Coefficient left, Coefficient right = Coefficient(0)) {
 			atl_assert(left_.size() < maximum_series_length);
-			std::size_t const old_count = left_.size(), old_right = right_.size();
+			std::size_t const old_count = left_.size(), old_right = right_.size(), old_output = output_.size();
 			std::size_t const count = old_count + 1, degree = old_count;
 			// Growth may change capacity, but does not change the logical stream.
 			auto const grow = [](auto &values, std::size_t need) {
@@ -256,7 +257,8 @@ namespace atl::detail {
 			};
 			grow(left_, count);
 			grow(right_, count);
-			std::vector<online_block_spectra<Coefficient>> pending_spectra;
+			online_block_spectra<Coefficient> staged;
+			std::size_t staged_level = (std::numeric_limits<std::size_t>::max)();
 			if constexpr (Algorithm != online_product_algorithm::direct) {
 				std::size_t const block = (std::min)(count / 2, std::size_t(1) << std::countr_zero(count));
 				std::size_t const length = block == 0 || count == maximum_series_length ? 0
@@ -267,7 +269,6 @@ namespace atl::detail {
 					if (block > cutoff_ && length != 0) {
 						std::size_t const levels = std::size_t(std::bit_width(block));
 						if (spectra_.size() < levels) spectra_.resize(levels);
-						pending_spectra.resize(levels);
 					}
 				}
 			}
@@ -284,20 +285,21 @@ namespace atl::detail {
 					return result;
 				} else {
 					for (std::size_t block = 1; block <= count / 2 && count % block == 0; block *= 2)
-						schedule(block, pending_, pending_spectra);
+						schedule(block, pending_, staged, staged_level);
+					if (output_.size() < count + pending_.size()) output_.resize(count + pending_.size());
 				}
 			} catch (...) {
 				left_.resize(old_count);
 				right_.resize(old_right);
+				if constexpr (Algorithm != online_product_algorithm::direct) output_.resize(old_output);
 				throw;
 			}
-			// All allocations, including transform scratch and retained spectra, have succeeded.
+			// All allocations, including transform scratch and the staged spectra, have succeeded.
 			if constexpr (Algorithm != online_product_algorithm::direct) {
-				if (output_.size() < count + pending_.size()) output_.resize(count + pending_.size());
 				for (std::size_t i = 0; i < pending_.size(); ++i) output_[count + i] += pending_[i];
-				for (std::size_t level = 0; level < pending_spectra.size(); ++level) {
-					if (!pending_spectra[level].left.empty()) spectra_[level].left.swap(pending_spectra[level].left);
-					if (!pending_spectra[level].right.empty()) spectra_[level].right.swap(pending_spectra[level].right);
+				if (staged_level != (std::numeric_limits<std::size_t>::max)()) {
+					spectra_[staged_level].left.swap(staged.left);
+					spectra_[staged_level].right.swap(staged.right);
 				}
 				output_[degree] += left_[degree] * right_[0];
 				if (degree != 0) output_[degree] += left_[0] * right_[degree];

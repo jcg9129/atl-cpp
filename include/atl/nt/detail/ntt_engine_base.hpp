@@ -328,7 +328,7 @@ namespace atl {
 		template<ntt_engine Engine, static_mod_int Z>
 			requires ntt_engine_for<Engine, Z>
 		using engine_or_scalar_t =
-			std::conditional_t<Engine::template supports<Z>(), Engine, scalar_ntt>;
+			std::conditional_t<bool(Engine::template supports<Z>()), Engine, scalar_ntt>;
 	}
 }
 

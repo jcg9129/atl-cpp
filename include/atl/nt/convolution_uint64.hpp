@@ -39,7 +39,12 @@ namespace atl {
 	template<ntt_engine Engine = default_ntt_engine, integral_range A, integral_range B>
 		requires integral_range<A const> && integral_range<B const>
 	constexpr std::vector<uint64> convolution_uint64(A const &a, B const &b) {
-		std::size_t const n = std::ranges::size(a), m = std::ranges::size(b);
+		using SizeA = std::common_type_t<decltype(std::ranges::size(a)), std::size_t>;
+		using SizeB = std::common_type_t<decltype(std::ranges::size(b)), std::size_t>;
+		// Check the original sizes before narrowing them.
+		atl_assert(SizeA(std::ranges::size(a)) <= SizeA((std::numeric_limits<std::size_t>::max)())
+				   && SizeB(std::ranges::size(b)) <= SizeB((std::numeric_limits<std::size_t>::max)()));
+		std::size_t const n = std::size_t(std::ranges::size(a)), m = std::size_t(std::ranges::size(b));
 		auto const first_a = std::ranges::begin(a);
 		auto const first_b = std::ranges::begin(b);
 		if (n == 0 || m == 0) return {};

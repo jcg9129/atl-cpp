@@ -487,3 +487,23 @@ TEST_CASE("fft: roots assert their power of two requirement", "[nt][audit]") {
 	CHECK(atl_test::aborts([] { (void)atl::detail::fft_roots(0); }));
 	CHECK(atl::detail::fft_roots(8).size() >= 8);
 }
+
+#if defined(__GLIBCXX__) && defined(__SIZEOF_INT128__) && !defined(ATL_NO_INT128)
+namespace convolution_audit {
+	template<typename T>
+	struct Oversized : std::array<T, 1> {
+		atl::uint128 size() const { return (atl::uint128(1) << std::numeric_limits<std::size_t>::digits) + 1; }
+	};
+
+	static_assert(std::ranges::sized_range<Oversized<int> const>);
+}
+
+TEST_CASE("convolution: original wide sizes are checked before narrowing", "[nt][audit]") {
+	using Z = mod_int<uint32, 998244353>;
+	convolution_audit::Oversized<Z> range{};
+	convolution_audit::Oversized<uint32> integers{};
+	CHECK(atl_test::aborts([&] { (void)convolution(range, range); }));
+	CHECK(atl_test::aborts([&] { (void)convolution_ntt(range, range); }));
+	CHECK(atl_test::aborts([&] { (void)convolution_uint64(integers, integers); }));
+}
+#endif
