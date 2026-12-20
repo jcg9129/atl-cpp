@@ -141,50 +141,55 @@ complexities.
 The library uses top-down descent and split storage; other splay contenders
 change descent or layout. The treap and standard map provide balancing baselines.
 
-Larger timing spreads in the plain run mean small
-differences should be interpreted cautiously.
+Milliseconds. Columns use the benchmark labels. `by std map / library` divides the
+standard-map time by the library time; values above one mean that the library took
+less time.
 
-Milliseconds. Columns use the benchmark labels.
-The final column divides the standard-map time by the library time; values
-above one mean that the library took less time.
+Intel Xeon Platinum 8168 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-20, commit b9876f5. Flags: `-O2 -g -DNDEBUG -std=c++23`.
+Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
 
-AMD EPYC-Milan (4 dedicated vCPU), x86-64 Linux,
-GCC 15.2.0, RelWithDebInfo, assertions off, 2026-11-22.
-Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
-`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
-Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
+| workload | n | by std map | by treap map | library | by top down interleaved | by bottom up interleaved | by bottom up split | by std map / library | library peak MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| uniform insert/find/erase | 2e5 | 141 | 80.2 | 116 | 123 | 147 | 147 | 1.22x | 20.8 |
+| uniform insert/find/erase | 1e6 | 1291 | 921 | 1312 | 1312 | 1543 | 1576 | 0.98x | 104.0 |
+| Zipf s=1.0 finds | 2e5 | 73.6 | 48.5 | 57.8 | 60.4 | 70.8 | 72.7 | 1.27x | 9.6 |
+| Zipf s=1.5 finds | 2e5 | 31.7 | 24.5 | 18.5 | 19.8 | 21.0 | 21.4 | 1.71x | 9.6 |
+| Zipf s=1.0 finds | 1e6 | 674 | 546 | 537 | 543 | 620 | 643 | 1.26x | 48.0 |
+| Zipf s=1.5 finds | 1e6 | 221 | 192 | 108 | 141 | 147 | 123 | 2.05x | 48.0 |
+| successor chains, length 1,000 | 2e5 | 34.8 | 27.0 | 11.5 | 12.8 | 12.7 | 12.4 | 3.03x | 9.6 |
+| successor chains, length 1,000 | 1e6 | 214 | 179 | 70.6 | 109 | 109 | 77.2 | 3.03x | 48.0 |
+| working-set finds, window 1,000 | 2e5 | 39.1 | 23.1 | 36.5 | 40.6 | 45.5 | 47.0 | 1.07x | 9.6 |
+| working-set finds, window 1,000 | 1e6 | 224 | 155 | 193 | 243 | 267 | 244 | 1.16x | 48.0 |
+| sorted inserts | 2e5 | 36.4 | 19.7 | 5.0 | 5.4 | 4.4 | 4.6 | 7.28x | 13.6 |
+| sorted inserts | 1e6 | 222 | 133 | 26.1 | 53.6 | 49.0 | 24.6 | 8.51x | 54.5 |
 
-| flags | workload | n | by std map | by treap map | library | by top down interleaved | by bottom up interleaved | by bottom up split | by std map / library |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `-O2` | uniform insert/find/erase | 2e5 | 74.6 | 93.2 | 88 | 86 | 115 | 121 | 0.85x |
-| `-O2` | uniform insert/find/erase | 1e6 | 890 | 910 | 892 | 767 | 1010 | 1030 | 1.00x |
-| `-O2` | Zipf s=1.0 finds | 2e5 | 33.8 | 32.2 | 45.8 | 43.8 | 56.3 | 62.5 | 0.74x |
-| `-O2` | Zipf s=1.5 finds | 2e5 | 15.9 | 13 | 16.7 | 16.3 | 18.2 | 19.7 | 0.95x |
-| `-O2` | Zipf s=1.0 finds | 1e6 | 413 | 320 | 375 | 352 | 444 | 496 | 1.10x |
-| `-O2` | Zipf s=1.5 finds | 1e6 | 121 | 93.4 | 96.3 | 96.7 | 104 | 111 | 1.26x |
-| `-O2` | successor chains, length 1,000 | 2e5 | 19.7 | 17 | 12.3 | 12.2 | 12.4 | 12.5 | 1.60x |
-| `-O2` | successor chains, length 1,000 | 1e6 | 144 | 97 | 73.7 | 72 | 74.5 | 76.1 | 1.95x |
-| `-O2` | working-set finds, window 1,000 | 2e5 | 24.7 | 18.5 | 32 | 31 | 40.6 | 43.3 | 0.77x |
-| `-O2` | working-set finds, window 1,000 | 1e6 | 172 | 115 | 172 | 173 | 223 | 227 | 1.00x |
-| `-O2` | sorted inserts | 2e5 | 21.2 | 23.8 | 4.6 | 4.3 | 4 | 3.8 | 4.61x |
-| `-O2` | sorted inserts | 1e6 | 143 | 173 | 23.4 | 43.8 | 42 | 19.8 | 6.11x |
-| `-O2 -march=native` | uniform insert/find/erase | 2e5 | 91.8 | 119 | 97.3 | 92.2 | 127 | 125 | 0.94x |
-| `-O2 -march=native` | uniform insert/find/erase | 1e6 | 1230 | 1380 | 1230 | 1190 | 1090 | 1420 | 1.00x |
-| `-O2 -march=native` | Zipf s=1.0 finds | 2e5 | 32.5 | 35.9 | 48.1 | 45.5 | 54.6 | 62.1 | 0.68x |
-| `-O2 -march=native` | Zipf s=1.5 finds | 2e5 | 13 | 13.1 | 16.7 | 15.7 | 17 | 18.9 | 0.78x |
-| `-O2 -march=native` | Zipf s=1.0 finds | 1e6 | 516 | 364 | 390 | 398 | 456 | 588 | 1.32x |
-| `-O2 -march=native` | Zipf s=1.5 finds | 1e6 | 113 | 103 | 97 | 95.3 | 104 | 111 | 1.16x |
-| `-O2 -march=native` | successor chains, length 1,000 | 2e5 | 16.4 | 20.1 | 11.4 | 11.5 | 16.7 | 17.9 | 1.44x |
-| `-O2 -march=native` | successor chains, length 1,000 | 1e6 | 165 | 108 | 61.5 | 59.9 | 87.8 | 90.8 | 2.68x |
-| `-O2 -march=native` | working-set finds, window 1,000 | 2e5 | 28.1 | 23.9 | 37.9 | 35.5 | 40.7 | 43.3 | 0.74x |
-| `-O2 -march=native` | working-set finds, window 1,000 | 1e6 | 178 | 124 | 190 | 196 | 220 | 229 | 0.94x |
-| `-O2 -march=native` | sorted inserts | 2e5 | 18.4 | 21.4 | 3.7 | 3.6 | 2.9 | 3.1 | 4.97x |
-| `-O2 -march=native` | sorted inserts | 1e6 | 121 | 128 | 19.5 | 18.3 | 15.7 | 16.7 | 6.21x |
+The library beats `std::map` on every workload except uniform operations at n=1e6
+(1312 against 1291 ms). It is the fastest structure wherever access has locality:
+Zipf finds at n=1e6, successor chains (70.6 against 214 ms at n=1e6) and sorted
+inserts (26.1 against 222 ms). The balanced `treap_map` wins uniform operations, Zipf
+s=1.0 at n=2e5 and working-set finds, where splaying restructures without a
+locality payoff. Among the splay contenders the library is fastest on every row
+except sorted inserts, where bottom-up splay takes 4.4 ms at n=2e5 and the
+bottom-up split layout 24.6 ms at n=1e6 (library 5.0 and 26.1 ms).
 
-The library loses uniform n=2e5 to `std::map` (88/97.3 versus 74.6/91.8 ms),
-and working-set n=2e5 to the treap (32/37.9 versus 18.5/23.9 ms).
-Several native rows, including uniform n=2e5, vary between runs (spreads
-up to 2.43x); these minima alone do not establish stable rankings.
+`benchmarks/ds/splay_map.cpp` also runs a common insert/erase/find stream against
+external ordered sets (same machine and record; the external contenders maintain no
+aggregates, which the library always supports):
+
+| contender | ms | peak MB |
+|---|---:|---:|
+| library | 126 | 2.62 |
+| pb_ds rb tree (no aggregate) | 85.6 | 2.42 |
+| pb_ds splay tree (no aggregate) | 159 | 2.42 |
+| Boost.Intrusive treap_set (no aggregate) | 94.4 | 1.73 |
+| Boost.Intrusive splay_set (no aggregate) | 119 | 1.73 |
+| Boost.Intrusive avl_set (no aggregate) | 86.1 | 2.42 |
+| absl::btree_map (no rank/select/range sum) | 37.5 | 0.98 |
+
+Among splay trees, Boost.Intrusive `splay_set` takes 119 ms against the library's
+126 ms, and pb_ds's splay tree 159 ms. Balanced trees and the B-tree are faster on
+this uniform stream, as in the table above.
 
 ## Pitfalls and notes
 
