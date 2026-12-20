@@ -71,7 +71,7 @@ namespace atl {
 		constexpr void bucket_by_key(std::size_t bucket_count, Key const &key, std::span<uint32> offsets,
 									 std::span<uint32> order) {
 			std::size_t const n = order.size();
-			atl_assert(offsets.size() == bucket_count + 1);
+			atl_assert(!offsets.empty() && offsets.size() - 1 == bucket_count);
 			atl_assert(uint64(n) <= uint64(uint32(-1)));
 			// Ordering pointers into unrelated arrays is not a constant expression.
 			if !consteval {
@@ -88,8 +88,7 @@ namespace atl {
 					atl_assert(bucket < Bucket(bucket_count));
 				else
 					atl_assert(static_cast<std::size_t>(bucket) < bucket_count);
-				std::size_t const b = static_cast<std::size_t>(bucket);
-				++offsets[b];
+				++offsets[static_cast<std::size_t>(bucket)];
 			}
 			uint32 end = 0;
 			for (std::size_t b = 0; b < bucket_count; ++b) {
@@ -97,7 +96,11 @@ namespace atl {
 				offsets[b] = end;
 			}
 			offsets[bucket_count] = uint32(n);
-			for (std::size_t i = n; i-- > 0;) order[--offsets[static_cast<std::size_t>(std::invoke(key, std::size_t{i}))]] = uint32(i);
+			// Both passes convert a named const result, so they select the same conversion.
+			for (std::size_t i = n; i-- > 0;) {
+				auto const bucket = std::invoke(key, std::size_t{i});
+				order[--offsets[static_cast<std::size_t>(bucket)]] = uint32(i);
+			}
 		}
 
 		/**

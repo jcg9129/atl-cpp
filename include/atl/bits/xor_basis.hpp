@@ -79,7 +79,9 @@ namespace atl {
 	 */
 	template<typename R, typename Word>
 	concept word_range =
-		std::ranges::input_range<R> && !std::floating_point<std::remove_cvref_t<std::ranges::range_reference_t<R>>> && std::convertible_to<std::ranges::range_reference_t<R>, Word>;
+		std::ranges::input_range<R> && !std::floating_point<std::remove_cvref_t<std::ranges::range_reference_t<R>>>
+		&& !std::floating_point<std::remove_cvref_t<std::ranges::range_value_t<R>>>
+		&& std::convertible_to<std::ranges::range_reference_t<R>, Word>;
 
 	/**
 	 * @brief The linear span over GF(2) of a set of `Word`s (bit vectors of

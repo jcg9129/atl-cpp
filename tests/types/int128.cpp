@@ -40,12 +40,7 @@ namespace {
 	static_assert(!has_addition<unsigned_integer, double> && !has_addition<double, signed_integer>);
 	static_assert(!has_addition<signed_integer, unscoped> && !has_addition<unscoped, unsigned_integer>);
 	static_assert(!has_addition<signed_integer, scoped>);
-	static_assert(has_three_way<unsigned_integer, int> && has_three_way<int, unsigned_integer>);
-	static_assert((unsigned_integer{1} <=> 0) > 0 && (0 <=> unsigned_integer{1}) < 0);
-	static_assert((unsigned_integer{} <=> 0) == 0);
-#if defined(__SIZEOF_INT128__)
-	static_assert((__uint128_t{1} <=> 0) > 0 && (0 <=> __uint128_t{1}) < 0);
-#endif
+	static_assert(!has_three_way<unsigned_integer, int> && !has_three_way<int, unsigned_integer>);
 	static_assert(!has_three_way<signed_integer, unsigned_integer> && !has_three_way<unsigned_integer, signed_integer>);
 	static_assert(!has_three_way<signed_integer, bool> && !has_three_way<bool, unsigned_integer>);
 	static_assert(has_three_way<signed_integer, unsigned long long> && has_three_way<unsigned_integer, unsigned long long>);
@@ -192,7 +187,7 @@ namespace {
 		static_assert(std::same_as<decltype(left | right), Expected>);
 		static_assert(std::same_as<decltype(left ^ right), Expected>);
 		static_assert(std::same_as<std::common_type_t<Left, Right>, Expected>);
-		static_assert(atl::detail::is_three_way_integer_pair<Left, Right> == requires { native(left) <=> native(right); });
+		static_assert(has_three_way<Left, Right> == requires { native(left) <=> native(right); });
 		auto const a = native(left);
 		auto const b = native(right);
 		matches(left + right, __uint128_t(a) + __uint128_t(b));
@@ -207,7 +202,7 @@ namespace {
 		REQUIRE((left <= right) == (a <= b));
 		REQUIRE((left > right) == (a > b));
 		REQUIRE((left >= right) == (a >= b));
-		if constexpr (atl::detail::is_three_way_integer_pair<Left, Right>) REQUIRE((left <=> right) == (a <=> b));
+		if constexpr (has_three_way<Left, Right>) REQUIRE((left <=> right) == (a <=> b));
 #define CHECK_MIXED_COMPOUND(operation)                   \
 	{                                                     \
 		auto value = left;                                \
@@ -752,7 +747,7 @@ TEST_CASE("software hash spreads the 32768-key byte family", "[int128]") {
 	}
 	REQUIRE(keys.size() == 32768);
 	for (std::size_t index = 0; index < keys.bucket_count(); ++index) REQUIRE(keys.bucket_size(index) <= 10);
-	// Unseeded and constexpr, like std::hash of built-in integers.
+	// Unseeded, deterministic and constexpr (atl::hash is the seeded alternative).
 	STATIC_REQUIRE(std::hash<unsigned_integer>{}(unsigned_integer{123, 456}) == std::hash<unsigned_integer>{}(unsigned_integer{123, 456}));
 	REQUIRE(std::hash<unsigned_integer>{}(unsigned_integer{123, 456}) != std::hash<unsigned_integer>{}(unsigned_integer{456, 123}));
 }
@@ -799,17 +794,16 @@ TEST_CASE("software formatter rejects malformed width grammar", "[int128]") {
 #endif
 
 namespace {
-	template<class T>
-	concept compares_negative_constant = requires { typename std::bool_constant<((T{} <=> -1) == 0)>; };
-	static_assert(!compares_negative_constant<unsigned_integer>);
-#if defined(__SIZEOF_INT128__)
-	static_assert(!compares_negative_constant<__uint128_t>);
-#endif
+	// Generic detection must stay a soft failure: signed operands are rejected by constraints, not hard errors.
+	template<class T, class U>
+	concept three_way_with = requires(T t, U u) { t <=> u; };
+	static_assert(!three_way_with<unsigned_integer, int>);
+	static_assert(three_way_with<unsigned_integer, unsigned>);
 	static_assert(atl::detail::divide_words({0, 2}, {1, 1}).quotient.low == 1);
 }
 
-TEST_CASE("software unsigned compares with representable signed constants", "[int128]") {
+TEST_CASE("software unsigned compares with unsigned operands", "[int128]") {
 	unsigned_integer runtime{2};
-	REQUIRE((runtime <=> 0) > 0);
-	REQUIRE((0 <=> runtime) < 0);
+	REQUIRE((runtime <=> 0u) > 0);
+	REQUIRE((0u <=> runtime) < 0);
 }

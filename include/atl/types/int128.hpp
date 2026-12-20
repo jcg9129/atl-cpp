@@ -656,24 +656,6 @@ namespace atl::detail {
 		requires three_way_integer_pair<Left, Right>
 	[[nodiscard]] constexpr std::strong_ordering operator<=>(Left left, Right right) { return compare_operands(left, right); }
 
-	/** @brief A nonnegative signed integer constant accepted by unsigned three-way comparison. */
-	struct unsigned_comparison_constant {
-		software_uint128 value; ///< Unsigned value of the representable constant expression.
-
-		/** @brief Convert only nonnegative signed built-in constant expressions. */
-		template<builtin_integer Integer>
-			requires std::numeric_limits<Integer>::is_signed
-		consteval unsigned_comparison_constant(Integer input) : value(input) // NOLINT(google-explicit-constructor): models the native constant-expression conversion
-		{
-			if (input < 0) throw "unsigned comparison requires a nonnegative constant";
-		}
-	};
-
-	/** @brief Compare an unsigned software value with a representable signed integer constant. */
-	[[nodiscard]] constexpr std::strong_ordering operator<=>(software_uint128 left, unsigned_comparison_constant right) {
-		return atl::detail::compare_operands(left, right.value);
-	}
-
 	/** @brief Validate a shift count before narrowing it. @pre Count is in [0, limit). */
 	template<integer_operand Count>
 	[[nodiscard]] constexpr unsigned shift_count(Count count, unsigned limit = 128) {
@@ -936,7 +918,7 @@ namespace atl::detail {
 		[[nodiscard]] static constexpr Integer denorm_min() noexcept { return {}; }
 	};
 
-	/** @brief Seeded mixing of both limbs, reduced to size_t on narrower targets. */
+	/** @brief Unseeded, deterministic, constexpr mixing of both limbs, reduced to size_t on narrower targets. */
 	template<software_integer Integer>
 	struct software_hash {
 		/** @brief Hash the two-word bit pattern with two splitmix64 rounds (unseeded, like std::hash of
