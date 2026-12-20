@@ -8,6 +8,7 @@
 #include <array>
 #include <catch2/catch.hpp>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstdint>
 #include <cstdio>
@@ -804,6 +805,6 @@ namespace {
 
 TEST_CASE("software unsigned compares with unsigned operands", "[int128]") {
 	unsigned_integer runtime{2};
-	REQUIRE((runtime <=> 0u) > 0);
-	REQUIRE((0u <=> runtime) < 0);
+	REQUIRE(std::is_gt(runtime <=> 0u));
+	REQUIRE(std::is_lt(0u <=> runtime));
 }
