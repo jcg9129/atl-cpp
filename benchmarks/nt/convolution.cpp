@@ -365,6 +365,20 @@ TEST_CASE("convolution contenders", "[convolution]") {
 		};
 	}
 	{
+		// Around the FFT split's size limit: 2^16 x 2^16 plans 2^17 points (FFT split),
+		// 2^17 x 2^17 plans 2^18 points (three-prime Garner).
+		auto const a = make_input.operator()<M7>(1 << 16), b = make_input.operator()<M7>(1 << 16);
+		auto const c = make_input.operator()<M7>(1 << 17), d = make_input.operator()<M7>(1 << 17);
+		REQUIRE(convolution(c, d) == contenders::convolution_by_padded_fft_split(c, d));
+		BENCHMARK("1e9+7 2^16 | library (fft split)") { return convolution(a, b)[1]; };
+		BENCHMARK("1e9+7 square 2^16 | library (fft split)") { return convolution(a, a)[1]; };
+		BENCHMARK("1e9+7 2^17 | library (garner)") { return convolution(c, d)[1]; };
+		BENCHMARK("1e9+7 square 2^17 | library (garner)") { return convolution(c, c)[1]; };
+		BENCHMARK("1e9+7 2^17 | by padded FFT split") {
+			return contenders::convolution_by_padded_fft_split(c, d)[1];
+		};
+	}
+	{
 		auto const a = make_input.operator()<M7>(1 << 19), b = make_input.operator()<M7>(1 << 19);
 		auto const a_copy = a;
 		REQUIRE(convolution(a, a) == convolution(a, a_copy));

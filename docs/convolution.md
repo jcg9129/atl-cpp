@@ -153,7 +153,7 @@ Asserted with `ATL_ASSERT`:
   even when their actual coefficients would fit. Both integer transform tiers
   are capped at 2^23 points. The bound applies even below the naive cutoff.
   Its exact calculation and path selection run independently of `ATL_ASSERT`.
-- The internal balanced FFT split checks modulus <= 2^30 and planned size <= 2^19.
+- The internal balanced FFT split checks modulus <= 2^30 and planned size <= 2^17.
 
 Constrained: NTT representations are 32- or 64-bit unsigned words, with odd
 prime moduli below 2^30; arbitrary modular convolution
@@ -163,11 +163,14 @@ Documented-only: valid raw buffers, canonical or lazy residue ranges as specifie
 nonaliasing of the two raw convolve buffers, and consistent modular arithmetic.
 For floating arithmetic use finite samples, round-to-nearest, and no fast-math.
 Raw FFTs are approximate and have no general exact-integer rounding guarantee.
-The integer split's supported envelope is modulus <= 2^30 and at most 2^19
-points per transform. Centering and balanced splitting bound each signed half
-by 2^14 in magnitude. The tests exercise the size and magnitude limits together
-against exact triangular products, including opposite signs and squares, on every
-target; they compare integer coefficients, never floating bit patterns. These are
+The integer split's supported envelope is modulus <= 2^30 and at most 2^17
+points per transform. This limit is a measured numerical bound with a 2x margin
+to the half-integer rounding threshold. Centering and balanced splitting bound
+each signed half by 2^14 in magnitude. The tests exercise the size and magnitude
+limits together against exact triangular products, including opposite signs,
+squares, and full-magnitude block signs that flip every quarter of the transform
+length, on every target; they also verify the Garner transition just above the
+limit and compare integer coefficients, never floating bit patterns. These are
 numerical regression bounds, not a guarantee for arbitrary libm implementations
 or floating rounding modes. Use exact NTT/CRT entries when such assumptions are
 unacceptable. Serialize FFT calls that can grow the shared root cache.
@@ -263,7 +266,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | uint64 three-prime, square 2^19 | 78.8 / 81.4 | — | — |
 
 The 1e9+7 balanced and square 2^19 inputs have planned size 2^20, above the
-FFT split's exact range, so they use three-prime Garner.
+FFT split's measured numerical bound of 2^17, so they use three-prime Garner.
 `benchmarks/nt/convolution.cpp` measures 183/191 ms balanced and 121/122 ms
 square. FFT splitting is not exact there for worst-case inputs.
 
@@ -322,7 +325,8 @@ still use direct multiplication; constant evaluation uses the scalar engine
 for both transform paths.
 
 After direct NTT dispatch, the FFT tier is used only for modulus <= 2^30
-and planned size <= 2^19; larger planned sizes use three-prime Garner,
+and planned size <= 2^17, a measured numerical bound with a 2x margin to the
+half-integer rounding threshold; larger planned sizes use three-prime Garner,
 which supports up to 2^23 points. The FFT tier packs balanced low/high halves
 into real/imaginary components.
 Conjugate symmetry separates their products; two inverse transforms and rounding

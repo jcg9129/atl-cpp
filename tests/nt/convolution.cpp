@@ -287,12 +287,13 @@ static_assert(experimental_ntt_rejected<mod_int<uint32, 3221225473u>>); // 3 * 2
 
 TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 	using LimitZ = mod_int<uint32, uint32(1) << 30>;
-	int const height = GENERATE(19, 20); // FFT limit, then Garner fallback
-	std::size_t const n = std::size_t(1) << (height - 1);
+	unsigned const beyond = GENERATE(0U, 1U); // FFT limit, then Garner fallback
+	std::size_t const size = atl::detail::fft_split_size_limit << beyond;
+	std::size_t const n = size / 2;
 	// Centered value 2^29 - 2^14 splits into (-2^14, 2^14).
 	LimitZ const coefficient((uint32(1) << 29) - (uint32(1) << 14));
 	std::vector<LimitZ> a(n, coefficient), b(n, coefficient);
-	REQUIRE(detail::planned_ntt_size(n, n) == (std::size_t(1) << height));
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == size);
 	auto const product = convolution(a, b);
 	auto const square = convolution(a, a);
 	std::ranges::fill(b, -coefficient);
@@ -307,6 +308,62 @@ TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 	CHECK(has_exact_product);
 	CHECK(has_exact_square);
 	CHECK(has_exact_negative_product);
+}
+
+namespace {
+	struct fft_boundary_ntt : scalar_ntt {
+		static inline unsigned products = 0;
+
+		template<static_mod_int Z>
+		static void convolve(decltype(Z::mod()) *fa, decltype(Z::mod()) *fb, uint32 h) {
+			++products;
+			atl::scalar_ntt::convolve<Z>(fa, fb, h);
+		}
+
+		template<static_mod_int Z>
+		static void square(decltype(Z::mod()) *f, uint32 h) {
+			++products;
+			atl::scalar_ntt::square<Z>(f, h);
+		}
+	};
+}
+
+TEST_CASE("convolution: full-magnitude block signs at the FFT boundary", "[nt]") {
+	std::size_t const extra = GENERATE(std::size_t(0), std::size_t(1));
+	std::size_t const n = atl::detail::fft_split_size_limit / 2 + extra, block = n / 2;
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == atl::detail::fft_split_size_limit * (extra == 0 ? 1 : 2));
+
+	auto const check = [&]<static_mod_int Z>(Z coefficient) {
+		std::vector<Z> a(n);
+		for (std::size_t i = 0; i < n; ++i) a[i] = i < block ? coefficient : -coefficient;
+		auto const b = a; // Distinct storage exercises the two-forward path.
+		// Count pairs of indices in two constant runs, independently of transforms.
+		auto const overlap = [](int64 first, int64 second, int64 k) {
+			int64 const lo = (std::max)(int64(0), k - second + 1), hi = (std::min)(first - 1, k);
+			return (std::max)(int64(0), hi - lo + 1);
+		};
+		std::vector<Z> expected(2 * n - 1);
+		int64 const positive = int64(block), negative = int64(n - block);
+		for (std::size_t k = 0; k < expected.size(); ++k) {
+			int64 const count = overlap(positive, positive, int64(k))
+							  - 2 * overlap(positive, negative, int64(k) - positive)
+							  + overlap(negative, negative, int64(k) - 2 * positive);
+			expected[k] = Z(count) * coefficient * coefficient;
+		}
+
+		fft_boundary_ntt::products = 0;
+		auto const square = convolution<fft_boundary_ntt>(a, a);
+		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(std::ranges::equal(square, expected));
+		fft_boundary_ntt::products = 0;
+		auto const product = convolution<fft_boundary_ntt>(a, b);
+		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(std::ranges::equal(product, expected));
+	};
+	check(M7(16383)); // The defect's low-half sign pattern.
+	using FullZ = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
+	// Both balanced halves have the same full-magnitude block signs.
+	check(FullZ(uint32(16383) * ((uint32(1) << 15) + uint32(1))));
 }
 
 TEST_CASE("convolution: coefficient and size preconditions", "[nt]") {

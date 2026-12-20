@@ -80,9 +80,10 @@ namespace atl {
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
 	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^21 points and signed halves to magnitude 2^14. It requires
-	 *       round-to-nearest arithmetic without fast-math. See the guide for the
-	 *       tested integer envelope.
+	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
+	 *       a measured numerical bound with a 2x margin to the half-integer rounding
+	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>
 	void fft(R &&a) {
@@ -117,9 +118,10 @@ namespace atl {
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
 	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^21 points and signed halves to magnitude 2^14. It requires
-	 *       round-to-nearest arithmetic without fast-math. See the guide for the
-	 *       tested integer envelope.
+	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
+	 *       a measured numerical bound with a 2x margin to the half-integer rounding
+	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>
 	void inverse_fft(R &&a) {
