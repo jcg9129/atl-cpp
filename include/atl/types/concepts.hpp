@@ -9,7 +9,8 @@ namespace atl {
 	/**
 	 * @brief Satisfied by built-in integer types and atl's software 128-bit integers.
 	 *
-	 * Unlike `std::integral`, this recognizes `atl::int128` / `atl::uint128`, and it
+	 * This consistently recognizes `atl::int128` / `atl::uint128`; standard trait
+	 * recognition of native extended integers depends on implementation and language mode. It
 	 * deliberately excludes `bool` and the character types (`char`, `wchar_t`,
 	 * `char8_t`, `char16_t`, `char32_t`); `signed char` and `unsigned char` count
 	 * as integers.

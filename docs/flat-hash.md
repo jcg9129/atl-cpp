@@ -121,7 +121,9 @@ before the initializer runs. Hash values are not stable serialization.
 The static-initialization seed wins over a guarded function-local
 seed; `benchmarks/ds/hash.cpp` keeps both implementations for comparison. See the published
 [hash contract](types-and-utilities.md#hash-customization-and-seed-lifetime) for
-customization requirements. Sequence keys cost O(length) to hash.
+customization requirements. Sequence keys cost O(length + sum of element hash costs) to hash,
+which is O(length) for constant-cost element hashes. Integer buffers cost
+O(length * sizeof(element)) bytes.
 
 ## Complexity
 

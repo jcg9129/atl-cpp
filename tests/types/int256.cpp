@@ -2,6 +2,7 @@
 #include <catch2/catch.hpp>
 #include <cstdint>
 #include <random>
+#include "../expect_abort.hpp"
 
 using atl::int128;
 using atl::uint64;
@@ -104,4 +105,14 @@ TEST_CASE("int256: products at the int128 extremes", "[int256]") {
 	REQUIRE(atl::detail::compare_products(min, max, max, min) == 0);
 	REQUIRE(atl::detail::compare_products(min, min, max, max) == 1);
 	REQUIRE(atl::detail::compare_products(min, 1, max, -1) == -1);
+}
+
+TEST_CASE("int256: debug overflow preconditions", "[int256]") {
+	auto const minimum = (std::numeric_limits<atl::int128>::min)();
+	auto const product = int256::product(minimum, minimum);
+	REQUIRE(atl_test::aborts([&] { (void)(product + product); }));
+	REQUIRE(atl_test::aborts([&] { (void)(product - (-product)); }));
+	REQUIRE(atl_test::aborts([&] { (void)atl::detail::sum_three_products_sign(minimum, minimum, minimum, minimum, 0, 0); }));
+	REQUIRE((product + (-product)).sign() == 0);
+	REQUIRE(atl_test::aborts([&] { auto alias = product; alias += alias; }));
 }

@@ -104,8 +104,8 @@ namespace atl::detail {
 	/**
 	 * @brief Unsigned division of two limb patterns.
 	 * A one-word divisor uses the word division directly. Otherwise the quotient fits one word: dividing the halved
-	 * dividend by the normalised top word of the divisor estimates it to within one below the true value, so a
-	 * decrement and at most one correcting step give the exact quotient.
+	 * dividend by the normalised top word and scaling gives an upper estimate within one of the true quotient.
+	 * Decrementing a nonzero estimate gives a lower bound; at most one correction gives the exact quotient.
 	 * @pre Divisor is nonzero.
 	 */
 	[[nodiscard]] constexpr integer_division_result divide_words(word_pair dividend, word_pair divisor) {
@@ -159,7 +159,7 @@ namespace atl::detail {
 		Working magnitude = is_negative ? -Working(value) : Working(value);
 		Working limit = 1;
 		for (int bit = 0; bit < (IsSigned ? 127 : 128); ++bit) limit *= 2;
-		atl_assert(value == value && magnitude <= std::numeric_limits<Floating>::max());
+		atl_assert(value == value && magnitude <= (std::numeric_limits<Floating>::max)());
 		if constexpr (IsSigned) {
 			atl_assert(is_negative ? (magnitude <= limit || magnitude - limit < 1) : magnitude < limit);
 		} else {
@@ -205,7 +205,7 @@ namespace atl::detail {
 		}
 		if (should_round) result += 1;
 		for (int bit = 0; bit < discarded; ++bit) {
-			if (result > std::numeric_limits<Floating>::max() / 2) return std::numeric_limits<Floating>::infinity();
+			if (result > (std::numeric_limits<Floating>::max)() / 2) return std::numeric_limits<Floating>::infinity();
 			result *= 2;
 		}
 		return result;
@@ -891,13 +891,13 @@ namespace atl::detail {
 		static constexpr std::float_round_style round_style = std::round_toward_zero;
 
 		/** @brief Least representable value. */
-		[[nodiscard]] static constexpr Integer min() noexcept { return is_signed ? Integer{0, std::uint64_t(1) << 63} : Integer{}; }
+		[[nodiscard]] static constexpr Integer(min)() noexcept { return is_signed ? Integer{0, std::uint64_t(1) << 63} : Integer{}; }
 
 		/** @brief Least representable value. */
-		[[nodiscard]] static constexpr Integer lowest() noexcept { return min(); }
+		[[nodiscard]] static constexpr Integer lowest() noexcept { return (software_numeric_limits::min)(); }
 
 		/** @brief Greatest representable value. */
-		[[nodiscard]] static constexpr Integer max() noexcept { return {UINT64_MAX, is_signed ? UINT64_MAX >> 1 : UINT64_MAX}; }
+		[[nodiscard]] static constexpr Integer(max)() noexcept { return {UINT64_MAX, is_signed ? UINT64_MAX >> 1 : UINT64_MAX}; }
 
 		/** @brief Zero; integers have no fractional epsilon. */
 		[[nodiscard]] static constexpr Integer epsilon() noexcept { return {}; }
@@ -918,22 +918,19 @@ namespace atl::detail {
 		[[nodiscard]] static constexpr Integer denorm_min() noexcept { return {}; }
 	};
 
-	/** @brief Hash both words byte by byte, also on targets with a narrow size_t. */
+	/** @brief Unseeded, deterministic, constexpr mixing of both limbs, reduced to size_t on narrower targets. */
 	template<software_integer Integer>
 	struct software_hash {
-		/** @brief Combine all sixteen bytes into a size_t. */
+		/** @brief Hash the two-word bit pattern with two splitmix64 rounds (unseeded, like std::hash of
+		 *        built-in integers; atl::hash adds the process seed). */
 		[[nodiscard]] constexpr std::size_t operator()(Integer value) const noexcept {
-			/** @brief Unsigned accumulator that avoids promotion to a narrower signed int. */
-			using Accumulator = std::conditional_t<(sizeof(std::size_t) < sizeof(std::uint64_t)), std::uint64_t, std::size_t>;
-			Accumulator result = 0;
-			std::uint64_t const words[] = {value.low, value.high};
-			for (auto word : words) {
-				for (int byte = 0; byte < 8; ++byte) {
-					result = result * Accumulator(131) + Accumulator(word & 255);
-					word >>= 8;
-				}
-			}
-			return std::size_t(result);
+			auto const mix = [](std::uint64_t x) noexcept {
+				x += 0x9e3779b97f4a7c15ULL;
+				x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+				x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+				return x ^ (x >> 31);
+			};
+			return static_cast<std::size_t>(mix(std::uint64_t(value.high) ^ mix(std::uint64_t(value.low))));
 		}
 	};
 }

@@ -11,6 +11,9 @@ namespace {
 	concept has_make_unsigned = requires { typename atl::traits::make_unsigned_t<T>; };
 
 	struct unsupported {};
+	enum class enum_integer : unsigned {};
+	static_assert(std::is_signed_v<std::make_signed_t<enum_integer>>);
+	static_assert(!has_make_signed<enum_integer> && !has_make_unsigned<enum_integer>);
 
 	static_assert(has_make_signed<int> && has_make_unsigned<int>);
 	static_assert(has_make_signed<char> && has_make_unsigned<char>);

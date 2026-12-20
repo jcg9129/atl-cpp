@@ -170,7 +170,7 @@ namespace atl {
 				uint64 const packed = (uint64(UA(p.first)) << (8 * sizeof(B))) | uint64(UB(p.second));
 				return static_cast<std::size_t>(detail::splitmix64(packed + detail::hash_seed()));
 			} else {
-				return static_cast<std::size_t>(detail::hash_combine(hash<A>{}(p.first), hash<B>{}(p.second)));
+				return static_cast<std::size_t>(detail::hash_combine(detail::hash_combine(detail::hash_seed(), hash<A>{}(p.first)), hash<B>{}(p.second)));
 			}
 		}
 	};

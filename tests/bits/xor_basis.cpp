@@ -334,3 +334,40 @@ TEST_CASE("stamped_xor_basis: the paper's literal section 3.4 update is wrong", 
 	}
 	REQUIRE(wrong > 0);
 }
+
+namespace category_range {
+	struct P {
+		operator unsigned() && { return 1; } // NOLINT(google-explicit-constructor): test requires implicit conversion
+
+		operator unsigned() & { return 2; } // NOLINT(google-explicit-constructor): test requires implicit conversion
+	};
+
+}
+
+namespace adl_range {
+	struct R {
+		unsigned x = 7;
+
+		unsigned *begin() { return &x; }
+
+		struct Stop {};
+
+		Stop end() { return {}; }
+	};
+
+	bool operator!=(unsigned *, R::Stop) { return false; }
+
+	unsigned *end(R &r) { return &r.x + 1; }
+
+}
+
+TEST_CASE("xor_basis range construction matches ranges reference semantics", "[bits]") {
+	auto values = std::views::single(0) | std::views::transform([](int) { return category_range::P{}; });
+	atl::xor_basis<unsigned> category(values);
+	REQUIRE(category.max_xor() == 1);
+	adl_range::R range;
+	atl::xor_basis<unsigned> adl(range);
+	REQUIRE(adl.max_xor() == 7);
+	STATIC_REQUIRE_FALSE(atl::word_range<double (&)[1], unsigned>);
+	STATIC_REQUIRE_FALSE(atl::word_range<float (&)[1], unsigned>);
+}

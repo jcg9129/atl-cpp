@@ -23,7 +23,9 @@ The exact template and range constraint are:
 ```cpp
 template<typename R, typename Word>
 concept word_range =
-    std::ranges::input_range<R> && std::convertible_to<std::ranges::range_reference_t<R>, Word>;
+    std::ranges::input_range<R>
+    && !std::floating_point<std::remove_cvref_t<std::ranges::range_reference_t<R>>>
+    && std::convertible_to<std::ranges::range_reference_t<R>, Word>;
 
 template<unsigned_integral Word>
     requires std::same_as<Word, std::remove_cv_t<Word>>
@@ -33,7 +35,7 @@ class xor_basis;
 `Word` is cv-unqualified and satisfies `atl::unsigned_integral`, including
 native and software `atl::uint128`. Const and volatile word types are rejected
 by the template constraints, including in the experimental basis variants.
-`word_range<R, Word>` accepts a single-pass range whose references implicitly convert to `Word`; conversion can narrow, so choose the
+`word_range<R, Word>` accepts a single-pass range whose non-floating references implicitly convert to `Word`; floating-point element types are rejected. Conversion can narrow, so choose the
 word type to retain the bits you need. The deduction guide is:
 
 ```cpp

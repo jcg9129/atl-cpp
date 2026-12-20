@@ -70,7 +70,8 @@ namespace atl::traits {
 	 *        kept: std::make_signed extended to `int128`/`uint128`.
 	 *
 	 * Like std::make_signed it accepts the character types (`char` maps to
-	 * `signed char`) and has no `type` for `bool`, enums and non-integral types, so detection
+	 * `signed char`). Unlike std::make_signed, enums are deliberately excluded.
+	 * It has no `type` for `bool`, enums and unregistered non-integral types, so detection
 	 * in a requires-expression is safe. Enums require an explicit integer conversion.
 	 */
 	template<typename T>

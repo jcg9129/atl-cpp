@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/config.hpp>
 #include <atl/types/alias.hpp>
+#include <atl/utils/assert.hpp>
 #include <cstddef>
 
 namespace atl::detail {
@@ -22,7 +23,7 @@ namespace atl::detail {
 		 *        product of the two's-complement bits, then the signed correction
 		 *        on the high half (`a < 0` subtracts `b·2^128`, `b < 0` subtracts
 		 *        `a·2^128`), by masks. No negation and no branch on the signs: the
-		 *        sign-magnitude form is 9.5-22% slower in compare_products
+		 *        sign-magnitude form is about 0.7-9.9% slower in the published compare_products rows
 		 *        (benchmarks/types/int256.cpp; numbers in docs/int128.md).
 		 */
 		static constexpr int256 product(int128 a, int128 b) {
@@ -60,15 +61,18 @@ namespace atl::detail {
 
 		/**
 		 * @brief Add @p other in place.
-		 * @pre The exact sum lies in [-2^255, 2^255); overflow wraps silently.
+		 * @pre The exact sum lies in [-2^255, 2^255); asserted when ATL_ASSERT is enabled.
 		 */
 		constexpr int256 &operator+=(int256 const &other) {
+			uint64 const left_sign = limb[3] >> 63;
+			uint64 const right_sign = other.limb[3] >> 63;
 			uint64 carry = 0;
 			for (std::size_t i = 0; i < 4; ++i) {
 				uint128 const s = uint128(limb[i]) + other.limb[i] + carry;
 				limb[i] = uint64(s);
 				carry = uint64(s >> 64);
 			}
+			atl_assert(left_sign != right_sign || (limb[3] >> 63) == left_sign);
 			return *this;
 		}
 
@@ -77,17 +81,22 @@ namespace atl::detail {
 		 * @pre The exact difference lies in [-2^255, 2^255).
 		 */
 		constexpr int256 &operator-=(int256 const &other) {
+			uint64 const left_sign = limb[3] >> 63;
+			uint64 const right_sign = other.limb[3] >> 63;
 			uint64 borrow = 0;
 			for (std::size_t i = 0; i < 4; ++i) {
 				uint128 const d = uint128(limb[i]) - other.limb[i] - borrow;
 				limb[i] = uint64(d);
 				borrow = uint64(d >> 64) & 1; // the wrap sets every high bit
 			}
+			atl_assert(left_sign == right_sign || (limb[3] >> 63) == left_sign);
 			return *this;
 		}
 
+		/** @brief Add two accumulators; the exact sum must fit (asserted). */
 		friend constexpr int256 operator+(int256 a, int256 const &b) { return a += b; }
 
+		/** @brief Subtract two accumulators; the exact difference must fit (asserted). */
 		friend constexpr int256 operator-(int256 a, int256 const &b) { return a -= b; }
 
 		/** @brief -1 / 0 / +1 by the two's-complement top bit. */
@@ -96,6 +105,7 @@ namespace atl::detail {
 			return (limb[0] | limb[1] | limb[2] | limb[3]) != 0 ? 1 : 0;
 		}
 
+		/** @brief Compare all four limbs for equality. */
 		friend constexpr bool operator==(int256 const &, int256 const &) = default;
 	};
 

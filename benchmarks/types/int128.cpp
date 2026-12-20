@@ -18,13 +18,18 @@
  * Each row folds the results of independent operand sets into a checksum, so it
  * measures throughput over the whole set (4096 operations per sample).
  *
- * Result: not measured yet; there are no recorded numbers. Table: docs/int128.md.
+ * The separate hash/format case measures unordered_set insertion and decimal or
+ * runtime-spec formatting of 4096 software keys. Local before/after numbers are
+ * recorded in core-fix-report.md. The arithmetic table is in docs/int128.md.
  */
+#include <atl/types/detail/software_int128_format.hpp>
 #include <atl/types/int128.hpp>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstdint>
+#include <format>
 #include <random>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -166,4 +171,29 @@ TEST_CASE("portable 128-bit arithmetic", "[types][int128]") {
 		}
 		return checksum;
 	};
+}
+
+TEST_CASE("software int128 hash and format", "[types][int128][hash][format]") {
+	std::mt19937_64 random(812);
+	std::vector<unsigned_integer> inputs;
+	inputs.reserve(4096);
+	for (int index = 0; index < 4096; ++index) inputs.push_back({random(), random()});
+	BENCHMARK("software uint128 | unordered_set insert") {
+		std::unordered_set<unsigned_integer> keys;
+		keys.reserve(inputs.size());
+		for (auto value : inputs) keys.insert(value);
+		return keys.size();
+	};
+#if defined(__cpp_lib_format)
+	BENCHMARK("software uint128 | format decimal") {
+		std::size_t checksum = 0;
+		for (auto value : inputs) checksum += std::format("{}", value).size();
+		return checksum;
+	};
+	BENCHMARK("software uint128 | format dynamic spec") {
+		std::size_t checksum = 0;
+		for (auto value : inputs) checksum += std::vformat("{:#042x}", std::make_format_args(value)).size();
+		return checksum;
+	};
+#endif
 }

@@ -235,3 +235,5 @@ namespace atl::detail {
 }
 
 #undef ATL_DETAIL_WIDE_RUNTIME_BACKEND
+
+#undef ATL_DETAIL_WIDE_CARRY_DIVIDE_FAST
