@@ -48,7 +48,7 @@ namespace atl {
 		template<std::ranges::sized_range A, std::ranges::sized_range B>
 		constexpr bool is_same_sequence(A const &a, B const &b) {
 			if constexpr (std::ranges::contiguous_range<A const> && std::ranges::contiguous_range<B const>
-						  && std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>) {
+						  && std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>) {
 				return std::ranges::size(a) == std::ranges::size(b)
 					&& std::ranges::data(a) == std::ranges::data(b);
 			} else if constexpr (std::same_as<A, B>) {
@@ -117,7 +117,7 @@ namespace atl {
 			constexpr U mod = Z::mod();
 			using mont = montgomery<mod>;
 			using Eng = detail::engine_or_scalar_t<Engine, Z>;
-			std::size_t const size = planned_ntt_size(n, m);
+			std::size_t const size = atl::detail::planned_ntt_size(n, m);
 			std::size_t const need = n + m - 1;
 
 			std::size_t const shortest = (std::min)(n, m);
@@ -136,7 +136,7 @@ namespace atl {
 				std::vector<U> fa(size, 0);
 				for (std::size_t i = 0; i < longest; ++i) fa[i] = at_long(i);
 				if (is_square) {
-					engine_square<Eng, Z>(fa, h);
+					atl::detail::engine_square<Eng, Z>(fa, h);
 				} else {
 					std::vector<U> fb(size, 0);
 					load_short(fb);
@@ -236,7 +236,7 @@ namespace atl {
 		} else {
 			Eng::template inverse<Z>(raw.data(), h);
 		}
-		U const scale = mont::to_form(power(Z(U(n)), Z::mod() - 2).value());
+		U const scale = mont::to_form(atl::power(Z(U(n)), Z::mod() - 2).value());
 		for (std::size_t i = 0; i < n; ++i) {
 			U x = mont::mul_lazy(raw[i], scale);
 			if (x >= Z::mod()) x -= Z::mod();

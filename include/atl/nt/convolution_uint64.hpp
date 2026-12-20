@@ -51,13 +51,13 @@ namespace atl {
 		{
 			uint128 top_a = 0, top_b = 0;
 			for (std::size_t i = 0; i < n; ++i) {
-				using Value = std::ranges::range_value_t<A>;
+				using Value = std::ranges::range_value_t<A const>;
 				Value const value = Value(first_a[i]);
 				if constexpr (signed_integral<Value>) atl_assert(value >= 0);
 				top_a = (std::max)(top_a, uint128(value));
 			}
 			for (std::size_t i = 0; i < m; ++i) {
-				using Value = std::ranges::range_value_t<B>;
+				using Value = std::ranges::range_value_t<B const>;
 				Value const value = Value(first_b[i]);
 				if constexpr (signed_integral<Value>) atl_assert(value >= 0);
 				top_b = (std::max)(top_b, uint128(value));
@@ -90,7 +90,7 @@ namespace atl {
 		auto const r1 = run(std::integral_constant<uint32, uint32(p1)>{});
 		auto const r2 = run(std::integral_constant<uint32, uint32(p2)>{});
 		constexpr uint64 inv_p1_p2 =
-			power(mod_int<uint32, detail::crt_primes[2]>(uint32(p1 % p2)), p2 - 2).value();
+			atl::power(mod_int<uint32, detail::crt_primes[2]>(uint32(p1 % p2)), p2 - 2).value();
 		std::vector<uint64> c(need);
 		if (has_two_prime_bound) {
 			for (std::size_t i = 0; i < need; ++i) {
@@ -102,7 +102,7 @@ namespace atl {
 			constexpr uint64 p3 = detail::crt_primes[0];
 			auto const r3 = run(std::integral_constant<uint32, uint32(p3)>{});
 			constexpr uint64 inv_p12_p3 =
-				power(mod_int<uint32, detail::crt_primes[0]>(uint32(p1 * p2 % p3)), p3 - 2).value();
+				atl::power(mod_int<uint32, detail::crt_primes[0]>(uint32(p1 * p2 % p3)), p3 - 2).value();
 			for (std::size_t i = 0; i < need; ++i) {
 				uint64 const v1 = r1[i];
 				uint64 const v2 = (r2[i] + p2 - v1 % p2) * inv_p1_p2 % p2;

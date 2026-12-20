@@ -42,8 +42,10 @@ namespace atl {
 		 * Anchoring every 64th root with trigonometry limits multiplication-chain
 		 * phase error without the cost of trigonometry for every root.
 		 * Callers serialize growth of this mutable cache.
+		 * @pre `n` is a nonzero power of two (asserted).
 		 */
 		inline std::vector<cplx> const &fft_roots(std::size_t n) {
+			atl_assert(std::has_single_bit(n));
 			static std::vector<cplx> rt{{1, 0}, {1, 0}};
 			static std::size_t built = 2;
 			if (built < n) {
@@ -131,7 +133,7 @@ namespace atl {
 			cplx const z = first[i];
 			first[i] = z.conj();
 		}
-		fft(a);
+		atl::fft(a);
 		double const inv = 1.0 / double(n);
 		for (std::size_t i = 0; i < n; ++i) {
 			cplx const z = first[i];

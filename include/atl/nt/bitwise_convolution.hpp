@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/nt/power.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/utils/assert.hpp>
@@ -9,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,7 +35,7 @@ namespace atl {
 	 *        modulo 2^width).
 	 */
 	template<typename T>
-	concept additive_group = std::regular<T> && requires(T a, T const b) {
+	concept additive_group = std::regular<T> && (!std::same_as<T, bool>) && requires(T a, T const b) {
 		{ b + b } -> std::convertible_to<T>;
 		{ b - b } -> std::convertible_to<T>;
 		{ a += b } -> std::same_as<T &>;
@@ -170,8 +172,8 @@ namespace atl {
 			std::size_t const low = (std::min)(bits, transform_block_bits);
 			std::size_t const size = std::size_t(1) << bits;
 			for (std::size_t block = 0; block < size; block += std::size_t(1) << low)
-				radix2_passes(f + std::ptrdiff_t(block), std::size_t(1) << low, 0, low, butterfly);
-			radix2_passes(f, size, low, bits, butterfly);
+				atl::detail::radix2_passes(f + std::ptrdiff_t(block), std::size_t(1) << low, 0, low, butterfly);
+			atl::detail::radix2_passes(f, size, low, bits, butterfly);
 		}
 
 		/**
@@ -185,8 +187,10 @@ namespace atl {
 
 		template<set_function_range R, butterfly_of<std::ranges::range_value_t<R>> Butterfly>
 		constexpr void transform_range(R &&f, Butterfly const &butterfly) {
-			std::size_t const bits = set_function_bits(std::size_t(std::ranges::size(f)));
-			butterfly_transform(std::ranges::begin(f), bits, butterfly);
+			using Size = std::common_type_t<decltype(std::ranges::size(f)), std::size_t>;
+			atl_assert(Size(std::ranges::size(f)) <= Size((std::numeric_limits<std::size_t>::max)()));
+			std::size_t const bits = atl::detail::set_function_bits(std::size_t(std::ranges::size(f)));
+			atl::detail::butterfly_transform(std::ranges::begin(f), bits, butterfly);
 		}
 
 		/**
@@ -227,6 +231,10 @@ namespace atl {
 		 */
 		template<commutative_ring T, ring_range<T> A, ring_range<T> B>
 		constexpr std::pair<std::vector<T>, std::vector<T>> padded_pair(A const &a, B const &b) {
+			constexpr std::size_t limit = std::size_t(1) << (std::numeric_limits<std::size_t>::digits - 1);
+			using SizeA = std::common_type_t<decltype(std::ranges::size(a)), std::size_t>;
+			using SizeB = std::common_type_t<decltype(std::ranges::size(b)), std::size_t>;
+			atl_assert(SizeA(std::ranges::size(a)) <= SizeA(limit) && SizeB(std::ranges::size(b)) <= SizeB(limit));
 			std::size_t const longest = (std::max)(std::size_t(std::ranges::size(a)), std::size_t(std::ranges::size(b)));
 			atl_assert(longest <= (std::size_t(1) << (std::numeric_limits<std::size_t>::digits - 1)));
 			std::size_t const size = longest == 0 ? 0 : std::bit_ceil(longest);
@@ -243,13 +251,13 @@ namespace atl {
 		template<commutative_ring T, ring_range<T> A, ring_range<T> B, butterfly_of<T> Forward, butterfly_of<T> Inverse>
 		constexpr std::vector<T> diagonal_convolution(A const &a, B const &b, Forward const &forward,
 													  Inverse const &inverse) {
-			auto [x, y] = padded_pair<T>(a, b);
+			auto [x, y] = atl::detail::padded_pair<T>(a, b);
 			if (x.empty()) return x;
 			std::size_t const bits = std::size_t(std::countr_zero(x.size()));
-			butterfly_transform(x.begin(), bits, forward);
-			butterfly_transform(y.begin(), bits, forward);
-			for (std::size_t i = 0; i < x.size(); ++i) x[i] *= y[i];
-			butterfly_transform(x.begin(), bits, inverse);
+			atl::detail::butterfly_transform(x.begin(), bits, forward);
+			atl::detail::butterfly_transform(y.begin(), bits, forward);
+			for (std::size_t i = 0; i < x.size(); ++i) x[i] = atl::detail::wrapping_product(x[i], y[i]);
+			atl::detail::butterfly_transform(x.begin(), bits, inverse);
 			return x;
 		}
 	}
@@ -437,7 +445,10 @@ namespace atl {
 					T const *const lo_b = ranked_b.data() + s * width;
 					T *const hi_a = ranked_a.data() + (s + half) * width;
 					T *const hi_b = ranked_b.data() + (s + half) * width;
-					for (std::size_t k = 0; k <= top; ++k) hi_a[k] += lo_a[k], hi_b[k] += lo_b[k];
+					for (std::size_t k = 0; k <= top; ++k) {
+						hi_a[k] += lo_a[k];
+						hi_b[k] += lo_b[k];
+					}
 				}
 		}
 		// Only k >= |S| can reach a final read through Möbius at a superset T;
@@ -449,7 +460,7 @@ namespace atl {
 			T const *const row_b = ranked_b.data() + s * width;
 			for (std::size_t k = rank; k <= bits; ++k) {
 				T sum{};
-				for (std::size_t i = k - (std::min)(k, rank); i <= (std::min)(k, rank); ++i) sum += row_a[i] * row_b[k - i];
+				for (std::size_t i = k - (std::min)(k, rank); i <= (std::min)(k, rank); ++i) sum += T(atl::detail::wrapping_product(row_a[i], row_b[k - i]));
 				product[k] = sum;
 			}
 			for (std::size_t k = rank; k <= bits; ++k) row_a[k] = product[k];

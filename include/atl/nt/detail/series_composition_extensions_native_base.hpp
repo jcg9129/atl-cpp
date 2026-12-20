@@ -26,7 +26,7 @@ namespace atl::detail {
 	 */
 	template<static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> composition_inverse_recurrence(std::span<Coefficient const> series) {
-		composition_check_inverse<Coefficient>(series);
+		atl::detail::composition_check_inverse<Coefficient>(series);
 		auto const length = series.size();
 		std::vector<Coefficient> result(length);
 		if (length < 2) return result;

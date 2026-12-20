@@ -6,6 +6,7 @@
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "audit_ranges.hpp"
 #include "input_only.hpp"
 
 /** @brief Check definitions by repeated addition, then both derivative/integral identities. */
@@ -58,4 +59,11 @@ TEST_CASE("series_calculus: asserted length bounds", "[series_calculus]") {
 	std::vector<Coefficient> const too_long(2, 1);
 	CHECK(atl_test::aborts([&] { (void)atl::series_integral(too_long); }));
 	CHECK(atl_test::aborts([&] { (void)atl::series_integral(atl_test::input_only<Coefficient>(too_long)); }));
+}
+
+TEST_CASE("series_calculus: integration traverses the constrained ranges CPOs", "[series_calculus][audit]") {
+	using F = atl::mod_int32<998244353>;
+	audit_ranges::split_range<F> const coefficients{F(3)};
+	CHECK(atl::series_integral(coefficients) == std::vector<F>{0, 3});
+	CHECK(atl::series_derivative(coefficients).empty());
 }

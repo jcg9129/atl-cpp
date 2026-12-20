@@ -157,7 +157,9 @@ Allocation failures propagate.
 
 Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
 
-- Every whole input length and every `count` is at most `maximum_series_length`.
+- Every whole coefficient input length and every `count` is at most `maximum_series_length`.
+  The number of product factors is unrestricted; reading stops at the first zero factor,
+  and subsequent factors are not checked.
   `polynomial_from_roots` additionally needs fewer than `maximum_series_length` roots,
   and a nonzero `polynomial_product` a total degree below it.
 - Interpolation: equal point and value counts, and distinct points, detected as a zero

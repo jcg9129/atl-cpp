@@ -88,7 +88,17 @@ its per-modulus `twiddles<Z>` and `twiddle_table<Z>()`; the latter returns a
 shared immutable table and cannot be constant-evaluated.
 
 `default_ntt_engine` aliases `scalar_ntt` unless `ATL_NTT_ENGINE` names another
-engine whose header is already included. An explicit template argument selects
+engine. Define the macro before **any ATL header**, then include the optional
+engine header before the public drivers (the built-in engines are forward declared
+in the base header). For example:
+
+```cpp
+#define ATL_NTT_ENGINE atl::conv8_ntt
+#include <atl/nt/detail/ntt_conv8.hpp>
+#include <atl/nt/convolution.hpp>
+```
+
+An explicit template argument selects
 an engine per call. The driver falls back to scalar for a direct-NTT modulus
 unsupported by the requested engine. Constant evaluation always uses scalar
 transforms, with naive multiplication for a modulus without a suitable direct NTT.

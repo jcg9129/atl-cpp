@@ -130,8 +130,9 @@ failures propagate.
 
 Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
 
-- Every normalized input length is at most `maximum_series_length` (trailing zeros may
-  exceed it).
+- Every normalized whole-polynomial input length is at most `maximum_series_length`
+  (trailing zeros may exceed it). Padé reads only its requested prefix; its unused tail
+  has no length restriction.
 - `polynomial_inverse_mod`: the modulus has degree at least one.
 - `pade_approximant`: `m + d + 1 <= maximum_series_length`, checked without overflow. A
   precision exactly at the cap is supported.

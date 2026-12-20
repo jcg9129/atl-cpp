@@ -50,14 +50,16 @@ namespace atl {
 		 */
 		template<mod_int_range A, mod_int_range B>
 		bool garner_fits(A const &a, B const &b) {
-			using ZA = std::ranges::range_value_t<A>;
-			using ZB = std::ranges::range_value_t<B>;
+			using ZA = std::ranges::range_value_t<A const>;
+			using ZB = std::ranges::range_value_t<B const>;
 			uint64 top_a = 0, top_b = 0;
-			for (auto const &x : a) top_a = (std::max)(top_a, uint64(ZA(x).value()));
-			for (auto const &x : b) top_b = (std::max)(top_b, uint64(ZB(x).value()));
+			for (auto first = std::ranges::begin(a); first != std::ranges::end(a); ++first)
+				top_a = (std::max)(top_a, uint64(ZA(*first).value()));
+			for (auto first = std::ranges::begin(b); first != std::ranges::end(b); ++first)
+				top_b = (std::max)(top_b, uint64(ZB(*first).value()));
 			uint128 const bound = uint128(crt_primes[0]) * crt_primes[1] * crt_primes[2];
 			return top_a == 0 || top_b == 0
-				|| uint128(top_a) <= (bound - 1) / (std::min)(std::ranges::size(a), std::ranges::size(b)) / top_b;
+				|| uint128(top_a) <= (bound - 1) / (std::min)(std::size_t(std::ranges::size(a)), std::size_t(std::ranges::size(b))) / top_b;
 		}
 
 		/**
@@ -90,7 +92,7 @@ namespace atl {
 			if (!is_square) {
 				in2.resize(size);
 				for (std::size_t i = 0; i < shortest; ++i) in2[i] = split(at_short(i));
-				fft(in2);
+				atl::fft(in2);
 			}
 			std::vector<cplx> const &rhs = is_square ? in1 : in2;
 			std::vector<cplx> out1(size), out2(size);
@@ -102,7 +104,7 @@ namespace atl {
 				std::size_t const len = (std::min)(step, longest - at);
 				for (std::size_t i = 0; i < len; ++i) in1[i] = split(at_long(at + i));
 				std::ranges::fill(in1.begin() + std::ptrdiff_t(len), in1.end(), cplx{0, 0});
-				fft(in1);
+				atl::fft(in1);
 				for (std::size_t j = 0; j < size; ++j) {
 					std::size_t const k = (size - j) & (size - 1);
 					cplx const pa = (in1[j] + in1[k].conj()) * cplx{0.5, 0};
@@ -110,8 +112,8 @@ namespace atl {
 					out1[j] = (pa * rhs[j]).conj();
 					out2[j] = (qa * rhs[j]).conj();
 				}
-				fft(out1);
-				fft(out2);
+				atl::fft(out1);
+				atl::fft(out2);
 				for (std::size_t i = 0, valid = (std::min)(size, len + shortest - 1); i < valid; ++i) {
 					int64 const ll = std::llround(out1[i].re * inv);
 					int64 const lh_hl = std::llround(-out1[i].im * inv) + std::llround(out2[i].re * inv);
@@ -145,10 +147,10 @@ namespace atl {
 	 *       Constant evaluation uses scalar transforms or naive multiplication.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, mod_int_range A, mod_int_range B>
-		requires std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>
+		requires std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>
 			  && mod_int_range<A const> && mod_int_range<B const>
 	constexpr auto convolution(A const &a, B const &b) {
-		using Z = std::ranges::range_value_t<A>;
+		using Z = std::ranges::range_value_t<A const>;
 		std::size_t const n = std::ranges::size(a), m = std::ranges::size(b);
 		auto const first_a = std::ranges::begin(a);
 		auto const first_b = std::ranges::begin(b);
@@ -205,9 +207,9 @@ namespace atl {
 							 p2 = detail::crt_primes[2];
 			// Fixed 32-bit residues keep inverse products within uint64.
 			constexpr uint64 inv_p0_p1 =
-				power(mod_int<uint32, detail::crt_primes[1]>(uint32(p0 % p1)), p1 - 2).value();
+				atl::power(mod_int<uint32, detail::crt_primes[1]>(uint32(p0 % p1)), p1 - 2).value();
 			constexpr uint64 inv_p01_p2 =
-				power(mod_int<uint32, detail::crt_primes[2]>(uint32(p0 * p1 % p2)), p2 - 2).value();
+				atl::power(mod_int<uint32, detail::crt_primes[2]>(uint32(p0 * p1 % p2)), p2 - 2).value();
 			Z const zp0(p0), zp01(p0 * p1 % uint64(Z::mod()));
 			std::vector<Z> c(need);
 			for (std::size_t i = 0; i < need; ++i) {

@@ -89,3 +89,33 @@ TEST_CASE("static prime helpers work without runtime arithmetic", "[power_series
 	CHECK(((atl::series_derivative(polynomial) == std::vector<C>{4, 10})));
 	CHECK(((atl::series_integral(polynomial) == std::vector<C>{0, 3, 2, 13})));
 }
+
+namespace ntt_audit {
+	struct MutableLevel : atl::scalar_ntt {
+		template<class Z>
+		static void forward(atl::uint32 *, atl::uint32 &) {}
+	};
+
+	struct PointerLvalue : atl::scalar_ntt {
+		template<class Z>
+		static void forward(atl::uint32 *&, atl::uint32) {}
+	};
+
+	struct BadOtherModulus : atl::scalar_ntt {
+		template<class Z>
+		static void forward(decltype(Z::mod()) *, atl::uint32 const &)
+			requires(Z::mod() == 998244353)
+		{}
+
+		template<class Z>
+		static void forward(decltype(Z::mod()) *&, atl::uint32 &)
+			requires(Z::mod() != 998244353)
+		{}
+	};
+
+	static_assert(!atl::ntt_engine<MutableLevel>);
+	static_assert(!atl::ntt_engine<PointerLvalue>);
+	static_assert(atl::ntt_engine<BadOtherModulus>);
+	static_assert(!atl::detail::ntt_engine_for<BadOtherModulus, atl::mod_int32<167772161>>);
+	static_assert(atl::detail::ntt_engine_for<atl::scalar_ntt, atl::mod_int32<167772161>>);
+}

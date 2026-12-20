@@ -39,6 +39,7 @@ namespace atl {
 		 * @param right The next coefficient of the second stream.
 		 * @return `sum(i + j = k) a[i] b[j]` for `k = size() - 1` after the push.
 		 * @pre `size() < maximum_series_length` (asserted).
+		 * @throws Allocation failures propagate with the logical stream unchanged; the same coefficient(s) may be retried.
 		 */
 		[[nodiscard]] constexpr Coefficient push(Coefficient left, Coefficient right) { return state_.push(left, right); }
 
@@ -91,6 +92,7 @@ namespace atl {
 		 * @param value The next coefficient of the stream.
 		 * @return `sum(i + j = k) a[i] kernel[j]` for `k = size() - 1` after the push.
 		 * @pre `size() < maximum_series_length` (asserted).
+		 * @throws Allocation failures propagate with the logical stream unchanged; the same coefficient(s) may be retried.
 		 */
 		[[nodiscard]] constexpr Coefficient push(Coefficient value) { return state_.push(value); }
 

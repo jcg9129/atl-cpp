@@ -11,6 +11,7 @@
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "audit_allocation_failure.hpp"
 
 namespace online_tests {
 	/** @brief Oracle: the defining Cauchy sum c_k = sum_{i<=k} left[i] right[k-i], sharing no code with the contenders. */
@@ -279,4 +280,118 @@ TEST_CASE("online_convolution: reserve keeps results and size", "[online_convolu
 	CHECK(atl_test::aborts([&] { stream.reserve(atl::maximum_series_length + 1); }));
 	CHECK(atl_test::aborts([&] { fixed.reserve(atl::maximum_series_length + 1); }));
 	CHECK(atl_test::aborts([&] { fixed.reserve((std::numeric_limits<std::size_t>::max)()); }));
+}
+
+namespace online_audit {
+	using F = atl::mod_int32<998244353>;
+
+	struct Kernel : std::vector<F> {};
+
+	std::vector<F> series_polynomial(Kernel const &) { return {F(7)}; }
+
+	template<atl::static_prime_mod_int Coefficient, bool IsFixed>
+	void failure_retries() {
+		using Vector = std::vector<Coefficient>;
+		using Stream = std::conditional_t<IsFixed, atl::online_fixed_convolution<Coefficient>, atl::online_convolution<Coefficient>>;
+		Vector left(260), right(260);
+		for (std::size_t i = 0; i < left.size(); ++i) {
+			left[i] = Coefficient(i + 1);
+			right[i] = Coefficient(i * i + 3);
+		}
+		for (std::size_t prefix : {0, 1, 63, 64, 127, 191, 255}) {
+			auto initial = [&] {
+				if constexpr (IsFixed)
+					return Stream(right);
+				else
+					return Stream();
+			}();
+			for (std::size_t i = 0; i < prefix; ++i) {
+				if constexpr (IsFixed)
+					(void)initial.push(left[i]);
+				else
+					(void)initial.push(left[i], right[i]);
+			}
+			bool reached_success = false;
+			for (std::ptrdiff_t allocation = 0; allocation < 128; ++allocation) {
+				auto stream = initial;
+				bool const failed = audit_allocations::fails_after(allocation, [&] {
+					if constexpr (IsFixed)
+						(void)stream.push(left[prefix]);
+					else
+						(void)stream.push(left[prefix], right[prefix]);
+				});
+				if (!failed) {
+					reached_success = true;
+					break;
+				}
+				REQUIRE(stream.size() == prefix);
+				// Retry the rejected coefficient and continue past the next dyadic boundary.
+				for (std::size_t i = prefix; i < left.size(); ++i) {
+					Coefficient value;
+					if constexpr (IsFixed)
+						value = stream.push(left[i]);
+					else
+						value = stream.push(left[i], right[i]);
+					REQUIRE(value == online_tests::cauchy_coefficient(left, right, i));
+				}
+			}
+			REQUIRE(reached_success);
+		}
+	}
+}
+
+TEST_CASE("online_convolution: allocation failures preserve retryable streams", "[nt][audit]") {
+	online_audit::failure_retries<atl::mod_int32<998244353>, false>();
+	online_audit::failure_retries<atl::mod_int32<998244353>, true>();
+	online_audit::failure_retries<atl::mod_int32<1000000007>, false>();
+	online_audit::failure_retries<atl::mod_int32<1000000007>, true>();
+}
+
+TEST_CASE("online_convolution: constructor ignores ADL polynomial hijack", "[nt][audit]") {
+	online_audit::Kernel kernel;
+	kernel.push_back(online_audit::F(3));
+	atl::online_fixed_convolution<online_audit::F> stream(kernel);
+	REQUIRE(stream.push(online_audit::F(2)) == online_audit::F(6));
+}
+
+TEST_CASE("online_convolution: moves leave reusable empty streams", "[nt][audit]") {
+	using F = online_audit::F;
+	atl::online_convolution<F> first;
+	(void)first.push(F(2), F(3));
+	auto second = std::move(first);
+	CHECK(first.size() == 0);
+	CHECK(first.push(F(4), F(5)) == F(20));
+	first = std::move(second);
+	CHECK(second.size() == 0);
+	CHECK(second.push(F(6), F(7)) == F(42));
+	CHECK(first.push(F(1), F(1)) == F(5));
+}
+
+TEST_CASE("online_convolution: copy assignment and fixed moves preserve state", "[nt][audit]") {
+	using F = online_audit::F;
+	using V = std::vector<F>;
+	atl::online_convolution<F> source, initial;
+	for (int i = 0; i < 129; ++i) (void)source.push(F(1), F(1));
+	(void)initial.push(F(2), F(3));
+	bool succeeded = false;
+	for (std::ptrdiff_t allocation = 0; allocation < 128; ++allocation) {
+		auto target = initial;
+		bool const failed = audit_allocations::fails_after(allocation, [&] { target = source; });
+		if (failed) {
+			CHECK(target.size() == 1);
+			CHECK(target.push(F(1), F(1)) == F(5));
+		} else {
+			CHECK(target.size() == 129);
+			CHECK(target.push(F(1), F(1)) == F(130));
+			succeeded = true;
+			break;
+		}
+	}
+	REQUIRE(succeeded);
+	atl::online_fixed_convolution<F> fixed(V{2, 3});
+	(void)fixed.push(F(4));
+	auto moved = std::move(fixed);
+	CHECK(fixed.size() == 0);
+	CHECK(fixed.push(F(5)) == F(0));
+	CHECK(moved.push(F(5)) == F(22));
 }

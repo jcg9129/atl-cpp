@@ -90,9 +90,9 @@ namespace atl {
 		atl_assert(length <= Coefficient::mod());
 		auto const prefix = detail::series_prefix(series, length);
 		atl_assert(prefix[0] == Coefficient(1));
-		auto const derivative = series_derivative(prefix);
+		auto const derivative = atl::series_derivative(prefix);
 		auto const denominator = std::span(prefix).first(length - 1);
-		return series_integral(detail::series_division_fused<Engine, Coefficient>(derivative, denominator, length - 1));
+		return atl::series_integral(detail::series_division_fused<Engine, Coefficient>(derivative, denominator, length - 1));
 	}
 
 	/**
@@ -144,9 +144,9 @@ namespace atl {
 		using Coefficient = series_coefficient_t<Range>;
 		return detail::series_power_normalized(detail::series_prefix(series, length), exponent, [](std::span<Coefficient const> unit, std::uint64_t integer_exponent) {
 			if (unit.size() > Coefficient::mod()) return detail::series_power_binary<Engine, Coefficient>(unit, integer_exponent);
-			auto logarithm = series_logarithm<Engine>(unit, unit.size());
+			auto logarithm = atl::series_logarithm<Engine>(unit, unit.size());
 			for (auto &value : logarithm) value *= Coefficient(integer_exponent);
-			return series_exponential<Engine>(logarithm, unit.size());
+			return atl::series_exponential<Engine>(logarithm, unit.size());
 		});
 	}
 
@@ -204,7 +204,7 @@ namespace atl {
 		auto reversed_dividend = dividend, reversed_divisor = divisor;
 		std::ranges::reverse(reversed_dividend);
 		std::ranges::reverse(reversed_divisor);
-		auto const inverse = series_inverse<Engine>(reversed_divisor, count);
+		auto const inverse = atl::series_inverse<Engine>(reversed_divisor, count);
 		auto quotient = detail::series_product<Engine, Coefficient>(reversed_dividend, inverse, count);
 		std::ranges::reverse(quotient);
 		auto remainder = detail::series_product<Engine, Coefficient>(quotient, divisor, divisor.size() - 1);

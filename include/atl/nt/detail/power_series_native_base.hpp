@@ -39,7 +39,11 @@ namespace atl {
 			if (length == 0) return result;
 			auto first = std::ranges::begin(series);
 			auto const last = std::ranges::end(series);
-			for (std::size_t i = 0; i < length && first != last; ++i, ++first) result[i] = *first;
+			for (std::size_t i = 0; i < length && first != last;) {
+				result[i] = *first;
+				if (++i == length) break;
+				++first;
+			}
 			return result;
 		}
 
@@ -48,12 +52,12 @@ namespace atl {
 		[[nodiscard]] constexpr auto series_prefix(Range const &series, std::size_t length)
 			-> std::vector<series_coefficient_t<Range>> {
 			atl_assert(length <= maximum_series_length);
-			return series_copy_prefix(series, length);
+			return atl::detail::series_copy_prefix(series, length);
 		}
 
 		/** @brief A step that mutates a Newton state at two successive precisions. */
 		template<typename Step, typename State>
-		concept series_newton_step = std::invocable<Step &, State &, std::size_t, std::size_t>;
+		concept series_newton_step = std::invocable<Step &, State &, std::size_t &, std::size_t const &>;
 
 		/**
 		 * @brief Newton driver: lift a state correct modulo `x^middle` to `x^length` by doubling.
@@ -101,7 +105,7 @@ namespace atl {
 		struct native_series_convolution<Coefficient> {
 			template<ntt_engine Engine>
 			static constexpr auto multiply(std::span<Coefficient const> left, std::span<Coefficient const> right) {
-				return convolution_ntt<Engine>(left, right);
+				return atl::convolution_ntt<Engine>(left, right);
 			}
 		};
 
@@ -171,22 +175,22 @@ namespace atl {
 					std::vector<Coefficient> transformed_inverse(size), error(size);
 					std::ranges::copy(inverse, transformed_inverse.begin());
 					std::ranges::copy(series.first((std::min)(series.size(), length)), error.begin());
-					ntt<Engine>(transformed_inverse);
-					ntt<Engine>(error);
+					atl::ntt<Engine>(transformed_inverse);
+					atl::ntt<Engine>(error);
 					for (std::size_t i = 0; i < size; ++i) error[i] *= transformed_inverse[i];
-					inverse_ntt<Engine>(error);
+					atl::inverse_ntt<Engine>(error);
 					for (std::size_t i = 0; i < width; ++i) error[i] = error[middle + i];
 					std::ranges::fill(std::span(error).subspan(width), Coefficient(0));
-					ntt<Engine>(error);
+					atl::ntt<Engine>(error);
 					for (std::size_t i = 0; i < size; ++i) error[i] *= transformed_inverse[i];
-					inverse_ntt<Engine>(error);
+					atl::inverse_ntt<Engine>(error);
 					inverse.resize(length);
 					for (std::size_t i = 0; i < width; ++i) inverse[middle + i] = -error[i];
 					return inverse;
 				}
 			}
-			auto const product = series_product<Engine, Coefficient>(series, inverse, length);
-			auto const correction = series_product<Engine, Coefficient>(std::span(product).subspan(middle), inverse, width);
+			auto const product = atl::detail::series_product<Engine, Coefficient>(series, inverse, length);
+			auto const correction = atl::detail::series_product<Engine, Coefficient>(std::span(product).subspan(middle), inverse, width);
 			inverse.resize(length);
 			for (std::size_t i = 0; i < width; ++i) inverse[middle + i] = -correction[i];
 			return inverse;
@@ -199,11 +203,11 @@ namespace atl {
 		template<ntt_engine Engine, static_prime_mod_int Coefficient>
 		[[nodiscard]] constexpr std::vector<Coefficient> series_inverse_newton(std::span<Coefficient const> series, std::size_t length) {
 			atl_assert(length <= maximum_series_length);
-			auto inverse = series_inverse_recurrence<Coefficient>(series, (std::min)(length, series_newton_cutoff));
+			auto inverse = atl::detail::series_inverse_recurrence<Coefficient>(series, (std::min)(length, series_newton_cutoff));
 			while (inverse.size() < length) {
 				atl_assert(inverse.size() <= maximum_series_length / 2);
 				auto const next = (std::min)(length, 2 * inverse.size());
-				inverse = series_inverse_extend<Engine>(series, std::move(inverse), next);
+				inverse = atl::detail::series_inverse_extend<Engine>(series, std::move(inverse), next);
 			}
 			return inverse;
 		}
@@ -226,12 +230,12 @@ namespace atl {
 			if (length == 0) return {};
 			atl_assert(denominator[0] != Coefficient(0));
 			std::size_t const middle = length <= series_newton_cutoff ? length : std::bit_floor(length - 1);
-			auto const inverse = series_inverse_newton<Engine, Coefficient>(denominator, middle);
-			auto quotient = series_product<Engine, Coefficient>(numerator.first(middle), inverse, middle);
+			auto const inverse = atl::detail::series_inverse_newton<Engine, Coefficient>(denominator, middle);
+			auto quotient = atl::detail::series_product<Engine, Coefficient>(numerator.first(middle), inverse, middle);
 			if (middle == length) return quotient;
-			auto residual = series_product<Engine, Coefficient>(denominator, quotient, length);
+			auto residual = atl::detail::series_product<Engine, Coefficient>(denominator, quotient, length);
 			for (std::size_t i = middle; i < length; ++i) residual[i] = numerator[i] - residual[i];
-			auto const correction = series_product<Engine, Coefficient>(std::span(residual).subspan(middle), inverse, length - middle);
+			auto const correction = atl::detail::series_product<Engine, Coefficient>(std::span(residual).subspan(middle), inverse, length - middle);
 			quotient.resize(length);
 			std::ranges::copy(correction, std::span(quotient).subspan(middle).begin());
 			return quotient;
@@ -246,9 +250,9 @@ namespace atl {
 			atl_assert(series.size() <= maximum_series_length && series.size() <= Coefficient::mod());
 			if (series.empty()) return {};
 			atl_assert(series[0] == Coefficient(1));
-			auto const derivative = series_derivative(series);
-			auto const inverse = series_inverse_newton<Engine, Coefficient>(series, series.size() - 1);
-			return series_integral(series_product<Engine, Coefficient>(derivative, inverse, series.size() - 1));
+			auto const derivative = atl::series_derivative(series);
+			auto const inverse = atl::detail::series_inverse_newton<Engine, Coefficient>(series, series.size() - 1);
+			return atl::series_integral(atl::detail::series_product<Engine, Coefficient>(derivative, inverse, series.size() - 1));
 		}
 
 		/**
@@ -282,23 +286,23 @@ namespace atl {
 		[[nodiscard]] constexpr std::vector<Coefficient> series_exponential_coupled(std::span<Coefficient const> series) {
 			std::size_t const length = series.size();
 			atl_assert(length <= maximum_series_length && length <= Coefficient::mod());
-			auto exponential = series_exponential_recurrence<Coefficient>(series, (std::min)(length, series_newton_cutoff));
+			auto exponential = atl::detail::series_exponential_recurrence<Coefficient>(series, (std::min)(length, series_newton_cutoff));
 			if (length <= series_newton_cutoff) return exponential;
-			auto inverse = series_inverse_recurrence<Coefficient>(exponential, exponential.size());
+			auto inverse = atl::detail::series_inverse_recurrence<Coefficient>(exponential, exponential.size());
 			while (exponential.size() < length) {
 				std::size_t const middle = exponential.size();
 				atl_assert(middle <= maximum_series_length / 2);
 				std::size_t const next = (std::min)(length, 2 * middle), width = next - middle;
-				inverse = series_inverse_extend<Engine, Coefficient>(exponential, std::move(inverse), next);
-				auto const derivative = series_derivative(exponential);
-				auto const logarithm = series_integral(series_product<Engine, Coefficient>(derivative, inverse, next - 1));
+				inverse = atl::detail::series_inverse_extend<Engine, Coefficient>(exponential, std::move(inverse), next);
+				auto const derivative = atl::series_derivative(exponential);
+				auto const logarithm = atl::series_integral(atl::detail::series_product<Engine, Coefficient>(derivative, inverse, next - 1));
 				std::vector<Coefficient> delta(width);
 				for (std::size_t i = 0; i < width; ++i) delta[i] = series[middle + i] - logarithm[middle + i];
-				auto const correction = series_product<Engine, Coefficient>(exponential, delta, width);
+				auto const correction = atl::detail::series_product<Engine, Coefficient>(exponential, delta, width);
 				exponential.resize(next);
 				std::ranges::copy(correction, std::span(exponential).subspan(middle).begin());
 				if (next < length) {
-					auto const inverse_correction = series_product<Engine, Coefficient>(std::span(inverse).first(middle), delta, width);
+					auto const inverse_correction = atl::detail::series_product<Engine, Coefficient>(std::span(inverse).first(middle), delta, width);
 					for (std::size_t i = 0; i < width; ++i) inverse[middle + i] -= inverse_correction[i];
 				}
 			}

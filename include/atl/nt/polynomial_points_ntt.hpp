@@ -56,10 +56,10 @@ namespace atl {
 	 * @brief Product of a list of polynomials, with trailing zeros removed.
 	 * @tparam Engine As for `polynomial_taylor_shift`.
 	 * @tparam Polynomials Input range whose elements are ranges of static prime-modulus integers of one type.
-	 * @param polynomials The factors; each is read once and trailing zeros of a factor are ignored.
+	 * @param polynomials The factors; each visited factor is read once and trailing zeros are ignored. Reading stops at a zero factor.
 	 * @return The normalized product: `{1}` for an empty list, empty when any factor is zero.
 	 * @pre Every factor's length, trailing zeros included, is at most `maximum_series_length`, and the total
-	 *      degree of a nonzero product is below it (asserted).
+	 *      degree of a nonzero product is below it (asserted). The number of factors is unrestricted; factors after a zero are not read.
 	 * @complexity O(M(d) log k) for `k` factors of total degree `d`. Race pending.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, detail::points_polynomial_range Polynomials>
@@ -86,6 +86,32 @@ namespace atl {
 		detail::points_tree_storage<Coefficient, Engine> storage_;
 
 	public:
+		/** @brief Copy a complete point tree. */
+		constexpr polynomial_point_tree(polynomial_point_tree const &) = default;
+
+		/** @brief Transfer ownership, leaving the source valid and empty. */
+		constexpr polynomial_point_tree(polynomial_point_tree &&other) noexcept : storage_(std::move(other.storage_)) {}
+
+		/** @brief Copy by constructing and swapping a complete tree. */
+		constexpr polynomial_point_tree &operator=(polynomial_point_tree const &other) {
+			polynomial_point_tree temporary(other);
+			swap(temporary);
+			return *this;
+		}
+
+		/** @brief Move through a temporary, including self-move. */
+		constexpr polynomial_point_tree &operator=(polynomial_point_tree &&other) noexcept {
+			polynomial_point_tree temporary(std::move(other));
+			swap(temporary);
+			return *this;
+		}
+
+		/** @brief Exchange trees; existing point views follow their storage. */
+		constexpr void swap(polynomial_point_tree &other) noexcept { storage_.swap(other.storage_); }
+
+		/** @brief Exchange trees through ADL. */
+		friend constexpr void swap(polynomial_point_tree &left, polynomial_point_tree &right) noexcept { left.swap(right); }
+
 		/**
 		 * @brief Build the tree over the points, in their original order.
 		 * @tparam Points Input range of `Coefficient`.
@@ -102,7 +128,7 @@ namespace atl {
 		/**
 		 * @brief The fixed points, exactly as given to the constructor: caller order, duplicates included, no padding.
 		 * @return A view of `point_count()` points owned by the tree, valid until the tree is destroyed or assigned
-		 *         to; the tree has no other mutating operation.
+		 *         to, moved from, or swapped.
 		 * @note Deleted on rvalues, where the view would dangle at once.
 		 */
 		[[nodiscard]] constexpr std::span<Coefficient const> points() const & { return storage_.points(); }

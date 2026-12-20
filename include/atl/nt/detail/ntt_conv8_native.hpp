@@ -90,7 +90,7 @@ namespace atl::detail {
 	template<static_mod_int Z>
 		requires(sizeof(decltype(Z::mod())) == 4 && scalar_ntt::supports<Z>())
 	struct conv8_rates {
-		uint32 rate[30] = {};
+		uint32 rate[30] = {}; ///< Incremental twiddles in tight Montgomery form.
 
 		constexpr conv8_rates() {
 			using mont = montgomery<Z::mod()>;
@@ -98,7 +98,7 @@ namespace atl::detail {
 			uint32 const levels = uint32(std::countr_zero(mod - 1));
 			Z const g = primitive_root<Z>();
 			for (uint32 j = 0; j < levels && j < 30; ++j) {
-				Z const root = power(g, (mod - 1) >> (j + 1));
+				Z const root = atl::power(g, (mod - 1) >> (j + 1));
 				rate[j] = mont::to_form((root * root * root).value());
 			}
 		}

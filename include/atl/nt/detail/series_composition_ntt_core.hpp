@@ -35,9 +35,9 @@ namespace atl::detail {
 	struct composition_strategy<composition_algorithm::kinoshita_li> {
 		template<ntt_engine Engine, static_prime_mod_int Coefficient>
 		static constexpr std::vector<Coefficient> compose(std::span<Coefficient const> outer, std::span<Coefficient const> inner, std::size_t length, std::size_t horner_cutoff, std::size_t schoolbook_cutoff) {
-			if (length <= schoolbook_cutoff) return composition_horner<Engine, true, Coefficient>(outer, inner, length);
-			if (outer.size() <= horner_cutoff) return composition_horner<Engine, false, Coefficient>(outer, inner, length);
-			return composition_kinoshita_li<Engine, Coefficient>(outer, inner);
+			if (length <= schoolbook_cutoff) return atl::detail::composition_horner<Engine, true, Coefficient>(outer, inner, length);
+			if (outer.size() <= horner_cutoff) return atl::detail::composition_horner<Engine, false, Coefficient>(outer, inner, length);
+			return atl::detail::composition_kinoshita_li<Engine, Coefficient>(outer, inner);
 		}
 	};
 
@@ -45,7 +45,7 @@ namespace atl::detail {
 	struct composition_strategy<composition_algorithm::horner> {
 		template<ntt_engine Engine, static_prime_mod_int Coefficient>
 		static constexpr std::vector<Coefficient> compose(std::span<Coefficient const> outer, std::span<Coefficient const> inner, std::size_t length, std::size_t, std::size_t) {
-			return composition_horner<Engine, false, Coefficient>(outer, inner, length);
+			return atl::detail::composition_horner<Engine, false, Coefficient>(outer, inner, length);
 		}
 	};
 
@@ -53,7 +53,7 @@ namespace atl::detail {
 	struct composition_strategy<composition_algorithm::schoolbook> {
 		template<ntt_engine Engine, static_prime_mod_int Coefficient>
 		static constexpr std::vector<Coefficient> compose(std::span<Coefficient const> outer, std::span<Coefficient const> inner, std::size_t length, std::size_t, std::size_t) {
-			return composition_horner<Engine, true, Coefficient>(outer, inner, length);
+			return atl::detail::composition_horner<Engine, true, Coefficient>(outer, inner, length);
 		}
 	};
 
@@ -77,10 +77,10 @@ namespace atl::detail {
 			++nonzero_count;
 		}
 		if (nonzero_count == 0) {
-			result[0] = points_horner<Coefficient>(outer, constant);
+			result[0] = atl::detail::points_horner<Coefficient>(outer, constant);
 			return result;
 		}
-		if (constant != Coefficient(0)) outer = points_shift_factorial<Engine, Coefficient>(outer, constant);
+		if (constant != Coefficient(0)) outer = atl::detail::points_shift_factorial<Engine, Coefficient>(outer, constant);
 		outer.resize((std::min)(outer.size(), (length - 1) / valuation + 1));
 		if (nonzero_count == 1) {
 			Coefficient power(1);
@@ -109,21 +109,21 @@ namespace atl::detail {
 	 */
 	template<ntt_engine Engine, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> composition_inverse_lagrange(std::span<Coefficient const> series) {
-		composition_check_inverse<Coefficient>(series);
+		atl::detail::composition_check_inverse<Coefficient>(series);
 		auto const length = series.size();
 		atl_assert(length <= Coefficient::mod());
 		if (length < 2) return std::vector<Coefficient>(length);
 		auto const degree = length - 1;
 		std::vector<Coefficient> weights(length);
 		weights.back() = Coefficient(1);
-		auto const projected = composition_project<Engine, true, Coefficient>(weights, series, length);
+		auto const projected = atl::detail::composition_project<Engine, true, Coefficient>(weights, series, length);
 		factorial_table<Coefficient> const table(degree);
 		std::vector<Coefficient> power(degree);
 		for (std::size_t i = 0; i < degree; ++i) power[i] = Coefficient(degree) * table.inverse_integer(degree - i) * projected[degree - i];
 		auto const inverse_constant = Coefficient(1) / power[0];
 		for (auto &value : power) value *= inverse_constant;
 		auto const exponent = (Coefficient(-1) / Coefficient(degree)).value();
-		auto unit = series_power<Engine>(power, std::uint64_t(exponent), degree);
+		auto unit = atl::series_power<Engine>(power, std::uint64_t(exponent), degree);
 		auto const scale = Coefficient(1) / series[1];
 		std::vector<Coefficient> result(length);
 		for (std::size_t i = 0; i < degree; ++i) result[i + 1] = scale * unit[i];

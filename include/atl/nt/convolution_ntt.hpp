@@ -35,11 +35,11 @@ namespace atl {
 	 * @complexity O((n+m) log(n+m)) time and O(n+m) storage; tiny products use schoolbook multiplication.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, mod_int_range A, mod_int_range B>
-		requires std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>
+		requires std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>
 			  && mod_int_range<A const> && mod_int_range<B const>
-			  && detail::ntt_modulus<std::ranges::range_value_t<A>>
+			  && detail::ntt_modulus<std::ranges::range_value_t<A const>>
 	constexpr auto convolution_ntt(A const &a, B const &b) {
-		using Z = std::ranges::range_value_t<A>;
+		using Z = std::ranges::range_value_t<A const>;
 		std::size_t const n = std::ranges::size(a), m = std::ranges::size(b);
 		auto const first_a = std::ranges::begin(a);
 		auto const first_b = std::ranges::begin(b);

@@ -1,13 +1,16 @@
 #include <atl/experimental/nt/convolution_variants.hpp>
 #include <atl/nt/convolution.hpp>
+#include <atl/nt/convolution_ntt.hpp>
 #include <atl/nt/dynamic_mod_int.hpp>
 #include <atl/nt/fft.hpp>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <catch2/catch.hpp>
 #include <cmath>
 #include <limits>
 #include <random>
+#include <ranges>
 #include <span>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -421,4 +424,66 @@ TEST_CASE("convolution_uint64: adaptive CRT against widened definition", "[nt]")
 		std::vector<uint64> const a(49, (std::numeric_limits<uint64>::max)());
 		(void)convolution_uint64(a, a);
 	}));
+}
+
+namespace convolution_audit {
+	struct ConstValues {
+		atl::uint32 operator()(int) { return 0; }
+
+		atl::uint64 operator()(int) const { return atl::uint64(1) << 32; }
+	};
+
+	struct ConstModValues {
+		atl::mod_int32<17> operator()(int) { return 0; }
+
+		convolution_mint operator()(int) const { return 3; }
+	};
+
+	struct Small {
+		convolution_mint value{3}; ///< Single coefficient with a narrow size type.
+
+		auto begin() const { return &value; }
+
+		auto end() const { return &value + 1; }
+
+		unsigned short size() const { return 1; }
+	};
+
+	struct Samples : std::array<atl::cplx, 2> {};
+
+	void fft(Samples &) {}
+}
+
+TEST_CASE("convolution: const iteration determines coefficient values", "[nt][audit]") {
+	auto const a = std::views::iota(0, 49) | std::views::transform(convolution_audit::ConstValues{});
+	std::vector<atl::uint32> const b(49, 1U << 22);
+	auto const product = atl::convolution_uint64(a, b);
+	REQUIRE(product[48] == (atl::uint64(49) << 54));
+	auto const modular = std::views::iota(0, 49) | std::views::transform(convolution_audit::ConstModValues{});
+	std::vector<convolution_mint> const ones(49, 1);
+	auto const full = atl::convolution(modular, ones);
+	static_assert(std::same_as<typename decltype(full)::value_type, convolution_mint>);
+	REQUIRE(full[48] == convolution_mint(147));
+	REQUIRE(atl::convolution_ntt(modular, ones) == full);
+}
+
+TEST_CASE("convolution: mixed range size types compile with assertions", "[nt][audit]") {
+	convolution_audit::Small a;
+	convolution_mint b[]{4};
+	REQUIRE(atl::convolution(a, b) == std::vector<convolution_mint>{12});
+}
+
+TEST_CASE("fft: inverse ignores ADL transform hijacks", "[nt][audit]") {
+	convolution_audit::Samples samples{};
+	samples[0].re = 2;
+	samples[1].re = 4;
+	atl::inverse_fft(samples);
+	CHECK(samples[0].re == Catch::Approx(3));
+	CHECK(samples[1].re == Catch::Approx(-1));
+}
+
+TEST_CASE("fft: roots assert their power of two requirement", "[nt][audit]") {
+	CHECK(atl_test::aborts([] { (void)atl::detail::fft_roots(3); }));
+	CHECK(atl_test::aborts([] { (void)atl::detail::fft_roots(0); }));
+	CHECK(atl::detail::fft_roots(8).size() >= 8);
 }

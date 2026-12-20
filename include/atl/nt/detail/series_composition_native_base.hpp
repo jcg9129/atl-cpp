@@ -45,7 +45,7 @@ namespace atl::detail {
 		left = left.first((std::min)(left.size(), length));
 		right = right.first((std::min)(right.size(), length));
 		if (length <= maximum_series_length && left.size() <= block_length && right.size() <= block_length)
-			return series_product<Engine, Coefficient>(left, right, length);
+			return atl::detail::series_product<Engine, Coefficient>(left, right, length);
 		std::vector<Coefficient> result(length);
 		auto const block = block_length;
 		for (std::size_t i = 0; i < left.size(); i += block) {
@@ -53,7 +53,7 @@ namespace atl::detail {
 				auto const left_block = left.subspan(i, (std::min)(block, left.size() - i));
 				auto const right_block = right.subspan(j, (std::min)(block, right.size() - j));
 				auto const size = (std::min)(length - i - j, left_block.size() + right_block.size() - 1);
-				auto const product = series_product<Engine, Coefficient>(left_block, right_block, size);
+				auto const product = atl::detail::series_product<Engine, Coefficient>(left_block, right_block, size);
 				for (std::size_t k = 0; k < size; ++k) result[i + j + k] += product[k];
 			}
 		}
@@ -109,10 +109,10 @@ namespace atl::detail {
 				result[half + i] = result[i] * power;
 				power *= root;
 			}
-			ntt<Engine>(std::span(result).first(half));
-			ntt<Engine>(std::span(result).subspan(half));
+			atl::ntt<Engine>(std::span(result).first(half));
+			atl::ntt<Engine>(std::span(result).subspan(half));
 		} else {
-			ntt<Engine>(result);
+			atl::ntt<Engine>(result);
 		}
 		return result;
 	}
@@ -120,12 +120,9 @@ namespace atl::detail {
 	/** @brief One Graeffe step and its operation-local denominator spectrum, reusable by transposition. */
 	template<static_prime_mod_int Coefficient>
 	struct composition_graeffe_result {
-		/** @brief Selected-parity numerator rectangle; empty when only preparing a denominator. */
-		std::vector<Coefficient> numerator;
-		/** @brief Even denominator rectangle. */
-		std::vector<Coefficient> denominator;
-		/** @brief Full bit-reversed transform of the incoming packed denominator, or empty on fallback. */
-		std::vector<Coefficient> spectrum;
+		std::vector<Coefficient> numerator;	  ///< Selected-parity numerator rectangle; empty when only preparing a denominator.
+		std::vector<Coefficient> denominator; ///< Even denominator rectangle.
+		std::vector<Coefficient> spectrum;	  ///< Full bit-reversed transform of the incoming packed denominator, or empty on fallback.
 	};
 
 	/** @brief Graeffe halving of x and doubling of y, after Kinoshita–Li (2024), Algorithm 1, implemented from the rational identity.
@@ -139,26 +136,26 @@ namespace atl::detail {
 		std::span<Coefficient const> numerator, std::span<Coefficient const> denominator, std::size_t width, std::size_t count) {
 		atl_assert(width > 1 && width <= maximum_series_length && count > 0 && count <= maximum_series_length);
 		atl_assert(!denominator.empty() && denominator.size() % width == 0 && numerator.size() % width == 0);
-		auto packed_denominator = composition_pack<Coefficient>(denominator, width);
-		auto packed_numerator = composition_pack<Coefficient>(numerator, width);
+		auto packed_denominator = atl::detail::composition_pack<Coefficient>(denominator, width);
+		auto packed_numerator = atl::detail::composition_pack<Coefficient>(numerator, width);
 		atl_assert(packed_denominator.size() <= composition_work_limit / 2 && packed_numerator.size() <= packed_denominator.size());
 		auto const denominator_rows = (std::min)(count, 2 * (denominator.size() / width) - 1);
 		auto const numerator_rows = numerator.empty() ? 0 : (std::min)(count, numerator.size() / width + denominator.size() / width - 1);
 		auto const size = std::bit_ceil(2 * packed_denominator.size() - 1);
 		composition_graeffe_result<Coefficient> result;
 		if constexpr (IsOptimized && points_transform_coefficient<Coefficient>) {
-			if (size <= maximum_series_length && points_can_transform<Coefficient>(size)) {
-				packed_denominator = composition_transform<Engine, Coefficient>(packed_denominator, size);
+			if (size <= maximum_series_length && atl::detail::points_can_transform<Coefficient>(size)) {
+				packed_denominator = atl::detail::composition_transform<Engine, Coefficient>(packed_denominator, size);
 				std::vector<Coefficient> even(size / 2), selected;
 				for (std::size_t i = 0; i < size / 2; ++i) even[i] = packed_denominator[2 * i] * packed_denominator[2 * i + 1];
-				inverse_ntt<Engine>(even);
+				atl::inverse_ntt<Engine>(even);
 				// Extraction has already halved all packed exponents, including the y stride.
 				auto const next = (width + 1) / 2;
 				result.denominator.resize(next * denominator_rows);
 				for (std::size_t row = 0; row < denominator_rows; ++row)
 					for (std::size_t i = 0; i < next; ++i) result.denominator[row * next + i] = even[row * width + i];
 				if (!numerator.empty()) {
-					packed_numerator = composition_transform<Engine, Coefficient>(packed_numerator, size);
+					packed_numerator = atl::detail::composition_transform<Engine, Coefficient>(packed_numerator, size);
 					selected.resize(size / 2);
 					bool const is_odd = (width - 1) % 2 != 0;
 					Coefficient const half = Coefficient(1) / Coefficient(2);
@@ -175,7 +172,7 @@ namespace atl::detail {
 						auto const at_negative_root = packed_numerator[2 * i + 1] * packed_denominator[2 * i];
 						selected[i] = is_odd ? (at_positive_root - at_negative_root) * odd_scale[i] : (at_positive_root + at_negative_root) * half;
 					}
-					inverse_ntt<Engine>(selected);
+					atl::inverse_ntt<Engine>(selected);
 					result.numerator.resize(next * numerator_rows);
 					for (std::size_t row = 0; row < numerator_rows; ++row)
 						for (std::size_t i = 0; i < next && 2 * i + (width - 1) % 2 < width; ++i)
@@ -187,13 +184,13 @@ namespace atl::detail {
 		}
 		auto reflected = packed_denominator;
 		for (std::size_t i = 1; i < reflected.size(); i += 2) reflected[i] = -reflected[i];
-		auto const denominator_product = composition_product<Engine, Coefficient>(packed_denominator, reflected,
-																				  (denominator_rows - 1) * 2 * width + width);
-		result.denominator = composition_extract<Coefficient>(denominator_product, width, denominator_rows, 0);
+		auto const denominator_product = atl::detail::composition_product<Engine, Coefficient>(packed_denominator, reflected,
+																							   (denominator_rows - 1) * 2 * width + width);
+		result.denominator = atl::detail::composition_extract<Coefficient>(denominator_product, width, denominator_rows, 0);
 		if (!numerator.empty()) {
-			auto const numerator_product = composition_product<Engine, Coefficient>(packed_numerator, reflected,
-																					(numerator_rows - 1) * 2 * width + width);
-			result.numerator = composition_extract<Coefficient>(numerator_product, width, numerator_rows, (width - 1) % 2);
+			auto const numerator_product = atl::detail::composition_product<Engine, Coefficient>(packed_numerator, reflected,
+																								 (numerator_rows - 1) * 2 * width + width);
+			result.numerator = atl::detail::composition_extract<Coefficient>(numerator_product, width, numerator_rows, (width - 1) % 2);
 		}
 		return result;
 	}
@@ -219,15 +216,15 @@ namespace atl::detail {
 																		 std::span<Coefficient const> series, std::size_t count) {
 		atl_assert(weights.size() == series.size() && weights.size() <= maximum_series_length && count <= maximum_series_length);
 		if (weights.empty() || count == 0) return std::vector<Coefficient>(count);
-		auto denominator = composition_denominator<Coefficient>(series, count);
+		auto denominator = atl::detail::composition_denominator<Coefficient>(series, count);
 		std::vector<Coefficient> numerator(weights.rbegin(), weights.rend());
 		for (std::size_t width = weights.size(); width > 1; width = (width + 1) / 2) {
-			auto step = composition_graeffe<Engine, IsOptimized, Coefficient>(numerator, denominator, width, count);
+			auto step = atl::detail::composition_graeffe<Engine, IsOptimized, Coefficient>(numerator, denominator, width, count);
 			numerator = std::move(step.numerator);
 			denominator = std::move(step.denominator);
 		}
-		auto const inverse = series_inverse_newton<Engine, Coefficient>(denominator, count);
-		return series_product<Engine, Coefficient>(numerator, inverse, count);
+		auto const inverse = atl::detail::series_inverse_newton<Engine, Coefficient>(denominator, count);
+		return atl::detail::series_product<Engine, Coefficient>(numerator, inverse, count);
 	}
 
 	/** @brief Repeated truncated multiplication and dot products for small counts; race pending.
@@ -242,13 +239,13 @@ namespace atl::detail {
 		power[0] = Coefficient(1);
 		for (std::size_t i = 0; i < count; ++i) {
 			for (std::size_t j = 0; j < weights.size(); ++j) result[i] += weights[j] * power[j];
-			if (i + 1 < count) power = series_product<Engine, Coefficient>(power, series, weights.size());
+			if (i + 1 < count) power = atl::detail::series_product<Engine, Coefficient>(power, series, weights.size());
 		}
 		return result;
 	}
 
 	/** @brief Reverse the linear numerator steps while keeping the denominator fixed: the transpose of projection.
-	 * @pre width and count positive and capped; numerator_rows is positive and <= count;
+	 * @pre width and count positive and capped; numerator_rows is positive, <= count, and <= denominator.size() / width;
 	 * denominator is the width-column Graeffe rectangle and outer has count entries.
 	 */
 	template<ntt_engine Engine, static_prime_mod_int Coefficient>
@@ -257,18 +254,19 @@ namespace atl::detail {
 		auto const count = outer.size();
 		atl_assert(width > 0 && width <= maximum_series_length && count > 0 && count <= maximum_series_length);
 		atl_assert(numerator_rows > 0 && numerator_rows <= count && !denominator.empty() && denominator.size() % width == 0);
+		atl_assert(numerator_rows <= denominator.size() / width);
 		if (width == 1) {
-			auto const inverse = series_inverse_newton<Engine, Coefficient>(denominator, count);
+			auto const inverse = atl::detail::series_inverse_newton<Engine, Coefficient>(denominator, count);
 			std::vector<Coefficient> reversed(outer.rbegin(), outer.rend());
-			auto const product = series_product<Engine, Coefficient>(reversed, inverse, count);
+			auto const product = atl::detail::series_product<Engine, Coefficient>(reversed, inverse, count);
 			std::vector<Coefficient> result(numerator_rows);
 			for (std::size_t i = 0; i < numerator_rows; ++i) result[i] = product[count - 1 - i];
 			return result;
 		}
-		auto step = composition_graeffe<Engine, true, Coefficient>({}, denominator, width, count);
+		auto step = atl::detail::composition_graeffe<Engine, true, Coefficient>({}, denominator, width, count);
 		auto const next_rows = (std::min)(count, numerator_rows + denominator.size() / width - 1);
-		auto const adjoint = composition_transpose<Engine, Coefficient>(outer, step.denominator, (width + 1) / 2, next_rows);
-		auto reflected = composition_pack<Coefficient>(denominator, width);
+		auto const adjoint = atl::detail::composition_transpose<Engine, Coefficient>(outer, step.denominator, (width + 1) / 2, next_rows);
+		auto reflected = atl::detail::composition_pack<Coefficient>(denominator, width);
 		for (std::size_t i = 1; i < reflected.size(); i += 2) reflected[i] = -reflected[i];
 		atl_assert(numerator_rows <= composition_work_limit / (2 * width));
 		auto const input_length = (2 * numerator_rows - 1) * width;
@@ -285,19 +283,19 @@ namespace atl::detail {
 			if (!step.spectrum.empty()) {
 				atl_assert(full_length <= step.spectrum.size());
 				reversed.resize(step.spectrum.size());
-				ntt<Engine>(reversed);
+				atl::ntt<Engine>(reversed);
 				for (std::size_t i = 0; i < reversed.size(); ++i) reversed[i] *= step.spectrum[i ^ 1];
-				inverse_ntt<Engine>(reversed);
+				atl::inverse_ntt<Engine>(reversed);
 				is_transformed = true;
 			}
 		}
 		std::vector<Coefficient> product, middle;
 		if (!is_transformed) {
 			if (full_length <= maximum_series_length) {
-				middle = points_middle_product<Engine, Coefficient>(reversed, reflected);
+				middle = atl::detail::points_middle_product<Engine, Coefficient>(reversed, reflected);
 				std::ranges::reverse(middle);
 			} else {
-				product = composition_product<Engine, Coefficient>(reversed, reflected, full_length);
+				product = atl::detail::composition_product<Engine, Coefficient>(reversed, reflected, full_length);
 			}
 		}
 		auto const &full = is_transformed ? reversed : product;
@@ -318,8 +316,8 @@ namespace atl::detail {
 																			  std::span<Coefficient const> inner) {
 		atl_assert(!outer.empty() && !inner.empty() && outer.size() <= maximum_series_length && inner.size() <= maximum_series_length);
 		atl_assert(inner[0] == Coefficient(0));
-		auto const denominator = composition_denominator<Coefficient>(inner, outer.size());
-		auto result = composition_transpose<Engine, Coefficient>(outer, denominator, inner.size(), 1);
+		auto const denominator = atl::detail::composition_denominator<Coefficient>(inner, outer.size());
+		auto result = atl::detail::composition_transpose<Engine, Coefficient>(outer, denominator, inner.size(), 1);
 		std::ranges::reverse(result);
 		return result;
 	}
@@ -341,7 +339,7 @@ namespace atl::detail {
 					for (std::size_t j = 1; j < length - i; ++j) product[i + j] += result[i] * inner[j];
 				result = std::move(product);
 			} else {
-				result = series_product<Engine, Coefficient>(result, inner, length);
+				result = atl::detail::series_product<Engine, Coefficient>(result, inner, length);
 			}
 			result[0] += outer[remaining - 1];
 		}
