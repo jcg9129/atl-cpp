@@ -37,7 +37,7 @@ namespace {
 	int128 leibniz(std::vector<std::vector<int64>> const &a) {
 		std::size_t const n = a.size();
 		std::vector<std::size_t> perm(n);
-		std::ranges::iota(perm, 0);
+		std::iota(perm.begin(), perm.end(), 0); // NOLINT(modernize-use-ranges): Xcode 16.4 lacks ranges::iota.
 		int128 total = 0;
 		do {
 			int128 term = 1;
