@@ -488,7 +488,8 @@ TEST_CASE("polynomial_points: moves and swaps preserve complete trees", "[polyno
 	swap(first, third);
 	CHECK(first.evaluate(V{1, 1}) == V{8});
 	CHECK(third.evaluate(V{1, 1}) == V{2, 3});
-	third = third;
+	Tree const &alias = third; // self-assignment without the compiler's self-assign warning
+	third = alias;
 	CHECK(third.point_count() == 2);
 }
 

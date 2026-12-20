@@ -454,6 +454,9 @@ namespace convolution_audit {
 	void fft(Samples &) {}
 }
 
+// libc++ invokes a transform view's function differently through const iterators; the test needs
+// libstdc++'s distinct const call operator.
+#if defined(__GLIBCXX__)
 TEST_CASE("convolution: const iteration determines coefficient values", "[nt][audit]") {
 	auto const a = std::views::iota(0, 49) | std::views::transform(convolution_audit::ConstValues{});
 	std::vector<atl::uint32> const b(49, 1U << 22);
@@ -466,6 +469,7 @@ TEST_CASE("convolution: const iteration determines coefficient values", "[nt][au
 	REQUIRE(full[48] == convolution_mint(147));
 	REQUIRE(atl::convolution_ntt(modular, ones) == full);
 }
+#endif
 
 TEST_CASE("convolution: mixed range size types compile with assertions", "[nt][audit]") {
 	convolution_audit::Small a;
