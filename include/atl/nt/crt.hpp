@@ -80,18 +80,18 @@ namespace atl {
 	 *         `std::nullopt` when `g` does not divide `c`. `a ≡ c ≡ 0` gives `{0, 1}`.
 	 * @pre `m >= 1` (asserted).
 	 *
-	 * @complexity O(log m)
+	 * @complexity O(log(m + 1))
 	 */
 	template<integral Coefficient, integral Constant, unsigned_integral Modulus>
 	[[nodiscard]] constexpr std::optional<congruence<Modulus>> solve_linear_congruence(
 		Coefficient a, Constant c, Modulus m) {
 		atl_assert(m >= 1);
-		Modulus const ra = reduce_mod(a, m), rc = reduce_mod(c, m);
-		auto const [g, x, _] = extended_gcd(ra, m);
+		Modulus const ra = atl::reduce_mod(a, m), rc = atl::reduce_mod(c, m);
+		auto const [g, x, _] = atl::extended_gcd(ra, m);
 		if (rc % g != 0) return std::nullopt;
-		Modulus const step = m / g;
+		Modulus const step = Modulus(m / g);
 		// ra·x ≡ g (mod m), so (ra/g)·x ≡ 1 (mod m/g)
-		return congruence<Modulus>{mul_mod_unchecked(Modulus(rc / g % step), reduce_mod(x, step), step), step};
+		return congruence<Modulus>{atl::mul_mod_unchecked(Modulus(rc / g % step), atl::reduce_mod(x, step), step), step};
 	}
 
 	/**
@@ -108,25 +108,25 @@ namespace atl {
 	 * @return The class modulo `lcm(m1, m2)`, or `std::nullopt` when the two are
 	 *         inconsistent.
 	 * @pre Both are well-formed (`modulus >= 1`, `residue < modulus`; asserted), and
-	 *      `lcm(m1, m2)` fits `U` (asserted). Use `congruence<uint128>` when a
+	 *      `lcm(m1, m2)` fits `U` for a consistent merge (asserted after the consistency check). Use `congruence<uint128>` when a
 	 *      combined modulus can pass 2^64.
 	 *
-	 * @complexity O(log min(m1, m2))
+	 * @complexity O(log(min(m1, m2) + 1))
 	 */
 	template<unsigned_integral U>
 	[[nodiscard]] constexpr std::optional<congruence<U>> chinese_remainder(
 		congruence<U> const &first, congruence<U> const &second) {
 		detail::assert_congruence(first);
 		detail::assert_congruence(second);
-		auto const [g, inverse_first, _] = extended_gcd(first.modulus, second.modulus);
-		U const difference = sub_mod_unchecked(second.residue, U(first.residue % second.modulus), second.modulus);
+		auto const [g, inverse_first, _] = atl::extended_gcd(first.modulus, second.modulus);
+		U const difference = atl::sub_mod_unchecked(second.residue, U(first.residue % second.modulus), second.modulus);
 		if (difference % g != 0) return std::nullopt;
-		U const step = second.modulus / g;
+		U const step = U(second.modulus / g);
 		atl_assert(first.modulus <= (std::numeric_limits<U>::max)() / step);
 		// first.modulus·inverse_first ≡ g (mod second.modulus), so the multiple of
 		// first.modulus to add is (difference/g)·inverse_first mod step
-		U const k = mul_mod_unchecked(U(difference / g), reduce_mod(inverse_first, step), step);
-		return congruence<U>{first.residue + first.modulus * k, first.modulus * step};
+		U const k = atl::mul_mod_unchecked(U(difference / g), atl::reduce_mod(inverse_first, step), step);
+		return congruence<U>{U(first.residue + first.modulus * k), U(first.modulus * step)};
 	}
 
 	/**
@@ -139,16 +139,19 @@ namespace atl {
 	 * @param congruences Classes to intersect, consumed once.
 	 * @return The class modulo the lcm of all the moduli (`{0, 1}` for an empty
 	 *         list), or `std::nullopt` when the system is inconsistent.
-	 * @pre Every congruence is well-formed and every running lcm fits `U` (asserted).
+	 * @pre Every consumed congruence is well-formed and every consistent running lcm fits `U` (asserted).
 	 *
-	 * @complexity O(k log M) word steps and O(1) storage, M the largest input modulus.
+	 * @complexity O(k log(M + 1)) word steps and O(1) storage, M the largest input modulus.
 	 */
 	template<congruence_range R>
 	[[nodiscard]] constexpr std::optional<std::ranges::range_value_t<R>> chinese_remainder(R &&congruences) {
 		using U = decltype(std::ranges::range_value_t<R>::modulus);
 		congruence<U> combined{0, 1};
-		for (congruence<U> const &c : congruences) {
-			auto const next = chinese_remainder(combined, c);
+		auto it = std::ranges::begin(congruences);
+		auto const last = std::ranges::end(congruences);
+		for (; it != last; ++it) {
+			congruence<U> const c = *it;
+			auto const next = atl::chinese_remainder(combined, c);
 			if (!next) return std::nullopt;
 			combined = *next;
 		}
@@ -181,7 +184,10 @@ namespace atl {
 		atl_assert(target >= 1);
 		std::vector<congruence<U>> system;
 		if constexpr (std::ranges::sized_range<R>) system.reserve(std::ranges::size(congruences));
-		for (congruence<U> const &c : congruences) {
+		auto it = std::ranges::begin(congruences);
+		auto const last = std::ranges::end(congruences);
+		for (; it != last; ++it) {
+			congruence<U> const c = *it;
 			detail::assert_congruence(c);
 			system.push_back(c);
 		}
@@ -194,11 +200,11 @@ namespace atl {
 		for (std::size_t i = 0; i < k; ++i) {
 			U const m = system[i].modulus;
 			U const digit =
-				mul_mod_unchecked(sub_mod_unchecked(system[i].residue, partial[i], m), inverse_mod(product[i], m), m);
+				atl::mul_mod_unchecked(atl::sub_mod_unchecked(system[i].residue, partial[i], m), atl::inverse_mod(product[i], m), m);
 			for (std::size_t j = i + 1; j <= k; ++j) {
 				U const mj = j < k ? system[j].modulus : target;
-				partial[j] = add_mod_unchecked(partial[j], mul_mod_unchecked(U(digit % mj), product[j], mj), mj);
-				product[j] = mul_mod_unchecked(product[j], U(m % mj), mj);
+				partial[j] = atl::add_mod_unchecked(partial[j], atl::mul_mod_unchecked(U(digit % mj), product[j], mj), mj);
+				product[j] = atl::mul_mod_unchecked(product[j], U(m % mj), mj);
 			}
 		}
 		return partial[k];

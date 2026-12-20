@@ -35,7 +35,7 @@ namespace atl {
 	 * @param b Second operand.
 	 * @return The gcd and the Bézout coefficients (see gcd_result).
 	 *
-	 * @complexity O(log min(a, b)) time and O(1) storage.
+	 * @complexity O(1 + log(min(a, b) + 1)) time and O(1) storage.
 	 */
 	template<unsigned_integral U>
 	constexpr gcd_result<U> extended_gcd(U const &a, U const &b) {
@@ -75,7 +75,7 @@ namespace atl {
 	 * @param b Second operand.
 	 * @return The (non-negative, unsigned) gcd and the signed Bézout coefficients.
 	 *
-	 * @complexity O(log min(|a|, |b|)) time and O(1) storage.
+	 * @complexity O(1 + log(min(|a|, |b|) + 1)) time and O(1) storage.
 	 */
 	template<signed_integral S>
 	constexpr gcd_result<traits::make_unsigned_t<S>> extended_gcd(S const &a, S const &b) {
@@ -84,7 +84,7 @@ namespace atl {
 			// Unsigned subtraction represents the magnitude of the signed minimum.
 			return value < 0 ? U(U(0) - U(value)) : U(value);
 		};
-		auto [gcd, x, y] = extended_gcd(safe_abs(a), safe_abs(b));
+		auto [gcd, x, y] = atl::extended_gcd(safe_abs(a), safe_abs(b));
 		if (a < 0) x = S(-x);
 		if (b < 0) y = S(-y);
 		return {gcd, x, y};

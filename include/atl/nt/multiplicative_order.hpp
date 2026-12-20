@@ -2,8 +2,8 @@
 
 /**
  * @file
- * @brief Multiplicative order and primitive roots modulo any `m < 2^64`, without
- *        the discrete-logarithm machinery (baby-step tables, Pohlig–Hellman, CRT).
+ * @brief Multiplicative order modulo any positive `m < 2^64`, and primitive roots
+ *        for prime moduli, without the discrete-logarithm machinery (baby-step tables, Pohlig–Hellman, CRT).
  *
  * The order of `a` is found by stripping primes from the factorization of
  * Carmichael's `λ(m)` while `a` still powers to one. `<atl/nt/discrete_log.hpp>`
@@ -122,14 +122,14 @@ namespace atl {
 					}
 				lambda.push_back({p, e});
 			};
-			for (auto const &[p, e] : factorization(m)) {
+			for (auto const &[p, e] : atl::factorization(m)) {
 				if (p == 2) {
 					raise(2, e == 1 ? 0 : e == 2 ? 1
 												 : e - 2);
 					continue;
 				}
 				raise(p, e - 1);
-				for (auto const &[q, f] : factorization(p - 1)) raise(q, f);
+				for (auto const &[q, f] : atl::factorization(p - 1)) raise(q, f);
 			}
 			std::ranges::sort(lambda, {}, &prime_factor::prime);
 			return lambda;
@@ -141,12 +141,12 @@ namespace atl {
 		 */
 		template<modular_multiplier Engine>
 		constexpr std::vector<prime_factor> order_factorization(Engine const &engine, uint64 a) {
-			std::vector<prime_factor> order = carmichael_factorization(engine.mod());
+			std::vector<prime_factor> order = atl::detail::carmichael_factorization(engine.mod());
 			uint64 n = 1;
 			for (auto const &[p, e] : order)
 				for (uint64 i = 0; i < e; ++i) n *= p;
 			for (auto &[p, e] : order) {
-				while (e > 0 && engine_power(engine, a, n / p) == engine.one()) {
+				while (e > 0 && atl::detail::engine_power(engine, a, n / p) == engine.one()) {
 					n /= p;
 					--e;
 				}
@@ -207,9 +207,9 @@ namespace atl {
 	 *             per candidate; at most `p - 1` candidates are examined.
 	 */
 	[[nodiscard]] constexpr uint64 primitive_root(uint64 p) {
-		atl_assert(is_prime(p));
+		atl_assert(atl::is_prime(p));
 		if (p == 2) return 1;
-		std::vector<prime_factor> const factors = factorization(p - 1);
+		std::vector<prime_factor> const factors = atl::factorization(p - 1);
 		return detail::with_engine(p, [&]<detail::modular_multiplier Engine>(Engine const &engine) {
 			for (uint64 g = 2;; ++g) {
 				uint64 const form = engine.to_form(g);

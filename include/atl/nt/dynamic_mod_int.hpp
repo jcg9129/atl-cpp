@@ -38,7 +38,7 @@ namespace atl {
 	 * @tparam Id Distinguishes independent moduli (default 0).
 	 */
 	template<typename T = uint32, int32 Id = 0>
-		requires traits::is_one_of_v<T, uint32, uint64>
+		requires traits::is_one_of_v<T, uint32, uint64> && std::same_as<T, std::remove_cv_t<T>>
 	class dynamic_mod_int {
 		using reducer = std::conditional_t<sizeof(T) == 8, barrett64, barrett>;
 
@@ -107,7 +107,7 @@ namespace atl {
 					value_ = v < 0 && r != 0 ? T(mod() - r) : r;
 				}
 			} else {
-				value_ = reduce_mod<I, T>(v, mod());
+				value_ = atl::reduce_mod<I, T>(v, mod());
 			}
 		}
 
@@ -132,7 +132,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int &operator+=(dynamic_mod_int const &rhs) {
-			value_ = add_mod_unchecked<T>(value_, rhs.value_, mod());
+			value_ = atl::add_mod_unchecked<T>(value_, rhs.value_, mod());
 			return *this;
 		}
 
@@ -141,7 +141,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int &operator-=(dynamic_mod_int const &rhs) {
-			value_ = sub_mod_unchecked<T>(value_, rhs.value_, mod());
+			value_ = atl::sub_mod_unchecked<T>(value_, rhs.value_, mod());
 			return *this;
 		}
 
@@ -170,7 +170,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int inverse() const {
-			return dynamic_mod_int::unchecked(inverse_mod(value_, mod()));
+			return dynamic_mod_int::unchecked(atl::inverse_mod(value_, mod()));
 		}
 
 		/**
@@ -251,7 +251,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int operator-() const {
-			return dynamic_mod_int::unchecked(neg_mod(value_, mod()));
+			return dynamic_mod_int::unchecked(atl::neg_mod(value_, mod()));
 		}
 
 		/**
@@ -264,7 +264,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int &operator++() {
-			value_ = incr_mod<T>(value_, mod());
+			value_ = atl::incr_mod<T>(value_, mod());
 			return *this;
 		}
 
@@ -283,7 +283,7 @@ namespace atl {
 		 * @note Not constexpr (reads the shared runtime modulus).
 		 */
 		dynamic_mod_int &operator--() {
-			value_ = decr_mod<T>(value_, mod());
+			value_ = atl::decr_mod<T>(value_, mod());
 			return *this;
 		}
 

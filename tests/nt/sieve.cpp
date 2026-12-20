@@ -9,6 +9,7 @@
 #include <numeric>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "../graph/copy_failure_test_support.hpp"
 
 using atl::int32;
 using atl::int64;
@@ -26,20 +27,20 @@ TEST_CASE("Prime ranges", "[sieve]") {
 }
 
 TEST_CASE("sieve primes and is_prime", "[sieve]") {
-	std::size_t const N = 1000;
-	atl::sieve sv(N);
+	std::size_t const bound = 1000;
+	atl::sieve sv(bound);
 
-	REQUIRE(sv.primes() == atl::prime_range(N));
-	for (std::size_t i = 0; i < N; ++i) {
+	REQUIRE(sv.primes() == atl::prime_range(bound));
+	for (std::size_t i = 0; i < bound; ++i) {
 		REQUIRE(sv.is_prime(i) == atl::is_prime(i));
 	}
 }
 
 TEST_CASE("sieve factorization matches factorization", "[sieve]") {
-	std::size_t const N = 2000;
-	atl::sieve sv(N);
+	std::size_t const bound = 2000;
+	atl::sieve sv(bound);
 
-	for (std::size_t i = 1; i < N; ++i) {
+	for (std::size_t i = 1; i < bound; ++i) {
 		REQUIRE(std::ranges::equal(sv.factorization(i), atl::factorization(i)));
 		if (i >= 2) REQUIRE(sv.min_prime_factor(i) == atl::factorization(i).front().prime);
 
@@ -50,10 +51,10 @@ TEST_CASE("sieve factorization matches factorization", "[sieve]") {
 }
 
 TEST_CASE("sieve divisors", "[sieve]") {
-	std::size_t const N = 1000;
-	atl::sieve sv(N);
+	std::size_t const bound = 1000;
+	atl::sieve sv(bound);
 
-	for (std::size_t i = 1; i < N; ++i) {
+	for (std::size_t i = 1; i < bound; ++i) {
 		auto divs = sv.divisors(i);
 
 		REQUIRE(std::ranges::is_sorted(divs));
@@ -116,5 +117,49 @@ TEST_CASE("sieve contenders agree with the linear table oracle", "[sieve]") {
 		atl::sieve const table(n);
 		REQUIRE(atl::experimental::sieve_info_by_least_prime_comparison(n) == atl::sieve_info(n));
 		REQUIRE(atl::experimental::prime_range_by_unsegmented_sieve(n) == table.primes());
+	}
+}
+
+// NOLINTBEGIN(bugprone-use-after-move): moved-from state and reuse are public contracts
+TEST_CASE("sieve copy assignment and moved-from reuse preserve prime information", "[sieve]") {
+	atl::sieve a(0), b(100);
+	a = b;
+	REQUIRE(a.size() == 100);
+	REQUIRE(a.primes() == b.primes());
+	auto const &self = a;
+	a = self;
+	REQUIRE(a.primes() == b.primes());
+	auto c = std::move(a);
+	REQUIRE(a.size() == 0);
+	REQUIRE(a.primes().empty());
+	a = atl::sieve(20);
+	REQUIRE(a.is_prime(19));
+	c = std::move(a);
+	REQUIRE(a.size() == 0);
+	REQUIRE(a.primes().empty());
+	REQUIRE(c.is_prime(19));
+}
+
+// NOLINTEND(bugprone-use-after-move)
+
+TEST_CASE("sieve copy allocation failures keep both tables consistent", "[sieve]") {
+	atl::sieve const source(100), expected(20);
+	for (std::size_t failure = 0; failure < 2; ++failure) {
+		atl::sieve target(20);
+		bool failed = false;
+		graph_copy_test::allocations_before_failure = failure;
+		try {
+			target = source;
+		} catch (std::bad_alloc const &) {
+			failed = true;
+		}
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE(failed);
+		REQUIRE(target.size() == expected.size());
+		REQUIRE(target.primes() == expected.primes());
+		REQUIRE(target.is_prime(19));
+		target = source;
+		REQUIRE(target.size() == source.size());
+		REQUIRE(target.primes() == source.primes());
 	}
 }

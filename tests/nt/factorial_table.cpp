@@ -7,6 +7,7 @@
 #include <limits>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "../graph/copy_failure_test_support.hpp"
 
 static_assert(atl::static_prime_mod_int<atl::mod_int32<2>>);
 static_assert(atl::static_prime_mod_int<atl::mod_int32<998244353>>);
@@ -106,4 +107,56 @@ TEST_CASE("factorial_table: asserted extension boundaries", "[factorial_table]")
 	CHECK(atl_test::aborts([&] { table.extend((std::numeric_limits<std::size_t>::max)()); }));
 	atl::factorial_table<atl::mod_int64<18446744073709551557ull>> wide(2);
 	CHECK(atl_test::aborts([&] { wide.extend((std::numeric_limits<std::size_t>::max)()); }));
+}
+
+// NOLINTBEGIN(bugprone-use-after-move): moved-from state and reuse are public contracts
+TEST_CASE("factorial table move resets entry zero and supports reuse", "[factorial_table]") {
+	using field = atl::mod_int32<17>;
+	atl::factorial_table<field> a(6);
+	auto b = std::move(a);
+	REQUIRE(b.maximum_index() == 6);
+	REQUIRE(a.maximum_index() == 0);
+	REQUIRE(a.factorial(0) == field(1));
+	REQUIRE(a.inverse_factorial(0) == field(1));
+	REQUIRE(a.binomial(0, 0) == field(1));
+	a.extend(4);
+	REQUIRE(a.factorial(4) == field(24));
+	a = b;
+	REQUIRE(a.maximum_index() == 6);
+	auto const &self = a;
+	a = self;
+	REQUIRE(a.binomial(6, 2) == field(15));
+	atl::factorial_table<field> c(2);
+	c = std::move(a);
+	REQUIRE(c.maximum_index() == 6);
+	REQUIRE(a.maximum_index() == 0);
+	a.extend(3);
+	REQUIRE(a.binomial(3, 1) == field(3));
+}
+
+// NOLINTEND(bugprone-use-after-move)
+
+TEST_CASE("factorial table copy allocation failures preserve all three tables", "[factorial_table]") {
+	using field = atl::mod_int32<17>;
+	atl::factorial_table<field> const source(8);
+	for (std::size_t failure = 0; failure < 3; ++failure) {
+		atl::factorial_table<field> target(3);
+		bool failed = false;
+		graph_copy_test::allocations_before_failure = failure;
+		try {
+			target = source;
+		} catch (std::bad_alloc const &) {
+			failed = true;
+		}
+		graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+		REQUIRE(failed);
+		REQUIRE(target.maximum_index() == 3);
+		REQUIRE(target.factorial(3) == field(6));
+		REQUIRE(target.inverse_factorial(3) * field(6) == field(1));
+		REQUIRE(target.inverse_integer(3) * field(3) == field(1));
+		target.extend(5);
+		REQUIRE(target.binomial(5, 2) == field(10));
+		target = source;
+		REQUIRE(target.binomial(8, 2) == field(28));
+	}
 }

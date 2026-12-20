@@ -28,7 +28,7 @@ constexpr std::vector<uint32> divisor_count_range(std::size_t n);
 constexpr std::vector<uint64> divisor_sum_range(std::size_t n);
 ```
 
-`fn(p,e,v,pre)` returns `f(p^e)` with `v=p^e`. `pre` has size `n`, but only
+`fn(p,e,v,pre)` receives three `uint64` values and a const table reference, and returns `f(p^e)` with `v=p^e`. `pre` has size `n`, but only
 entries below `v` may be read. Callbacks are invoked as lvalues through `std::invoke_r`:
 mutable/captured callables, const callables and reference wrappers are accepted.
 `R` is default-initializable and copyable, directly constructible from 1, with
@@ -38,10 +38,12 @@ multiplication convertible to `R` (checked by `detail::multiplicative_value`).
 template<detail::multiplicative_value R>
     requires requires(R const &a, uint64 v) {
         R(v);
+        requires(!std::is_reference_v<decltype(a - 1)>
+                     || std::convertible_to<decltype(a - 1), std::decay_t<decltype(a - 1)>>);
         { a + 1 } -> std::convertible_to<R>;
         { a - 1 } -> std::convertible_to<R>;
-        power(R(v), uint64(0));
-        requires requires(decltype(a - 1) &prime_power_step) {
+        atl::power(R(v), uint64(0));
+        requires requires(std::decay_t<decltype(a - 1)> &prime_power_step) {
             { a * prime_power_step + 1 } -> std::convertible_to<R>;
         };
     }

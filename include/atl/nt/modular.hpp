@@ -56,7 +56,7 @@ namespace atl {
 	 * @param m Positive modulus.
 	 * @return The reduced result in `[0, m)`.
 	 * @pre `a < m` and `b < m`.
-	 * @complexity O(log b)
+	 * @complexity O(log(b + 1))
 	 * @tparam T Unsigned integral residue and modulus type.
 	 */
 	template<unsigned_integral T>
@@ -65,8 +65,8 @@ namespace atl {
 		atl_assert(b < m);
 		T result = 0;
 		while (b > 0) {
-			if (b & 1) result = add_mod_unchecked(result, a, m);
-			a = add_mod_unchecked(a, a, m);
+			if (b & 1) result = atl::add_mod_unchecked(result, a, m);
+			a = atl::add_mod_unchecked(a, a, m);
 			b >>= 1;
 		}
 		return result;
@@ -84,7 +84,7 @@ namespace atl {
 	 * @return The reduced result in `[0, m)`.
 	 * @pre `a < m` and `b < m`.
 	 *
-	 * @complexity O(1) with a wider type (native or software), otherwise O(log b)
+	 * @complexity O(1) with a wider type (native or software), otherwise O(log(b + 1))
 	 * @tparam T Unsigned integral residue and modulus type.
 	 */
 	template<unsigned_integral T>
@@ -95,7 +95,7 @@ namespace atl {
 			using W = traits::widen_mul_type_t<T>;
 			return T(W(a) * W(b) % W(m));
 		} else {
-			return mul_mod_binary(a, b, m);
+			return atl::mul_mod_binary(a, b, m);
 		}
 	}
 
@@ -152,7 +152,7 @@ namespace atl {
 		 * @complexity O(1)
 		 */
 		constexpr uint128 mulhi_u128(uint128 a, uint128 b) {
-			auto const product = multiply_high_wide({uint64(a), uint64(a >> 64)}, {uint64(b), uint64(b >> 64)});
+			auto const product = atl::detail::multiply_high_wide({uint64(a), uint64(a >> 64)}, {uint64(b), uint64(b >> 64)});
 			return (uint128(product.high) << 64) | product.low;
 		}
 	}
@@ -241,9 +241,9 @@ namespace atl {
 	 */
 	template<unsigned_integral T>
 	constexpr inline T add_mod(T a, T b, T m) {
-		a = reduce_mod(a, m);
-		b = reduce_mod(b, m);
-		return add_mod_unchecked(a, b, m);
+		a = atl::reduce_mod(a, m);
+		b = atl::reduce_mod(b, m);
+		return atl::add_mod_unchecked(a, b, m);
 	}
 
 	/**
@@ -258,15 +258,15 @@ namespace atl {
 	 */
 	template<unsigned_integral T>
 	constexpr inline T sub_mod(T a, T b, T m) {
-		a = reduce_mod(a, m);
-		b = reduce_mod(b, m);
-		return sub_mod_unchecked(a, b, m);
+		a = atl::reduce_mod(a, m);
+		b = atl::reduce_mod(b, m);
+		return atl::sub_mod_unchecked(a, b, m);
 	}
 
 	/**
 	 * @brief Multiply two values modulo m, reducing the operands first.
 	 * @pre `m > 0` (asserted).
-	 * @complexity O(1) with a wider type, otherwise O(log b)
+	 * @complexity O(1) with a wider type, otherwise O(log(b + 1))
 	 * @tparam T Unsigned integral residue and modulus type.
 	 * @param a First operand, reduced internally.
 	 * @param b Second operand, reduced internally.
@@ -275,9 +275,9 @@ namespace atl {
 	 */
 	template<unsigned_integral T>
 	constexpr inline T mul_mod(T a, T b, T m) {
-		a = reduce_mod(a, m);
-		b = reduce_mod(b, m);
-		return mul_mod_unchecked(a, b, m);
+		a = atl::reduce_mod(a, m);
+		b = atl::reduce_mod(b, m);
+		return atl::mul_mod_unchecked(a, b, m);
 	}
 
 	/**
@@ -286,7 +286,7 @@ namespace atl {
 	 * `base` is reduced first, so any value is accepted.
 	 *
 	 * @pre `m > 0` (asserted).
-	 * @complexity O(log exp) modular multiplications; each is O(1) with a wider type, otherwise O(log m).
+	 * @complexity O(log(exp + 1)) modular multiplications; each is O(1) with a wider type, otherwise O(log(m + 1)).
 	 * @tparam T Unsigned integral residue and modulus type.
 	 * @param base Value to exponentiate, reduced internally.
 	 * @param exp Nonnegative exponent.
@@ -299,8 +299,8 @@ namespace atl {
 		T result = T(1 % m);
 		base %= m;
 		while (exp > 0) {
-			if (exp & 1) result = mul_mod_unchecked(result, base, m);
-			base = mul_mod_unchecked(base, base, m);
+			if (exp & 1) result = atl::mul_mod_unchecked(result, base, m);
+			base = atl::mul_mod_unchecked(base, base, m);
 			exp >>= 1;
 		}
 		return result;
@@ -358,7 +358,7 @@ namespace atl {
 	 * @brief Modular multiplicative inverse of `v` modulo `m`, via the extended GCD.
 	 * @pre `m > 0` and `gcd(v, m) == 1` (asserted).
 	 * @return The unique value in [0, m) whose product with `v` is `1` modulo m.
-	 * @complexity O(log m)
+	 * @complexity O(log(m + 1))
 	 * @tparam T Unsigned integral residue and modulus type.
 	 * @param v Value to invert; need not be reduced.
 	 * @param m Positive modulus.
@@ -366,8 +366,8 @@ namespace atl {
 	template<unsigned_integral T>
 	constexpr inline T inverse_mod(T v, T m) {
 		atl_assert(m > 0);
-		auto [g, x, _] = extended_gcd(v, m);
+		auto [g, x, _] = atl::extended_gcd(v, m);
 		atl_assert(g == 1);
-		return reduce_mod(x, m);
+		return atl::reduce_mod(x, m);
 	}
 }

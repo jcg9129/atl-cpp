@@ -14,7 +14,7 @@ when it depends on runtime state or cannot be constructed as `Base(1)`.
 
 ```cpp
 template<typename Base, unsigned_integral Exponent>
-    requires requires(Base b) {
+    requires std::move_constructible<Base> && requires(Base b) {
         { b * b } -> std::convertible_to<Base>;
         b = b * b;
         Base(std::move(b));
@@ -22,7 +22,7 @@ template<typename Base, unsigned_integral Exponent>
 constexpr Base power(Base base, Exponent exp, Base identity);
 
 template<typename Base, unsigned_integral Exponent>
-    requires requires(Base b) {
+    requires std::move_constructible<Base> && requires(Base b) {
         { b * b } -> std::convertible_to<Base>;
         b = b * b;
         Base(std::move(b));
@@ -39,7 +39,7 @@ their product supports the stated expressions.
 
 ## Complexity
 
-O(log exp) multiplications and O(1) auxiliary `Base` objects. The cost
+O(log(exp+1)) multiplications and O(1) auxiliary `Base` objects. The cost
 of one multiplication depends on `Base`.
 
 ## Preconditions

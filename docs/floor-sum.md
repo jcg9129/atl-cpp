@@ -37,13 +37,14 @@ Monoid. Calls use `std::invoke_r`, including reference wrappers and member point
 
 `first_residue_in_range` returns the least nonnegative x with
 `lo <= (a*x+b) mod m <= hi`, or nullopt; a and b are reduced internally.
-Any solution is below m, since residues repeat with period m/gcd(a,m).
+When a solution exists, the least nonnegative solution is below m/gcd(a,m),
+and therefore below m. Other solutions may be larger.
 
 ## Complexity
 
-Floor sum: O(log m) wide-arithmetic steps and O(1) storage. Staircase products:
+Floor sum: O(log(m+1)) wide-arithmetic steps and O(1) storage. Staircase products:
 O(log(2+max(m,a,n))+log(2+b/m)) applications of op and O(1) Monoid objects.
-First residue: O(log m) wide-arithmetic steps and recursion storage. These bounds
+First residue: O(log(m+1)) wide-arithmetic steps and recursion storage. These bounds
 count fixed-width wide arithmetic as constant cost, including software uint128.
 
 ## Preconditions

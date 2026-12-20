@@ -40,22 +40,22 @@ wide arithmetic.
 
 ```cpp
 template<unsigned_integral T, T Mod>
-    requires(Mod > 0)
+    requires(Mod > 0) && std::same_as<T, std::remove_cv_t<T>>
 class mod_int;
 template<uint32 Mod> using mod_int32 = mod_int<uint32, Mod>;
 template<uint64 Mod> using mod_int64 = mod_int<uint64, Mod>;
 
 template<typename T = uint32, int32 Id = 0>
-    requires traits::is_one_of_v<T, uint32, uint64>
+    requires traits::is_one_of_v<T, uint32, uint64> && std::same_as<T, std::remove_cv_t<T>>
 class dynamic_mod_int;
 template<int32 Id = 0> using dynamic_mod_int32 = dynamic_mod_int<uint32, Id>;
 template<int32 Id = 0> using dynamic_mod_int64 = dynamic_mod_int<uint64, Id>;
 ```
 
-`T` is the residue type. `Mod` must be positive and may use its entire type range.
+`T` is the cv-unqualified residue type. `Mod` must be positive and may use its entire type range.
 Each `(T, Id)` dynamic specialization owns an independent shared modulus, initially
-1. Dynamic value methods belong to the runtime modulus domain and are not constexpr;
-the defaulted zero constructor can be constant-evaluated. Static
+1. Dynamic operations that access the shared modulus cannot be constant-evaluated.
+The defaulted zero constructor, `value()`, equality and unary `+` can be. Static
 methods are constexpr except stream I/O.
 
 | Static member signature | Meaning |
@@ -114,9 +114,9 @@ still require units; these types do not imply that the modulus is prime.
 
 One residue of storage per value, with O(1) shared reducer storage for a dynamic
 type. Operations through 64 bits take O(1) fixed-width arithmetic, except inverse
-and division use O(log m) Euclidean steps and power uses O(log exp) modular
-multiplications. Static 128-bit multiplication takes O(log m) additions, so its
-power takes O(log exp * log m). Construction and form conversion use bounded
+and division use O(log(m+1)) Euclidean steps and power uses O(log(exp+1)) modular
+multiplications. Static 128-bit multiplication takes O(log(m+1)) additions, so its
+power takes O(1 + log(exp+1) · log(m+1)). Construction and form conversion use bounded
 fixed-width operations. Stream operations depend on the number of characters.
 
 ### Preconditions
@@ -217,7 +217,7 @@ including 128-bit ones; `montgomery` accepts odd moduli in types through 64 bits
 | `value_type one()` | Engine representation of `1 % Mod` |
 
 `static_modulus::is_mersenne` is a static constexpr bool: it identifies `2^k-1`
-strictly below the full width. Montgomery uses `wide = traits::widen_mul_type_t<value_type>`
+for `2 <= k` strictly below the full width; modulus 1 is excluded. Montgomery uses `wide = traits::widen_mul_type_t<value_type>`
 for the following parameter descriptions; the alias itself is private.
 
 | Montgomery signature | Range / requirement |
@@ -234,8 +234,8 @@ reduce them modulo `Mod` to tighten. The requires-clause limits lazy moduli to
 ### Complexity
 
 O(1) storage and tight arithmetic through 64 bits. Static 128-bit multiplication
-uses O(log Mod) additions; Montgomery lazy functions take O(1). Power takes
-O(log exp) modular multiplications and inverse takes O(log Mod) Euclidean steps.
+uses O(log(Mod+1)) additions; Montgomery lazy functions take O(1). Power takes
+O(log(exp+1)) modular multiplications and inverse takes O(log(Mod+1)) Euclidean steps.
 
 ### Preconditions
 
@@ -269,7 +269,7 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 
 `benchmarks/nt/static_modulus.cpp` compares the same chain length across
 reciprocal, Mersenne-fold, runtime-modulus and by-wide-remainder paths. Two
-additional rows sum 10^5 modular powers with exponent `e | (1 << 40)` to compare
+additional rows sum 10^5 modular powers with exponent `e | (atl::uint64(1) << 40)` to compare
 64-bit integer spellings. Same CPU, compiler, build, date, sampling and common
 flags; milliseconds:
 
@@ -350,8 +350,8 @@ of their modulus type, including `2^32-1` and `2^64-1`.
 O(1) storage. Reduction, addition, subtraction, negation and increment/decrement
 use O(1) fixed-width operations. Widening multiplication is O(1) through 64 bits,
 using native or software uint128. `mul_mod_binary` and 128-bit `mul_mod` take
-O(log b) additions. Power takes O(log exp) modular multiplications; inverse takes
-O(log m) Euclidean steps. Reducer setup and multiplication take O(1).
+O(log(b+1)) additions. Power takes O(log(exp+1)) modular multiplications; inverse takes
+O(log(m+1)) Euclidean steps. Reducer setup and multiplication take O(1).
 
 ### Preconditions
 

@@ -37,7 +37,7 @@ namespace {
 	int128 leibniz(std::vector<std::vector<int64>> const &a) {
 		std::size_t const n = a.size();
 		std::vector<std::size_t> perm(n);
-		std::iota(perm.begin(), perm.end(), 0);
+		std::iota(perm.begin(), perm.end(), 0); // NOLINT(modernize-use-ranges): Xcode 16.4 lacks ranges::iota.
 		int128 total = 0;
 		do {
 			int128 term = 1;
@@ -254,4 +254,37 @@ TEST_CASE("gaussian elimination: full-width modular residues", "[gaussian_elimin
 	using wide = atl::mod_int<atl::uint128, atl::uint128(1) << 100>;
 	atl::matrix<wide> const w{{wide((atl::uint128(1) << 90) + 7), 1}, {3, 1}};
 	CHECK(atl::determinant_any_modulus(w) == wide((atl::uint128(1) << 90) + 4));
+}
+
+TEST_CASE("floating skipped columns are cleared before later pivots", "[gaussian]") {
+	atl::matrix<double> const example{{0.5, 8.0}};
+	auto const solution = atl::solve_linear_system(example, std::vector<double>{0}, 0.5);
+	REQUIRE(solution.null_space.rows() == 1);
+	REQUIRE(solution.null_space(0, 0) == 1);
+	REQUIRE(solution.null_space(0, 1) == 0);
+	REQUIRE(std::abs(0.5 * solution.null_space(0, 0) + 8 * solution.null_space(0, 1)) <= 0.5);
+
+	std::mt19937_64 rng(1931); // NOLINT(bugprone-random-generator-seed): reproducible regression
+	for (int trial = 0; trial < 100; ++trial) {
+		atl::matrix<double> a(4, 6);
+		// Two independent rows, duplicated below; near-zero columns precede both pivots.
+		for (uint32 i = 0; i < 2; ++i) {
+			a(i, 0) = double(int(rng() % 101) - 50) * 1e-12;
+			a(i, 1) = i == 0 ? 8.0 : 0.0;
+			a(i, 2) = double(int(rng() % 101) - 50) * 1e-12;
+			a(i, 3) = i == 1 ? 16.0 : 0.0;
+			a(i, 4) = double(int(rng() % 11) - 5);
+			a(i, 5) = double(int(rng() % 11) - 5);
+			for (uint32 j = 0; j < 6; ++j) a(i + 2, j) = a(i, j);
+		}
+		auto const result = atl::solve_linear_system(a, std::vector<double>(4), 1e-9);
+		REQUIRE(result.is_solvable);
+		REQUIRE(result.null_space.rows() == 4);
+		for (uint32 k = 0; k < result.null_space.rows(); ++k)
+			for (uint32 i = 0; i < a.rows(); ++i) {
+				double residual = 0;
+				for (uint32 j = 0; j < a.columns(); ++j) residual += a(i, j) * result.null_space(k, j);
+				REQUIRE(std::abs(residual) < 1e-9);
+			}
+	}
 }

@@ -26,7 +26,10 @@ namespace atl {
 			prefixes.reserve(size);
 		}
 		Coefficient product(1);
-		for (auto const &value : values) {
+		auto it = std::ranges::begin(values);
+		auto const last = std::ranges::end(values);
+		for (; it != last; ++it) {
+			auto const &value = *it;
 			atl_assert(value != Coefficient(0));
 			prefixes.push_back(product);
 			product *= value;

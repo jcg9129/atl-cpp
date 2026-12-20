@@ -65,7 +65,7 @@ namespace atl {
 			uint64 step_, giant_, order_, max_giant_step_;
 
 			static constexpr std::size_t table_size(uint64 order) {
-				uint64 const count = ceil_sqrt(order);
+				uint64 const count = atl::detail::ceil_sqrt(order);
 				atl_assert(count <= (std::numeric_limits<std::size_t>::max)());
 				return static_cast<std::size_t>(count);
 			}
@@ -77,7 +77,7 @@ namespace atl {
 			 * @complexity O(sqrt(order)) multiplications and insertions
 			 */
 			bsgs_table(Engine const &engine, uint64 base, uint64 order)
-				: engine_(engine), baby_(table_size(order)), step_(ceil_sqrt(order)), order_(order),
+				: engine_(engine), baby_(table_size(order)), step_(atl::detail::ceil_sqrt(order)), order_(order),
 				  max_giant_step_((order - 1) / step_) {
 				// baby indices are uint32: step_ <= 2^32 since order < 2^64
 				atl_assert(step_ <= (uint64(1) << 32));
@@ -87,7 +87,7 @@ namespace atl {
 					power = engine.mul(power, base);
 				}
 				// power = base^step_; the giant stride divides by it
-				giant_ = engine.to_form(inverse_mod(engine.from_form(power), engine.mod()));
+				giant_ = engine.to_form(atl::inverse_mod(engine.from_form(power), engine.mod()));
 			}
 
 			/**
@@ -115,7 +115,7 @@ namespace atl {
 		 */
 		template<modular_multiplier Engine>
 		std::optional<uint64> pohlig_hellman(Engine const &engine, uint64 a, uint64 t) {
-			std::vector<prime_factor> const order = order_factorization(engine, a);
+			std::vector<prime_factor> const order = atl::detail::order_factorization(engine, a);
 			uint64 n = 1;
 			for (auto const &[q, e] : order)
 				for (uint64 i = 0; i < e; ++i) n *= q;
@@ -123,27 +123,27 @@ namespace atl {
 			for (auto const &[q, e] : order) {
 				uint64 q_power = 1;
 				for (uint64 i = 0; i < e; ++i) q_power *= q;
-				uint64 const h = engine_power(engine, a, n / q_power);	   // order q^e
-				uint64 const s = engine_power(engine, t, n / q_power);	   // in <h> if t in <a>
-				uint64 const gamma = engine_power(engine, h, q_power / q); // order q
-				uint64 const h_inverse = engine.to_form(inverse_mod(engine.from_form(h), engine.mod()));
+				uint64 const h = atl::detail::engine_power(engine, a, n / q_power);		// order q^e
+				uint64 const s = atl::detail::engine_power(engine, t, n / q_power);		// in <h> if t in <a>
+				uint64 const gamma = atl::detail::engine_power(engine, h, q_power / q); // order q
+				uint64 const h_inverse = engine.to_form(atl::inverse_mod(engine.from_form(h), engine.mod()));
 				bsgs_table<Engine> const table(engine, gamma, q);
 				// x = d_0 + d_1·q + … ; digit k from (s·h^-x)^(q^(e-1-k)) = gamma^d_k
 				uint64 x = 0, digit_weight = 1, shift = engine.one(); // shift = h^-x
 				for (uint64 k = 0; k < e; ++k) {
-					uint64 const c = engine_power(engine, engine.mul(s, shift), q_power / q / digit_weight);
+					uint64 const c = atl::detail::engine_power(engine, engine.mul(s, shift), q_power / q / digit_weight);
 					auto const d = table.log(c);
 					if (!d) return std::nullopt;
 					x += *d * digit_weight;
-					shift = engine.mul(shift, engine_power(engine, h_inverse, *d * digit_weight));
+					shift = engine.mul(shift, atl::detail::engine_power(engine, h_inverse, *d * digit_weight));
 					digit_weight *= q;
 				}
 				pieces.push_back({x, q_power});
 			}
-			auto const joined = chinese_remainder(pieces);
+			auto const joined = atl::chinese_remainder(pieces);
 			atl_assert(joined.has_value()); // coprime moduli are always consistent
 			uint64 const y = joined->residue;
-			if (engine_power(engine, a, y) != t) return std::nullopt;
+			if (atl::detail::engine_power(engine, a, y) != t) return std::nullopt;
 			return y;
 		}
 
@@ -165,7 +165,7 @@ namespace atl {
 			uint64 power = 1 % m;
 			for (uint64 x = 0; x < 64; ++x) {
 				if (power == b) return x;
-				power = mul_mod_unchecked(power, a, m);
+				power = atl::mul_mod_unchecked(power, a, m);
 			}
 			// x >= 64 >= the number of reduction steps below
 			uint64 shift = 0, coefficient = 1 % m;
@@ -173,11 +173,11 @@ namespace atl {
 				if (b % g != 0) return std::nullopt;
 				m /= g;
 				b /= g;
-				coefficient = mul_mod_unchecked(coefficient % m, (a / g) % m, m);
+				coefficient = atl::mul_mod_unchecked(coefficient % m, (a / g) % m, m);
 				++shift;
 			}
 			// coefficient·a^(x - shift) ≡ b (mod m); the coefficient is a unit
-			uint64 const target = mul_mod_unchecked(b % m, inverse_mod(coefficient % m, m), m);
+			uint64 const target = atl::mul_mod_unchecked(b % m, atl::inverse_mod(coefficient % m, m), m);
 			auto const y = solve(a % m, target, m);
 			if (!y) return std::nullopt;
 			return *y + shift;

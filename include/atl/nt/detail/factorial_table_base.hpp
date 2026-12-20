@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace atl {
@@ -27,9 +28,37 @@ namespace atl {
 		/**
 		 * @brief Build every entry for indices `0..maximum_index` with one inversion.
 		 * @param maximum_index Largest queryable index.
-		 * @pre `maximum_index < Coefficient::mod()`, because p! is zero and cannot be inverted (asserted).
+		 * @pre `maximum_index < Coefficient::mod()`, because p! is zero and cannot be inverted, and
+		 *      `maximum_index < std::vector<Coefficient>::max_size()` (asserted when the table grows).
 		 */
 		explicit constexpr factorial_table(std::size_t maximum_index) { extend(maximum_index); }
+
+		/** @brief Copy all three tables. */
+		constexpr factorial_table(factorial_table const &) = default;
+
+		/** @brief Move in constant time, leaving entry zero in the source; its replacement storage may allocate. */
+		constexpr factorial_table(factorial_table &&other) { this->swap(other); } // NOLINT(performance-noexcept-move-constructor): replacement entry-zero vectors allocate
+
+		/** @brief Copy with a consistent state if allocation fails. */
+		constexpr factorial_table &operator=(factorial_table const &other) {
+			factorial_table copy(other);
+			this->swap(copy);
+			return *this;
+		}
+
+		/** @brief Move in constant time, leaving entry zero in the source; its replacement storage may allocate. */
+		constexpr factorial_table &operator=(factorial_table &&other) { // NOLINT(performance-noexcept-move-constructor): replacement entry-zero vectors allocate
+			factorial_table moved(std::move(other));
+			this->swap(moved);
+			return *this;
+		}
+
+		/** @brief Exchange all table storage in constant time. */
+		constexpr void swap(factorial_table &other) noexcept {
+			factorials_.swap(other.factorials_);
+			inverse_factorials_.swap(other.inverse_factorials_);
+			inverse_integers_.swap(other.inverse_integers_);
+		}
 
 		/**
 		 * @brief Ensure every entry for indices `0..maximum_index` exists; a smaller index changes nothing.

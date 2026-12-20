@@ -48,16 +48,18 @@ an empty range returns `{0,1}`. Garner returns the canonical solution in
 
 ## Complexity
 
-Linear solving: O(log m). Pair intersection: O(log min(m1,m2)). A k-class fold:
-O(k log M), where M is the largest input modulus, O(1) auxiliary class objects.
+Linear solving: O(log(m+1)). Pair intersection: O(log(min(m1,m2)+1)). A k-class fold:
+O(k log(M+1)), where M is the largest input modulus, O(1) auxiliary class objects.
 Garner: O(k^2) modular products plus k inverses, O(k) allocated storage.
 These count arithmetic operations; wide modular products may take binary steps.
 
 ## Preconditions
 
-Asserted: positive m and target, canonical input classes, each running lcm fits U,
+Asserted: positive m and target, consumed input classes are canonical, each
+consistent running merge has an lcm that fits U,
 and Garner's moduli are pairwise coprime (checked through its inverses). Garner
-never forms their product. Use `congruence<atl::uint128>` if a merged modulus
+never forms their product. Inconsistent merges return before the lcm-fit check;
+a range fold stops consuming classes at the first inconsistency. Use `congruence<atl::uint128>` if a merged modulus
 exceeds uint64. Allocation failures propagate.
 
 ## Measured performance

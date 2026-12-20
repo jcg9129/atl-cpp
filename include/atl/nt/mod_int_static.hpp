@@ -43,7 +43,7 @@ namespace atl {
 	 * @tparam Mod The modulus of the modular integer (positive).
 	 */
 	template<unsigned_integral T, T Mod>
-		requires(Mod > 0)
+		requires(Mod > 0) && std::same_as<T, std::remove_cv_t<T>>
 	class mod_int {
 		T value_;
 		using mod_ops = modulus_engine<Mod>;
@@ -72,7 +72,7 @@ namespace atl {
 		 */
 		template<integral I>
 		constexpr mod_int(I v) { // NOLINT(google-explicit-constructor): integers convert, as for built-in arithmetic
-			value_ = mod_ops::to_form(reduce_mod<I, T>(v, mod()));
+			value_ = mod_ops::to_form(atl::reduce_mod<I, T>(v, mod()));
 		}
 
 		/**

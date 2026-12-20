@@ -64,7 +64,8 @@ concept static_prime_mod_int = /* static_mod_int, prime modulus that fits in 64 
 template<typename Range>
 concept prime_mod_int_range = /* input_range<Range const> of static_prime_mod_int */;
 
-template<std::ranges::input_range Range>
+template<typename Range>
+    requires std::ranges::input_range<Range const>
 using series_coefficient_t = std::ranges::range_value_t<Range const>;
 
 inline constexpr std::size_t maximum_series_length = std::size_t{1} << 22;
@@ -139,7 +140,7 @@ constexpr std::optional<Coefficient> square_root_mod(Coefficient value);
 | `batch_inverse(values)` | elementwise inverses in input order; empty input gives empty output | `O(m)` and one inversion |
 | `series_derivative(values)` | `max(m - 1, 0)` coefficients; degrees are taken in the field | `O(m)` |
 | `series_integral(values)` | `m + 1` coefficients with constant term zero; `{0}` for empty input | `O(m)`, no inversion per term |
-| `square_root_mod(value, prime)` | smaller root (`<= prime / 2`), zero for zero, or `nullopt` for a non-residue; supports 2 and every 64-bit prime | one exponentiation for `prime = 3 mod 4`; otherwise `O(log p + s^2)` multiplications after the non-residue search, `s` the exponent of 2 in `p - 1` |
+| `square_root_mod(value, prime)` | smaller root (`<= prime / 2`), zero for zero, or `nullopt` for a non-residue; supports 2 and every 64-bit prime | at most two exponentiations for `prime = 3 mod 4` (one for a non-residue, none for zero); otherwise `O(log p + s^2)` multiplications after the non-residue search, `s` the exponent of 2 in `p - 1` |
 
 \include power-series/prime-field-helpers.cpp
 
@@ -255,6 +256,10 @@ Expected stdout:
 
 Allocation failures propagate.
 
+Moves of a factorial table leave the source with entry zero only and take O(1)
+time. Creating that empty replacement can allocate, so these moves can throw.
+Copy assignment keeps all three tables consistent if copying fails.
+
 ## Preconditions
 
 Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
@@ -265,8 +270,8 @@ Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
   divisor. Sparse logarithm and exponential assert `length <= p`; the sparse power
   asserts `length - e * v <= p` and the sparse root (odd characteristic)
   `length - v <= p`, only when the recurrence runs (see **Sparse entries**).
-- Factorial tables: `maximum_index < p` for the constructor and for an `extend` that
-  grows, every queried index within `maximum_index()`, `inverse_integer` of a positive index, and `binomial` checks `n` even when
+- Factorial tables: `maximum_index < p` and `maximum_index < vector<Coefficient>::max_size()`
+  for the constructor and for an `extend` that grows, every queried index within `maximum_index()`, `inverse_integer` of a positive index, and `binomial` checks `n` even when
   `k > n`.
 - Batch inversion: every element nonzero. Integration: `m < p` for `m` input
   coefficients. Differentiation has no such bound.

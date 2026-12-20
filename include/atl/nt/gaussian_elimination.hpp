@@ -23,16 +23,14 @@ namespace atl {
 	template<typename T>
 		requires(exact_field<T> || std::floating_point<T>)
 	struct linear_system_solution {
-		/** @brief Whether any `x` satisfies `A x = b`. */
-		bool is_solvable = false;
-		/** @brief One solution (free variables 0); empty when unsolvable. */
-		std::vector<T> particular;
+		bool is_solvable = false;  ///< Whether any `x` satisfies `A x = b`.
+		std::vector<T> particular; ///< One solution (free variables 0); empty when unsolvable.
 		/**
 		 * @brief A basis of the null space of `A`, one vector per row
-		 *        (`columns(A) - rank(A)` rows of `columns(A)` entries), whether
+		 *        (`columns(A)` minus the solver's own pivot count rows of `columns(A)` entries), whether
 		 *        or not the system is solvable.
 		 */
-		matrix<T> null_space;
+		matrix<T> null_space; ///< Null-space basis using this solve's pivot classification.
 
 		/** @brief Whether exactly one `x` satisfies `A x = b`. */
 		[[nodiscard]] constexpr bool is_unique() const { return is_solvable && null_space.rows() == 0; }
@@ -71,7 +69,7 @@ namespace atl {
 		 */
 		template<std::floating_point T>
 		struct largest_magnitude_pivot {
-			T tolerance;
+			T tolerance; ///< Absolute threshold for treating a magnitude as zero.
 
 			static constexpr T magnitude(T x) { return x < T(0) ? -x : x; }
 
@@ -88,10 +86,8 @@ namespace atl {
 		};
 
 		struct echelon_form {
-			/** @brief The pivot column of each of the first `rank` rows. */
-			std::vector<uint32> pivot_columns;
-			/** @brief Whether an odd number of row swaps happened. */
-			bool is_negated = false;
+			std::vector<uint32> pivot_columns; ///< The pivot column of each of the first `rank` rows.
+			bool is_negated = false;		   ///< Whether an odd number of row swaps happened.
 		};
 
 		/**
@@ -112,7 +108,10 @@ namespace atl {
 			uint32 r = 0;
 			for (uint32 c = 0; c < pivot_limit && r < rows; ++c) {
 				uint32 const p = rule.find(a, r, c);
-				if (p == rows) continue;
+				if (p == rows) {
+					for (uint32 i = r; i < rows; ++i) a(i, c) = T(0);
+					continue;
+				}
 				if (p != r) {
 					// rows at or below r are zero left of c
 					std::ranges::swap_ranges(a.row(p).subspan(c), a.row(r).subspan(c));
@@ -141,7 +140,7 @@ namespace atl {
 		template<typename T, pivot_rule<T> Rule>
 		constexpr T determinant(matrix<T> &a, Rule const &rule) {
 			atl_assert(a.rows() == a.columns());
-			auto const form = eliminate<false>(a, a.columns(), rule);
+			auto const form = atl::detail::eliminate<false>(a, a.columns(), rule);
 			if (form.pivot_columns.size() < a.rows()) return T(0);
 			T det = T(1);
 			for (uint32 i = 0; i < a.rows(); ++i) det = det * a(i, i);
@@ -158,7 +157,7 @@ namespace atl {
 				std::ranges::copy(a.row(i), augmented.row(i).begin());
 				augmented(i, n + i) = T(1);
 			}
-			if (eliminate<true>(augmented, n, rule).pivot_columns.size() < n) return std::nullopt;
+			if (atl::detail::eliminate<true>(augmented, n, rule).pivot_columns.size() < n) return std::nullopt;
 			matrix<T> result(n, n);
 			for (uint32 i = 0; i < n; ++i) std::ranges::copy(augmented.row(i).subspan(n), result.row(i).begin());
 			return result;
@@ -174,7 +173,7 @@ namespace atl {
 				std::ranges::copy(a.row(i), augmented.row(i).begin());
 				augmented(i, n) = b[i];
 			}
-			auto const form = eliminate<true>(augmented, n, rule);
+			auto const form = atl::detail::eliminate<true>(augmented, n, rule);
 			uint32 const rank = uint32(form.pivot_columns.size());
 
 			linear_system_solution<T> solution;
@@ -209,7 +208,10 @@ namespace atl {
 	/**
 	 * @brief The numerical rank of a floating-point `a`: partial pivoting,
 	 *        with pivots of magnitude at most `tolerance` counted as zero.
+	 * @note Forward rank and reduced solving can classify pivots within rounding of the tolerance differently;
+	 *       the solver's nullity uses its own pivot count.
 	 * @pre Entries and tolerance are finite; tolerance is nonnegative.
+	 * @note Reciprocals of subnormal pivots can overflow even for well-conditioned systems with finite answers.
 	 * @complexity O(rows · columns · (rank + 1))
 	 */
 	template<std::floating_point T>
@@ -233,6 +235,8 @@ namespace atl {
 	 * @brief The determinant of a square floating-point `a`, by elimination
 	 *        with partial pivoting (zero pivot tolerance; determinant underflow may also produce zero).
 	 * @pre Entries are finite.
+	 * @note Pivot reciprocals and intermediate diagonal products can overflow, even when the final
+	 *       mathematical determinant is representable; intermediate underflow can also lose the result.
 	 * @pre `a` is square (asserted).
 	 * @complexity O(n³)
 	 */
@@ -244,7 +248,7 @@ namespace atl {
 	/**
 	 * @brief The inverse of a square `a` over an exact field, or `nullopt` when
 	 *        `a` is singular.
-	 * @pre `a` is square with dimension at most UINT32_MAX / 2 (asserted).
+	 * @pre `a` is square with dimension at most UINT32_MAX / 2, and augmented storage fits (asserted).
 	 * @complexity O(n³) time and O(n²) storage.
 	 */
 	template<exact_field T>
@@ -256,8 +260,9 @@ namespace atl {
 	 * @brief The inverse of a square floating-point `a` (Gauss–Jordan with
 	 *        partial pivoting), or `nullopt` when a pivot of magnitude above
 	 *        `tolerance` cannot be found.
-	 * @pre `a` is square with dimension at most UINT32_MAX / 2 (asserted).
+	 * @pre `a` is square with dimension at most UINT32_MAX / 2, and augmented storage fits (asserted).
 	 * @pre Entries and tolerance are finite; tolerance is nonnegative.
+	 * @note Reciprocals of subnormal pivots can overflow even for well-conditioned systems with finite answers.
 	 * @complexity O(n³) time and O(n²) storage.
 	 */
 	template<std::floating_point T>
@@ -269,7 +274,7 @@ namespace atl {
 	 * @brief All solutions of `A x = b` over an exact field, for any shape of
 	 *        `A`: whether one exists, one particular solution, and a basis of
 	 *        the null space (so the solution set is `particular + span(basis)`).
-	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented storage fits (asserted).
+	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented and null-space result storage fit (asserted).
 	 * @complexity O(rows · (columns + 1) · (rank + 1) + columns · (columns - rank)) time;
 	 * O(rows · (columns + 1) + columns · (columns - rank)) storage.
 	 */
@@ -282,8 +287,10 @@ namespace atl {
 	 * @brief @ref atl::solve_linear_system over floating point: Gauss–Jordan with
 	 *        partial pivoting, magnitudes up to `tolerance` treated as zero
 	 *        (both for pivots and for the consistency check of leftover rows).
-	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented storage fits (asserted).
+	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented and null-space result storage fit (asserted).
 	 * @pre Entries, right-hand side and tolerance are finite; tolerance is nonnegative.
+	 * @note The solver's numerical pivot count may differ from rank() within rounding of the tolerance.
+	 *       Reciprocals of subnormal pivots can overflow even with finite mathematical solutions.
 	 * @complexity O(rows · (columns + 1) · (rank + 1) + columns · (columns - rank)) time;
 	 * O(rows · (columns + 1) + columns · (columns - rank)) storage.
 	 */
@@ -299,12 +306,14 @@ namespace atl {
 	 *
 	 * Euclid's algorithm on rows: within a column, the pivot row and a lower
 	 * row trade `row_c -= floor(a_cc / a_rc) · row_r` and swap until the lower
-	 * entry is zero; the pivot entry only shrinks, so each column costs
-	 * O(n + log mod) such steps across all its rows (Wang Zhanpeng, IOI China
+	 * entry is zero. A zero-quotient swap may first increase the pivot. After a
+	 * lower row is fully eliminated, a positive pivot becomes the gcd of the
+	 * incoming pair, and each strict decrease at those boundaries at least halves it.
+	 * Each column costs O(n + log(mod + 1)) steps across its rows (Wang Zhanpeng, IOI China
 	 * national team papers 2020).
 	 *
 	 * @pre `a` is square (asserted).
-	 * @complexity O(n³ + n² log mod)
+	 * @complexity O(n³ + n² log(mod + 1))
 	 */
 	template<modular_integer Z>
 	[[nodiscard]] constexpr Z determinant_any_modulus(matrix<Z> a) {

@@ -199,7 +199,7 @@ namespace atl {
 		 * @brief Multiplicative inverse, in Montgomery form.
 		 * @pre `a < Mod` and `gcd(from_form(a), Mod) == 1`.
 		 */
-		static constexpr value_type inverse(value_type a) { return to_form(inverse_mod(from_form(a), mod)); }
+		static constexpr value_type inverse(value_type a) { return to_form(atl::inverse_mod(from_form(a), mod)); }
 	};
 
 	namespace detail {

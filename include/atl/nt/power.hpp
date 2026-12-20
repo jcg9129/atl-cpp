@@ -2,9 +2,24 @@
 
 #include <atl/types/concepts.hpp>
 #include <concepts>
+#include <type_traits>
 #include <utility>
 
 namespace atl {
+	namespace detail {
+		/**
+		 * @brief `a * b` in `T`; unsigned types narrower than `int` multiply in `unsigned int`, so the product
+		 *        wraps instead of overflowing the promoted signed `int`.
+		 */
+		template<typename T>
+		[[nodiscard]] constexpr T wrapping_product(T const &a, T const &b) {
+			if constexpr (std::is_unsigned_v<T> && sizeof(T) < sizeof(int))
+				return T(static_cast<unsigned int>(a) * static_cast<unsigned int>(b));
+			else
+				return a * b;
+		}
+	}
+
 	/**
 	 * @brief Raise `base` to a non-negative power via binary exponentiation,
 	 *        seeding the accumulator with a caller-supplied `identity`.
@@ -21,10 +36,10 @@ namespace atl {
 	 * @pre Multiplication is associative and identity is a two-sided identity.
 	 * @pre Every evaluated multiplication is valid; signed integral products fit Base.
 	 *
-	 * @complexity O(log exp) multiplications and O(1) auxiliary Base objects.
+	 * @complexity O(log(exp + 1)) multiplications and O(1) auxiliary Base objects.
 	 */
 	template<typename Base, unsigned_integral Exponent>
-		requires requires(Base b) {
+		requires std::move_constructible<Base> && requires(Base b) {
 			{ b * b } -> std::convertible_to<Base>;
 			b = b * b;
 			Base(std::move(b));
@@ -32,11 +47,20 @@ namespace atl {
 	constexpr Base power(Base base, Exponent exp, Base identity) {
 		auto res = std::move(identity);
 		while (exp > 0) {
-			if (exp & 1)
-				res = res * base;
+			if (exp & 1) {
+				if constexpr (std::is_unsigned_v<Base>)
+					res = atl::detail::wrapping_product(res, base);
+				else
+					res = res * base;
+			}
 			exp >>= 1;
 			// An unused final square can overflow even when the requested power fits.
-			if (exp > 0) base = base * base;
+			if (exp > 0) {
+				if constexpr (std::is_unsigned_v<Base>)
+					base = atl::detail::wrapping_product(base, base);
+				else
+					base = base * base;
+			}
 		}
 		return res;
 	}
@@ -53,16 +77,16 @@ namespace atl {
 	 * @pre Multiplication is associative and Base(1) is a two-sided identity.
 	 * @pre Every evaluated signed integral product fits Base. Unsigned arithmetic wraps.
 	 *
-	 * @complexity O(log exp) multiplications and O(1) auxiliary Base objects.
+	 * @complexity O(log(exp + 1)) multiplications and O(1) auxiliary Base objects.
 	 */
 	template<typename Base, unsigned_integral Exponent>
-		requires requires(Base b) {
+		requires std::move_constructible<Base> && requires(Base b) {
 			{ b * b } -> std::convertible_to<Base>;
 			b = b * b;
 			Base(std::move(b));
 			Base(1);
 		}
 	constexpr Base power(Base base, Exponent exp) {
-		return power(std::move(base), exp, Base(1));
+		return atl::power(std::move(base), exp, Base(1));
 	}
 }

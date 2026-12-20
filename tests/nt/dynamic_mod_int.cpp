@@ -307,3 +307,9 @@ TEST_CASE("dynamic_mod_int extraction shares a checked contract at both widths",
 	check.template operator()<atl::dynamic_mod_int32<95>>();
 	check.template operator()<atl::dynamic_mod_int64<95>>();
 }
+
+template<typename T>
+concept audit_dynamic_residue_type = requires { typename atl::dynamic_mod_int<T>; };
+static_assert(!audit_dynamic_residue_type<atl::uint32 const>);
+static_assert(!audit_dynamic_residue_type<atl::uint32 volatile>);
+static_assert(!audit_dynamic_residue_type<atl::uint64 const volatile>);

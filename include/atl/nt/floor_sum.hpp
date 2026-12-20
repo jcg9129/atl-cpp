@@ -5,7 +5,9 @@
  * @brief Euclid-like recursions over the line `y = (a·x + b) / m`: the floor sum
  *        `Σ floor((a·i + b) / m)`, the monoid product along the line's staircase
  *        (the "universal Euclidean algorithm"), and the first `x` whose residue
- *        `(a·x + b) mod m` lands in a range. Each runs in O(log m) steps.
+ *        `(a·x + b) mod m` lands in a range. Floor sum and first residue take
+ *        O(log(m + 1)) steps; staircase products take
+ *        O(log(2 + max(m, a, n)) + log(2 + b / m)) monoid operations.
  *
  * References: Jin Bin, "Applications of the Euclidean Algorithm" (2009), §4.2
  * (the floor-sum identity); Dai Jiangqi (2022), §3.3 (the staircase word);
@@ -43,11 +45,11 @@ namespace atl {
 		 * same lattice points row by row instead of column by column: with
 		 * `t = a·n + b`, the sum equals the floor sum over `floor(t / m)` terms with
 		 * step `m`, modulus `a` and offset `t mod m` (Jin Bin's identity (7)). The
-		 * pair `(m, a)` follows the Euclidean algorithm, so there are O(log m) rounds.
+		 * pair `(m, a)` follows the Euclidean algorithm, so there are O(log(m + 1)) rounds.
 		 *
 		 * @pre `a < m`, `b < m`, and `a·n + b` and the result fit `W`: the result is
 		 *      at most `n·(n - 1) / 2`, and every partial sum is a part of it.
-		 * @complexity O(log m) divisions in `W`
+		 * @complexity O(log(m + 1)) divisions in `W`
 		 */
 		template<unsigned_integral W>
 		constexpr W floor_sum_reduced(W n, W m, W a, W b) {
@@ -72,7 +74,8 @@ namespace atl {
 		}
 
 		struct quotient_remainder {
-			uint64 quotient, remainder;
+			uint64 quotient;  ///< Integer quotient.
+			uint64 remainder; ///< Remainder below the divisor.
 		};
 
 		/**
@@ -122,7 +125,7 @@ namespace atl {
 		 * n < 1e18, m < 1e9: 36.6 vs 46.2 / 53.7 ms).
 		 *
 		 * @pre `a < m`, `b < m`, `n, m < 2^63`.
-		 * @complexity O(log m) divisions
+		 * @complexity O(log(m + 1)) divisions
 		 */
 		constexpr uint128 floor_sum_narrowing(uint128 n, uint128 m, uint128 a, uint128 b) {
 			constexpr uint128 narrow = uint128(1) << 32;
@@ -140,7 +143,7 @@ namespace atl {
 				sum += (b / m) * n;
 				b %= m;
 			}
-			return sum + floor_sum_reduced<uint64>(uint64(n), uint64(m), uint64(a), uint64(b));
+			return sum + atl::detail::floor_sum_reduced<uint64>(uint64(n), uint64(m), uint64(a), uint64(b));
 		}
 
 		/** @brief The counters of @ref atl::floor_staircase_product: wide enough for `step·count + offset`. */
@@ -183,7 +186,8 @@ namespace atl {
 
 		/**
 		 * @brief Least `x` with `lo <= a·x mod m <= hi`, or UINT64_MAX if absent.
-		 * The sentinel cannot be a solution: each solution is below `m`. Scalar
+		 * The sentinel cannot be the least solution: when one exists, the least
+		 * nonnegative solution is below `m / gcd(a, m)` and hence below `m`. Scalar
 		 * recursion also permits constant evaluation on MSVC.
 		 *
 		 * The points `(x, floor(a·x / m))` fall into rows of equal `y`, and within a
@@ -193,19 +197,19 @@ namespace atl {
 		 * that does not wrap, since `[lo, hi]` holds no multiple of `a`): the same
 		 * problem for `y`, with modulus `a`. Reflecting `a -> m - a` (and the range
 		 * with it) when `2a > m` keeps `a <= m / 2`, so the modulus at least halves
-		 * every round and there are O(log m) rounds.
+		 * every round and there are O(log(m + 1)) rounds.
 		 *
 		 * @pre `a < m` and `lo <= hi < m`.
-		 * @complexity O(log m)
+		 * @complexity O(log(m + 1))
 		 */
 		constexpr uint64 first_multiple_in_range(uint64 a, uint64 m, uint64 lo, uint64 hi) {
 			if (lo == 0) return uint64(0);
 			if (a == 0) return (std::numeric_limits<uint64>::max)();
 			// a·x ≡ s <=> (m - a)·x ≡ m - s, and 0 is in neither range since lo >= 1
-			if (a > m - a) return first_multiple_in_range(m - a, m, m - hi, m - lo);
+			if (a > m - a) return atl::detail::first_multiple_in_range(m - a, m, m - hi, m - lo);
 			uint64 const first = lo / a + (lo % a != 0);
 			if (uint128(first) * a <= hi) return first;
-			auto const row = first_multiple_in_range((a - m % a) % a, a, lo % a, hi % a);
+			auto const row = atl::detail::first_multiple_in_range((a - m % a) % a, a, lo % a, hi % a);
 			if (row == (std::numeric_limits<uint64>::max)()) return row;
 			uint128 const bottom = uint128(lo) + uint128(m) * row;
 			return uint64(bottom / a + (bottom % a != 0));
@@ -233,7 +237,7 @@ namespace atl {
 	 *      `|floor(a/m)|·n·(n-1)/2 + |floor(b/m)|·n + n·(n-1)/2 <= 2^127-1`.
 	 *      In particular it fits when `|a|, |b| < m`.
 	 *
-	 * @complexity O(log m)
+	 * @complexity O(log(m + 1))
 	 */
 	[[nodiscard]] constexpr int128 floor_sum(int64 n, int64 m, int64 a, int64 b) {
 		atl_assert(n >= 0);
@@ -305,7 +309,7 @@ namespace atl {
 	 *      Every evaluated operation is valid; any numeric fields fit their types.
 	 * @pre `m >= 1` (asserted).
 	 *
-	 * @complexity O(log max(m, a, n) + log(b / m)) applications of @p op: each
+	 * @complexity O(log(2 + max(m, a, n)) + log(2 + b / m)) applications of @p op: each
 	 *             Euclidean round raises its letters to powers whose logarithms
 	 *             telescope. Wide arithmetic uses atl::uint128 on every target.
 	 */
@@ -361,7 +365,7 @@ namespace atl {
 	 *         lands in the range.
 	 * @pre `m >= 1` and `lo <= hi < m` (asserted).
 	 *
-	 * @complexity O(log m)
+	 * @complexity O(log(m + 1))
 	 */
 	[[nodiscard]] constexpr std::optional<uint64> first_residue_in_range(
 		uint64 m, uint64 a, uint64 b, uint64 lo, uint64 hi) {

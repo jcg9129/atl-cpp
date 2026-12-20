@@ -17,7 +17,7 @@ namespace atl {
 		 *        compositeness (a base ≡ 0 mod n is skipped, as it proves nothing).
 		 */
 		constexpr bool miller_rabin(uint64 n, std::span<uint64 const> bases) {
-			return miller_rabin_impl(n, bases, montgomery64(n));
+			return atl::detail::miller_rabin_impl(n, bases, montgomery64(n));
 		}
 	}
 
