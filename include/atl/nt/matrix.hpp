@@ -60,10 +60,20 @@ namespace atl {
 		static constexpr T one() { return T(1); }
 
 		/** @brief Combine two alternatives under the policy. */
-		static constexpr T add(T const &a, T const &b) { return a + b; }
+		static constexpr T add(T const &a, T const &b) {
+			if constexpr (std::is_unsigned_v<T> && sizeof(T) < sizeof(int))
+				return T(a + b);
+			else
+				return a + b;
+		}
 
 		/** @brief Compose two factors under the policy. */
-		static constexpr T multiply(T const &a, T const &b) { return a * b; }
+		static constexpr T multiply(T const &a, T const &b) {
+			if constexpr (std::is_unsigned_v<T> && sizeof(T) < sizeof(int))
+				return T(static_cast<unsigned int>(a) * static_cast<unsigned int>(b));
+			else
+				return a * b;
+		}
 	};
 
 	/**
@@ -263,6 +273,35 @@ namespace atl {
 		/** @brief The empty 0 x 0 matrix. */
 		constexpr matrix() = default;
 
+		/** @brief Copy the shape and entries. */
+		constexpr matrix(matrix const &) = default;
+
+		/** @brief Move the storage, leaving the source 0 x 0. */
+		constexpr matrix(matrix &&other) noexcept : rows_(std::exchange(other.rows_, 0)), columns_(std::exchange(other.columns_, 0)), entries_(std::move(other.entries_)) {
+			other.entries_.clear();
+		}
+
+		/** @brief Copy with a consistent state if allocation fails. */
+		constexpr matrix &operator=(matrix const &other) {
+			matrix copy(other);
+			this->swap(copy);
+			return *this;
+		}
+
+		/** @brief Move the storage, leaving the source 0 x 0. */
+		constexpr matrix &operator=(matrix &&other) noexcept {
+			matrix moved(std::move(other)); // releases our old contents only after the source is emptied
+			this->swap(moved);
+			return *this;
+		}
+
+		/** @brief Exchange shapes and storage in constant time. */
+		constexpr void swap(matrix &other) noexcept {
+			std::swap(rows_, other.rows_);
+			std::swap(columns_, other.columns_);
+			entries_.swap(other.entries_);
+		}
+
 		/**
 		 * @brief A `rows x columns` matrix of `Semiring::zero()`.
 		 * @pre `rows, columns < 2^32` and their product fits `vector<T>::max_size()` (asserted).
@@ -426,12 +465,12 @@ namespace atl {
 	 * @brief `base` raised to `exp` under its semiring's product, by
 	 *        `atl::power` seeded with the identity of `base`'s dimension.
 	 * @pre `base` is square (asserted).
-	 * @complexity O(n³ log exp)
+	 * @complexity O(n² + n³ log(exp + 1))
 	 */
 	template<typename T, semiring Semiring, unsigned_integral Exponent>
 	[[nodiscard]] constexpr matrix<T, Semiring> power(matrix<T, Semiring> base, Exponent exp) {
 		atl_assert(base.rows() == base.columns());
 		auto identity = matrix<T, Semiring>::identity(base.rows());
-		return power(std::move(base), exp, std::move(identity));
+		return atl::power(std::move(base), exp, std::move(identity));
 	}
 }

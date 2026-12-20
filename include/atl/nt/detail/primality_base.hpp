@@ -38,9 +38,9 @@ namespace atl::detail {
 		auto const arithmetic = make_arithmetic(n);
 		if (n < 4'759'123'141ull) {
 			constexpr uint64 bases[] = {2, 7, 61};
-			return miller_rabin_impl(n, bases, arithmetic);
+			return atl::detail::miller_rabin_impl(n, bases, arithmetic);
 		}
 		constexpr uint64 bases[] = {2, 325, 9375, 28178, 450775, 9780504, 1795265022};
-		return miller_rabin_impl(n, bases, arithmetic);
+		return atl::detail::miller_rabin_impl(n, bases, arithmetic);
 	}
 }

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace atl {
@@ -55,13 +56,15 @@ namespace atl {
 	 */
 	template<detail::multiplicative_value R, partial_multiplicative_function<R> Fn>
 	[[nodiscard]] constexpr std::vector<R> multiplicative_fn_range(std::size_t n, Fn &&fn) {
-		auto info = sieve_info(n);
+		auto info = atl::sieve_info(n);
 		std::vector<R> f(n);
 		if (n > 1) f[1] = R(1);
 
 		for (uint32 i = 2; i < n; ++i) {
 			if (i == info[i].prime_power)
-				f[i] = std::invoke_r<R>(fn, info[i].prime, info[i].exponent, i, f);
+				f[i] = std::invoke_r<R>(fn, uint64{info[i].prime}, uint64{info[i].exponent}, uint64{i}, std::as_const(f));
+			else if constexpr (std::is_unsigned_v<R>)
+				f[i] = atl::detail::wrapping_product(f[info[i].prime_power], f[i / info[i].prime_power]);
 			else
 				f[i] = f[info[i].prime_power] * f[i / info[i].prime_power];
 		}
@@ -79,7 +82,7 @@ namespace atl {
 	 * @complexity O(n) time and storage.
 	 */
 	[[nodiscard]] constexpr std::vector<uint32> euler_totient_range(std::size_t n) {
-		return multiplicative_fn_range<uint32>(n, [](uint64 p, uint64, uint64 v, std::vector<uint32> const &) {
+		return atl::multiplicative_fn_range<uint32>(n, [](uint64 p, uint64, uint64 v, std::vector<uint32> const &) {
 			return uint32(v / p * (p - 1));
 		});
 	}
@@ -102,20 +105,26 @@ namespace atl {
 	template<detail::multiplicative_value R>
 		requires requires(R const &a, uint64 v) {
 			R(v);
+			requires(!std::is_reference_v<decltype(a - 1)>
+					 || std::convertible_to<decltype(a - 1), std::decay_t<decltype(a - 1)>>);
 			{ a + 1 } -> std::convertible_to<R>;
 			{ a - 1 } -> std::convertible_to<R>;
-			power(R(v), uint64(0));
-			requires requires(decltype(a - 1) &prime_power_step) {
+			atl::power(R(v), uint64(0));
+			requires requires(std::decay_t<decltype(a - 1)> &prime_power_step) {
 				{ a * prime_power_step + 1 } -> std::convertible_to<R>;
 			};
 		}
 	[[nodiscard]] constexpr std::vector<R> divisor_power_sum_range(std::size_t n, uint64 k) {
-		return multiplicative_fn_range<R>(n, [k](uint64 p, uint64 e, uint64 v, std::vector<R> const &f) -> R {
+		return atl::multiplicative_fn_range<R>(n, [k](uint64 p, uint64 e, uint64 v, std::vector<R> const &f) -> R {
 			if (e == 1) {
-				return power(R(p), k) + 1;
+				return atl::power(R(p), k) + 1;
 			} else {
-				auto pk = f[static_cast<std::size_t>(p)] - 1;
-				return f[static_cast<std::size_t>(v / p)] * pk + 1;
+				if constexpr (std::is_unsigned_v<R>) {
+					return R(atl::detail::wrapping_product(f[static_cast<std::size_t>(v / p)], R(f[static_cast<std::size_t>(p)] - 1u)) + 1u);
+				} else {
+					auto pk = f[static_cast<std::size_t>(p)] - 1;
+					return f[static_cast<std::size_t>(v / p)] * pk + 1;
+				}
 			}
 		});
 	}
@@ -130,7 +139,7 @@ namespace atl {
 	 * @complexity O(n) time and storage.
 	 */
 	[[nodiscard]] constexpr std::vector<uint32> divisor_count_range(std::size_t n) {
-		return multiplicative_fn_range<uint32>(n, [](uint64, uint64 e, uint64, std::vector<uint32> const &) {
+		return atl::multiplicative_fn_range<uint32>(n, [](uint64, uint64 e, uint64, std::vector<uint32> const &) {
 			return uint32(e + 1);
 		});
 	}
@@ -145,7 +154,7 @@ namespace atl {
 	 * @complexity O(n) time and storage.
 	 */
 	[[nodiscard]] constexpr std::vector<uint64> divisor_sum_range(std::size_t n) {
-		return multiplicative_fn_range<uint64>(n, [](uint64 p, uint64, uint64 v, std::vector<uint64> const &) {
+		return atl::multiplicative_fn_range<uint64>(n, [](uint64 p, uint64, uint64 v, std::vector<uint64> const &) {
 			return (v * p - 1) / (p - 1);
 		});
 	}

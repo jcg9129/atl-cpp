@@ -45,7 +45,7 @@ namespace atl {
 			if constexpr (static_mod_int<T>) {
 				return atl::convolution(a, b);
 			} else {
-				return polynomial_product_schoolbook(a, b);
+				return atl::detail::polynomial_product_schoolbook(a, b);
 			}
 		}
 
@@ -72,7 +72,7 @@ namespace atl {
 			};
 			std::vector<T> r{T(1)};
 			for (int bit = int(std::bit_width(k)) - 1; bit >= 0; --bit) {
-				r = polynomial_product_schoolbook(r, r);
+				r = atl::detail::polynomial_product_schoolbook(r, r);
 				if ((k >> bit) & 1) r.insert(r.begin(), T(0));
 				if (r.size() > d) reduce(r);
 			}
@@ -92,8 +92,8 @@ namespace atl {
 			std::vector<T> q_negated(q.size());
 			while (k > 0) {
 				for (std::size_t i = 0; i < q.size(); ++i) q_negated[i] = i % 2 ? T(0) - q[i] : q[i];
-				auto const u = polynomial_product(p, q_negated);
-				auto const v = polynomial_product(q, q_negated);
+				auto const u = atl::detail::polynomial_product(p, q_negated);
+				auto const v = atl::detail::polynomial_product(q, q_negated);
 				std::size_t const parity = std::size_t(k & 1);
 				for (std::size_t i = 0; i < p.size(); ++i) p[i] = 2 * i + parity < u.size() ? u[2 * i + parity] : T(0);
 				for (std::size_t i = 0; i < q.size(); ++i) q[i] = v[2 * i];
@@ -186,8 +186,12 @@ namespace atl {
 		std::size_t length = 0, shift = 1;
 		T anchor_discrepancy = T(1);
 		for (std::size_t i = 0; i < n; ++i) {
-			T discrepancy = std::ranges::begin(sequence)[std::ptrdiff_t(i)];
-			for (std::size_t j = 1; j <= length; ++j) discrepancy = discrepancy + current[j] * std::ranges::begin(sequence)[std::ptrdiff_t(i - j)];
+			auto const &sample = std::ranges::begin(sequence)[std::ptrdiff_t(i)];
+			T discrepancy = sample;
+			for (std::size_t j = 1; j <= length; ++j) {
+				auto const &previous_sample = std::ranges::begin(sequence)[std::ptrdiff_t(i - j)];
+				discrepancy = discrepancy + current[j] * previous_sample;
+			}
 			if (discrepancy == T(0)) {
 				++shift;
 				continue;
@@ -230,6 +234,7 @@ namespace atl {
 	 *
 	 * @complexity O(d + M(d) log(k + 1)) time, O(d + 1) storage;
 	 * d = max(numerator.size(), denominator.size() - 1), M is polynomial product cost.
+	 * At k == 0, O(d + 1) input materialization and at most one division, with no transform setup.
 	 * Static moduli use convolution; other fields use O(d²) schoolbook products.
 	 * @note Dynamic-modulus instantiations use runtime state and cannot be constant-evaluated.
 	 */
@@ -238,15 +243,29 @@ namespace atl {
 			  && std::same_as<std::ranges::range_value_t<Numerator>, std::ranges::range_value_t<Denominator>>
 	[[nodiscard]] constexpr auto rational_series_coefficient(Numerator const &numerator, Denominator const &denominator, uint64 k) {
 		using T = std::ranges::range_value_t<Numerator>;
-		atl_assert(std::ranges::size(denominator) > 0 && !(*std::ranges::begin(denominator) == T(0)));
+		atl_assert(std::ranges::size(denominator) > 0 && [&] {
+			auto const &constant = *std::ranges::begin(denominator);
+			return !(constant == T(0));
+		}());
 		std::vector<T> p;
 		p.reserve(std::ranges::size(numerator));
-		for (auto &&value : numerator) p.emplace_back(std::forward<decltype(value)>(value));
+		auto p_it = std::ranges::begin(numerator);
+		auto const p_last = std::ranges::end(numerator);
+		for (; p_it != p_last; ++p_it) {
+			auto const &value = *p_it;
+			p.emplace_back(value);
+		}
 		std::vector<T> q;
 		q.reserve(std::ranges::size(denominator));
-		for (auto &&value : denominator) q.emplace_back(std::forward<decltype(value)>(value));
+		auto q_it = std::ranges::begin(denominator);
+		auto const q_last = std::ranges::end(denominator);
+		for (; q_it != q_last; ++q_it) {
+			auto const &value = *q_it;
+			q.emplace_back(value);
+		}
 		std::size_t const d = (std::max)(p.size(), q.size() - 1);
 		atl_assert(d <= (std::numeric_limits<std::size_t>::max)() / 4 - 1);
+		if (k == 0) return p.empty() ? T(0) : T(p[0] / q[0]);
 		p.resize(std::max<std::size_t>(d, 1), T(0));
 		q.resize(d + 1, T(0));
 		if constexpr (detail::ntt_modulus<T>) {
@@ -286,14 +305,34 @@ namespace atl {
 			  && std::same_as<std::ranges::range_value_t<Coefficients>, std::ranges::range_value_t<Initial>>
 	[[nodiscard]] constexpr auto linear_recurrence_term(Coefficients const &coefficients, Initial const &initial, uint64 k) {
 		using T = std::ranges::range_value_t<Coefficients>;
-		std::size_t const d = std::ranges::size(coefficients);
-		atl_assert(d <= (std::numeric_limits<std::size_t>::max)() / 4 - 1);
-		atl_assert(std::ranges::size(initial) >= d);
-		if (k < d) return T(std::ranges::begin(initial)[std::ptrdiff_t(k)]);
+		auto const order = std::ranges::size(coefficients);
+		atl_assert(std::cmp_less_equal(order, (std::numeric_limits<std::size_t>::max)() / 4 - 1));
+		std::size_t const d = static_cast<std::size_t>(order);
+		atl_assert(std::cmp_greater_equal(std::ranges::size(initial), d));
+		if (k < d) {
+			auto const &value = std::ranges::begin(initial)[std::ptrdiff_t(k)];
+			return T(value);
+		}
 		std::vector<T> c;
 		c.reserve(d);
-		for (auto &&value : coefficients) c.emplace_back(std::forward<decltype(value)>(value));
-		std::vector<T> a(std::ranges::begin(initial), std::ranges::begin(initial) + std::ptrdiff_t(d));
+		auto c_it = std::ranges::begin(coefficients);
+		auto const c_last = std::ranges::end(coefficients);
+		for (; c_it != c_last; ++c_it) {
+			auto const &value = *c_it;
+			c.emplace_back(value);
+		}
+		std::vector<T> a;
+		if constexpr (std::is_lvalue_reference_v<std::ranges::range_reference_t<Initial const>>) {
+			a.assign(std::ranges::begin(initial), std::ranges::next(std::ranges::begin(initial), std::ptrdiff_t(d)));
+		} else {
+			a.reserve(d);
+			auto a_it = std::ranges::begin(initial);
+			for (std::size_t i = 0; i < d; ++i) {
+				auto const &value = *a_it;
+				a.emplace_back(value);
+				++a_it;
+			}
+		}
 		if (d == 0) return T(0);
 		bool is_transform_sized = false;
 		if constexpr (detail::ntt_modulus<T>)

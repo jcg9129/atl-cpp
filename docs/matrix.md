@@ -31,7 +31,7 @@ row-major. `value_type` aliases T; `semiring_type` aliases Semiring.
 The complete policy is required at matrix construction, so every arithmetic
 operation has both identities and both operations available. Element arithmetic
 operators are unnecessary with a custom policy. Equality additionally requires
-`std::equality_comparable<T>`.
+that `x == x` is convertible to `bool` for const element references.
 
 Each policy has `using value_type = T` and static constexpr functions
 `T zero()`, `T one()`, `T add(T const &a, T const &b)` and
@@ -49,8 +49,10 @@ through atl's integral concepts and reject bool. Max-plus rejects unsigned
 integers: their lowest value is 0, so `zero() == one()` and multiplication by
 `one()` would fail to preserve ordinary values.
 
-All following members and free functions are constexpr. Shapes use `std::size_t`
-on construction and `uint32` for stored dimensions and indexed access.
+All following members and free functions are constexpr. Moves leave the source
+0×0, and copy assignment preserves shape/storage consistency if allocation fails.
+Shapes use `std::size_t` on construction and `uint32` for stored dimensions and
+indexed access.
 
 | signature | result / meaning |
 |---|---|
@@ -92,7 +94,10 @@ struct linear_system_solution {
 ```
 
 The null-space basis has `columns(A)-rank(A)` rows of `columns(A)` entries,
-including when the system is inconsistent. A solvable system has solutions
+including when the system is inconsistent. For floating-point systems, `rank(A)`
+in this formula means the solver's numerical pivot count: forward `rank()` and
+reduced solving can classify pivots within rounding of the tolerance differently.
+A solvable system has solutions
 `particular + span(null_space rows)`; free variables of particular are zero.
 An inconsistent system has an empty particular vector. `is_unique()` means
 solvable with no null-space basis rows.
@@ -161,7 +166,7 @@ For r×c matrices, dimension construction and addition cost O(rc) time;
 initializer-list construction, transpose and matrix-vector product cost O(r+rc),
 including zero-column shapes. Access costs O(1). A product r×k times k×c costs
 O(rkc+rk+kc+rc) time including conversion and output initialization, O(rc+rk+kc+c) auxiliary storage in the modular lazy kernel and O(rc)
-in the generic kernel. Power costs O(n³ log(exp+1)) time and O(n²) storage.
+in the generic kernel. Power costs O(n² + n³ log(exp+1)) time and O(n²) storage.
 Matrix spans survive entry writes, but assignment, destruction and `*=` can
 invalidate them. Allocation failures propagate.
 
@@ -188,7 +193,8 @@ respective vector's max_size, rectangular initializer rows, valid indices, equal
 addition shapes, matching product inner dimensions, square powers/determinants/
 inverses, and `b.size()==a.rows()`. Output product storage must also fit. Inverse
 augmentation requires n <= UINT32_MAX/2; solve requires columns < UINT32_MAX.
-All augmented and result allocations obey the same storage limits.
+All augmented and result allocations, including the full null-space basis,
+obey the same storage limits.
 
 Documented-only: semiring laws (associative operations, commutative addition,
 distributivity, additive zero annihilating multiplication), field laws, and valid
@@ -270,6 +276,9 @@ benchmark source and measurement setup; there is no alternate counting contender
 
 Tolerance is absolute, so choose it for the scale of the input; floating rank
 is numerical, and ill-conditioned inverses need independent residual checks.
+A subnormal pivot's reciprocal can overflow even in a well-conditioned system
+whose answer is finite. Floating determinant accumulation and other intermediate
+operations can overflow or underflow even when the final determinant is representable.
 Packed words have 64 bits even where size_t has 32. Modular products and
 Euclidean determinants support 64-bit moduli using portable wide arithmetic.
 
@@ -284,8 +293,10 @@ remaining inner dimension, including tiny moduli with very large safe batches.
 Field elimination tracks pivot columns and swap parity. Unscaled forward
 elimination preserves a diagonal product for determinants; Gauss-Jordan scales
 pivots and clears their columns for inverses and solutions. Euclidean row
-subtraction and swaps avoid modular inverses for arbitrary moduli. Within a
-column the pivot decreases, giving the logarithmic term in its bound.
+subtraction and swaps avoid modular inverses for arbitrary moduli. An initial
+zero-quotient swap can increase a pivot. After a lower row is fully eliminated, a positive
+pivot becomes the gcd of the incoming pair; every strict decrease at those
+boundaries at least halves it, giving the logarithmic term in the bound.
 Binary elimination replaces scaled row subtraction with whole-word XORs;
 nonpivot columns generate the null-space basis.
 

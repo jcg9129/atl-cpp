@@ -67,7 +67,8 @@ lookup takes O(d² log(k+1)) time for schoolbook Kitamasa, and
 O(M(d) log(k+1)) for Bostan-Mori, with O(d) storage; reading inputs costs O(d).
 The transform route has M(d)=O(d log d). Rational extraction has the same
 product bound with d=max(P.size(), Q.size()-1), at least one storage slot,
-plus the cost of reading P and Q. Small k does not avoid reading rational inputs.
+plus the cost of reading P and Q. At k=0, it reads the inputs and performs at
+most one division, with no transform setup. Small k still reads rational inputs.
 
 Static modular values use [convolution](convolution.md); other exact fields use
 schoolbook O(d²) products. Static moduli without a suitable NTT can also use
@@ -153,8 +154,10 @@ alone does not ensure the transform route: its root capacity must cover
 
 Berlekamp-Massey maintains a connection polynomial and an anchor polynomial
 for the last length-changing discrepancy. A nonzero discrepancy subtracts a
-shifted multiple of that anchor; the degree grows exactly when the current
-prefix requires it. Each step scans at most the current order.
+shifted multiple of that anchor; the stored recurrence order grows exactly when
+the current prefix requires it. That order is the returned vector length; trailing zero
+coefficients can make the connection polynomial's degree smaller. Each step
+scans at most the current order.
 
 Kitamasa computes `x^k` modulo the characteristic polynomial and dots the
 remainder with the initial terms. Its schoolbook reduction uses

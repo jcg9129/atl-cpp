@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace atl {
@@ -33,6 +34,36 @@ namespace atl {
 	public:
 		/** @brief The empty 0 x 0 matrix. */
 		constexpr bit_matrix() = default;
+
+		/** @brief Copy the shape and entries. */
+		constexpr bit_matrix(bit_matrix const &) = default;
+
+		/** @brief Move the storage, leaving the source 0 x 0. */
+		constexpr bit_matrix(bit_matrix &&other) noexcept : rows_(std::exchange(other.rows_, 0)), columns_(std::exchange(other.columns_, 0)), words_per_row_(std::exchange(other.words_per_row_, 0)), words_(std::move(other.words_)) {
+			other.words_.clear();
+		}
+
+		/** @brief Copy with a consistent state if allocation fails. */
+		constexpr bit_matrix &operator=(bit_matrix const &other) {
+			bit_matrix copy(other);
+			this->swap(copy);
+			return *this;
+		}
+
+		/** @brief Move the storage, leaving the source 0 x 0. */
+		constexpr bit_matrix &operator=(bit_matrix &&other) noexcept {
+			bit_matrix moved(std::move(other)); // releases our old contents only after the source is emptied
+			this->swap(moved);
+			return *this;
+		}
+
+		/** @brief Exchange shapes and storage in constant time. */
+		constexpr void swap(bit_matrix &other) noexcept {
+			std::swap(rows_, other.rows_);
+			std::swap(columns_, other.columns_);
+			std::swap(words_per_row_, other.words_per_row_);
+			words_.swap(other.words_);
+		}
 
 		/**
 		 * @brief An all-zero `rows x columns` matrix.
@@ -92,12 +123,9 @@ namespace atl {
 	 *        `particular` XOR any combination of the rows of `null_space`.
 	 */
 	struct bit_linear_system_solution {
-		/** @brief Whether any `x` satisfies `A x = b`. */
-		bool is_solvable = false;
-		/** @brief One solution (free variables 0); empty when unsolvable. */
-		std::vector<bool> particular;
-		/** @brief A basis of the null space of `A`, one vector per row, whether or not solvable. */
-		bit_matrix null_space;
+		bool is_solvable = false;	  ///< Whether any `x` satisfies `A x = b`.
+		std::vector<bool> particular; ///< One solution (free variables 0); empty when unsolvable.
+		bit_matrix null_space;		  ///< A basis of the null space of `A`, one vector per row, whether or not solvable.
 
 		/** @brief Whether exactly one `x` satisfies `A x = b`. */
 		[[nodiscard]] constexpr bool is_unique() const { return is_solvable && null_space.rows() == 0; }
@@ -150,8 +178,8 @@ namespace atl {
 	/**
 	 * @brief All solutions of the XOR system `A x = b`: whether one exists,
 	 *        one particular solution, and a basis of the null space.
-	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented storage fits (asserted).
-	 * @complexity O(rows · columns + rows · rank · ceil((columns + 1) / 64) + columns²)
+	 * @pre `b.size() == a.rows()`, `a.columns() < UINT32_MAX`, and augmented and null-space result storage fit (asserted).
+	 * @complexity O(rows · (columns + 1) + rows · rank · ceil((columns + 1) / 64) + columns²)
 	 */
 	[[nodiscard]] constexpr bit_linear_system_solution solve_linear_system(bit_matrix const &a, std::vector<bool> const &b) {
 		atl_assert(b.size() == a.rows());

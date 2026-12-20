@@ -21,3 +21,38 @@ TEST_CASE("power: integers and mod_int", "[power]") {
 	REQUIRE(atl::power(mint(2), uint64(30)) == mint(1 << 30));
 	REQUIRE(atl::power(mint(5), uint64(1'000'000'006)) == mint(1));
 }
+
+namespace audit_power {
+	struct element {
+		unsigned value; ///< Stored monoid value.
+
+		explicit constexpr element(unsigned x) : value(x) {}
+
+		friend constexpr element operator*(element a, element b) { return element(a.value * b.value); }
+	};
+
+	constexpr element power(element, unsigned, element) { return element(99); }
+
+	struct explicit_move {
+		explicit_move(unsigned) {} // NOLINT(google-explicit-constructor): models an integer conversion
+
+		explicit explicit_move(explicit_move &&) = default; // NOLINT(google-explicit-constructor): regression for explicit-only moves
+		explicit_move(explicit_move const &) = delete;
+
+		explicit_move &operator=(unsigned) { return *this; }
+
+		friend unsigned operator*(explicit_move const &, explicit_move const &) { return 1; }
+	};
+
+	template<typename T>
+	concept seeded_powerable = requires { atl::power(T(2), 2u, T(1)); };
+	template<typename T>
+	concept unseeded_powerable = requires { atl::power(T(2), 2u); };
+	static_assert(!seeded_powerable<explicit_move>);
+	static_assert(!unseeded_powerable<explicit_move>);
+	static_assert(std::constructible_from<explicit_move, explicit_move &&>);
+	static_assert(!std::move_constructible<explicit_move>);
+	static_assert(atl::power(element(2), 3u).value == 8);
+	static_assert(atl::power(std::uint16_t(65535), 2u) == 1);
+	static_assert(atl::power(std::uint16_t(65535), 2u, std::uint16_t(1)) == 1);
+}

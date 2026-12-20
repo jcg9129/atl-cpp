@@ -15,7 +15,7 @@ namespace atl::detail {
 			return false;
 		} else {
 			using U = std::conditional_t<(n <= (std::numeric_limits<uint32>::max)()), uint32, uint64>;
-			return is_prime_impl(n, [](uint64) { return atl::modulus_engine<U(n)>{}; });
+			return atl::detail::is_prime_impl(n, [](uint64) { return atl::modulus_engine<U(n)>{}; });
 		}
 	}
 }

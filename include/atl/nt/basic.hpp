@@ -33,14 +33,13 @@ namespace atl {
 		 * @complexity expected O(n^(1/4))
 		 */
 		constexpr uint64 nontrivial_factor(uint64 n) {
-			atl_assert(n > 1 && !is_prime(n));
+			atl_assert(n > 1 && !atl::is_prime(n));
 			if (n % 2 == 0) return 2;
 			// Brent's cycle detection with batched gcds: |x - y| differences are
 			// accumulated as a running product mod n so only one gcd is taken per
-			// `batch` steps (a gcd costs ~10 multiplies). When the batch trips (the
-			// product shares a factor with n, or hit 0 on a self-collision), the
-			// last batch is replayed one gcd per step from `ys` to recover the
-			// factor, since the product may have absorbed *all* prime factors of n.
+			// `batch` steps. A proper batched gcd is returned immediately. Only
+			// when the batched gcd equals n is the last batch replayed one gcd
+			// per step from `ys`, since its product absorbed all prime factors.
 			montgomery64 const mg(n);
 			constexpr uint64 batch = 128;
 			for (uint64 c = 1;; ++c) {
@@ -106,7 +105,7 @@ namespace atl {
 		while (!stack.empty()) {
 			uint64 const m = stack.back();
 			stack.pop_back();
-			if (is_prime(m)) {
+			if (atl::is_prime(m)) {
 				primes.push_back(m);
 			} else {
 				uint64 const d = detail::nontrivial_factor(m);

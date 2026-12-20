@@ -210,8 +210,8 @@ TEST_CASE("floor_staircase_product spells the staircase word", "[floor_sum]") {
 	}
 }
 
-TEST_CASE("floor_staircase_product computes Σ A^x B^f(x) with matrices", "[floor_sum]") {
-	// Non-commutative monoid: (A^x, B^y, Σ A^x B^y over the rights) with 2x2 matrices mod p,
+TEST_CASE("floor_staircase_product computes Σ a_base^x b_base^f(x) with matrices", "[floor_sum]") {
+	// Non-commutative monoid: (a_base^x, b_base^y, Σ a_base^x b_base^y over the rights) with 2x2 matrices mod p,
 	// matrix-valued floor sums, against direct summation.
 	constexpr uint64 p = 1'000'000'007;
 	using matrix = std::array<uint64, 4>;
@@ -223,14 +223,16 @@ TEST_CASE("floor_staircase_product computes Σ A^x B^f(x) with matrices", "[floo
 		return matrix{(l[0] + r[0]) % p, (l[1] + r[1]) % p, (l[2] + r[2]) % p, (l[3] + r[3]) % p};
 	};
 	matrix const identity{1, 0, 0, 1}, zero{0, 0, 0, 0};
-	matrix const A{1, 2, 3, 4}, B{5, 6, 7, 9};
+	matrix const a_base{1, 2, 3, 4}, b_base{5, 6, 7, 9};
 
 	struct element {
-		matrix a_power, b_power, sum;
+		matrix a_power; ///< Left-base power for a staircase word.
+		matrix b_power; ///< Right-base power for a staircase word.
+		matrix sum;		///< Accumulated sum for a staircase word.
 	};
 
 	// a word w acts on (X, Y): adds X·sum(w)·Y, then X <- X·a_power, Y <- b_power·Y; rights see
-	// the B-power of the ups preceding them, ups multiply B on the right of the y-exponent
+	// the b_base-power of the ups preceding them, ups multiply b_base on the right of the y-exponent
 	auto const combine_matrices = [&](element const &l, element const &r) {
 		return element{mul(l.a_power, r.a_power), mul(l.b_power, r.b_power),
 					   add(l.sum, mul(mul(l.a_power, r.sum), l.b_power))};
@@ -238,16 +240,16 @@ TEST_CASE("floor_staircase_product computes Σ A^x B^f(x) with matrices", "[floo
 	std::mt19937_64 rng(777);
 	for (int iter = 0; iter < 300; ++iter) {
 		uint64 const n = rng() % 60, m = rng() % 40 + 1, a = rng() % 100, b = rng() % 100;
-		// right: contributes A^x B^y then advances x; up: advances y
-		element const up{identity, B, zero}, right{A, identity, identity};
+		// right: contributes a_base^x b_base^y then advances x; up: advances y
+		element const up{identity, b_base, zero}, right{a_base, identity, identity};
 		auto const got = atl::floor_staircase_product(n, m, a, b, up, right, element{identity, identity, zero},
 													  combine_matrices);
 		matrix expect = zero, ax = identity;
 		for (uint64 x = 1; x <= n; ++x) {
 			matrix by = identity;
-			for (uint64 y = 0; y < (a * x + b) / m; ++y) by = mul(by, B);
+			for (uint64 y = 0; y < (a * x + b) / m; ++y) by = mul(by, b_base);
 			expect = add(expect, mul(ax, by));
-			ax = mul(ax, A);
+			ax = mul(ax, a_base);
 		}
 		REQUIRE(got.sum == expect);
 	}

@@ -177,3 +177,42 @@ TEST_CASE("chinese_remainder_mod reconstructs modulo a target", "[crt]") {
 	CHECK(atl_test::aborts(
 		[] { (void)atl::chinese_remainder_mod(std::vector<atl::congruence<uint64>>{{1, 4}}, uint64(0)); }));
 }
+
+namespace audit_crt {
+	using congruence = atl::congruence<unsigned>;
+
+	struct stop {
+		friend bool operator!=(congruence *, stop) { return false; }
+	};
+
+	struct range {
+		congruence value{2, 3}; ///< Single class according to ranges customization points.
+
+		congruence *begin() { return &value; }
+
+		stop end() { return {}; }
+
+		friend congruence *end(range &r) { return &r.value + 1; }
+	};
+
+	static_assert(atl::congruence_range<range &>);
+
+	template<typename U>
+	constexpr bool narrow_merge() {
+		using C = atl::congruence<U>;
+		auto const merged = atl::chinese_remainder(C{2, 3}, C{3, 5});
+		C const values[]{C{2, 3}, C{3, 5}};
+		return merged && *merged == C{8, 15}
+			&& atl::chinese_remainder(values) == merged
+			&& atl::chinese_remainder_mod(values, U(7)) == U(1);
+	}
+
+	static_assert(narrow_merge<unsigned short>());
+	static_assert(narrow_merge<unsigned char>());
+}
+
+TEST_CASE("CRT consumes the ranges customization points", "[crt]") {
+	audit_crt::range values;
+	REQUIRE(atl::chinese_remainder(values) == audit_crt::congruence{2, 3});
+	REQUIRE(atl::chinese_remainder_mod(values, 5u) == 2);
+}

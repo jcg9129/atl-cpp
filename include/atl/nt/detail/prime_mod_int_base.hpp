@@ -41,6 +41,7 @@ namespace atl {
 	 * @tparam Range An input range that can also be iterated through a const reference; references and
 	 *         cv-qualified ranges are accepted.
 	 */
-	template<std::ranges::input_range Range>
+	template<typename Range>
+		requires std::ranges::input_range<Range const>
 	using series_coefficient_t = std::ranges::range_value_t<Range const>;
 }

@@ -99,37 +99,37 @@ TEST_CASE("mod_int operator>> reads a negative as modulus minus magnitude for a 
 
 TEST_CASE("mod_int over a 64-bit Montgomery modulus", "[modint]") {
 	using atl::uint128;
-	constexpr uint64 M = 1'000'000'000'000'000'003ull;
-	using Z64 = atl::mod_int<uint64, M>;
+	constexpr uint64 modulus = 1'000'000'000'000'000'003ull;
+	using Z64 = atl::mod_int<uint64, modulus>;
 	auto seed = GENERATE(take(1, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	for (int t = 0; t < 20000; ++t) {
-		uint64 a = rng() % M, b = rng() % M;
+		uint64 a = rng() % modulus, b = rng() % modulus;
 		Z64 za(a), zb(b);
 		REQUIRE(za.value() == a);
-		REQUIRE((za + zb).value() == (a + b) % M);
-		REQUIRE((za - zb).value() == (a + M - b) % M);
-		REQUIRE((za * zb).value() == uint64((uint128(a) * b) % M));
-		REQUIRE((-za).value() == (M - a) % M);
+		REQUIRE((za + zb).value() == (a + b) % modulus);
+		REQUIRE((za - zb).value() == (a + modulus - b) % modulus);
+		REQUIRE((za * zb).value() == uint64((uint128(a) * b) % modulus));
+		REQUIRE((-za).value() == (modulus - a) % modulus);
 		if (b != 0) {
 			REQUIRE((za / zb) * zb == za);
 			REQUIRE((zb * zb.inverse()) == Z64(1));
 		}
 	}
-	Z64 z(M - 1);
+	Z64 z(modulus - 1);
 	REQUIRE((++z).value() == 0);
-	REQUIRE((--z).value() == M - 1);
+	REQUIRE((--z).value() == modulus - 1);
 }
 
 TEST_CASE("mod_int over a 128-bit modulus multiplies correctly", "[modint]") {
 	using atl::uint128;
-	constexpr uint128 M = (uint128(1) << 100) + 277;
-	using Z128 = atl::mod_int<uint128, M>;
+	constexpr uint128 modulus = (uint128(1) << 100) + 277;
+	using Z128 = atl::mod_int<uint128, modulus>;
 	std::mt19937_64 rng(2024);
 	for (int t = 0; t < 5000; ++t) {
-		uint128 a = ((uint128(rng()) << 64) | rng()) % M;
-		uint128 b = ((uint128(rng()) << 64) | rng()) % M;
-		REQUIRE(((Z128(a) * Z128(b)).value() == atl::mul_mod_binary<uint128>(a, b, M)));
+		uint128 a = ((uint128(rng()) << 64) | rng()) % modulus;
+		uint128 b = ((uint128(rng()) << 64) | rng()) % modulus;
+		REQUIRE(((Z128(a) * Z128(b)).value() == atl::mul_mod_binary<uint128>(a, b, modulus)));
 	}
 }
 
@@ -421,4 +421,27 @@ TEST_CASE("mod_int extraction shares a checked contract at every width", "[modin
 	check.template operator()<uint32, 1'000'000'007>();
 	check.template operator()<uint64, 1'000'000'000'000'000'003ull>();
 	check.template operator()<atl::uint128, (atl::uint128(1) << 89) - 1>();
+}
+
+template<typename T>
+concept audit_residue_type = requires { typename atl::mod_int<T, 7>; };
+static_assert(!audit_residue_type<atl::uint32 const>);
+static_assert(!audit_residue_type<atl::uint32 volatile>);
+static_assert(!audit_residue_type<atl::uint32 const volatile>);
+
+TEST_CASE("narrow modular residues use numeric stream IO", "[modint]") {
+	using narrow_mint = atl::mod_int<unsigned char, 251>;
+	std::ostringstream output;
+	output << narrow_mint(65);
+	REQUIRE(output.str() == "65");
+	std::ostringstream signed_output;
+	signed_output << std::showpos << narrow_mint(65) << ' ' << atl::mod_int<unsigned short, 65521>(65);
+	REQUIRE(signed_output.str() == "65 65"); // unsigned formatting: showpos adds no sign
+	std::istringstream input("65 -65 316");
+	narrow_mint a, b, c;
+	input >> a >> b >> c;
+	REQUIRE(!input.fail());
+	REQUIRE(a == narrow_mint(65));
+	REQUIRE(b == narrow_mint(186));
+	REQUIRE(c == narrow_mint(65));
 }

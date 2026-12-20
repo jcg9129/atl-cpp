@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "../graph/copy_failure_test_support.hpp"
 
 using atl::int64;
 using atl::uint32;
@@ -204,4 +205,89 @@ TEST_CASE("matrix: asserted preconditions", "[matrix]") {
 		if constexpr (std::numeric_limits<Size>::digits == 32)
 			CHECK(atl_test::aborts([] { (void)atl::matrix<int>(65536, 65536); }));
 	}.template operator()<std::size_t>();
+}
+
+namespace audit_matrix {
+	struct custom_semiring : atl::plus_times_semiring<unsigned> {};
+
+	using custom_matrix = atl::matrix<unsigned, custom_semiring>;
+
+	custom_matrix power(custom_matrix, unsigned, custom_matrix) { return {{42u}}; } // NOLINT(performance-unnecessary-value-param): exact ADL hijack signature
+
+	struct throwing_entry {
+		bool fail = false; ///< Whether copying this entry throws.
+
+		throwing_entry(int = 0) {} // NOLINT(google-explicit-constructor): integer conversion
+
+		throwing_entry(throwing_entry const &other) : fail(other.fail) {
+			if (fail) throw 1;
+		}
+
+		throwing_entry &operator=(throwing_entry const &) = default;
+
+		friend throwing_entry operator+(throwing_entry const &, throwing_entry const &) { return {}; }
+
+		friend throwing_entry operator*(throwing_entry const &, throwing_entry const &) { return {}; }
+	};
+
+	static_assert(atl::plus_times_semiring<std::uint16_t>::multiply(65535, 65535) == 1);
+	static_assert([] {
+		atl::matrix<std::uint16_t> const a{{65535}};
+		return (a * a)(0, 0) == 1;
+	}());
+}
+
+// NOLINTBEGIN(bugprone-use-after-move): moved-from state and reuse are public contracts
+TEST_CASE("matrix move and copy preserve shape and storage invariants", "[matrix]") {
+	atl::matrix<int> a{{1, 2}, {3, 4}};
+	auto b = std::move(a);
+	REQUIRE(a.rows() == 0);
+	REQUIRE(a.columns() == 0);
+	REQUIRE(a.entries().empty());
+	a = b;
+	REQUIRE(a == b);
+	auto const &self = a;
+	a = self;
+	REQUIRE(a == b);
+	atl::matrix<int> c{{9}};
+	c = std::move(a);
+	REQUIRE(c == b);
+	REQUIRE(a.rows() == 0);
+	REQUIRE(a.columns() == 0);
+	a = atl::matrix<int>{{7}};
+	REQUIRE(a(0, 0) == 7);
+	REQUIRE(atl::power(audit_matrix::custom_matrix{{2u}}, 0u)(0, 0) == 1);
+
+	atl::matrix<audit_matrix::throwing_entry> target(2, 3), source(4, 5);
+	source(0, 0).fail = true;
+	REQUIRE_THROWS_AS(target = source, int);
+	REQUIRE(target.rows() == 2);
+	REQUIRE(target.columns() == 3);
+	REQUIRE(target.entries().size() == 6);
+	source(0, 0).fail = false;
+	target = source;
+	REQUIRE(target.rows() == 4);
+	REQUIRE(target.entries().size() == 20);
+}
+
+// NOLINTEND(bugprone-use-after-move)
+
+TEST_CASE("matrix copy allocation failure preserves shape and entries", "[matrix]") {
+	atl::matrix<int> target(2, 3, 7);
+	atl::matrix<int> const source(4, 5, 11);
+	bool failed = false;
+	graph_copy_test::allocations_before_failure = 0;
+	try {
+		target = source;
+	} catch (std::bad_alloc const &) {
+		failed = true;
+	}
+	graph_copy_test::allocations_before_failure = static_cast<std::size_t>(-1);
+	REQUIRE(failed);
+	REQUIRE(target.rows() == 2);
+	REQUIRE(target.columns() == 3);
+	REQUIRE(target.entries().size() == 6);
+	REQUIRE(std::ranges::all_of(target.entries(), [](int value) { return value == 7; }));
+	target = source;
+	REQUIRE(target == source);
 }

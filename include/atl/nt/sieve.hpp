@@ -15,12 +15,9 @@ namespace atl {
 	 *        factor, that prime's exponent in `i`, and the prime raised to it.
 	 */
 	struct sieve_item_info {
-		/** @brief Smallest prime factor (1 for `i == 1`, 0 for `i == 0`). */
-		uint32 prime;
-		/** @brief Exponent of `prime` in `i`. */
-		uint32 exponent;
-		/** @brief `prime^exponent`. */
-		uint32 prime_power;
+		uint32 prime;		///< Smallest prime factor (1 for `i == 1`, 0 for `i == 0`).
+		uint32 exponent;	///< Exponent of `prime` in `i`.
+		uint32 prime_power; ///< `prime^exponent`.
 
 		/** @brief Compare all recorded fields. */
 		[[nodiscard]] constexpr bool operator==(sieve_item_info const &) const = default;
@@ -43,8 +40,8 @@ namespace atl {
 		 * pass can serve both per-value factorization queries and prime enumeration.
 		 */
 		struct sieve_data {
-			std::vector<sieve_item_info> info;
-			std::vector<uint32> primes;
+			std::vector<sieve_item_info> info; ///< Per-value factorization records.
+			std::vector<uint32> primes;		   ///< Prime values in increasing order.
 		};
 
 		/**
@@ -179,6 +176,36 @@ namespace atl {
 			detail::sieve_data d = detail::linear_sieve(n);
 			info_ = std::move(d.info);
 			primes_ = std::move(d.primes);
+		}
+
+		/** @brief Copy the sieve and its prime list. */
+		constexpr sieve(sieve const &) = default;
+
+		/** @brief Move the sieve, leaving the source empty. */
+		constexpr sieve(sieve &&other) noexcept
+			: info_(std::move(other.info_)), primes_(std::move(other.primes_)) {
+			other.info_.clear();
+			other.primes_.clear();
+		}
+
+		/** @brief Copy with a consistent state if allocation fails. */
+		constexpr sieve &operator=(sieve const &other) {
+			sieve copy(other);
+			this->swap(copy);
+			return *this;
+		}
+
+		/** @brief Move the sieve, leaving the source empty. */
+		constexpr sieve &operator=(sieve &&other) noexcept {
+			sieve moved(std::move(other)); // releases our old contents only after the source is emptied
+			this->swap(moved);
+			return *this;
+		}
+
+		/** @brief Exchange sieve storage in constant time. */
+		constexpr void swap(sieve &other) noexcept {
+			info_.swap(other.info_);
+			primes_.swap(other.primes_);
 		}
 
 		/**

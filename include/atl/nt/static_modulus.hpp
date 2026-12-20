@@ -35,7 +35,7 @@ namespace atl {
 		static constexpr value_type mod = Mod;
 
 		/**
-		 * @brief Whether @p Mod has the form `2ᵏ − 1` with `k` below the type's width
+		 * @brief Whether @p Mod has the form `2ᵏ − 1` with `2 <= k` below the type's width
 		 *        (which enables the fold; primality is not required).
 		 *
 		 * The all-ones modulus of the full width is excluded: its fold `lo + hi`
@@ -105,7 +105,7 @@ namespace atl {
 				return reduce(wide(wide(a) * wide(b)));
 			} else {
 				// No double-width type (e.g. uint128): O(log) double-and-add.
-				return mul_mod_binary<value_type>(a, b, mod);
+				return atl::mul_mod_binary<value_type>(a, b, mod);
 			}
 		}
 
@@ -126,7 +126,7 @@ namespace atl {
 		 * @brief Multiplicative inverse, via extended Euclid.
 		 * @pre `a < Mod` and `gcd(a, Mod) == 1`.
 		 */
-		static constexpr value_type inverse(value_type a) { return inverse_mod(a, mod); }
+		static constexpr value_type inverse(value_type a) { return atl::inverse_mod(a, mod); }
 
 		/**
 		 * @brief Identity: static_modulus stores plain residues. The form conversions

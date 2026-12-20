@@ -36,7 +36,7 @@ sign of its coefficient, keeping the gcd nonnegative.
 
 ## Complexity
 
-O(log min(|a|, |b|)) Euclidean iterations and O(1) storage, counting
+O(1 + log(min(|a|, |b|)+1)) Euclidean iterations and O(1) storage, counting
 fixed-width integer operations as constant time. Both overloads are constexpr.
 
 ## Preconditions

@@ -5,6 +5,8 @@
 #include <atl/types/alias.hpp>
 #include <catch2/catch.hpp>
 #include <random>
+#include <ranges>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -199,4 +201,97 @@ TEST_CASE("rational extraction retains products beyond a small field's NTT order
 	denominator[9] = C(-1);
 	for (uint64 k : {0, 1, 9, 26, 27, 81})
 		CHECK(atl::rational_series_coefficient(std::vector<C>{1}, denominator, k) == C(k % 9 == 0 ? 1 : 0));
+}
+
+namespace audit_recurrence {
+	struct field {
+		int value; ///< GF(2) value; moving clears the source.
+
+		field(int x = 0) : value(x & 1) {} // NOLINT(google-explicit-constructor): integer conversion
+
+		field(field const &) = default;
+
+		field(field &&other) noexcept : value(std::exchange(other.value, 0)) {}
+
+		field &operator=(field const &) = default;
+
+		friend bool operator==(field a, field b) { return a.value == b.value; }
+
+		friend field operator+(field a, field b) { return a.value ^ b.value; }
+
+		friend field operator-(field a, field b) { return a + b; }
+
+		friend field operator*(field a, field b) { return a.value & b.value; }
+
+		friend field operator/(field a, field) { return a; }
+	};
+
+	static_assert(atl::exact_field<field>);
+
+	template<bool>
+	atl::detail::echelon_form eliminate(atl::matrix<field> &, atl::uint32, atl::detail::first_nonzero_pivot const &) { return {}; }
+
+	std::vector<field> polynomial_product_schoolbook(std::vector<field> const &, std::vector<field> const &) { return {field(0)}; }
+
+	std::vector<field> polynomial_product(std::vector<field> const &, std::vector<field> const &) { return {field(0)}; }
+
+	struct range {
+		field value{1}; ///< One coefficient according to ranges customization points.
+
+		field const *begin() const { return &value; }
+
+		struct stop {
+			stop(int) {} // NOLINT(google-explicit-constructor): deliberately unsuitable sentinel
+
+			friend bool operator==(field const *, stop) { return true; }
+		};
+
+		stop end() const { return 0; }
+
+		friend field const *end(range const &r) { return r.begin() + 1; }
+	};
+
+	static_assert(atl::field_range<range const>);
+}
+
+TEST_CASE("recurrence reads xvalue views without consuming elements or using ADL helpers", "[linear_recurrence]") {
+	using audit_recurrence::field;
+	field coefficients[]{1};
+	field initial[]{1};
+	auto as_xvalue = [](field &value) -> field && { return std::move(value); };
+	auto c = coefficients | std::views::transform(as_xvalue);
+	auto a = initial | std::views::transform(as_xvalue);
+	REQUIRE(atl::linear_recurrence_term(c, a, 0) == field(1));
+	REQUIRE(atl::linear_recurrence_term(c, a, 10) == field(1));
+	REQUIRE(coefficients[0] == field(1));
+	REQUIRE(initial[0] == field(1));
+	field numerator[]{1};
+	field denominator[]{1, 1};
+	auto p = numerator | std::views::transform(as_xvalue);
+	auto q = denominator | std::views::transform(as_xvalue);
+	REQUIRE(atl::rational_series_coefficient(p, q, 7) == field(1));
+	REQUIRE(numerator[0] == field(1));
+	REQUIRE(denominator[0] == field(1));
+	REQUIRE(denominator[1] == field(1));
+	field samples[]{1, 1, 1, 1};
+	auto sequence = samples | std::views::transform(as_xvalue);
+	REQUIRE(atl::berlekamp_massey(sequence) == std::vector<field>{field(1)});
+	for (auto const &sample : samples) REQUIRE(sample == field(1));
+
+	atl::matrix<field> const identity{{field(1)}};
+	REQUIRE(atl::determinant(identity) == field(1));
+	REQUIRE(atl::inverse(identity).has_value());
+	REQUIRE(atl::solve_linear_system(identity, std::vector<field>{field(1)}).is_unique());
+	audit_recurrence::range range;
+	REQUIRE(atl::linear_recurrence_term(range, initial, 1) == field(1));
+	REQUIRE(atl::rational_series_coefficient(range, range, 0) == field(1));
+}
+
+TEST_CASE("rational coefficient zero skips transform setup at large orders", "[linear_recurrence]") {
+	using field = atl::mod_int32<998244353>;
+	std::vector<field> numerator(128, field(7));
+	std::vector<field> denominator{field(2)};
+	REQUIRE(atl::rational_series_coefficient(numerator, denominator, 0) == field(7) / field(2));
+	numerator.clear();
+	REQUIRE(atl::rational_series_coefficient(numerator, denominator, 0) == field(0));
 }

@@ -53,3 +53,46 @@ TEST_CASE("batch_inverse: asserted preconditions", "[batch_inverse]") {
 		CHECK(atl_test::aborts([&] { (void)atl::batch_inverse(atl_test::input_only<test_mint>(values)); }));
 	}
 }
+
+namespace audit_batch_inverse {
+	struct range {
+		test_mint values[1]{2}; ///< One field element.
+
+		struct legacy_iterator {
+			test_mint operator*() const { return 2; }
+
+			legacy_iterator &operator++() { return *this; }
+
+			bool operator==(legacy_iterator const &) const = default;
+		};
+
+		legacy_iterator begin() const { return {}; }
+
+		legacy_iterator end() const { return {}; }
+
+		friend test_mint const *begin(range const &r) { return r.values; }
+
+		friend test_mint const *end(range const &r) { return r.values + 1; }
+	};
+
+	struct const_only_range {
+		test_mint values[1]{1}; ///< Const-readable coefficient storage.
+
+		test_mint const *begin() const { return values; }
+
+		test_mint const *end() const { return values + 1; }
+
+		void begin() = delete;
+	};
+
+	static_assert(atl::prime_mod_int_range<range>);
+	static_assert(atl::prime_mod_int_range<const_only_range>);
+	static_assert(std::same_as<atl::series_coefficient_t<const_only_range>, test_mint>);
+}
+
+TEST_CASE("batch inverse consumes the ranges customization points", "[batch_inverse]") {
+	audit_batch_inverse::range input;
+	auto const result = atl::batch_inverse(input);
+	REQUIRE(result.size() == 1);
+	REQUIRE(result[0] * test_mint(2) == test_mint(1));
+}

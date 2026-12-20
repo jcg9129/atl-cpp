@@ -42,7 +42,7 @@ namespace atl {
 			 */
 			constexpr uint64 reduce(uint128 x) const {
 				uint64 const q = uint64(x) * n_inv_;
-				uint64 const t = multiply_high(q, n_);
+				uint64 const t = atl::detail::multiply_high(q, n_);
 				uint64 const hi = uint64(x >> 64);
 				return hi >= t ? hi - t : hi + (n_ - t);
 			}
