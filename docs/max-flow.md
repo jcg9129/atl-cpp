@@ -2,7 +2,8 @@
 
 Maximum flow routes capacity from a source to a sink and returns a feasible
 per-edge witness with a minimum-cut certificate. Use `max_flow_value` when
-only the value matters. Lower-bound wrappers solve circulations, supply/demand
+only the value matters. `max_flow_compact` and `max_flow_compact_value`
+opt into lower auxiliary memory with extra input accesses. Lower-bound wrappers solve circulations, supply/demand
 feasibility and signed source-to-sink extremal flows without cost machinery.
 
 ```cpp
@@ -25,7 +26,7 @@ are distinct from path `weight`. Output positions follow input iteration
 order, including parallel edges and loops. Input storage is neither modified
 nor retained; returned vectors own their storage.
 
-Every function has template parameters
+The network algorithms have template parameters
 `template<typename Flow = void, capacitated_edge_list EdgeList>`.
 `Flow = void` selects `capacity_t<EdgeList>`; an explicit type widens arithmetic.
 The selected type F must satisfy `flow_value`, be semiregular, accept implicit
@@ -38,6 +39,8 @@ Signedness comes from `numeric_limits`, including software `atl::int128`.
 | constexpr declaration | result and meaning |
 |---|---|
 | `auto max_flow(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `max_flow_result<F>`; full witness and cut |
+| `auto max_flow_compact(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `max_flow_result<F>`; compact full witness and cut |
+| `auto max_flow_compact_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | F; compact value without a witness |
 | `auto max_flow_value(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | F; value without a witness |
 | `auto feasible_flow(std::size_t n, EdgeList const &edges, std::vector<detail::flow_t<Flow, EdgeList>> b) -> std::optional<std::vector<detail::flow_t<Flow, EdgeList>>>` | flows with outgoing minus incoming flow equal to b[v]; nullopt if infeasible |
 | `auto bounded_max_flow(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id sink)` | `optional<max_flow_result<F>>`; maximum signed value |
@@ -55,8 +58,11 @@ struct max_flow_result {
 };
 ```
 
-For plain flow, `source_side[v]` is 0 or 1 according to residual reachability
-from the source. Feasibility plus saturated forward and empty backward edges
+For plain flow, `source_side[v]` is 0 or 1 according to membership in the
+source side of a minimum cut (no particular one). Callers needing a specific
+cut can search the residual graph themselves, see `residual_capacity` below.
+In particular, the returned set need not equal residual reachability from
+the source. Feasibility plus saturated forward and empty backward edges
 crossing this cut certify optimality. Minimum-cut edges are input edges leaving
 this set. In the standard bipartite matching reduction, with unit capacities
 on source-to-left, left-to-right and right-to-sink arcs, the left-to-right
@@ -77,6 +83,54 @@ reused; `std::move(b)` avoids its copy.
 
 Expected stdout:
 \include max-flow/bounds.out
+
+## Compact storage
+
+`max_flow_compact` and `max_flow_compact_value` have the same numeric and graph
+requirements as `max_flow` and `max_flow_value`, and additionally require a
+random-access, sized **const** input range. Contiguous storage is unnecessary;
+ranges returning edges by value are supported. The edge list and its underlying
+data must remain valid and unchanged throughout the call. A temporary owning
+range is safe for this synchronous call. The returned result owns all its
+storage and retains no references to the input.
+
+Compact mode keeps oriented edge ids and one flow per input edge. It reads
+endpoints and capacities through those ids, without residual copies of heads,
+capacities or mates, and moves the flow array into the result. This saves
+auxiliary memory at the cost of extra input accesses, which can increase run
+time depending on the edge representation and network. Both full-result forms
+return feasible maximum flows and use a label-gap minimum-cut certificate;
+value-only forms stop after the sink-directed preflow phase.
+
+## Searching the residual graph
+
+`residual_capacity(e, f, tail)` returns the residual capacity of edge e carrying
+flow f in the direction whose tail is `tail`. Like the flow algorithms, its
+optional `Flow` template parameter defaults to the edge capacity type. Specify
+`residual_capacity<Flow>` when the flow witness uses a wider computation type.
+Capacities and lower bounds are converted to that type before subtraction.
+The helper takes constant time and storage.
+
+- At `source(e)`, the result is `capacity(e) - f`.
+- At `target(e)`, it is `f - lower(e)`, with zero for an absent lower bound.
+- A self-loop selects the forward direction. Reachability searches can ignore
+  loops, since they cannot discover another vertex.
+
+The tail must be an endpoint (asserted), f must lie within the edge bounds, and
+conversions and arithmetic must be exact and representable as for `max_flow`.
+Member-based and `graph_traits` lower bounds are both supported.
+
+This hand-written BFS constructs an incidence CSR containing both directions
+of each input edge, with the input edge id as the stored weight. Searching
+from the source after a feasible maximum flow produces the inclusion-smallest
+source side among minimum cuts. The search costs O(n+m) time and heap storage.
+The same residual traversal applies to bounded maximum flows; their cut value
+subtracts incoming lower bounds as described above.
+
+\include max-flow/residual.cpp
+
+Expected stdout:
+\include max-flow/residual.out
 
 ## Complexity
 
@@ -119,8 +173,8 @@ that significand bound can round; use scaled integers and widen F when needed.
 ## Measured performance
 
 `benchmarks/graph/max_flow.cpp` compares two-phase highest-label push-relabel
-(HLPP), its value-only phase, Dinic, capacity-scaling Dinic and ISAP. It also
-isolates direct versus reverse-arc debit, height-first versus capacity-first
+(HLPP), its value-only phase, their compact counterparts, Dinic, capacity-scaling
+Dinic and ISAP. It also isolates direct versus reverse-arc debit, height-first versus capacity-first
 BFS tests, and residual bucket grouping versus scatter. Each sample includes
 construction and one complete operation on the named shape. Edmonds-Karp and
 capacity-scaling Edmonds-Karp remain readable certifying test oracles; their
@@ -198,50 +252,53 @@ slowest retained solver exceeds 0.5 s: pilot library/value times are
 AC is the intentional dense exception to the vertex target. No generated sparse
 standard family falls below 2^17 vertices, and no per-case sample overrides are used.
 
-Intel Xeon Platinum 8168 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
-assertions off, 2026-12-17, commit 3186f4a. Flags: `-O2 -g -DNDEBUG -std=c++23`.
-Minimum of the per-run means, milliseconds; 3 runs of 10 samples per row.
+Intel Xeon Platinum 8358 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-20, commit d2ad911. Flags: `-O2 -g -DNDEBUG -std=c++23`.
+Minimum of the per-run means, milliseconds; 3 runs of 5 samples per row.
 The fastest value in each row is bold; n/a marks a contender omitted on that family
 (by the pilot cutoff, or not run for that family).
 
-| family | library | library value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| GENRMF-Long | 1478 | **1139** | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| GENRMF-Wide | 2285 | **2132** | n/a | n/a | n/a | n/a | n/a | n/a | 4135 |
-| RLG-Long | 578 | **410** | n/a | n/a | n/a | n/a | 2260 | n/a | 1056 |
-| RLG-Wide | 2210 | **2067** | n/a | n/a | n/a | n/a | n/a | n/a | 3211 |
-| Line-Moderate | 709 | **601** | 4029 | n/a | 2241 | 728 | 1702 | n/a | 974 |
-| Dinic killer | 1569 | 1456 | n/a | **1140** | n/a | 1643 | n/a | n/a | 1890 |
-| Goldberg killer | 1944 | **1794** | n/a | n/a | n/a | n/a | n/a | n/a | 2295 |
-| AK | **56.7** | **56.7** | n/a | n/a | n/a | 1534 | n/a | n/a | n/a |
-| AC | 223 | **186** | 198 | n/a | 514 | 1395 | 349 | 435 | 224 |
-| DTU super-resolution | 42.6 | **27.2** | 116 | 485 | 62.4 | 164 | 110 | 104 | 51.5 |
+| family | library | library value | library compact | library compact value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 905 | **765** | 873 | 772 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| GENRMF-Wide | 1671 | **1568** | 2192 | 2027 | n/a | n/a | n/a | n/a | n/a | n/a | 2919 |
+| RLG-Long | 422 | 332 | 432 | **329** | n/a | n/a | n/a | n/a | 1766 | n/a | 864 |
+| RLG-Wide | 1711 | **1624** | 2177 | 2105 | n/a | n/a | n/a | n/a | n/a | n/a | 2567 |
+| Line-Moderate | 485 | 419 | **348** | 353 | 3292 | n/a | 1396 | 510 | 1274 | n/a | 667 |
+| Dinic killer | 1140 | 1069 | 956 | 968 | n/a | **757** | n/a | 1213 | n/a | n/a | 1339 |
+| Goldberg killer | 1449 | 1368 | **1316** | 1324 | n/a | n/a | n/a | n/a | n/a | n/a | 1662 |
+| AK | 56.0 | **55.3** | 58.8 | 58.6 | n/a | n/a | n/a | 1315 | n/a | n/a | n/a |
+| AC | 104 | 89.8 | 119 | 97.8 | **83.6** | n/a | 316 | 1228 | 223 | 283 | 171 |
+| DTU super-resolution | 27.8 | 19.5 | 27.2 | **16.8** | 111 | 476 | 50.8 | 149 | 51.7 | 46.7 | 44.9 |
 
 Peak extra live memory of the same rows, MB (untimed census, including the
 graph each row builds):
 
-| family | library | library value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| GENRMF-Long | 238.5 | 234.3 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| GENRMF-Wide | 59.2 | 58.1 | n/a | n/a | n/a | n/a | n/a | n/a | 40.9 |
-| RLG-Long | 163.6 | 163.6 | n/a | n/a | n/a | n/a | 353.4 | n/a | 116.1 |
-| RLG-Wide | 81.5 | 81.5 | n/a | n/a | n/a | n/a | n/a | n/a | 57.9 |
-| Line-Moderate | 525.8 | 435.1 | 526.3 | n/a | 526.3 | 430.4 | 874.5 | n/a | 290.9 |
-| Dinic killer | 1006.7 | 1006.7 | n/a | 914.4 | n/a | 991.0 | n/a | n/a | 791.7 |
-| Goldberg killer | 1208.0 | 1208.0 | n/a | n/a | n/a | n/a | n/a | n/a | 1045.0 |
-| AK | 13.4 | 13.4 | n/a | n/a | n/a | 12.6 | n/a | n/a | n/a |
-| AC | 92.3 | 75.6 | 92.3 | n/a | 92.3 | 75.5 | 151.2 | 151.0 | 50.4 |
-| DTU super-resolution | 33.2 | 28.8 | 33.4 | 33.4 | 33.4 | 27.3 | 58.7 | 55.1 | 19.6 |
+| family | library | library value | library compact | library compact value | by dinic | by capacity scaling dinic | by isap | LEMON Preflow | Boost push-relabel | Boost Boykov-Kolmogorov | OR-Tools |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GENRMF-Long | 238.5 | 234.3 | 133.2 | 132.1 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| GENRMF-Wide | 59.2 | 58.1 | 33.0 | 32.7 | n/a | n/a | n/a | n/a | n/a | n/a | 40.9 |
+| RLG-Long | 164.6 | 163.6 | 101.7 | 100.7 | n/a | n/a | n/a | n/a | 353.4 | n/a | 116.1 |
+| RLG-Wide | 82.0 | 81.5 | 50.7 | 50.2 | n/a | n/a | n/a | n/a | n/a | n/a | 57.9 |
+| Line-Moderate | 525.8 | 435.1 | 197.0 | 196.9 | 526.3 | n/a | 526.3 | 430.4 | 874.5 | n/a | 290.9 |
+| Dinic killer | 1015.1 | 1006.7 | 679.5 | 671.1 | n/a | 914.4 | n/a | 991.0 | n/a | n/a | 791.7 |
+| Goldberg killer | 1220.6 | 1208.0 | 885.0 | 872.5 | n/a | n/a | n/a | n/a | n/a | n/a | 1045.0 |
+| AK | 13.5 | 13.4 | 9.6 | 9.4 | n/a | n/a | n/a | 12.6 | n/a | n/a | n/a |
+| AC | 92.3 | 75.6 | 33.6 | 33.6 | 92.3 | n/a | 92.3 | 75.5 | 151.2 | 151.0 | 50.4 |
+| DTU super-resolution | 33.2 | 28.8 | 14.0 | 14.0 | 33.4 | 33.4 | 33.4 | 27.3 | 58.7 | 55.1 | 19.6 |
 
 Observations. The default `library` (full witness and cut) is faster than every
-external solver on every family where one runs; on AC it ties OR-Tools (223 against 224 ms), and on
-Line-Moderate it leads LEMON by 3% (709 against 728 ms). The value-only phase
-(`library value`) is the fastest row on every family except the Dinic killer, where
-capacity-scaling Dinic takes 1140 ms against 1456 ms, and AK, where `library` and
-`library value` tie. Among the in-house solvers, `library` is the fastest complete
-solver except on the Dinic killer and on AC (Dinic 198 against 223 ms). OR-Tools
-uses the least memory on every family it runs: its static graph stores fewer
-per-arc fields than the library's residual network.
+external solver on every family where one runs; its closest margins are LEMON on
+Line-Moderate (485 against 510 ms) and on the Dinic killer (1140 against 1213 ms).
+Its minimum cut is read from the push-relabel labels, so the complete result costs
+little more than the value-only phase. Among the in-house solvers, capacity-scaling
+Dinic wins the Dinic killer (757 ms) and Dinic wins AC (83.6 against 104 ms full,
+89.8 value-only). `library compact` uses less peak memory than every other solver on
+every family, including OR-Tools wherever it runs (for example Line-Moderate 197
+against 291 MB, AC 33.6 against 50.4 MB), and is also the fastest complete solver on
+Line-Moderate and the Goldberg killer; it is slower than `library` on GENRMF-Wide,
+RLG-Wide and AC (and slightly on RLG-Long and AK), where reading capacities through
+edge ids costs more than the memory it saves.
 
 GENRMF follows Goldfarb and Grigoriadis (1988), with Tamas Badics's 1991
 construction: square frames with bidirectional grid arcs of fixed capacity
@@ -283,38 +340,40 @@ The tables below cover the older microbenchmark shapes.
 
 ### Plain -O2
 
-Intel Xeon Platinum 8168 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
-assertions off, 2026-12-17, commit 3186f4a. Flags: `-O2 -g -DNDEBUG -std=c++23`.
-Minimum of the per-run means, milliseconds; 3 runs of 10 samples per row.
+Intel Xeon Platinum 8358 (4 vCPU), x86-64 Linux, GCC 15.2.0, RelWithDebInfo,
+assertions off, 2026-12-20, commit d2ad911. Flags: `-O2 -g -DNDEBUG -std=c++23`.
+Minimum of the per-run means, milliseconds; 3 runs of 5 samples per row.
 
 | contender | random 1e5 / 5e5 | bipartite 2e4+2e4 | grid 300×300 | dense 2e3 / 4e5 | layered 200×50 |
 |---|---|---|---|---|---|
-| by dinic | 165 | 38.4 | 3387 | 34.3 | 1.7 |
-| by capacity scaling dinic | 414 | 40.9 | 8269 | 275 | 1.8 |
-| by isap | 64.7 | 34.5 | 1295 | 28.2 | 1.7 |
-| library | 122 | 27.6 | 175 | 25.1 | 1.9 |
-| library value | 74.4 | 23.9 | 167 | 18.1 | 1.7 |
-| by discharge order capacity first | 78.5 | 23.4 | 156 | 23.7 | 1.7 |
-| by discharge order direct debit | 79.1 | 24.0 | 157 | 23.6 | 1.7 |
-| by discharge order height first | 72.5 | 23.1 | 159 | 17.1 | 1.7 |
-| by discharge order direct debit height first | 70.5 | 23.2 | 155 | 17.3 | 1.7 |
-| residual library | 29.5 | 2.4 | 1.9 | 15.5 | 0.657 |
-| residual by bucket grouping | 27.1 | 2.9 | 3.7 | 15.9 | 1.1 |
+| by dinic | 155 | 36.6 | 3126 | 28.7 | 1.7 |
+| by capacity scaling dinic | 396 | 38.5 | 7624 | 269 | 1.8 |
+| by isap | 49.7 | 30.1 | 1053 | 21.4 | 1.6 |
+| library | 72.5 | 23.2 | 153 | 14.5 | 1.8 |
+| library value | 58.3 | 21.0 | 150 | 13.1 | 1.7 |
+| library compact | 84.0 | 26.5 | 177 | 12.5 | 1.5 |
+| library compact value | 59.9 | 24.2 | 175 | 8.6 | 1.5 |
+| by discharge order capacity first | 62.9 | 20.8 | 138 | 18.5 | 1.8 |
+| by discharge order direct debit | 61.2 | 21.0 | 138 | 19.2 | 1.7 |
+| by discharge order height first | 53.2 | 20.8 | 143 | 12.9 | 1.7 |
+| by discharge order direct debit height first | 56.3 | 20.6 | 143 | 12.7 | 1.7 |
+| residual library | 16.6 | 2.4 | 1.8 | 10.1 | 0.737 |
+| residual by bucket grouping | 19.7 | 2.4 | 3.4 | 11.5 | 0.932 |
 
-HLPP takes 175 ms on the grid versus ISAP's 1295 and Dinic's 3387 ms. The
-library loses sparse random input to ISAP (122 versus 64.7 ms; the value-only
-phase takes 74.4 ms) and layered input to Dinic and ISAP (1.9 versus 1.7 ms). It
-wins bipartite (27.6 versus ISAP's 34.5 ms) and dense input (25.1 versus 28.2 ms).
-Value-only HLPP saves the second phase and witness construction. Capacity scaling
-wins none of these shapes; Dinic's phase bound is already independent of capacity values.
+HLPP takes 153 ms on the grid versus ISAP's 1053 and Dinic's 3126 ms. The
+library loses sparse random input to ISAP (72.5 versus 49.7 ms; the value-only
+phase takes 58.3 ms) and layered input to ISAP (1.8 versus 1.6 ms, where
+`library compact` also takes 1.5 ms). It wins bipartite (23.2 versus ISAP's 30.1 ms)
+and dense input (14.5 versus 21.4 ms). Value-only HLPP saves the second phase and
+witness construction. Capacity scaling wins none of these shapes; Dinic's phase
+bound is already independent of capacity values.
 
 The discharge-order variants sit within a few percent of each other on the grid
-(155 to 159 ms); height-first BFS tests are faster than capacity-first on dense input
-(17.1 versus 23.7 ms). Bucket grouping loses to library scatter on the grid (3.7
-versus 1.9 ms) and on bipartite input (2.9 versus 2.4 ms). The random residual-scatter
-row varies between runs (1.57x spread), so its ranking against bucket grouping is
-not established. Sorting adjacency by target adds construction work without an
-established end-to-end win here.
+(138 to 143 ms); height-first BFS tests are faster than capacity-first on random
+and dense input (53.2 versus 62.9 ms, 12.9 versus 18.5 ms). Bucket grouping loses
+to library scatter on the grid (3.4 versus 1.8 ms) and on random input (19.7 versus
+16.6 ms), and ties it on bipartite input. Sorting adjacency by target adds
+construction work without an established end-to-end win here.
 
 The native table below is an earlier record on a different machine (AMD EPYC-Milan,
 4 dedicated vCPU, 2026-11-22, 5 runs of 25 samples); compare its rows with each other,
@@ -376,7 +435,16 @@ heights downward instead. A vertex relabeled during a sweep waits for the
 next round, letting excess merge at the head of
 such a chain. Runs that finish within the initial 16n attempts never sweep.
 
-The second phase roots the same engine at the source to drain stranded excess,
+After the first phase, an empty height level k below n defines the cut:
+vertices with height greater than k form its source side. Valid labels satisfy
+h(v) <= h(w)+1 on every residual arc v->w, so no residual arc leaves this
+side. The source has height n, the sink zero, and all nonterminal excess is
+on the high side. Recovery stays inside that side and preserves cut-edge
+flows; conservation then proves cut capacity equals the maximum value.
+This uses the existing labels and gap lists without a separate source BFS.
+
+If nonterminal excess remains, the second phase roots the same engine at
+the source to drain it,
 leaving a feasible witness. It first collects the vertices reachable in the
 residual from the source or from any non-sink vertex still holding excess.
 That region is
@@ -390,8 +458,9 @@ Lower bounds shift supplies by their forced divergence. A super-source and
 super-sink reduce feasibility to saturating all positive adjusted supply.
 Bounded extremals close the network with shortcuts in both directions, so
 negative feasible values remain discoverable. They remove the shortcuts and
-augment forward for a maximum or backward for a minimum; residual reachability
-provides the respective Gale-Hoffman cut equality. Tests verify conservation,
+augment forward for a maximum or backward for a minimum; the augmentation
+call's minimum-cut certificate provides the respective Gale-Hoffman cut equality.
+Tests verify conservation,
 bounds and cut equality and cross-check extremals with an independent cost
 engine.
 
