@@ -96,7 +96,7 @@ namespace atl {
 
 		/**
 		 * @brief Adopt @p next, row-major `state_count × alphabet_size` targets.
-		 * @pre `alphabet_size >= 1`, `next.size()` a multiple of it, and every
+		 * @pre `alphabet_size >= 1`, `next.size()` a multiple of it,
 		 *      at most 2^32 - 1 states, and every entry either @ref atl::dense_transitions::none or `< next.size() / alphabet_size`
 		 *      (all asserted)
 		 */
@@ -109,9 +109,10 @@ namespace atl {
 
 		/**
 		 * @brief The state reached from @p v on symbol @p c, or @ref atl::dense_transitions::none if
-		 *        there is no such transition.
+		 *        there is no such transition. The size_t column covers every
+		 *        symbol in the constructor's alphabet, including alphabets above 2^32.
 		 */
-		[[nodiscard]] constexpr uint32 operator()(uint32 const v, uint32 const c) const {
+		[[nodiscard]] constexpr uint32 operator()(uint32 const v, std::size_t const c) const {
 			atl_assert(v < state_count() && c < alphabet_size_);
 			return cells()[std::size_t(v) * alphabet_size_ + c];
 		}

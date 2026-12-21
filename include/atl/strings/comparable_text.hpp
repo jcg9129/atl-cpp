@@ -85,7 +85,7 @@ namespace atl {
 		 *        owns its elements (not a view) and holds non-trivially
 		 *        copyable symbols under the identity projection has them
 		 *        moved out, not copied.
-		 * @complexity O(|word|)
+		 * @complexity Amortized O(|word|); symbol-buffer growth is geometric.
 		 */
 		template<typename Symbol, typename Word, typename Proj>
 			requires sortable_text<Word, Proj> && std::same_as<text_symbol_t<Word, Proj>, Symbol>
@@ -100,14 +100,22 @@ namespace atl {
 									 && std::is_lvalue_reference_v<std::ranges::range_reference_t<Word>>
 									 && !std::is_const_v<std::remove_reference_t<std::ranges::range_reference_t<Word>>>;
 			if constexpr (is_movable) {
-				out.reserve(out.size() + length);
+				auto const required = out.size() + length;
+				if (required > out.capacity()) {
+					auto const extra = (std::min)(out.capacity(), out.max_size() - out.capacity());
+					out.reserve((std::max)(required, out.capacity() + extra));
+				}
 				for (auto &e : atl::detail::input_elements(word)) out.push_back(std::move(e));
 			} else if constexpr (std::same_as<Proj, std::identity> && std::ranges::contiguous_range<Word>
 								 && std::is_copy_assignable_v<Symbol>) {
 				auto const *const first = std::ranges::data(word);
 				out.insert(out.end(), first, first + length);
 			} else if constexpr (!std::default_initializable<Symbol> || !std::is_move_assignable_v<Symbol>) {
-				out.reserve(out.size() + length);
+				auto const required = out.size() + length;
+				if (required > out.capacity()) {
+					auto const extra = (std::min)(out.capacity(), out.max_size() - out.capacity());
+					out.reserve((std::max)(required, out.capacity() + extra));
+				}
 				for (auto &&e : atl::detail::input_elements(word)) out.emplace_back(std::invoke(proj, std::forward<decltype(e)>(e)));
 			} else {
 				auto const offset = out.size();
@@ -137,8 +145,8 @@ namespace atl {
 	 *        `begin == end`.
 	 */
 	struct index_interval {
-		uint32 begin; /**< @brief The first position in the interval. */
-		uint32 end;	  /**< @brief One past the last position. */
+		uint32 begin; ///< The first position in the interval.
+		uint32 end;	  ///< One past the last position.
 
 		/** @brief Componentwise equality. */
 		[[nodiscard]] constexpr bool operator==(index_interval const &) const = default;

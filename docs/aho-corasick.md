@@ -93,8 +93,11 @@ O(log(1 + d)). Remaining node/count queries are O(1).
 
 Output enumeration takes O(1 + matches) by checking the scan state and following
 output links. Repeatedly stepping every state/symbol pair can take quadratic
-work in pattern depth. A snapshot instead takes O(nodes * sigma) time and four
-bytes per cell, independent of depth. Dense cell/row queries are O(1), copies
+work in pattern depth. Tabulating all N states and sigma symbols through
+`step` takes expected O(N * sigma * (1 + H) * log(2 + d)), where H is maximum
+pattern depth and d is maximum sibling degree; worst-case sibling heights
+replace the logarithmic factor with O(1 + d). A snapshot instead takes
+O(nodes * sigma) time and four bytes per cell, independent of depth. Dense cell/row queries are O(1), copies
 O(cells), and moves O(1) apart from releasing destination storage. Table
 assertion scans are O(cells). All depth-dependent traversal is iterative with
 heap buffers; no recursion grows with pattern length or node count.
@@ -108,12 +111,16 @@ nodes, handles are valid, and pattern indices are in range. `suffix_link`,
 and at most Alphabet; nodes * sigma must fit `size_t` in bytes. A zero alphabet
 can store only empty patterns and cannot produce a dense snapshot: the
 no-argument `transition_table()` is constrained to `Alphabet > 0`. Pattern and
-query symbols are compared with the alphabet at their own width, so a negative
-or 128-bit value is out of alphabet and never aliases a smaller symbol.
+query symbols are compared with the alphabet at their own width, so negative
+values and values at least `Alphabet` are out of alphabet and never alias a
+smaller symbol. In-range values of wide integer types are accepted when those
+types satisfy `std::integral`.
 
 Dense table construction asserts a positive alphabet size, a cell count
 divisible by it, at most 2^32 - 1 states, and cells that are valid state IDs or
-`none`. Cell queries assert valid state and symbol indices. Vector and sentinel
+`none`. Cell queries accept a `size_t` symbol index, covering every column of
+the table's alphabet without narrowing. They assert valid state and symbol
+indices. Vector and sentinel
 allocations must fit their implementation limits.
 
 Documented only: projections give the intended consistent mapping. All standard

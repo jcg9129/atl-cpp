@@ -111,7 +111,7 @@ namespace atl {
 			if (names + 1 == m) {
 				for (uint32 k = 0; k < m; ++k) lms_order[name_of[k]] = k;
 			} else {
-				suffix_sort(name_of, lms_order, names + 1);
+				atl::detail::suffix_sort(name_of, lms_order, names + 1);
 			}
 
 			// pass 2: place LMS suffixes at bucket tails in sorted order and
@@ -201,7 +201,7 @@ namespace atl {
 			}
 
 			std::vector<uint32> sa(n + 1);
-			detail::suffix_sort(s, sa, sigma);
+			atl::detail::suffix_sort(s, sa, sigma);
 			sa.erase(sa.begin()); // drop the sentinel suffix in place: no second buffer
 			sa_ = std::move(sa);
 
@@ -286,7 +286,7 @@ namespace atl {
 			} else {
 				std::vector<uint32> order(n);
 				for (std::size_t index = 0; index < order.size(); ++index) order[index] = uint32(index);
-				std::ranges::sort(order, [&](uint32 a, uint32 b) {
+				std::ranges::sort(order, [&](uint32 a, uint32 b) -> bool {
 					return std::invoke(proj, first[a]) < std::invoke(proj, first[b]);
 				});
 				uint32 name = 0;

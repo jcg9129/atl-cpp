@@ -68,8 +68,10 @@ suffixes below each node; the root counts nonempty sealed suffixes.
 
 For L fed symbols, storage is O(L + words + 1); at most 2L+1 nodes and
 2L transitions. Expected amortized extension is O(log(degree+1)); insertion of
-m symbols and sealing together take expected O(m log(degree+1)). A standalone
-seal may perform O(m) splits and expected O(m log(degree+1)) pool work.
+m symbols after an unfinished prefix of length p, including sealing, takes
+expected amortized O(1 + (p + m) log(degree+2)); a single call can also relocate
+existing storage. A standalone seal of a complete word of
+length w may perform O(w) splits and expected O(w log(degree+1)) pool work.
 `walk` is expected O(log(degree+1)); child visitation is O(degree).
 `edge` and `suffix` take O(log(words+1)); scalar queries and `word` are O(1).
 Length ordering and occurrence propagation take O(nodes + maximum word length)
@@ -84,13 +86,19 @@ handles are valid, edge/parent/link queries exclude the root, and representative
 suffix queries have positive suffix multiplicity. Positions, word counts and node
 ids fit `uint32`, with its largest value reserved for sentinels; suffix multiplicities
 fit `uint32`. Reserve arithmetic and counting-sort allocations must fit `size_t`.
-`word(w)` requires w < word_count(). Queries treat out-of-alphabet symbols as absent; negative and wider-than-64-bit symbols are out of alphabet (compared at their own width).
+`word(w)` requires w < word_count(). Queries treat negative values and values
+at least `Alphabet` as absent, compared at their own width; in-range values of
+wide integer types are accepted when they satisfy `std::integral`.
 Documented only: projections are stable; character code units require the same
 alphabet mapping as integers. Negative signed-char values need a projection for
 byte semantics. Node handles survive growth and are invalidated by clear,
-assignment or destruction. Word spans are invalidated by extend, insert, clear,
-assignment or destruction. The hash seed makes all operations runtime-only;
-allocation failures propagate as standard exceptions.
+assignment or destruction. Word spans are invalidated by extend, insert,
+reserve, clear, assignment or destruction. A sized input to `insert` may be a
+view of the tree's own words (a `word()` span, reversed or sliced); an unsized
+one must not be. The hash seed makes all operations runtime-only;
+allocation failures propagate as standard exceptions. Moves leave the source
+empty and reusable, including self-move assignment. Copy assignment leaves the
+destination unchanged if allocation fails.
 
 ## Measured performance
 

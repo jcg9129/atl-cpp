@@ -77,14 +77,20 @@ Traversal and clone copying use loops or heap stacks, never recursion per state.
 Asserted under `ATL_ASSERT`: symbols supplied to `extend` are in
 [0, Alphabet), handles are valid, non-root operations exclude the root,
 state ids and word lengths stay below 2^32 - 1, and per-state ending-position
-seeds fit `uint32`. Reserve multiplication and counting-sort sizes must fit
-`size_t`; reserve capacity must also fit the state and pool id domain.
-Documented only: projection is stable. Queries with negative, wider-than-64-bit
-or out-of-alphabet symbols return absence (compared at the symbol's own width). All integral character types work; signed negative bytes
+seeds fit `uint32`. Independently, the transition pool has at most 2^32 - 1
+entries, since its uint32 links reserve the largest value for `nil`; insertion
+and clone copying assert this bound before allocating a transition. Reserve
+multiplication and counting-sort sizes must fit `size_t`; reserve capacity must also fit the state and pool id domain.
+Documented only: projection is stable. Queries with negative values or values
+at least `Alphabet` return absence, compared at the symbol's own width.
+In-range values of wide integer types are accepted when they satisfy
+`std::integral`. All integral character types work; signed negative bytes
 need an unsigned-byte projection if intended as byte values.
 Handles remain valid until clear, assignment or destruction. No input views are
 retained. The seeded child pool makes construction and operations runtime-only;
-allocation failures propagate as standard exceptions.
+allocation failures propagate as standard exceptions. Moves leave the source
+empty and reusable, including self-move assignment. Copy assignment leaves the
+destination unchanged if allocation fails.
 
 ## Measured performance
 

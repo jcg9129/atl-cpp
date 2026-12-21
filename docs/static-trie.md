@@ -88,9 +88,10 @@ arrays must fit `size_t` and vector limits. Queries outside the alphabet miss.
 
 Documented only: use a consistent projection for build and lookup. Character
 values are numeric symbols; cast signed `char` to unsigned char when indexing
-arbitrary bytes. A negative or wider-than-64-bit symbol is compared with the
-alphabet at its own width and is out of alphabet (it never aliases a smaller
-symbol). All standard character widths and integral alphabets work,
+arbitrary bytes. A symbol is out of alphabet when its value is negative or at
+least `Alphabet`, compared at its own width, so narrowing never aliases a
+smaller symbol. In-range values of wide integer types are accepted when they
+satisfy `std::integral`. All standard character widths and integral alphabets work,
 including non-contiguous and single-pass word ranges. Proxies require an
 integral-valued projection. The structure owns its materialized symbols.
 Returned spans survive const queries; assignment/destruction invalidate them,

@@ -131,9 +131,10 @@ both descents. It retains nodes just as the library does.
 may be signed: use an unsigned-char projection for arbitrary bytes. Signed char,
 unsigned char, char8_t, wchar_t, char16_t, char32_t and integer alphabets retain
 their numeric values; negative values are invalid for insert. Word ranges may be
-non-contiguous and single-pass, erase included. A symbol wider than 64 bits
-(a 128-bit integer) or negative is compared with the alphabet at its own width
-and is out of alphabet: it never aliases a smaller symbol. Words are iterated
+non-contiguous and single-pass, erase included. A symbol is out of alphabet
+when its value is negative or at least `Alphabet`, compared at its own width,
+so narrowing never aliases a smaller symbol. In-range values of wide integer
+types are accepted when they satisfy `std::integral`. Words are iterated
 through `std::ranges::begin` and `std::ranges::end`, so a range whose `end` is
 found only by argument-dependent lookup is accepted.
 Proxy ranges work when their projection returns an integral value. Empty words

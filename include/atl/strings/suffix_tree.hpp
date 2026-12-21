@@ -49,7 +49,8 @@ namespace atl {
 	 * never recursion per symbol or node. Invalid handles and bounds are asserted
 	 * under ATL_ASSERT; allocation failure propagates as a standard exception.
 	 * Handles remain valid until clear, assignment or destruction.
-	 * Word spans are invalidated by extend, insert, clear, assignment or destruction.
+	 * Word spans are invalidated by extend, insert, reserve, clear, assignment or destruction.
+	 * Moves leave the source empty and reusable, including self-move assignment.
 	 * @pre Text positions, word counts and node ids fit uint32 with its largest
 	 * value reserved for sentinels; per-node suffix multiplicities fit uint32.
 	 * @tparam Alphabet Exclusive upper bound on symbols; checked on extend.
@@ -145,6 +146,20 @@ namespace atl {
 			return mid;
 		}
 
+		void swap(suffix_tree &other) noexcept {
+			std::swap(pool_, other.pool_);
+			std::swap(nodes_, other.nodes_);
+			std::swap(text_, other.text_);
+			std::swap(word_begin_, other.word_begin_);
+			std::swap(open_nodes_, other.open_nodes_);
+			std::swap(end_node_, other.end_node_);
+			std::swap(active_node_, other.active_node_);
+			std::swap(active_edge_, other.active_edge_);
+			std::swap(active_len_, other.active_len_);
+			std::swap(remainder_, other.remainder_);
+			std::swap(need_link_, other.need_link_);
+		}
+
 	public:
 		/**
 		 * @brief A handle to a node. Stable until clear, assignment or destruction; the root is 0.
@@ -157,8 +172,8 @@ namespace atl {
 		 * @note Not constexpr (the child pool uses a process hash seed).
 		 */
 		struct suffix_ref {
-			uint32 word;   /**< @brief Finished word index. */
-			uint32 offset; /**< @brief Symbol offset within that word. */
+			uint32 word;   ///< Finished word index.
+			uint32 offset; ///< Symbol offset within that word.
 		};
 
 		/**
@@ -166,15 +181,41 @@ namespace atl {
 		 * @note Not constexpr (the child pool uses a process hash seed).
 		 */
 		struct edge_ref {
-			uint32 word;   /**< @brief Word index. */
-			uint32 offset; /**< @brief Symbol offset within the word. */
-			uint32 length; /**< @brief Number of symbols in the edge label. */
+			uint32 word;   ///< Word index.
+			uint32 offset; ///< Symbol offset within the word.
+			uint32 length; ///< Number of symbols in the edge label.
 		};
 
 		/** @brief The empty tree: just the root.
 		 * @note Not constexpr (the child pool uses a process hash seed).
 		 */
 		suffix_tree() { nodes_.push_back({0, 0, nil, nil, nil, 0, 0, nil}); }
+
+		/** @brief Copy the complete structure and any word in progress. */
+		suffix_tree(suffix_tree const &) = default;
+
+		/** @brief Replace the structure with a copy; allocation failure leaves it unchanged. */
+		suffix_tree &operator=(suffix_tree const &other) {
+			if (this != &other) {
+				suffix_tree copy(other);
+				swap(copy);
+			}
+			return *this;
+		}
+
+		/** @brief Transfer the structure, leaving the source equivalent to a default instance. */
+		suffix_tree(suffix_tree &&other) : suffix_tree() { swap(other); }
+
+		/** @brief Transfer the structure; the source (also on self-move) becomes empty and reusable. */
+		suffix_tree &operator=(suffix_tree &&other) {
+			if (this == &other) {
+				clear();
+			} else {
+				suffix_tree moved(std::move(other));
+				swap(moved);
+			}
+			return *this;
+		}
 
 		/**
 		 * @brief Append one symbol to the word in progress (one Ukkonen
@@ -305,6 +346,10 @@ namespace atl {
 		/**
 		 * @brief Add one whole word — @ref atl::suffix_tree::extend each projected symbol, then
 		 *        @ref atl::suffix_tree::finish_word.
+		 * @complexity Expected amortized O(1 + (p + m) log(2 + degree)), including sealing,
+		 * where p is the unfinished prefix length and m is the number of appended symbols;
+		 * a single call can also relocate existing storage.
+		 * @pre An unsized @p word does not view this tree's own text (a sized one may).
 		 * @return The word's index.
 		 * @note Not constexpr (the child pool uses a process hash seed).
 		 * @tparam R An input range satisfying trie_word under Proj.
@@ -315,6 +360,18 @@ namespace atl {
 		template<typename R, typename Proj = std::identity>
 			requires trie_word<R, Proj>
 		uint32 insert(R &&word, Proj proj = {}) {
+			// The input may view text_ (a word() span, reversed or sliced). When text_
+			// must grow, keep its old allocation alive until the input is read.
+			std::vector<uint32> viewed;
+			if constexpr (std::ranges::sized_range<R>) {
+				std::size_t const need = text_.size() + std::size_t(std::ranges::size(word));
+				if (need > text_.capacity()) {
+					std::vector<uint32> grown;
+					grown.reserve((std::max)(need, 2 * text_.capacity()));
+					grown.assign(text_.begin(), text_.end());
+					viewed = std::exchange(text_, std::move(grown));
+				}
+			}
 			for (auto &&e : atl::detail::input_elements(word)) extend(std::invoke(proj, std::forward<decltype(e)>(e)));
 			return finish_word();
 		}
@@ -379,7 +436,7 @@ namespace atl {
 			requires std::invocable<Visit &, node_id>
 		void for_each_child(node_id v, Visit visit) const {
 			atl_assert(v < nodes_.size());
-			pool_.for_each(nodes_[v].children, [&](uint32 t) { std::invoke(visit, pool_[t].target); });
+			pool_.for_each(nodes_[v].children, [&](uint32 t) { std::invoke(visit, node_id(pool_[t].target)); });
 		}
 
 		/**

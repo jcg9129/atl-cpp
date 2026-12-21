@@ -290,7 +290,7 @@ namespace atl {
 		template<child_visitor Visit>
 		void for_each_child(node_id n, Visit visit) const {
 			atl_assert(n < pool_.size());
-			pool_.for_each(pool_[n].children, [&](uint32 c) { std::invoke(visit, pool_[c].symbol, node_id(c)); });
+			pool_.for_each(pool_[n].children, [&](uint32 c) { std::invoke(visit, uint32(pool_[c].symbol), node_id(c)); });
 		}
 
 		/** @brief Occurrences of the word ending exactly at @p n.

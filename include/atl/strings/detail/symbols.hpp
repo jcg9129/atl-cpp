@@ -11,15 +11,16 @@
 namespace atl::detail {
 	/**
 	 * @brief Whether the integral symbol @p sym lies in `[0, bound)`, decided at the symbol's
-	 *        own width: a negative value or one wider than 64 bits is out of range and never aliases
-	 *        a smaller symbol through narrowing. Callers narrow to `uint32` only after it returns true.
+	 *        own width: a negative value or a value at least `bound` is out of range, regardless
+	 *        of the integer type's width, and never aliases a smaller symbol through narrowing.
+	 *        Callers narrow to `uint32` only after it returns true.
 	 * @tparam Sym A built-in integral type (`bool`, the character types and 128-bit integers included).
 	 * @param sym The symbol to test.
 	 * @param bound The exclusive upper bound.
 	 */
 	template<std::integral Sym>
 	[[nodiscard]] constexpr bool symbol_below(Sym const sym, uint64 const bound) noexcept {
-		if constexpr (std::is_same_v<Sym, bool>) {
+		if constexpr (std::is_same_v<std::remove_cv_t<Sym>, bool>) {
 			return uint64(sym) < bound;
 		} else {
 			if constexpr (std::is_signed_v<Sym>) {
@@ -39,7 +40,7 @@ namespace atl::detail {
 	 */
 	template<typename A, typename B>
 	inline constexpr bool is_mixed_sign_integral_pair =
-		std::integral<A> && std::integral<B> && !std::is_same_v<A, bool> && !std::is_same_v<B, bool>
+		std::integral<A> && std::integral<B> && !std::is_same_v<std::remove_cv_t<A>, bool> && !std::is_same_v<std::remove_cv_t<B>, bool>
 		&& std::is_signed_v<A> != std::is_signed_v<B>;
 
 	/**
@@ -82,20 +83,24 @@ namespace atl::detail {
 
 	/**
 	 * @brief The type @ref atl::detail::symbol_at returns for an element reference `Ref`
-	 *        projected by `Proj`: the projection's own result when it is an lvalue reference, or
-	 *        any reference while `Ref` is itself a reference (the element outlives the call);
-	 *        otherwise the cv-unqualified value, since a reference into a prvalue element (a
-	 *        proxy forwarded by `std::identity`) dangles once the call returns.
+	 *        projected by `Proj`. Reference elements keep the projection's result. For a
+	 *        prvalue element, whose lifetime ends inside symbol_at, a non-reference or rvalue
+	 *        result and an lvalue reference to a trivially copyable symbol are materialized
+	 *        (a copy costs nothing); an lvalue reference to any other symbol is kept, so
+	 *        projections into stable storage (an index into a vocabulary) copy nothing.
+	 * @pre A projection returning an lvalue reference to a non-trivially-copyable symbol
+	 *      from a prvalue element refers to storage that outlives the element.
 	 */
-	template<typename Proj, typename Ref>
+	template<typename Proj, typename Ref, typename R = std::invoke_result_t<Proj &, Ref>>
 	using symbol_at_t = std::conditional_t<
-		std::is_lvalue_reference_v<std::invoke_result_t<Proj &, Ref>> || std::is_reference_v<Ref>,
-		std::invoke_result_t<Proj &, Ref>, std::remove_cvref_t<std::invoke_result_t<Proj &, Ref>>>;
+		std::is_reference_v<Ref>
+			|| (std::is_lvalue_reference_v<R> && !std::is_trivially_copyable_v<std::remove_cvref_t<R>>),
+		R, std::remove_cvref_t<R>>;
 
 	/**
 	 * @brief The projected symbol `proj(first[i])`, safe to keep past the expression that reads
-	 *        it: a reference when the element is one or the projection returns an lvalue
-	 *        reference, otherwise a value (@ref atl::detail::symbol_at_t).
+	 *        it: preserve references for reference elements, otherwise return a value
+	 *        (@ref atl::detail::symbol_at_t).
 	 * @tparam I A random-access iterator.
 	 * @tparam Proj A projection invocable on `I`'s reference type.
 	 * @param proj The projection.

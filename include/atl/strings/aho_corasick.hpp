@@ -235,7 +235,9 @@ namespace atl {
 		 *             expected O(log degree): it walks the suffix-link chain
 		 *             with one child lookup per hop. Tabulating every
 		 *             (state, symbol) pair through step therefore costs up to
-		 *             O(nodes · depth · sigma), e.g. Θ(k² σ) on the pattern a^k;
+		 *             expected O(nodes · sigma · (1 + depth) · log(2 + degree));
+		 *             worst-case sibling heights replace the logarithm with O(1 + degree).
+		 *             Unary patterns can still require quadratic work in depth;
 		 *             @ref atl::aho_corasick::transition_table builds the same table in
 		 *             O(nodes · sigma).
 		 * @note Not constexpr (runtime node storage and hashing).
