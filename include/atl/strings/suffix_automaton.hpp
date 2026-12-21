@@ -44,7 +44,10 @@ namespace atl {
 	 * under ATL_ASSERT; allocation failure propagates as a standard exception.
 	 * Handles remain valid until clear, assignment or destruction.
 	 * @pre State ids and word lengths stay below 2^32 - 1; each state
-	 * receives at most 2^32 - 1 ending-position seeds (asserted).
+	 * receives at most 2^32 - 1 ending-position seeds (asserted). Independently,
+	 * the transition pool contains at most 2^32 - 1 entries: its uint32 links
+	 * reserve the largest value for nil (asserted on insertion and clone copying).
+	 * Moves leave the source empty and reusable, including self-move assignment.
 	 * @tparam Alphabet Exclusive upper bound on symbols; checked on extend only.
 	 */
 	template<std::size_t Alphabet>
@@ -118,6 +121,7 @@ namespace atl {
 			while (!scratch_.empty()) {
 				auto const [from, parent, is_left] = scratch_.back();
 				scratch_.pop_back();
+				atl_assert(pool_.size() < nil); // transition ids have an independent bound
 				uint32 const n = pool_.add();
 				pool_[n].symbol = pool_[from].symbol;
 				pool_[n].target = pool_[from].target;
@@ -152,6 +156,14 @@ namespace atl {
 			return cur;
 		}
 
+		void swap(suffix_automaton &other) noexcept {
+			std::swap(pool_, other.pool_);
+			std::swap(states_, other.states_);
+			std::swap(word_end_, other.word_end_);
+			std::swap(scratch_, other.scratch_);
+			std::swap(last_, other.last_);
+		}
+
 	public:
 		/**
 		 * @brief A handle to a state (@ref atl::suffix_automaton::root, @ref atl::suffix_automaton::walk, @ref atl::suffix_automaton::suffix_link). Stable
@@ -165,6 +177,32 @@ namespace atl {
 		 * @note Not constexpr (the child pool uses a process hash seed).
 		 */
 		suffix_automaton() { states_.push_back({}); }
+
+		/** @brief Copy the complete structure and any word in progress. */
+		suffix_automaton(suffix_automaton const &) = default;
+
+		/** @brief Replace the structure with a copy; allocation failure leaves it unchanged. */
+		suffix_automaton &operator=(suffix_automaton const &other) {
+			if (this != &other) {
+				suffix_automaton copy(other);
+				swap(copy);
+			}
+			return *this;
+		}
+
+		/** @brief Transfer the structure, leaving the source equivalent to a default instance. */
+		suffix_automaton(suffix_automaton &&other) : suffix_automaton() { swap(other); }
+
+		/** @brief Transfer the structure; the source (also on self-move) becomes empty and reusable. */
+		suffix_automaton &operator=(suffix_automaton &&other) {
+			if (this == &other) {
+				clear();
+			} else {
+				suffix_automaton moved(std::move(other));
+				swap(moved);
+			}
+			return *this;
+		}
 
 		/**
 		 * @brief Append one symbol to the word in progress.
@@ -187,6 +225,7 @@ namespace atl {
 				uint32 const cur = new_state(states_[last_].length + 1);
 				uint32 p = last_, hit = nil;
 				for (; p != nil; p = states_[p].link) {
+					// The pool asserts size() < nil before allocating a new transition.
 					auto const placed = pool_.emplace(states_[p].children, c);
 					states_[p].children = placed.root;
 					if (!placed.was_inserted) {
@@ -320,7 +359,7 @@ namespace atl {
 		void for_each_transition(state_id s, Visit visit) const {
 			atl_assert(s < states_.size());
 			pool_.for_each(states_[s].children,
-						   [&](uint32 t) { std::invoke(visit, pool_[t].symbol, pool_[t].target); });
+						   [&](uint32 t) { std::invoke(visit, uint32(pool_[t].symbol), state_id(pool_[t].target)); });
 		}
 
 		/**
@@ -406,7 +445,7 @@ namespace atl {
 		 */
 		void reserve(std::size_t symbols) {
 			atl_assert(symbols <= ((std::numeric_limits<std::size_t>::max)() - 1) / 3);
-			atl_assert(uint64(symbols) <= ((uint64(1) << 32) - 2) / 3);
+			atl_assert(uint64(symbols) <= ((uint64(1) << 32) - 1) / 3); // transition ids below nil
 			states_.reserve(2 * symbols + 1);
 			pool_.reserve(3 * symbols);
 		}

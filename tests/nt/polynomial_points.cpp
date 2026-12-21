@@ -13,8 +13,8 @@
 #include <span>
 #include <vector>
 
+#include "../audit_allocation_failure.hpp"
 #include "../expect_abort.hpp"
-#include "audit_allocation_failure.hpp"
 #include "audit_ranges.hpp"
 
 namespace {

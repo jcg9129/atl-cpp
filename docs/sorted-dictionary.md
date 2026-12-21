@@ -55,8 +55,9 @@ object may only be assigned or destroyed.
 ## Complexity
 
 Construction takes O(L+n) symbol work and storage for L total symbols and
-n words. Querying m symbols takes O(m + log n) symbol work and O(1) scratch;
-projection and symbol comparison costs multiply that work. Size and empty are O(1).
+n words. Querying m symbols takes O(m + log n) total query-symbol reads and
+comparisons and O(1) scratch. An individual query symbol may be read O(log n)
+times; projection and symbol comparison costs multiply that work. Size and empty are O(1).
 Build and search use loops or heap stacks. No recursion grows with word length.
 
 ## Preconditions

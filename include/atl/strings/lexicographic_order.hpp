@@ -37,7 +37,7 @@ namespace atl {
 			if constexpr (std::same_as<Symbol, bool>) {
 				std::vector<uint8> bytes(sym.size());
 				for (std::size_t i = 0; i < sym.size(); ++i) bytes[i] = uint8(sym[i]);
-				return radix_word_order(bytes, word_end);
+				return atl::detail::radix_word_order(bytes, word_end);
 			} else {
 				uint32 const n = uint32(word_end.size() - 1);
 				std::vector<uint32> order(n);
@@ -145,15 +145,15 @@ namespace atl {
 			word_end.reserve(std::size_t(std::ranges::size(words)) + 1);
 		}
 		if constexpr (std::is_trivially_copyable_v<symbol> && std::ranges::forward_range<R>)
-			sym.reserve(detail::total_word_size(words));
+			sym.reserve(atl::detail::total_word_size(words));
 		for (auto &&w : atl::detail::input_elements(words)) {
 			atl_assert(word_end.size() < (uint64(1) << 32));
-			detail::append_projected(sym, w, proj);
+			atl::detail::append_projected(sym, w, proj);
 			word_end.push_back(sym.size());
 		}
 		atl_assert(word_end.size() <= (uint64(1) << 32)); // word ids are uint32
 		if constexpr (std::integral<symbol> && sizeof(symbol) == 1) {
-			return detail::radix_word_order(sym, word_end);
+			return atl::detail::radix_word_order(sym, word_end);
 		} else {
 			uint32 const n = uint32(word_end.size() - 1);
 			std::vector<uint32> order(n);

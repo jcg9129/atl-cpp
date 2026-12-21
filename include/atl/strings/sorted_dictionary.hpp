@@ -159,7 +159,7 @@ namespace atl {
 		 * @param x The query text.
 		 * @param proj Maps an element of @p x to the symbol compared against the words'.
 		 * @pre `x.size() < 2^32` (asserted)
-		 * @complexity O(m + log n) — every query symbol is read O(1) times;
+		 * @complexity O(m + log n) total query-symbol reads and comparisons;
 		 *             the upper end is found from the LCP minima alone, with
 		 *             no symbol reads
 		 */
@@ -185,7 +185,7 @@ namespace atl {
 					return {h, atl::detail::symbol_less(sym_[off + h], std::invoke(proj, first[h])) ? -1 : +1};
 				} else {
 					for (; h < limit; ++h) {
-						auto &&q = atl::detail::symbol_at(proj, first, h); // a reference: tokens are not copied
+						auto &&q = atl::detail::symbol_at(proj, first, h); // preserves references for lvalue query elements
 						if (atl::detail::symbol_less(sym_[off + h], q)) return {h, -1};
 						if (atl::detail::symbol_less(q, sym_[off + h])) return {h, +1};
 					}

@@ -69,7 +69,8 @@ retained. All operations are iterative. Explicit bases support constant
 evaluation; omitted bases call runtime-only default_base(). Allocation
 failures propagate standard container exceptions. If an append allocation
 fails, destroy or assign the instance; no recovery guarantee is provided.
-Moved-from instances may only be destroyed or assigned to.
+Moves are noexcept and leave the source empty and reusable, including self-move
+assignment. Copy assignment leaves the destination unchanged if allocation fails.
 
 ## Preconditions
 

@@ -55,7 +55,10 @@ No input references are retained.
 
 Asserted under `ATL_ASSERT`: text, pattern and conversion-array sizes are
 below 2^32; the border array has the pattern's size; positive Z entries at
-i > 0 are at most n - i; border entry i is at most i.
+i > 0 are at most n - i; converting border lengths checks that entry i is
+at most i. `occurrences` checks
+only the border entries it reads during fallback, rather than validating the
+entire supplied border array.
 
 Documented only: conversion arrays must be valid for some text, and matching
 borders must be exactly `border_lengths(pattern, proj)`. Bounds checks do

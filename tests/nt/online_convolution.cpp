@@ -10,8 +10,8 @@
 #include <limits>
 #include <random>
 #include <vector>
+#include "../audit_allocation_failure.hpp"
 #include "../expect_abort.hpp"
-#include "audit_allocation_failure.hpp"
 
 namespace online_tests {
 	/** @brief Oracle: the defining Cauchy sum c_k = sum_{i<=k} left[i] right[k-i], sharing no code with the contenders. */

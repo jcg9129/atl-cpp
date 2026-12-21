@@ -221,18 +221,26 @@ namespace atl {
 				}
 				if (is_one_symbol) {
 					edges_.push_back({s0, nil});
-					// The slice's common continuation is a chain of single-child
-					// nodes. Measuring it word by word reads each word's symbols
-					// sequentially, where one level per pass would jump between
-					// words at every depth.
+					// Compare sequential blocks of geometrically increasing length.
+					// A failed block is at most the already confirmed chain + 1,
+					// so even a late mismatch costs O(slice * (chain + 1)).
+					// Long common continuations still get sequential word scans;
+					// short terminal words cannot cause repeated full-suffix scans.
 					uint32 const first = ids[live];
-					uint32 chain = length(first) - (depth + 1);
-					for (uint32 i = live + 1; i < hi && chain != 0; ++i) {
-						uint32 const w = ids[i];
-						uint32 const limit = (std::min)(chain, length(w) - (depth + 1));
-						uint32 k = 0;
-						while (k < limit && symbol_at(w, depth + 1 + k) == symbol_at(first, depth + 1 + k)) ++k;
-						chain = k;
+					uint32 const remaining = length(first) - (depth + 1);
+					uint32 chain = 0;
+					while (chain < remaining) {
+						uint32 const block = (std::min)(remaining - chain, chain + 1);
+						uint32 matched = block;
+						for (uint32 i = live + 1; i < hi && matched != 0; ++i) {
+							uint32 const w = ids[i];
+							uint32 const limit = (std::min)(matched, length(w) - (depth + 1 + chain));
+							uint32 k = 0;
+							while (k < limit && symbol_at(w, depth + 1 + chain + k) == symbol_at(first, depth + 1 + chain + k)) ++k;
+							matched = k;
+						}
+						chain += matched;
+						if (matched != block) break;
 					}
 					for (uint32 d = depth + 1; d < depth + 1 + chain; ++d) {
 						open_node(live, hi, uint32(edges_.size() - 1));

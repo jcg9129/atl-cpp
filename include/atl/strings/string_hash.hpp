@@ -59,8 +59,8 @@ namespace atl {
 	 * Compare instances only when their bases and symbol encodings agree.
 	 * @pre Length + 1 is representable in size_t and fits both vectors' max_size().
 	 * @note Explicit bases permit constant evaluation; default_base() uses runtime state.
-	 * Moved-from instances and instances with a failed append allocation may only
-	 * be destroyed or assigned to.
+	 * Moves are noexcept and leave the source empty and reusable. Instances with a
+	 * failed append allocation may only be destroyed or assigned to.
 	 * @complexity O(n) build time and storage (two uint64 tables), O(1) amortized append.
 	 */
 	class string_hash {
@@ -83,6 +83,12 @@ namespace atl {
 			return k < power_.size() ? power_[k] : mod_ops::power(base_, k);
 		}
 
+		constexpr void swap(string_hash &other) noexcept {
+			prefix_.swap(other.prefix_);
+			power_.swap(other.power_);
+			std::swap(base_, other.base_);
+		}
+
 	public:
 		/**
 		 * @brief The empty sequence, ready for @ref atl::string_hash::push_back.
@@ -91,6 +97,37 @@ namespace atl {
 		 */
 		constexpr explicit string_hash(uint64 base = default_base()) : prefix_{0}, power_{1}, base_(base % mod) {
 			atl_assert(base_ >= 2); // 0 and 1 are degenerate bases
+		}
+
+		/** @brief Copy both tables and the base. */
+		constexpr string_hash(string_hash const &) = default;
+
+		/** @brief Copy the hash; allocation failure leaves the destination unchanged. */
+		constexpr string_hash &operator=(string_hash const &other) {
+			if (this != &other) {
+				string_hash copy(other);
+				swap(copy);
+			}
+			return *this;
+		}
+
+		/** @brief Transfer both tables, leaving the source empty and reusable. */
+		constexpr string_hash(string_hash &&other) noexcept
+			: prefix_(std::move(other.prefix_)), power_(std::move(other.power_)), base_(other.base_) {
+			other.prefix_.clear();
+			other.power_.clear();
+		}
+
+		/** @brief Transfer both tables; the source (also on self-move) becomes empty and reusable. */
+		constexpr string_hash &operator=(string_hash &&other) noexcept {
+			if (this != &other) {
+				prefix_ = std::move(other.prefix_);
+				power_ = std::move(other.power_);
+				base_ = other.base_;
+			}
+			other.prefix_.clear();
+			other.power_.clear();
+			return *this;
 		}
 
 		/**
@@ -116,7 +153,7 @@ namespace atl {
 		}
 
 		/** @brief Number of symbols hashed. */
-		constexpr std::size_t size() const noexcept { return prefix_.size() - 1; }
+		constexpr std::size_t size() const noexcept { return prefix_.empty() ? 0 : prefix_.size() - 1; }
 
 		/** @brief Pre-allocate for n symbols in total.
 		 * @param n Total symbol capacity.
@@ -137,6 +174,10 @@ namespace atl {
 		template<detail::byte_hashable Symbol>
 		constexpr void push_back(Symbol sym) {
 			atl_assert(size() < (std::numeric_limits<std::size_t>::max)() - 1);
+			if (prefix_.empty()) {
+				prefix_.push_back(0);
+				power_.push_back(1);
+			}
 			prefix_.push_back(mod_ops::add(mod_ops::mul(prefix_.back(), base_), detail::string_hash_digit(sym)));
 			power_.push_back(mod_ops::mul(power_.back(), base_));
 		}
@@ -150,7 +191,8 @@ namespace atl {
 		 * @complexity O(1)
 		 */
 		[[nodiscard]] constexpr hash_type substring_hash(std::size_t l, std::size_t r) const {
-			atl_assert(l <= r && r < prefix_.size());
+			atl_assert(l <= r && r <= size());
+			if (l == r) return 0;
 			return mod_ops::sub(prefix_[r], mod_ops::mul(prefix_[l], power_[r - l]));
 		}
 
