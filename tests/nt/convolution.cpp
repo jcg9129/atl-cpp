@@ -290,7 +290,7 @@ static_assert(experimental_ntt_rejected<mod_int<uint32, 3221225473u>>); // 3 * 2
 
 TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 	using LimitZ = mod_int<uint32, uint32(1) << 30>;
-	unsigned const beyond = GENERATE(0U, 1U); // FFT limit, then Garner fallback
+	unsigned const beyond = GENERATE(0U, 1U); // Two-digit limit, then three-digit split
 	std::size_t const size = atl::detail::fft_split_size_limit << beyond;
 	std::size_t const n = size / 2;
 	// Centered value 2^29 - 2^14 splits into (-2^14, 2^14).
@@ -315,7 +315,7 @@ TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 
 namespace {
 	struct fft_boundary_ntt : scalar_ntt {
-		static inline unsigned products = 0;
+		static inline unsigned products = 0; ///< Number of exact NTT products.
 
 		template<static_mod_int Z>
 		static void convolve(decltype(Z::mod()) *fa, decltype(Z::mod()) *fb, uint32 h) {
@@ -339,7 +339,7 @@ TEST_CASE("convolution: full-magnitude block signs at the FFT boundary", "[nt]")
 	auto const check = [&]<static_mod_int Z>(Z coefficient) {
 		std::vector<Z> a(n);
 		for (std::size_t i = 0; i < n; ++i) a[i] = i < block ? coefficient : -coefficient;
-		auto const b = a; // Distinct storage exercises the two-forward path.
+		auto const b = a; // Distinct storage exercises both forward spectra.
 		// Count pairs of indices in two constant runs, independently of transforms.
 		auto const overlap = [](int64 first, int64 second, int64 k) {
 			int64 const lo = (std::max)(int64(0), k - second + 1), hi = (std::min)(first - 1, k);
@@ -356,17 +356,71 @@ TEST_CASE("convolution: full-magnitude block signs at the FFT boundary", "[nt]")
 
 		fft_boundary_ntt::products = 0;
 		auto const square = convolution<fft_boundary_ntt>(a, a);
-		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(fft_boundary_ntt::products == 0U);
 		REQUIRE(std::ranges::equal(square, expected));
 		fft_boundary_ntt::products = 0;
 		auto const product = convolution<fft_boundary_ntt>(a, b);
-		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(fft_boundary_ntt::products == 0U);
 		REQUIRE(std::ranges::equal(product, expected));
 	};
 	check(M7(16383)); // The defect's low-half sign pattern.
 	using FullZ = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
 	// Both balanced halves have the same full-magnitude block signs.
 	check(FullZ(uint32(16383) * ((uint32(1) << 15) + uint32(1))));
+}
+
+TEST_CASE("convolution: full-magnitude block signs at the three-digit FFT boundary", "[nt]") {
+	using Z = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
+	std::size_t const extra = GENERATE(std::size_t(0), std::size_t(1));
+	std::size_t const n = atl::detail::fft_split3_size_limit / 2 + extra, block = n / 2;
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == atl::detail::fft_split3_size_limit * (extra == 0 ? 1 : 2));
+	// The measured worst shape: all three digits are +/-511, with two sign runs.
+	Z const coefficient(uint32(511) * ((uint32(1) << 20) + (uint32(1) << 10) + uint32(1)));
+	std::vector<Z> a(n);
+	for (std::size_t i = 0; i < n; ++i) a[i] = i < block ? coefficient : -coefficient;
+	auto const b = a;
+	auto const overlap = [](int64 first, int64 second, int64 k) {
+		int64 const lo = (std::max)(int64(0), k - second + 1), hi = (std::min)(first - 1, k);
+		return (std::max)(int64(0), hi - lo + 1);
+	};
+	std::vector<Z> expected(2 * n - 1);
+	int64 const positive = int64(block), negative = int64(n - block);
+	for (std::size_t k = 0; k < expected.size(); ++k) {
+		int64 const count = overlap(positive, positive, int64(k))
+						  - 2 * overlap(positive, negative, int64(k) - positive)
+						  + overlap(negative, negative, int64(k) - 2 * positive);
+		expected[k] = Z(count) * coefficient * coefficient;
+	}
+	fft_boundary_ntt::products = 0;
+	REQUIRE(convolution<fft_boundary_ntt>(a, a) == expected);
+	REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+	fft_boundary_ntt::products = 0;
+	REQUIRE(convolution<fft_boundary_ntt>(a, b) == expected);
+	REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+}
+
+TEST_CASE("convolution: three-digit FFT mixed products and overlap-add", "[nt]") {
+	using Z = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
+	std::size_t const size = atl::detail::fft_split_size_limit * 2;
+	std::size_t const m = size / 2, n = 3 * size + size / 8 + 7;
+	REQUIRE(atl::detail::planned_ntt_size(n, m) == size);
+	REQUIRE(size <= atl::detail::fft_split3_size_limit);
+	std::mt19937 rng(7);
+	std::vector<Z> a(n), b(m);
+	// Include both balanced-digit endpoints and independent signs across chunks.
+	for (auto &x : a) x = Z(int64(rng() % (uint32(1) << 30)));
+	for (auto &x : b) x = Z(int64(rng() % (uint32(1) << 30)));
+	a[0] = Z((uint32(1) << 29) - uint32(512) * uint32(1025));
+	b[0] = -a[0];
+	auto const expected = atl::detail::garner_convolution<scalar_ntt>(a, b);
+	fft_boundary_ntt::products = 0;
+	REQUIRE(convolution<fft_boundary_ntt>(a, b) == expected);
+	REQUIRE(convolution<fft_boundary_ntt>(b, a) == expected);
+	// A single chunk uses the packed (a2,b2) forward transform instead.
+	std::vector<Z> const chunk(std::ranges::begin(a), std::ranges::begin(a) + std::ptrdiff_t(m));
+	REQUIRE(convolution<fft_boundary_ntt>(chunk, b) == atl::detail::garner_convolution<scalar_ntt>(chunk, b));
+	REQUIRE(convolution<fft_boundary_ntt>(chunk, chunk) == atl::detail::garner_convolution<scalar_ntt>(chunk, chunk));
+	REQUIRE(fft_boundary_ntt::products == 0U);
 }
 
 TEST_CASE("convolution: coefficient and size preconditions", "[nt]") {
