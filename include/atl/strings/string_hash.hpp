@@ -192,7 +192,8 @@ namespace atl {
 		 */
 		[[nodiscard]] constexpr hash_type substring_hash(std::size_t l, std::size_t r) const {
 			atl_assert(l <= r && r <= size());
-			if (l == r) return 0;
+			if (prefix_.empty()) [[unlikely]]
+				return 0; // moved-from: only (0, 0) is valid
 			return mod_ops::sub(prefix_[r], mod_ops::mul(prefix_[l], power_[r - l]));
 		}
 

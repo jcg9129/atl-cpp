@@ -221,16 +221,19 @@ namespace atl {
 				}
 				if (is_one_symbol) {
 					edges_.push_back({s0, nil});
-					// Compare sequential blocks of geometrically increasing length.
-					// A failed block is at most the already confirmed chain + 1,
-					// so even a late mismatch costs O(slice * (chain + 1)).
-					// Long common continuations still get sequential word scans;
-					// short terminal words cannot cause repeated full-suffix scans.
+					// Compare sequential blocks of geometrically increasing length:
+					// 16 symbols, then 8 times the confirmed chain. A failed block
+					// reads at most 16 + 8 * chain symbols of each slice word, so even
+					// a late mismatch costs O(slice * (chain + 1)), and short terminal
+					// words cannot cause repeated full-suffix scans. A shared
+					// continuation of length c takes O(1 + log(1 + c / 16)) passes over
+					// the slice, each reading every word sequentially.
 					uint32 const first = ids[live];
 					uint32 const remaining = length(first) - (depth + 1);
 					uint32 chain = 0;
 					while (chain < remaining) {
-						uint32 const block = (std::min)(remaining - chain, chain + 1);
+						uint32 const step = chain == 0 ? uint32(16) : (remaining / 8 < chain ? remaining : 8 * chain);
+						uint32 const block = (std::min)(remaining - chain, step);
 						uint32 matched = block;
 						for (uint32 i = live + 1; i < hi && matched != 0; ++i) {
 							uint32 const w = ids[i];
