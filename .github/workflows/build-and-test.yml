@@ -25,6 +25,9 @@ jobs:
   linux:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      # Debug sanitizer objects carry full debug information and overflow the default size.
+      CCACHE_MAXSIZE: ${{ matrix.preset == 'sanitizers' && '1G' || '500M' }}
     strategy:
       fail-fast: false
       matrix:
@@ -246,8 +249,11 @@ jobs:
       - name: Set up the MSVC environment
         shell: pwsh
         run: ./scripts/ci-msvc-env.ps1 -Arch '${{ matrix.arch }}' -Toolset '14.44'
-      # The x64 image ships a ccache on PATH (the arm64 image does not), which the build picks up by default;
-      # keep its cache between runs.
+      # The x64 image ships a ccache on PATH, which the build picks up by default; the arm64 image has none,
+      # so install one there. Keep the cache between runs.
+      - name: Install ccache
+        if: matrix.arch == 'arm64'
+        run: command -v ccache || choco install ccache --yes --no-progress
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
