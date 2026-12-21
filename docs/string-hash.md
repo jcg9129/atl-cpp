@@ -69,8 +69,11 @@ retained. All operations are iterative. Explicit bases support constant
 evaluation; omitted bases call runtime-only default_base(). Allocation
 failures propagate standard container exceptions. If an append allocation
 fails, destroy or assign the instance; no recovery guarantee is provided.
-Moves are noexcept and leave the source empty and reusable, including self-move
-assignment. Copy assignment leaves the destination unchanged if allocation fails.
+Moves are noexcept, including self-move assignment. Sources have size() 0 and
+accept push_back, reserve, assignment and destruction; hash queries require a
+subsequent push_back or assignment from a queryable instance. Copies and moves
+of a moved-from instance are moved-from too. Copy assignment leaves the
+destination unchanged if allocation fails.
 
 ## Preconditions
 

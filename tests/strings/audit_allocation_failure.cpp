@@ -35,26 +35,33 @@ TEST_CASE("strings audit: hash moves allocate nothing and leave reusable empty s
 	REQUIRE(!audit_allocations::fails_after(0, [&] {
 		atl::string_hash moved(std::move(source));
 		REQUIRE(moved.size() == 3);
+		REQUIRE(moved.substring_hash(0, 3) == atl::hash_of(std::string_view("aaa"), 3));
 	}));
 	REQUIRE(source.size() == 0);
-	REQUIRE(source.full_hash() == 0);
-	REQUIRE(source.equal(0, 0, 0, 0));
-	REQUIRE(source.lcp(0, 0) == 0);
-	source.push_back('a');
-	REQUIRE(source.full_hash() == atl::hash_of(std::string_view("a"), 3));
+	std::string_view const symbols = "abc";
+	atl::string_hash const fresh(symbols, 3);
+	for (char const symbol : symbols) {
+		source.push_back(symbol);
+		REQUIRE(source.substring_hash(0, source.size()) == fresh.substring_hash(0, source.size()));
+	}
 	atl::string_hash target(2);
 	REQUIRE(!audit_allocations::fails_after(0, [&] { target = std::move(source); }));
-	REQUIRE(target.size() == 1);
+	REQUIRE(target.size() == symbols.size());
+	REQUIRE(target.substring_hash(0, target.size()) == fresh.full_hash());
 	REQUIRE(source.size() == 0);
 	source.reserve(5);
+	REQUIRE(source.size() == 0);
 	source.push_back('b');
-	REQUIRE(source.full_hash() == atl::hash_of(std::string_view("b"), 3));
+	REQUIRE(source.substring_hash(0, 1) == atl::string_hash(std::string_view("b"), 3).full_hash());
 	auto *same = &target;
 	target = std::move(*same);
 	REQUIRE(target.size() == 0);
-	REQUIRE(target.full_hash() == 0);
 	target.push_back('c');
-	REQUIRE(target.full_hash() == atl::hash_of(std::string_view("c"), 3));
+	REQUIRE(target.substring_hash(0, 1) == atl::string_hash(std::string_view("c"), 3).full_hash());
+	target = std::move(*same);
+	REQUIRE(target.size() == 0);
+	target = fresh;
+	REQUIRE(target.substring_hash(0, target.size()) == fresh.full_hash());
 }
 
 TEST_CASE("strings audit: suffix copy assignment survives every allocation failure", "[strings][audit]") {
