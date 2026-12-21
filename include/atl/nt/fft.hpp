@@ -46,7 +46,8 @@ namespace atl {
 		 */
 		inline std::vector<cplx> const &fft_roots(std::size_t n) {
 			atl_assert(std::has_single_bit(n));
-			static std::vector<cplx> rt{{1, 0}, {1, 0}};
+			// Process lifetime: convolutions may run during static destruction.
+			static std::vector<cplx> &rt = *new std::vector<cplx>{{1, 0}, {1, 0}};
 			static std::size_t built = 2;
 			if (built < n) {
 				rt.resize(n);
@@ -83,10 +84,11 @@ namespace atl {
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
-	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
-	 *       a measured numerical bound with a 2x margin to the half-integer rounding
-	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       guarantee. The balanced splits in atl::convolution use signed 15-bit
+	 *       halves through 2^17 points and three signed 10-bit digits through 2^20.
+	 *       Both stay within measured numerical bounds with a 2x margin to the
+	 *       half-integer rounding threshold and require round-to-nearest without
+	 *       fast-math.
 	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>
@@ -94,7 +96,7 @@ namespace atl {
 		std::size_t const n = std::ranges::size(a);
 		auto const first = std::ranges::begin(a);
 		atl_assert(std::has_single_bit(n));
-		auto const &rt = detail::fft_roots(n);
+		auto const &rt = atl::detail::fft_roots(n);
 		for (std::size_t i = 1, j = 0; i < n; ++i) {
 			std::size_t bit = n >> 1;
 			for (; j & bit; bit >>= 1) j ^= bit;
@@ -123,10 +125,11 @@ namespace atl {
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
-	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
-	 *       a measured numerical bound with a 2x margin to the half-integer rounding
-	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       guarantee. The balanced splits in atl::convolution use signed 15-bit
+	 *       halves through 2^17 points and three signed 10-bit digits through 2^20.
+	 *       Both stay within measured numerical bounds with a 2x margin to the
+	 *       half-integer rounding threshold and require round-to-nearest without
+	 *       fast-math.
 	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>

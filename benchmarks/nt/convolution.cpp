@@ -3,7 +3,7 @@
  * @brief Polynomial-product throughput: balanced and square 2^19 inputs,
  * lopsided 2^20 by 2^6, batches of 20000 tiny products, arbitrary moduli and
  * exact uint64 with two or three primes. Each sample includes scratch allocation
- * and returns a coefficient. The uint64 three-prime and 1e9+7 Garner shapes
+ * and returns a coefficient. The uint64 three-prime and 1e9+7 size-band shapes
  * are not measured yet.
  * Contenders isolate bit reversal (by radix2), incremental rates (by DIF),
  * deferred reduction (by lazy Montgomery), fused levels (by radix4), vector
@@ -27,6 +27,7 @@
 #include <concepts>
 #include <cstddef>
 #include <random>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -365,27 +366,59 @@ TEST_CASE("convolution contenders", "[convolution]") {
 		};
 	}
 	{
-		// Around the FFT split's size limit: 2^16 x 2^16 plans 2^17 points (FFT split),
-		// 2^17 x 2^17 plans 2^18 points (three-prime Garner).
+		// Size bands: 2^16 x 2^16 plans 2^17 points; 2^17 x 2^17 plans 2^18.
+		// Keep direct Garner contenders independent of the library dispatch.
 		auto const a = make_input.operator()<M7>(1 << 16), b = make_input.operator()<M7>(1 << 16);
 		auto const c = make_input.operator()<M7>(1 << 17), d = make_input.operator()<M7>(1 << 17);
 		REQUIRE(convolution(c, d) == contenders::convolution_by_padded_fft_split(c, d));
 		BENCHMARK("1e9+7 2^16 | library (fft split)") { return convolution(a, b)[1]; };
 		BENCHMARK("1e9+7 square 2^16 | library (fft split)") { return convolution(a, a)[1]; };
-		BENCHMARK("1e9+7 2^17 | library (garner)") { return convolution(c, d)[1]; };
-		BENCHMARK("1e9+7 square 2^17 | library (garner)") { return convolution(c, c)[1]; };
+		BENCHMARK("1e9+7 2^17 | library") { return convolution(c, d)[1]; };
+		BENCHMARK("1e9+7 square 2^17 | library") { return convolution(c, c)[1]; };
+		REQUIRE(atl::detail::garner_convolution<scalar_ntt>(c, d) == convolution(c, d));
+		REQUIRE(atl::detail::garner_convolution<scalar_ntt>(c, c) == convolution(c, c));
+		BENCHMARK("1e9+7 2^17 | by three-prime Garner") { return atl::detail::garner_convolution<scalar_ntt>(c, d)[1]; };
+		BENCHMARK("1e9+7 square 2^17 | by three-prime Garner") { return atl::detail::garner_convolution<scalar_ntt>(c, c)[1]; };
 		REQUIRE(convolution<conv8_ntt>(c, d) == convolution(c, d));
-		BENCHMARK("1e9+7 2^17 | library Garner with conv8") { return convolution<conv8_ntt>(c, d)[1]; };
+		BENCHMARK("1e9+7 2^17 | library with conv8") { return convolution<conv8_ntt>(c, d)[1]; };
 		BENCHMARK("1e9+7 2^17 | by padded FFT split") {
 			return contenders::convolution_by_padded_fft_split(c, d)[1];
 		};
 	}
 	{
+		// Three-digit split against Garner at every planned size of its band (2^18, 2^19, 2^20 points).
+		auto const split3 = [](auto const &x, auto const &y, bool is_square) {
+			return atl::detail::fft_split3_convolution<M7>(
+				x.size(), [&](std::size_t i) { return x[i].value(); }, y.size(),
+				[&](std::size_t i) { return y[i].value(); }, is_square)[1];
+		};
+		for (int const log : {17, 18, 19}) {
+			auto const a = make_input.operator()<M7>(std::size_t(1) << log);
+			auto const b = make_input.operator()<M7>(std::size_t(1) << log);
+			std::string const side = "1e9+7 2^" + std::to_string(log);
+			std::string const square = "1e9+7 square 2^" + std::to_string(log);
+			BENCHMARK(side + " | by three-digit FFT split") { return split3(a, b, false); };
+			BENCHMARK(square + " | by three-digit FFT split") { return split3(a, a, true); };
+			if (log == 18) {
+				BENCHMARK(side + " | by three-prime Garner") {
+					return atl::detail::garner_convolution<scalar_ntt>(a, b)[1];
+				};
+				BENCHMARK(square + " | by three-prime Garner") {
+					return atl::detail::garner_convolution<scalar_ntt>(a, a)[1];
+				};
+			}
+		}
+	}
+	{
 		auto const a = make_input.operator()<M7>(1 << 19), b = make_input.operator()<M7>(1 << 19);
 		auto const a_copy = a;
 		REQUIRE(convolution(a, a) == convolution(a, a_copy));
-		BENCHMARK("1e9+7 2^19 | library (garner)") { return convolution(a, b)[1]; };
-		BENCHMARK("1e9+7 square 2^19 | library (garner)") { return convolution(a, a)[1]; };
+		BENCHMARK("1e9+7 2^19 | library") { return convolution(a, b)[1]; };
+		BENCHMARK("1e9+7 square 2^19 | library") { return convolution(a, a)[1]; };
+		REQUIRE(atl::detail::garner_convolution<scalar_ntt>(a, b) == convolution(a, b));
+		REQUIRE(atl::detail::garner_convolution<scalar_ntt>(a, a) == convolution(a, a));
+		BENCHMARK("1e9+7 2^19 | by three-prime Garner") { return atl::detail::garner_convolution<scalar_ntt>(a, b)[1]; };
+		BENCHMARK("1e9+7 square 2^19 | by three-prime Garner") { return atl::detail::garner_convolution<scalar_ntt>(a, a)[1]; };
 		using ZBig = mod_int<uint32, 4294967291u>;
 		auto const ga = make_input.operator()<ZBig>(1 << 19), gb = make_input.operator()<ZBig>(1 << 19);
 		auto const ga_copy = ga;

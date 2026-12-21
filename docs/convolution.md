@@ -163,7 +163,8 @@ Asserted with `ATL_ASSERT`:
   even when their actual coefficients would fit. Both integer transform tiers
   are capped at 2^23 points. The bound applies even below the naive cutoff.
   Its exact calculation and path selection run independently of `ATL_ASSERT`.
-- The internal balanced FFT split checks modulus <= 2^30 and planned size <= 2^17.
+- Both internal balanced FFT splits check modulus <= 2^30. The two-digit split
+  checks planned size <= 2^17; the three-digit split checks planned size <= 2^20.
 
 Constrained: NTT representations are 32- or 64-bit unsigned words, with odd
 prime moduli below 2^30; arbitrary modular convolution
@@ -178,26 +179,33 @@ Every intermediate component must remain finite, including the unnormalized
 butterflies before inverse scaling. Finite inputs and a representable final
 result alone do not ensure this.
 Raw FFTs are approximate and have no general exact-integer rounding guarantee.
-The integer split's supported envelope is modulus <= 2^30 and at most 2^17
-points per transform. This limit is a measured numerical bound with a 2x margin
-to the half-integer rounding threshold. Centering and balanced splitting bound
-each signed half by 2^14 in magnitude. The tests exercise the size and magnitude
-limits together against exact triangular products, including opposite signs,
-squares, and full-magnitude block signs that flip every quarter of the transform
-length, on every target; they also verify the Garner transition just above the
-limit and compare integer coefficients, never floating bit patterns. These are
+The integer splits support modulus <= 2^30. The first uses two balanced
+15-bit digits, each bounded by 2^14 in magnitude, through 2^17 planned points.
+The second uses three balanced 10-bit digits, each bounded by 2^9, and accepts
+up to 2^20 planned points. Both limits are measured numerical bounds with a 2x
+margin to the half-integer rounding threshold; the three-digit split keeps that
+margin well beyond its limit. Each recovered integer sum
+is rounded separately before exact modular reconstruction. The tests exercise
+size and magnitude limits together against exact triangular and block-sign
+products, including opposite signs, squares and distinct storage. They verify
+both transitions just above the limits, the worst measured three-digit sign
+pattern, and lopsided overlap-add with chunk boundaries and a short final chunk.
+They compare integer coefficients, never floating bit patterns. These are
 numerical regression bounds, not a guarantee for arbitrary libm implementations
 or floating rounding modes. Use exact NTT/CRT entries when such assumptions are
 unacceptable. Serialize FFT calls that can grow the shared root cache.
 
 The planned size is `bit_ceil(n+m-1)`, except that overlap-add uses
 `bit_ceil(2*min(n,m))` when that is at most a quarter of the padded size.
-A direct NTT is selected when the modulus and this planned size permit it;
-then the split envelope is considered, then three-prime Garner.
-Moduli without a suitable direct NTT, such as 1e9+7, therefore use Garner above
-2^17 planned points. Garner runs three NTTs on the selected engine, so
-`ATL_NTT_ENGINE` or an explicit engine argument (for example `conv8_ntt` on an
-AVX2-capable CPU) speeds up this tier; see the Garner with conv8 column below.
+A direct NTT is selected when the modulus and this planned size permit it.
+Otherwise, for moduli up to 2^30, the two-digit FFT split serves planned sizes
+through 2^17. Above that, products of distinct operands through 2^19 use the
+three-digit FFT split, and everything else uses three-prime Garner: squares,
+larger sizes, and engines not derived from `scalar_ntt` (with a vector engine
+such as `conv8_ntt`, Garner is faster in that band). These cut-offs are measured
+speed crossovers with scalar Garner. Larger moduli use Garner directly. Garner
+runs three NTT products on the selected engine and supports planned sizes
+through 2^23.
 
 ## Measured performance
 
@@ -277,17 +285,15 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 |---|---:|---:|---:|
 | lopsided 2^20 × 2^6, mod 7340033 | 36.5 / 35.5 | 303 / 280 | — |
 | lopsided 2^20 × 2^6, mod 1e9+7 | 64.8 / 52.8 | 308 / 290 | — |
-| 1e9+7, balanced 2^19 × 2^19 (now Garner) | not measured yet | — | — |
-| 1e9+7, square 2^19 (now Garner) | not measured yet | — | — |
+| 1e9+7, balanced 2^19 × 2^19 (Garner) | not measured yet | — | — |
+| 1e9+7, square 2^19 (Garner) | not measured yet | — | — |
 | 2^32−5, balanced 2^19 × 2^19 (Garner) | 192 / 205 | — | 45.6 / 45 |
 | 2^32−5, square 2^19 (Garner) | 130 / 137 | — | 37.2 / 37.6 |
 | uint64 small-coefficient, balanced 2^19 × 2^19 | 123 / 125 | — | — |
 | uint64 small-coefficient, square 2^19 | 78.8 / 81.4 | — | — |
 
-The 1e9+7 balanced and square 2^19 inputs have planned size 2^20, above the
-FFT split's measured numerical bound of 2^17, so they use three-prime Garner.
-The table leaves those cells unmeasured. FFT splitting is not exact there for
-worst-case inputs.
+The 1e9+7 balanced and square 2^19 inputs have planned size 2^20 and use
+three-prime Garner. The table leaves those cells unmeasured for this path.
 
 The uint64 rows are small-coefficient workloads. They do not measure the
 dedicated large-coefficient three-prime shapes.
@@ -319,7 +325,8 @@ storage and length, or the same range object, is recognized as a square.
 The NTT path uses the engine's optional `square` operation when available;
 an engine without it receives a copied second buffer and an ordinary product.
 The standard engines use one forward transform per prime for a square.
-The FFT split also reuses one forward transform.
+The two-digit FFT split saves one forward transform for squares; squares above
+its limit use Garner.
 The integer entry's sufficient coefficient bound permits `UINT64_MAX`, but can
 reject sparse inputs whose actual coefficients would fit.
 Use modular convolution for signed values reduced modulo a static modulus.
@@ -346,14 +353,20 @@ intermediate is below the three-prime product, which is below 2^87. Small inputs
 still use direct multiplication; constant evaluation uses the scalar engine
 for both transform paths.
 
-After direct NTT dispatch, the FFT tier is used only for modulus <= 2^30
-and planned size <= 2^17, a measured numerical bound with a 2x margin to the
-half-integer rounding threshold; larger planned sizes use three-prime Garner,
-which supports up to 2^23 points. The FFT tier packs balanced low/high halves
-into real/imaginary components.
-Conjugate symmetry separates their products; two inverse transforms and rounding
-recover four integer products. Root generation anchors trigonometry every 64th
-root to limit phase error from multiplication chains. Long double may have the
+After direct NTT dispatch, moduli <= 2^30 use two balanced 15-bit digits through
+2^17 planned points (a measured numerical bound with a 2x margin to the
+half-integer rounding threshold), then three balanced 10-bit digits for
+products of distinct operands through 2^19 (a speed crossover with scalar
+Garner). Squares, larger planned sizes, and vector engines above 2^17 use
+three-prime Garner, which supports up to 2^23 points. The two-digit split packs low/high halves into real/imaginary
+components; two inverse transforms recover four integer products. The three-digit
+split packs the two lower digits of each operand and the two highest digits
+into three forward transforms. Conjugate symmetry separates them and three
+inverse transforms recover the five sums by total digit degree. Its square
+path, used only when called directly, takes two forward transforms. Overlap-add caches two short-operand transforms and
+uses two forward and three inverse transforms per chunk. Exact integer Horner
+reduction combines the five rounded sums in int64. Root generation anchors
+trigonometry every 64th root to limit phase error from multiplication chains. Long double may have the
 same precision as double; correctness tests round on x87 as well as SSE/NEON.
 The fused engine stops three levels early, multiplies each block modulo
 `x^8-w`, performs the coarse inverse, and scales by `1/(n/8)`. Eight-product
