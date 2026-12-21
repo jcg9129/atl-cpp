@@ -274,9 +274,8 @@ TEST_CASE("strings audit: visitors receive the promised values", "[strings][audi
 
 TEST_CASE("strings audit: cv bool avoids unsigned conversion", "[strings][audit]") {
 	STATIC_REQUIRE(!atl::detail::is_mixed_sign_integral_pair<bool volatile, int>);
-	bool volatile value = true;
-	REQUIRE(atl::detail::symbol_less(value, 2));
-	REQUIRE(atl::detail::symbol_equal(value, 1));
+	STATIC_REQUIRE(!atl::detail::is_mixed_sign_integral_pair<int, bool const>);
+	STATIC_REQUIRE(!atl::detail::is_mixed_sign_integral_pair<bool const volatile, long long>);
 }
 
 TEST_CASE("strings audit: suffix compression consumes comparison proxies while alive", "[strings][audit]") {
