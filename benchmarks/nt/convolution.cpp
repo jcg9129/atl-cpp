@@ -27,6 +27,7 @@
 #include <concepts>
 #include <cstddef>
 #include <random>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -383,6 +384,30 @@ TEST_CASE("convolution contenders", "[convolution]") {
 		BENCHMARK("1e9+7 2^17 | by padded FFT split") {
 			return contenders::convolution_by_padded_fft_split(c, d)[1];
 		};
+	}
+	{
+		// Three-digit split against Garner at every planned size of its band (2^18, 2^19, 2^20 points).
+		auto const split3 = [](auto const &x, auto const &y, bool is_square) {
+			return atl::detail::fft_split3_convolution<M7>(
+				x.size(), [&](std::size_t i) { return x[i].value(); }, y.size(),
+				[&](std::size_t i) { return y[i].value(); }, is_square)[1];
+		};
+		for (int const log : {17, 18, 19}) {
+			auto const a = make_input.operator()<M7>(std::size_t(1) << log);
+			auto const b = make_input.operator()<M7>(std::size_t(1) << log);
+			std::string const side = "1e9+7 2^" + std::to_string(log);
+			std::string const square = "1e9+7 square 2^" + std::to_string(log);
+			BENCHMARK(side + " | by three-digit FFT split") { return split3(a, b, false); };
+			BENCHMARK(square + " | by three-digit FFT split") { return split3(a, a, true); };
+			if (log == 18) {
+				BENCHMARK(side + " | by three-prime Garner") {
+					return atl::detail::garner_convolution<scalar_ntt>(a, b)[1];
+				};
+				BENCHMARK(square + " | by three-prime Garner") {
+					return atl::detail::garner_convolution<scalar_ntt>(a, a)[1];
+				};
+			}
+		}
 	}
 	{
 		auto const a = make_input.operator()<M7>(1 << 19), b = make_input.operator()<M7>(1 << 19);
