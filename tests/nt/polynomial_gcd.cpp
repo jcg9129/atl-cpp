@@ -1,3 +1,13 @@
+// clang-format off
+#include <array>
+#include <atl/nt/detail/polynomial_points_native_base.hpp>
+// The GCD implementation must parse with Windows-style macros already defined.
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#include <atl/nt/detail/polynomial_gcd_native_base.hpp>
+#undef min
+#undef max
+// clang-format on
 #include <atl/experimental/nt/polynomial_gcd_variants.hpp>
 #include <atl/nt/linear_recurrence.hpp>
 #include <atl/nt/mod_int.hpp>
@@ -10,8 +20,10 @@
 #include <cstdint>
 #include <forward_list>
 #include <random>
+#include <sstream>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "audit_ranges.hpp"
 
 namespace gcd_tests {
 	/** @brief Independent zero representation. */
@@ -472,4 +484,66 @@ TEST_CASE("polynomial_gcd: extended results compare member by member", "[polynom
 	gcd_tests::trim(identity);
 	REQUIRE(identity == other.gcd);
 	CHECK(result != other);
+}
+
+namespace gcd_audit {
+	using F = atl::mod_int32<998244353>;
+
+	struct Polynomial : std::vector<F> {};
+
+	std::vector<F> series_polynomial(Polynomial const &) { return {F(0), F(1)}; }
+
+	struct Division {
+		std::vector<F> remainder; ///< Dummy remainder used by an unrelated ADL overload.
+	};
+
+	template<class Engine>
+	Division polynomial_division(Polynomial const &, std::vector<F> const &) { return {}; }
+
+}
+
+TEST_CASE("polynomial_gcd: normalization uses ranges CPOs and ignores ADL hijacks", "[polynomial_gcd][audit]") {
+	using F = gcd_audit::F;
+	using V = std::vector<F>;
+	audit_ranges::split_range<F> const range{F(3)};
+	CHECK(atl::polynomial_gcd(range, V{1}) == V{1});
+	gcd_audit::Polynomial polynomial;
+	polynomial.push_back(F(2));
+	CHECK(atl::polynomial_gcd(polynomial, polynomial) == V{1});
+	auto const inverse = atl::polynomial_inverse_mod(polynomial, V{0, 1});
+	REQUIRE(inverse.has_value());
+	CHECK(*inverse == V{F(1) / F(2)});
+}
+
+TEST_CASE("polynomial_gcd: sentinel reduction and empty products enforce contracts", "[polynomial_gcd][audit]") {
+	using F = gcd_audit::F;
+	using V = std::vector<F>;
+	CHECK(atl_test::aborts([] {
+		V sentinel(atl::maximum_series_length + 1);
+		sentinel.back() = F(1);
+		(void)atl::detail::gcd_reduce<atl::scalar_ntt, atl::detail::polynomial_gcd_algorithm::euclid, 0>(std::move(sentinel), V{1}, 0, 1);
+	}));
+	CHECK(atl_test::aborts([] {
+		V oversized(atl::maximum_series_length + 1);
+		(void)atl::detail::gcd_product<atl::scalar_ntt, F>(V{}, oversized);
+	}));
+}
+
+TEST_CASE("polynomial_gcd: Pade ignores unused tails and preserves the next stream coefficient", "[polynomial_gcd][audit]") {
+	using F = gcd_audit::F;
+	for (bool tail_nonzero : {false, true}) {
+		auto series = std::views::iota(std::size_t(0), atl::maximum_series_length + 1)
+					| std::views::transform([=](std::size_t i) { return F(int(i == 0 || (tail_nonzero && i == atl::maximum_series_length))); });
+		auto const result = atl::pade_approximant(series, 0, 0);
+		REQUIRE(result.has_value());
+		CHECK(result->numerator == std::vector<F>{1});
+		CHECK(result->denominator == std::vector<F>{1});
+	}
+	std::istringstream input("1 7 9");
+	auto stream = std::views::istream<int>(input);
+	auto series = std::ranges::ref_view{stream} | std::views::transform([](int value) { return F(value); });
+	REQUIRE(atl::pade_approximant(series, 0, 0).has_value());
+	int next = 0;
+	input >> next;
+	CHECK(next == 7);
 }

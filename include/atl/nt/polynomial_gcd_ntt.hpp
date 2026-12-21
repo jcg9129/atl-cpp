@@ -27,12 +27,9 @@ namespace atl {
 	 */
 	template<static_prime_mod_int Coefficient>
 	struct polynomial_extended_gcd_result {
-		/** @brief The monic gcd; empty when both inputs are zero. */
-		std::vector<Coefficient> gcd;
-		/** @brief Multiplier of the first input in the Bezout identity. */
-		std::vector<Coefficient> first_cofactor;
-		/** @brief Multiplier of the second input in the Bezout identity. */
-		std::vector<Coefficient> second_cofactor;
+		std::vector<Coefficient> gcd;			  ///< The monic gcd; empty when both inputs are zero.
+		std::vector<Coefficient> first_cofactor;  ///< Multiplier of the first input in the Bezout identity.
+		std::vector<Coefficient> second_cofactor; ///< Multiplier of the second input in the Bezout identity.
 
 		/**
 		 * @brief Structural comparison: the gcds and both cofactors are equal member by member.
@@ -48,10 +45,8 @@ namespace atl {
 	 */
 	template<static_prime_mod_int Coefficient>
 	struct rational_function {
-		/** @brief Normalized numerator. */
-		std::vector<Coefficient> numerator;
-		/** @brief Normalized denominator; its constant coefficient is one. */
-		std::vector<Coefficient> denominator;
+		std::vector<Coefficient> numerator;	  ///< Normalized numerator.
+		std::vector<Coefficient> denominator; ///< Normalized denominator; its constant coefficient is one.
 	};
 
 	namespace detail {
@@ -60,9 +55,9 @@ namespace atl {
 			requires std::same_as<series_coefficient_t<First>, series_coefficient_t<Second>>
 		[[nodiscard]] constexpr auto polynomial_gcd_dispatch(First const &first, Second const &second, std::size_t cutoff) -> std::vector<series_coefficient_t<First>> {
 			using Coefficient = series_coefficient_t<First>;
-			auto state = gcd_reduce<Engine, Algorithm, 0>(series_polynomial(first), series_polynomial(second), 0, cutoff);
+			auto state = atl::detail::gcd_reduce<Engine, Algorithm, 0>(atl::detail::series_polynomial(first), atl::detail::series_polynomial(second), 0, cutoff);
 			auto result = std::move(state.remainders.earlier);
-			if (!result.empty()) gcd_scale(result, Coefficient(1) / result.back());
+			if (!result.empty()) atl::detail::gcd_scale(result, Coefficient(1) / result.back());
 			return result;
 		}
 
@@ -71,12 +66,12 @@ namespace atl {
 			requires std::same_as<series_coefficient_t<First>, series_coefficient_t<Second>>
 		[[nodiscard]] constexpr auto polynomial_extended_gcd_dispatch(First const &first, Second const &second, std::size_t cutoff) -> polynomial_extended_gcd_result<series_coefficient_t<First>> {
 			using Coefficient = series_coefficient_t<First>;
-			auto state = gcd_reduce<Engine, Algorithm, 2>(series_polynomial(first), series_polynomial(second), 0, cutoff);
+			auto state = atl::detail::gcd_reduce<Engine, Algorithm, 2>(atl::detail::series_polynomial(first), atl::detail::series_polynomial(second), 0, cutoff);
 			if (state.remainders.earlier.empty()) return {};
 			Coefficient const scale = Coefficient(1) / state.remainders.earlier.back();
-			gcd_scale(state.remainders.earlier, scale);
-			gcd_scale(state.cofactors[0], scale);
-			gcd_scale(state.cofactors[1], scale);
+			atl::detail::gcd_scale(state.remainders.earlier, scale);
+			atl::detail::gcd_scale(state.cofactors[0], scale);
+			atl::detail::gcd_scale(state.cofactors[1], scale);
 			return {std::move(state.remainders.earlier), std::move(state.cofactors[0]), std::move(state.cofactors[1])};
 		}
 
@@ -89,17 +84,17 @@ namespace atl {
 			atl_assert(numerator_degree < maximum_series_length && denominator_degree < maximum_series_length);
 			atl_assert(numerator_degree < maximum_series_length - denominator_degree);
 			std::size_t const precision = numerator_degree + denominator_degree + 1;
-			auto input = series_prefix(series, precision);
-			series_normalize_polynomial(input);
+			auto input = atl::detail::series_prefix(series, precision);
+			atl::detail::series_normalize_polynomial(input);
 			std::vector<Coefficient> power(precision + 1);
 			power.back() = Coefficient(1);
-			auto state = gcd_reduce<Engine, Algorithm, 1>(std::move(power), std::move(input), numerator_degree + 1, polynomial_half_gcd_cutoff);
+			auto state = atl::detail::gcd_reduce<Engine, Algorithm, 1>(std::move(power), std::move(input), numerator_degree + 1, polynomial_half_gcd_cutoff);
 			auto numerator = std::move(state.remainders.later);
 			auto denominator = std::move(state.cofactors[1]);
 			if (denominator.empty() || denominator[0] == Coefficient(0) || denominator.size() > denominator_degree + 1) return std::nullopt;
 			Coefficient const scale = Coefficient(1) / denominator[0];
-			gcd_scale(numerator, scale);
-			gcd_scale(denominator, scale);
+			atl::detail::gcd_scale(numerator, scale);
+			atl::detail::gcd_scale(denominator, scale);
 			return rational_function<Coefficient>{std::move(numerator), std::move(denominator)};
 		}
 	}
@@ -115,7 +110,8 @@ namespace atl {
 	 * @param second As `first`.
 	 * @return The monic gcd, empty for two zero inputs; for one zero input, the other made monic.
 	 * @pre The normalized lengths are at most `maximum_series_length` (asserted); trailing zeros may exceed it.
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases.
 	 * @note Recursive half-gcd with a provisional Euclidean leaf size of 64.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range First, prime_mod_int_range Second>
@@ -139,7 +135,8 @@ namespace atl {
 	 * @param second As `first`.
 	 * @return A `polynomial_extended_gcd_result`; every polynomial is normalized.
 	 * @pre The normalized lengths are at most `maximum_series_length` (asserted).
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range First, prime_mod_int_range Second>
 		requires std::same_as<series_coefficient_t<First>, series_coefficient_t<Second>>
@@ -159,8 +156,8 @@ namespace atl {
 	 * @param modulus Coefficients of the modulus; trailing zeros are ignored.
 	 * @return The normalized inverse, or `nullopt`.
 	 * @pre The normalized lengths are at most `maximum_series_length` and the modulus has degree at least one (both asserted).
-	 * @complexity O(M(n) log(n + 1)) field work and O(n) memory for `n` the larger length; only the cofactor of the value
-	 *             is accumulated. Race pending.
+	 * @complexity O(L + M(n) log(n + 1)) total time and O(n) memory, for total raw input length L and larger
+	 *             normalized length n, with constant-size base cases. Only the cofactor of the value is accumulated.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Value, prime_mod_int_range Modulus>
 		requires std::same_as<series_coefficient_t<Value>, series_coefficient_t<Modulus>>
@@ -168,7 +165,7 @@ namespace atl {
 		using Coefficient = series_coefficient_t<Value>;
 		auto divisor = detail::series_polynomial(modulus);
 		atl_assert(divisor.size() >= 2);
-		auto residue = polynomial_division<Engine>(value, divisor).remainder;
+		auto residue = atl::polynomial_division<Engine>(value, divisor).remainder;
 		auto state = detail::gcd_reduce<Engine, detail::polynomial_gcd_algorithm::half_gcd, 1>(std::move(divisor), std::move(residue), 0, detail::polynomial_half_gcd_cutoff);
 		if (state.remainders.earlier.size() != 1) return std::nullopt;
 		auto result = std::move(state.cofactors[0]);
@@ -182,7 +179,7 @@ namespace atl {
 	 * @tparam Engine As for `polynomial_gcd`.
 	 * @tparam Range Input range of static prime-modulus integers.
 	 * @param series Series coefficients in increasing degree order; only the first
-	 *        `numerator_degree + denominator_degree + 1` are read and absent ones are zero.
+	 *        `numerator_degree + denominator_degree + 1` are read and absent ones are zero. The unused tail has no length restriction.
 	 * @param numerator_degree Degree bound of the numerator.
 	 * @param denominator_degree Degree bound of the denominator.
 	 * @return A `rational_function`, or `nullopt` when no such denominator exists.

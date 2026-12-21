@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace atl::detail {
-	/** @brief Ceiling square root for baby-step/giant-step block counts without floating-point narrowing.
+	/** @brief `max(1, ceil(sqrt(length)))` for baby-step/giant-step block counts without floating-point narrowing.
 	 * @pre length <= maximum_series_length.
 	 */
 	[[nodiscard]] constexpr std::size_t composition_block_size(std::size_t length) {
@@ -38,10 +38,10 @@ namespace atl::detail {
 																			std::span<Coefficient const> inner) {
 		atl_assert(!outer.empty() && !inner.empty() && outer.size() <= maximum_series_length && inner.size() <= maximum_series_length);
 		atl_assert(inner[0] == Coefficient(0));
-		auto const length = inner.size(), block = composition_block_size(outer.size());
+		auto const length = inner.size(), block = atl::detail::composition_block_size(outer.size());
 		std::vector<std::vector<Coefficient>> baby(block + 1, std::vector<Coefficient>(length));
 		baby[0][0] = Coefficient(1);
-		for (std::size_t i = 1; i <= block; ++i) baby[i] = series_product<Engine, Coefficient>(baby[i - 1], inner, length);
+		for (std::size_t i = 1; i <= block; ++i) baby[i] = atl::detail::series_product<Engine, Coefficient>(baby[i - 1], inner, length);
 		auto const rows = (outer.size() + block - 1) / block;
 		std::vector<std::vector<Coefficient>> matrix(rows, std::vector<Coefficient>(length));
 		for (std::size_t row = 0; row < rows; ++row)
@@ -49,7 +49,7 @@ namespace atl::detail {
 				for (std::size_t j = i; j < length; ++j) matrix[row][j] += outer[row * block + i] * baby[i][j];
 		std::vector<Coefficient> result(length);
 		for (std::size_t row = rows; row > 0; --row) {
-			if (row != rows) result = series_product<Engine, Coefficient>(result, baby[block], length);
+			if (row != rows) result = atl::detail::series_product<Engine, Coefficient>(result, baby[block], length);
 			for (std::size_t j = 0; j < length; ++j) result[j] += matrix[row - 1][j];
 		}
 		return result;
@@ -59,7 +59,7 @@ namespace atl::detail {
 	struct composition_strategy<composition_algorithm::brent_kung> {
 		template<ntt_engine Engine, static_prime_mod_int Coefficient>
 		static constexpr std::vector<Coefficient> compose(std::span<Coefficient const> outer, std::span<Coefficient const> inner, std::size_t, std::size_t, std::size_t) {
-			return composition_brent_kung<Engine, Coefficient>(outer, inner);
+			return atl::detail::composition_brent_kung<Engine, Coefficient>(outer, inner);
 		}
 	};
 }

@@ -48,7 +48,7 @@ namespace atl {
 		template<std::ranges::sized_range A, std::ranges::sized_range B>
 		constexpr bool is_same_sequence(A const &a, B const &b) {
 			if constexpr (std::ranges::contiguous_range<A const> && std::ranges::contiguous_range<B const>
-						  && std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>) {
+						  && std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>) {
 				return std::ranges::size(a) == std::ranges::size(b)
 					&& std::ranges::data(a) == std::ranges::data(b);
 			} else if constexpr (std::same_as<A, B>) {
@@ -102,11 +102,11 @@ namespace atl {
 
 		/**
 		 * @brief One friendly-prime convolution of raw residue arrays (planned
-		 *        sizes; result truncated to `need`), the tuned composition: naive
-		 *        under the measured cutoff, overlap-add blocking for lopsided
-		 *        inputs, one padded transform otherwise. With `is_square` the two
-		 *        inputs are the same sequence and one forward transform serves
-		 *        both.
+		 *        sizes; result has `n + m - 1` entries): overlap-add blocking for
+		 *        lopsided inputs, one padded transform otherwise. Public drivers
+		 *        handle the schoolbook cutoff before calling this kernel. With
+		 *        `is_square` the inputs are the same sequence; an accessible engine
+		 *        `square` operation is used, otherwise a copy and ordinary convolve.
 		 */
 		template<ntt_engine Engine, ntt_modulus Z, residue_accessor<Z> GetA,
 				 residue_accessor<Z> GetB>
@@ -117,7 +117,7 @@ namespace atl {
 			constexpr U mod = Z::mod();
 			using mont = montgomery<mod>;
 			using Eng = detail::engine_or_scalar_t<Engine, Z>;
-			std::size_t const size = planned_ntt_size(n, m);
+			std::size_t const size = atl::detail::planned_ntt_size(n, m);
 			std::size_t const need = n + m - 1;
 
 			std::size_t const shortest = (std::min)(n, m);
@@ -136,7 +136,7 @@ namespace atl {
 				std::vector<U> fa(size, 0);
 				for (std::size_t i = 0; i < longest; ++i) fa[i] = at_long(i);
 				if (is_square) {
-					engine_square<Eng, Z>(fa, h);
+					atl::detail::engine_square<Eng, Z>(fa, h);
 				} else {
 					std::vector<U> fb(size, 0);
 					load_short(fb);
@@ -183,6 +183,7 @@ namespace atl {
 	 *        Pointwise spectrum products correspond to cyclic convolution.
 	 * @tparam Engine Raw NTT engine; constant evaluation uses atl::scalar_ntt.
 	 * @param a Writable sized random-access range of static modular integers.
+	 * @pre Positions are independently writable: writing one must not change another.
 	 * @complexity O(n log n) time and O(n) auxiliary storage.
 	 * @pre `size` is a power of two dividing `Z::mod() - 1` (asserted). The
 	 *      modulus must be an odd PRIME of at most 30 bits — a constraint,
@@ -214,6 +215,7 @@ namespace atl {
 	 *        1/n scaling out).
 	 * @tparam Engine Raw NTT engine; constant evaluation uses atl::scalar_ntt.
 	 * @param a Writable sized random-access range of static modular integers.
+	 * @pre Positions are independently writable: writing one must not change another.
 	 * @pre Nonzero power-of-two length dividing `Z::mod() - 1` (asserted).
 	 * @complexity O(n log n) time and O(n) auxiliary storage.
 	 */
@@ -236,7 +238,7 @@ namespace atl {
 		} else {
 			Eng::template inverse<Z>(raw.data(), h);
 		}
-		U const scale = mont::to_form(power(Z(U(n)), Z::mod() - 2).value());
+		U const scale = mont::to_form(atl::power(Z(U(n)), Z::mod() - 2).value());
 		for (std::size_t i = 0; i < n; ++i) {
 			U x = mont::mul_lazy(raw[i], scale);
 			if (x >= Z::mod()) x -= Z::mod();

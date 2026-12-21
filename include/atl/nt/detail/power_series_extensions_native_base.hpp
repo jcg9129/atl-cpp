@@ -26,10 +26,8 @@ namespace atl {
 	 */
 	template<static_prime_mod_int Coefficient>
 	struct polynomial_division_result {
-		/** @brief Polynomial quotient, in increasing degree order. */
-		std::vector<Coefficient> quotient;
-		/** @brief Remainder of smaller degree than the denominator. */
-		std::vector<Coefficient> remainder;
+		std::vector<Coefficient> quotient;	///< Polynomial quotient, in increasing degree order.
+		std::vector<Coefficient> remainder; ///< Remainder of smaller degree than the denominator.
 	};
 
 	namespace detail {
@@ -42,16 +40,19 @@ namespace atl {
 		/**
 		 * @brief Read a whole polynomial, normalized; trailing zeros are dropped without being stored.
 		 * @pre The normalized length is at most `maximum_series_length` (asserted); trailing zeros may exceed it.
+		 * @complexity O(L) time and O(n) storage for raw length L and normalized length n.
 		 */
 		template<prime_mod_int_range Range>
 		[[nodiscard]] constexpr auto series_polynomial(Range const &polynomial) -> std::vector<series_coefficient_t<Range>> {
 			using Coefficient = series_coefficient_t<Range>;
 			std::vector<Coefficient> result;
 			std::size_t zeros = 0;
-			for (auto const &value : polynomial) {
+			auto first = std::ranges::begin(polynomial);
+			auto const last = std::ranges::end(polynomial);
+			for (; first != last; ++first) {
+				auto const &value = *first;
 				if (value == Coefficient(0)) {
-					atl_assert(zeros < (std::numeric_limits<std::size_t>::max)());
-					++zeros;
+					if (zeros < maximum_series_length) ++zeros;
 				} else {
 					atl_assert(result.size() < maximum_series_length);
 					atl_assert(zeros < maximum_series_length - result.size());
@@ -66,10 +67,8 @@ namespace atl {
 		/** @brief A nonconstant nonzero coefficient with its degree. */
 		template<static_prime_mod_int Coefficient>
 		struct series_sparse_term {
-			/** @brief Positive degree. */
-			std::size_t degree;
-			/** @brief Nonzero coefficient. */
-			Coefficient value;
+			std::size_t degree; ///< Positive degree.
+			Coefficient value;	///< Nonzero coefficient.
 		};
 
 		/** @brief The nonconstant nonzero terms in increasing degree order. */
@@ -89,7 +88,7 @@ namespace atl {
 		[[nodiscard]] constexpr std::vector<Coefficient> series_sparse_quotient(std::span<Coefficient const> numerator, std::span<Coefficient const> denominator, std::size_t length) {
 			if (length == 0) return {};
 			atl_assert(!denominator.empty() && denominator[0] != Coefficient(0));
-			auto const terms = series_sparse_terms<Coefficient>(denominator);
+			auto const terms = atl::detail::series_sparse_terms<Coefficient>(denominator);
 			Coefficient const inverse = Coefficient(1) / denominator[0];
 			std::vector<Coefficient> result(length);
 			std::ranges::copy(numerator.first((std::min)(numerator.size(), length)), result.begin());
@@ -111,7 +110,7 @@ namespace atl {
 		template<static_prime_mod_int Coefficient>
 		[[nodiscard]] constexpr std::vector<Coefficient> series_power_ode(std::span<Coefficient const> series, Coefficient exponent) {
 			atl_assert(!series.empty() && series[0] == Coefficient(1) && series.size() <= Coefficient::mod());
-			auto const terms = series_sparse_terms<Coefficient>(series);
+			auto const terms = atl::detail::series_sparse_terms<Coefficient>(series);
 			factorial_table<Coefficient> const table(series.size() - 1);
 			std::vector<Coefficient> result(series.size());
 			result[0] = Coefficient(1);
@@ -136,9 +135,9 @@ namespace atl {
 			if (result.empty()) return result;
 			result[0] = Coefficient(1);
 			while (exponent != 0) {
-				if ((exponent & 1) != 0) result = series_product<Engine, Coefficient>(result, base, series.size());
+				if ((exponent & 1) != 0) result = atl::detail::series_product<Engine, Coefficient>(result, base, series.size());
 				exponent >>= 1;
-				if (exponent != 0) base = series_product<Engine, Coefficient>(base, base, series.size());
+				if (exponent != 0) base = atl::detail::series_product<Engine, Coefficient>(base, base, series.size());
 			}
 			return result;
 		}
@@ -146,7 +145,7 @@ namespace atl {
 		/** @brief A callable computing the power of a unit series with a full 64-bit integer exponent. */
 		template<typename Operation, typename Coefficient>
 		concept series_power_operation = static_prime_mod_int<Coefficient> && requires(Operation operation, std::span<Coefficient const> series, std::uint64_t exponent) {
-			{ std::invoke(operation, series, exponent) } -> std::same_as<std::vector<Coefficient>>;
+			{ std::invoke(operation, std::span<Coefficient const>(series), exponent) } -> std::same_as<std::vector<Coefficient>>;
 		};
 
 		/**
@@ -184,10 +183,8 @@ namespace atl {
 		/** @brief A root and its reciprocal, both correct at the current Newton precision. */
 		template<static_prime_mod_int Coefficient>
 		struct series_root_state {
-			/** @brief Root approximation. */
-			std::vector<Coefficient> root;
-			/** @brief Reciprocal of the root approximation. */
-			std::vector<Coefficient> inverse;
+			std::vector<Coefficient> root;	  ///< Root approximation.
+			std::vector<Coefficient> inverse; ///< Reciprocal of the root approximation.
 		};
 
 		/**
@@ -209,15 +206,15 @@ namespace atl {
 				state.root[degree] = residual * half;
 			}
 			if (seed == series.size()) return std::move(state.root);
-			state.inverse = series_inverse_recurrence<Coefficient>(state.root, seed);
-			series_newton_lift(state, seed, series.size(), [&](auto &current, std::size_t middle, std::size_t next) {
+			state.inverse = atl::detail::series_inverse_recurrence<Coefficient>(state.root, seed);
+			atl::detail::series_newton_lift(state, seed, series.size(), [&](auto &current, std::size_t middle, std::size_t next) {
 				// The residual vanishes below middle, so the old reciprocal suffices for the correction.
-				auto square = series_product<Engine, Coefficient>(current.root, current.root, next);
+				auto square = atl::detail::series_product<Engine, Coefficient>(current.root, current.root, next);
 				for (std::size_t i = middle; i < next; ++i) square[i] = (series[i] - square[i]) * half;
-				auto const correction = series_product<Engine, Coefficient>(std::span(square).subspan(middle), current.inverse, next - middle);
+				auto const correction = atl::detail::series_product<Engine, Coefficient>(std::span(square).subspan(middle), current.inverse, next - middle);
 				current.root.resize(next);
 				std::ranges::copy(correction, std::span(current.root).subspan(middle).begin());
-				if (next < series.size()) current.inverse = series_inverse_extend<Engine, Coefficient>(current.root, std::move(current.inverse), next);
+				if (next < series.size()) current.inverse = atl::detail::series_inverse_extend<Engine, Coefficient>(current.root, std::move(current.inverse), next);
 			});
 			return std::move(state.root);
 		}
@@ -225,7 +222,7 @@ namespace atl {
 		/** @brief A callable computing the root of a unit series. */
 		template<typename Operation, typename Coefficient>
 		concept series_root_operation = static_prime_mod_int<Coefficient> && requires(Operation operation, std::span<Coefficient const> series) {
-			{ std::invoke(operation, series) } -> std::same_as<std::vector<Coefficient>>;
+			{ std::invoke(operation, std::span<Coefficient const>(series)) } -> std::same_as<std::vector<Coefficient>>;
 		};
 
 		/**
@@ -271,8 +268,8 @@ namespace atl {
 		 */
 		template<static_prime_mod_int Coefficient>
 		[[nodiscard]] constexpr polynomial_division_result<Coefficient> series_polynomial_long_division(std::vector<Coefficient> numerator, std::vector<Coefficient> denominator) {
-			series_normalize_polynomial(numerator);
-			series_normalize_polynomial(denominator);
+			atl::detail::series_normalize_polynomial(numerator);
+			atl::detail::series_normalize_polynomial(denominator);
 			atl_assert(numerator.size() <= maximum_series_length && denominator.size() <= maximum_series_length);
 			atl_assert(!denominator.empty());
 			if (numerator.size() < denominator.size()) return {{}, std::move(numerator)};
@@ -284,8 +281,8 @@ namespace atl {
 				for (std::size_t i = 0; i < denominator.size(); ++i) numerator[degree + i] -= quotient[degree] * denominator[i];
 			}
 			numerator.resize(denominator.size() - 1);
-			series_normalize_polynomial(numerator);
-			series_normalize_polynomial(quotient);
+			atl::detail::series_normalize_polynomial(numerator);
+			atl::detail::series_normalize_polynomial(quotient);
 			return {std::move(quotient), std::move(numerator)};
 		}
 	}

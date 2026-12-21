@@ -80,14 +80,17 @@ public:
 | Member | Meaning | Time |
 |---|---|---|
 | `online_convolution::push(a, b)` | appends `a[k], b[k]` and returns `sum(i + j = k) a[i] b[j]` for `k = size() - 1` | `O(log^2 n)` amortized, `O(M(n))` worst case |
-| `online_fixed_convolution(kernel)` | copies the kernel and transforms its stationary blocks where the field has a transform | `O(M(kernel length))` |
+| `online_fixed_convolution(kernel)` | copies the kernel and pretransforms complete stationary blocks above the direct cutoff where their transform size is supported | `O(M(kernel length))` |
 | `online_fixed_convolution::push(a)` | appends `a[k]` and returns `sum(i + j = k) a[i] kernel[j]` | as above |
-| `reserve(count)` | capacity for `count` pushes in total: the streams, the kernel's zero padding and the pending outputs (at most `min(2 count - 1, maximum_series_length)`) do not reallocate until `size() == count`; results and `size()` are unchanged | one allocation and `O(size())` copies per buffer |
+| `reserve(count)` | capacity for `count` pushes in total: the streams, the kernel's zero padding and the pending outputs (at most `min(2 count - 1, maximum_series_length)`) do not reallocate until `size() == count`; results and `size()` are unchanged | `O(n)` coefficient relocations, or `O(n + K)` for the fixed class, plus spectrum-index storage |
 | `size()` | number of pushes so far | `O(1)` |
 
+Here `n = size()` and `K` is the normalized kernel length. The spectrum index has
+`O(log(n + K + 1))` entries and reserves `O(log(count + 1))` capacity.
 `reserve` does not cover the retained block spectra (one pair of length `2s` per dyadic
-scale `s`, allocated when the scale is first used; the fixed kernel's are built by the
-constructor) or the temporaries of each block product.
+scale `s`) or the temporaries of each block product. Complete supported kernel blocks
+above the cutoff are prepared in the constructor. A supported incomplete block
+above the cutoff is transformed when its diagonal is first used.
 
 \include online-convolution/partitions.cpp
 
@@ -131,7 +134,7 @@ sums); the `_by_block_cutoff` contenders sweep it over 16, 24, 32, 48, 64, 96 an
 | Class | Library default | Contenders (`<atl/experimental/nt/online_convolution_variants.hpp>`) |
 |---|---|---|
 | `online_convolution` | dyadic rectangles, stationary spectra kept, direct blocks up to 32 | `online_convolution_by_block_cutoff`, `online_convolution_by_uncached_blocks`, `online_convolution_by_karatsuba_blocks`, `online_convolution_by_direct_sums` |
-| `online_fixed_convolution` | the same against the kernel, kernel spectra transformed at construction | the `online_fixed_convolution_by_...` counterparts |
+| `online_fixed_convolution` | the same against the kernel, complete supported kernel blocks above the cutoff transformed at construction | the `online_fixed_convolution_by_...` counterparts |
 
 Each contender has the template parameters, `push` and `size` of the class it races, plus a
 constructor argument `cutoff` (unused by the direct sums). The tests compare every one of
@@ -245,9 +248,11 @@ their rectangles, and blocks up to the direct size are multiplied by their defin
 **Transforms.** A supported block uses transforms of length `2s`. The diagonal costs two
 forward and one inverse transform and retains both stationary spectra. Each later cached
 rectangle costs two forward and one inverse transform, as the two orientations are added
-before the inverse; the uncached contender takes four forward. A fixed kernel transforms its
-complete stationary blocks in the constructor (one forward per block), so its diagonal
-costs one new forward and one inverse and later rectangles two and one. Other fields use one
+before the inverse; the uncached contender takes four forward. A fixed kernel
+pretransforms complete stationary blocks above the direct cutoff when their transform
+size is supported. A diagonal with a prepared kernel spectrum costs one new forward
+and one inverse; an incomplete final block needs another forward on first use.
+Later rectangles cost two forward and one inverse. Other fields use one
 ordinary product on the diagonal and two on a later rectangle through the exact fallback
 tiers. The tests pin the cached, uncached and pre-transformed schedules with a counting
 engine.

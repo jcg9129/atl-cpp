@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "../expect_abort.hpp"
+#include "audit_allocation_failure.hpp"
+#include "audit_ranges.hpp"
 
 namespace {
 	/** @brief Independent scalar oracle for every evaluation-like operation. */
@@ -444,4 +446,111 @@ TEST_CASE("polynomial_points: Taylor shift on both sides of n = p", "[polynomial
 	};
 	check.operator()<atl::mod_int32<7>>();
 	check.operator()<atl::mod_int32<11>>();
+}
+
+TEST_CASE("polynomial_points: copy assignment is atomic under allocation failure", "[polynomial_points][audit]") {
+	using F = atl::mod_int32<998244353>;
+	using Tree = atl::polynomial_point_tree<F>;
+	std::vector<F> const polynomial{1, 2, 3};
+	std::vector<F> old_points(65), new_points(129);
+	for (std::size_t i = 0; i < new_points.size(); ++i) new_points[i] = F(i);
+	for (std::size_t i = 0; i < old_points.size(); ++i) old_points[i] = F(i + 1000);
+	Tree const source(new_points), original(old_points);
+	auto const old_values = original.evaluate(polynomial), new_values = source.evaluate(polynomial);
+	bool reached_success = false;
+	for (std::ptrdiff_t allocation = 0; allocation < 512; ++allocation) {
+		Tree target(original);
+		bool const failed = audit_allocations::fails_after(allocation, [&] { target = source; });
+		if (!failed) {
+			REQUIRE(target.evaluate(polynomial) == new_values);
+			reached_success = true;
+			break;
+		}
+		REQUIRE(target.point_count() == old_points.size());
+		REQUIRE(target.evaluate(polynomial) == old_values);
+	}
+	REQUIRE(reached_success);
+}
+
+TEST_CASE("polynomial_points: moves and swaps preserve complete trees", "[polynomial_points][audit]") {
+	using F = atl::mod_int32<998244353>;
+	using V = std::vector<F>;
+	using Tree = atl::polynomial_point_tree<F>;
+	Tree first(V{1, 2}), second(std::move(first));
+	CHECK(first.point_count() == 0);
+	CHECK(first.points().empty());
+	CHECK(first.evaluate(V{3}).empty());
+	CHECK(first.interpolate(V{}).empty());
+	first = std::move(second);
+	CHECK(second.point_count() == 0);
+	CHECK(first.evaluate(V{1, 1}) == V{2, 3});
+	Tree third(V{7});
+	swap(first, third);
+	CHECK(first.evaluate(V{1, 1}) == V{8});
+	CHECK(third.evaluate(V{1, 1}) == V{2, 3});
+	Tree const &alias = third; // self-assignment without the compiler's self-assign warning
+	third = alias;
+	CHECK(third.point_count() == 2);
+}
+
+namespace points_audit {
+	using F = atl::mod_int32<998244353>;
+
+	struct Polynomial : std::vector<F> {};
+
+	std::vector<F> points_copy(Polynomial const &) { return {F(99)}; }
+}
+
+TEST_CASE("polynomial_points: coefficient and factor traversals use ranges CPOs", "[polynomial_points][audit]") {
+	using F = points_audit::F;
+	using V = std::vector<F>;
+	audit_ranges::split_range<F> const polynomial{F(3)};
+	CHECK(atl::polynomial_taylor_shift(polynomial, F(2)) == V{3});
+	CHECK(atl::polynomial_evaluation(polynomial, V{1}) == V{3});
+	audit_ranges::split_range<V> const factors{V{2, 1}};
+	CHECK(atl::polynomial_product(factors) == V{2, 1});
+}
+
+TEST_CASE("polynomial_points: factor copying ignores ADL hijacks", "[polynomial_points][audit]") {
+	points_audit::Polynomial factor;
+	factor.push_back(points_audit::F(3));
+	std::vector<points_audit::Polynomial> const factors{factor};
+	CHECK(atl::polynomial_product(factors) == std::vector<points_audit::F>{3});
+}
+
+TEST_CASE("polynomial_points: zero factors stop outer traversal immediately", "[polynomial_points][audit]") {
+	using F = points_audit::F;
+	std::size_t visited = 0;
+	auto factors = std::views::iota(0, 1000) | std::views::transform([&](int) {
+					   ++visited;
+					   return std::vector<F>{};
+				   });
+	CHECK(atl::polynomial_product(factors).empty());
+	CHECK(visited == 1);
+}
+
+TEST_CASE("polynomial_points: storage assignment keeps correlated arrays and cutoff together", "[polynomial_points][audit]") {
+	using F = atl::mod_int32<998244353>;
+	using V = std::vector<F>;
+	using Storage = atl::detail::points_tree_storage<F, atl::scalar_ntt>;
+	Storage const source(V{0, 1, 2, 3, 4, 5, 6}, 1), initial(V{10, 11, 12}, 3);
+	V const polynomial{1, 2, 3};
+	bool succeeded = false;
+	for (std::ptrdiff_t allocation = 0; allocation < 128; ++allocation) {
+		auto target = initial;
+		bool const failed = audit_allocations::fails_after(allocation, [&] { target = source; });
+		REQUIRE(target.evaluate(polynomial) == (failed ? initial.evaluate(polynomial) : source.evaluate(polynomial)));
+		if (!failed) {
+			succeeded = true;
+			break;
+		}
+	}
+	REQUIRE(succeeded);
+	auto moved = initial;
+	auto destination = std::move(moved);
+	CHECK(moved.point_count() == 0);
+	CHECK(moved.evaluate(polynomial).empty());
+	moved = std::move(destination);
+	CHECK(destination.point_count() == 0);
+	CHECK(moved.evaluate(polynomial) == initial.evaluate(polynomial));
 }

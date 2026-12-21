@@ -16,9 +16,11 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <sstream>
 #include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
+#include "audit_ranges.hpp"
 #include "input_only.hpp"
 
 namespace {
@@ -704,4 +706,86 @@ TEST_CASE("power_series: internal guards of powers, roots and division", "[power
 	CHECK(atl_test::aborts([&] { (void)atl::detail::series_square_root_coupled<Engine, Coefficient>(oversized); }));
 	CHECK(atl_test::aborts([&] { (void)atl::detail::series_polynomial_long_division(oversized, unit); }));
 	CHECK(atl_test::aborts([&] { (void)atl::detail::series_polynomial_long_division(unit, oversized); }));
+}
+
+namespace series_audit {
+	using F = atl::mod_int32<998244353>;
+
+	struct Range : std::vector<F> {};
+
+	std::vector<F> series_copy_prefix(Range const &, std::size_t n) { return std::vector<F>(n, F(2)); }
+
+	struct RvalueStep {
+		void operator()(int &, std::size_t &&, std::size_t &&) const {}
+	};
+
+	struct LvalueStep {
+		void operator()(int &, std::size_t &, std::size_t const &) const {}
+	};
+
+	struct LvalueSpans {
+		std::vector<F> operator()(std::span<F const> &) const;
+		std::vector<F> operator()(std::span<F const> &, std::uint64_t) const;
+	};
+
+	struct TemporarySpans {
+		std::vector<F> operator()(std::span<F const> &&) const;
+		std::vector<F> operator()(std::span<F const> &&, std::uint64_t &) const;
+	};
+
+	static_assert(!atl::detail::series_newton_step<RvalueStep, int>);
+	static_assert(atl::detail::series_newton_step<LvalueStep, int>);
+	static_assert(!atl::detail::series_power_operation<LvalueSpans, F>);
+	static_assert(!atl::detail::series_root_operation<LvalueSpans, F>);
+	static_assert(atl::detail::series_power_operation<TemporarySpans, F>);
+	static_assert(atl::detail::series_root_operation<TemporarySpans, F>);
+}
+
+TEST_CASE("power_series: prefix extraction leaves the next stream coefficient unread", "[power_series][audit]") {
+	using F = series_audit::F;
+	for (std::size_t length : {0, 1, 2}) {
+		std::istringstream input("1 7 9");
+		auto stream = std::views::istream<int>(input);
+		auto coefficients = std::ranges::ref_view{stream} | std::views::transform([](int value) { return F(value); });
+		auto const inverse = atl::series_inverse_sparse(coefficients, length);
+		CHECK(inverse.size() == length);
+		int next = -1;
+		input >> next;
+		CHECK(next == (length == 0 ? 1 : length == 1 ? 7
+													 : 9));
+	}
+}
+
+TEST_CASE("power_series: prefix copy ignores ADL hijack", "[power_series][audit]") {
+	series_audit::Range series;
+	series.push_back(series_audit::F(1));
+	CHECK(atl::series_inverse(series, 1) == std::vector<series_audit::F>{1});
+	CHECK(atl::series_inverse_sparse(series, 1) == std::vector<series_audit::F>{1});
+}
+
+TEST_CASE("power_series: whole polynomial traversal uses ranges CPOs", "[power_series][audit]") {
+	using F = series_audit::F;
+	audit_ranges::split_range<F> const polynomial{F(3)};
+	CHECK(atl::detail::series_polynomial(polynomial) == std::vector<F>{3});
+	auto const divided = atl::polynomial_division(polynomial, std::array{F(1)});
+	CHECK(divided.quotient == std::vector<F>{3});
+}
+
+TEST_CASE("power_series: long trailing zero runs do not grow normalized storage", "[power_series][audit]") {
+	using F = series_audit::F;
+	auto zeros = std::views::iota(std::size_t(0), atl::maximum_series_length + 17)
+			   | std::views::transform([](std::size_t) { return F(0); });
+	CHECK(atl::detail::series_polynomial(zeros).empty());
+	if constexpr (sizeof(std::size_t) == 4) {
+		// The original counter overflow occurred only after SIZE_MAX zeros on 32-bit targets.
+		auto beyond_size_t = std::views::iota(std::uint64_t(0), std::uint64_t(1) << 32)
+						   | std::views::transform([](std::uint64_t) { return F(0); });
+		CHECK(atl::detail::series_polynomial(beyond_size_t).empty());
+	}
+
+	CHECK(atl_test::aborts([] {
+		auto too_long = std::views::iota(std::size_t(0), atl::maximum_series_length + 18)
+					  | std::views::transform([](std::size_t i) { return F(int(i == atl::maximum_series_length + 17)); });
+		(void)atl::detail::series_polynomial(too_long);
+	}));
 }

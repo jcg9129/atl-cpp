@@ -2,9 +2,11 @@
 
 Formal power series over a prime field, as plain `std::vector`s of coefficients in
 increasing degree order: reciprocal, division, logarithm, exponential, integer
-powers, canonical square roots, polynomial division with remainder, and sparse
-variants of each, all in `O(M(n))` through Newton iteration on the library's
-convolution. Reach for them when a problem asks for `f^-1`, `log f`, `exp f`,
+powers and canonical square roots. Dense series operations use Newton iteration
+and convolution in `O(M(n))`, with a binary-powering fallback for powers. Six
+sparse series variants use triangular recurrences in `O(n (s + 1))` for `s`
+nonconstant nonzero terms. Polynomial division with remainder is also provided.
+Reach for them when a problem asks for `f^-1`, `log f`, `exp f`,
 `f^k` or `sqrt f` modulo `x^n`. The support pieces are usable alone: factorial
 tables, batch inversion, the derivative and integral of a coefficient list, and
 square roots modulo a prime. Skip this page for series over other fields or moduli
@@ -71,10 +73,14 @@ using series_coefficient_t = std::ranges::range_value_t<Range const>;
 inline constexpr std::size_t maximum_series_length = std::size_t{1} << 22;
 ```
 
-- Coefficients are ordered by increasing degree and results are never trimmed:
-  a length is exactly the number of coefficients returned, trailing zeros included.
+- Coefficients are ordered by increasing degree. Series results have exactly the
+  requested length, trailing zeros included. Polynomial division normalizes its
+  quotient and remainder.
 - Inputs are any `prime_mod_int_range`: vectors, arrays, spans, lists, views, even
   single-pass input ranges, read once through a const reference and never modified.
+  Two arguments must not share single-pass traversal state: consuming either must
+  leave the other's requested coefficients available. Ordinary vector or span
+  aliasing is allowed.
   Primality of the modulus is decided at compile time: `static_prime_mod_int`
   runs `is_prime` on the static `Coefficient::mod()` while the constraint is
   checked, so dynamic and composite moduli are rejected at the template boundary.
@@ -133,7 +139,7 @@ constexpr std::optional<Coefficient> square_root_mod(Coefficient value);
 
 | Entry | Result | Time |
 |---|---|---|
-| `factorial_table(m)` | tables of `i!`, `1/i!` and `1/i` for `0 <= i <= m` | `O(m)` field operations and storage, one inversion |
+| `factorial_table(m)` | `i!` and `1/i!` for `0 <= i <= m`, and `1/i` for `1 <= i <= m` | `O(m)` field operations and storage, one inversion |
 | `extend(m)` | grows the tables through index `m`; a smaller `m` does nothing; existing entries keep their values, on allocation failure the table keeps its previous size; accessors return values, so growth invalidates nothing a caller holds | `O(m - old m)` field operations and one inversion when it grows; geometric capacity, so repeated small extensions stay linear |
 | `factorial(i)`, `inverse_factorial(i)`, `inverse_integer(i)` (`i >= 1`) | table lookup | `O(1)` |
 | `binomial(n, k)` | `n choose k`, zero when `k > n` | `O(1)` |
@@ -195,10 +201,11 @@ have the signatures of their dense counterparts without the `Engine` parameter.
 | `series_power(f, e, n)` | `f^e` for any 64-bit `e` | none beyond the cap |
 | `series_square_root(f, n)` | canonical `g` with `g^2 = f`, or `nullopt` | none beyond the cap |
 
-At zero length every function returns an empty vector without checking constant
-terms. An empty input has constant term zero, so `series_exponential({}, n)` is the
-constant one. Inverse and division work beyond `p`; logarithm and exponential
-need division by every integer below `n`, hence `n <= p`.
+At zero length the series functions return empty vectors without checking constant
+terms; square roots return an engaged optional containing an empty vector. An empty
+input has constant term zero, so `series_exponential(std::vector<F>{}, n)` is the
+constant one for a field type `F`. Inverse and division work beyond `p`; logarithm
+and exponential need division by every integer below `n`, hence `n <= p`.
 
 **Powers.** Exponent zero gives the constant one, also for the zero series; a zero
 series to a positive exponent gives zeros. With valuation `v`, the shift `v * e`
@@ -211,8 +218,8 @@ valuation exceeds `p`, binary powering replaces `exp(e log f)`.
 The leading coefficient of the root is the smaller scalar root. The unit part is
 determined through `n - 2s` coefficients, shifted by `s`; the last `s`
 coefficients, which the input does not determine, are zero. An all-zero input gives
-zeros. In characteristic two, `g[i] = f[2i]` and every odd-indexed coefficient of
-the input below `n` must vanish.
+zeros. In characteristic two, `g[i] = f[2i]` for `2i < n`, and `g[i] = 0`
+for `2i >= n`. Every odd-indexed input coefficient below `n` must vanish.
 
 **Polynomial division.** The whole inputs are consumed, trailing zeros ignored.
 The result is the unique `f = q g + r` with `deg r < deg g`, both normalized (the
@@ -246,11 +253,14 @@ Expected stdout:
 
 ## Complexity
 
-`M(n)` is the cost of a length-`n` product.
+`M(n)` is the cost of a length-`n` product, with constant-size base cases.
+For polynomial division, `A, B` are the raw input lengths and `a, b` their
+normalized lengths. Reading trailing zeros takes time but does not store them.
 
 | Function | Time | Memory |
 |---|---|---|
-| `series_inverse`, `series_division`, `series_logarithm`, `series_exponential`, `series_square_root`, `polynomial_division` | `O(M(n))` | `O(n)` |
+| `series_inverse`, `series_division`, `series_logarithm`, `series_exponential`, `series_square_root` | `O(M(n))` | `O(n)` |
+| `polynomial_division` | `O(A + B + M(a))` | `O(a + b)` |
 | `series_power` | `O(M(n) + log(e + 1))`, or `O(M(n) log(e + 1))` in the binary fallback | `O(n)` |
 | sparse entries | `O(n (s + 1))`, plus `O(log(e + 1))` for the power and one scalar root for the root | `O(n + s)` |
 
@@ -289,7 +299,7 @@ function named `<function>_by_<method>`. The recurrence/Newton crossover is prov
 | Operation | Library default | Contenders (`<atl/experimental/nt/power_series_variants.hpp>`, `<atl/experimental/nt/square_root_mod_variants.hpp>`) |
 |---|---|---|
 | inverse | high-half Newton step reusing one transform | `series_inverse_by_recurrence`, `series_inverse_by_plain_newton`, `series_inverse_by_newton_driver` |
-| division | inverse to half precision, fused last step | `series_division_by_inverse_product` |
+| division | full inverse up to length 64; inverse to `bit_floor(n - 1)` and a fused last step above it | `series_division_by_inverse_product` |
 | logarithm | fused division of the derivative by the series | `series_logarithm_by_inverse_product` |
 | exponential | Newton carrying the reciprocal along | `series_exponential_by_recurrence`, `series_exponential_by_plain_newton`, `series_exponential_by_newton_driver` |
 | power | valuation, then `exp(e log f)`; binary fallback | `series_power_by_binary_powering` |
@@ -323,8 +333,10 @@ one winner across all series operations.
 
 - A factorial table cannot reach index `p` (`p!` is zero), and integrating `p`
   coefficients would divide by zero. Trailing zeros count toward these bounds.
-- A square root's sign is canonical (the smaller representative); negate a
-  nonzero result for the other root.
+- In odd characteristic, negating the canonical root gives the opposite sign.
+  For valuation `2s > 0`, the last `s` root coefficients are free; the library
+  chooses zeros. In characteristic two, negation changes nothing and coefficients
+  with `2i >= n` are free; the library again chooses zeros.
 - `polynomial_division` normalizes: compare against empty vectors, not zero vectors.
 - Logarithm and exponential need `n <= p`, and the sparse power and the sparse root
   (in odd characteristic) need the recurrence length after the valuation shift to be
@@ -354,10 +366,10 @@ coefficients. For transform-friendly moduli one transform of `g` serves both
 products (three forward and two inverse transforms of size `2m`); other moduli use
 two ordinary products.
 
-**Division and logarithm.** Fused division inverts only to
-`m = bit_floor(length - 1)`, then forms the low quotient, the high residual of
-`f - g q_low` and the residual times the half-length inverse. The logarithm is the
-integral of `f' / f` computed this way.
+**Division and logarithm.** At length at most 64, division computes a full
+inverse. Above that cutoff it inverts to `m = bit_floor(length - 1)`, then
+forms the low quotient, the high residual of `f - g q_low` and the residual
+times that inverse. The logarithm is the integral of `f' / f` computed this way.
 
 **Exponential.** The exponential `g` is seeded by its defining recurrence while
 `h = 1/g` is maintained at the same precision. Each doubling extends `h`, forms
@@ -367,7 +379,9 @@ new interval. Since `delta^2` vanishes at the new precision, `g` becomes
 
 **Driver.** `detail::series_newton_lift` doubles a state in place, calling
 `step(state, middle, next)` with `next = min(length, 2 middle)`; each step writes
-only `[middle, next)`. The square root and the driver contenders use it.
+only `[middle, next)` of the main series. Auxiliary precision is defined by the
+callback; the square root may leave its discarded reciprocal at the previous
+precision on the final step. The square root and the driver contenders use it.
 
 **Powers and roots.** The valuation and leading scalar are split off first. The unit
 part of a power comes from `exp(e log f)`, or for the sparse entry from the equation

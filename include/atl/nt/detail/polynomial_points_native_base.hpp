@@ -29,7 +29,10 @@ namespace atl::detail {
 	template<prime_mod_int_range Range>
 	[[nodiscard]] constexpr auto points_copy(Range const &input) -> std::vector<series_coefficient_t<Range>> {
 		std::vector<series_coefficient_t<Range>> result;
-		for (auto const &value : input) {
+		auto first = std::ranges::begin(input);
+		auto const last = std::ranges::end(input);
+		for (; first != last; ++first) {
+			auto const &value = *first;
 			atl_assert(result.size() < maximum_series_length);
 			result.push_back(value);
 		}
@@ -77,14 +80,14 @@ namespace atl::detail {
 		}
 		std::size_t const size = std::bit_ceil(left.size());
 		if constexpr (points_transform_coefficient<Coefficient>) {
-			if (points_can_transform<Coefficient>(size)) {
+			if (atl::detail::points_can_transform<Coefficient>(size)) {
 				std::vector<Coefficient> transformed_left(size), transformed_right(size);
 				std::ranges::copy(left, transformed_left.begin());
 				std::ranges::copy(right, transformed_right.begin());
-				ntt<Engine>(transformed_left);
-				ntt<Engine>(transformed_right);
+				atl::ntt<Engine>(transformed_left);
+				atl::ntt<Engine>(transformed_right);
 				for (std::size_t i = 0; i < size; ++i) transformed_left[i] *= transformed_right[i];
-				inverse_ntt<Engine>(transformed_left);
+				atl::inverse_ntt<Engine>(transformed_left);
 				return std::vector<Coefficient>(transformed_left.begin() + start, transformed_left.begin() + left.size());
 			}
 		}
@@ -97,7 +100,7 @@ namespace atl::detail {
 				auto const part_right = right.subspan(right_offset, (std::min)(block, right.size() - right_offset));
 				std::size_t const offset = left_offset + right_offset, length = part_left.size() + part_right.size() - 1;
 				if (offset >= left.size() || offset + length <= start) continue;
-				auto const product = series_product<Engine, Coefficient>(part_left, part_right, length);
+				auto const product = atl::detail::series_product<Engine, Coefficient>(part_left, part_right, length);
 				for (std::size_t degree = (std::max)(start, offset); degree < (std::min)(left.size(), offset + length); ++degree)
 					result[degree - start] += product[degree - offset];
 			}
@@ -122,18 +125,18 @@ namespace atl::detail {
 	template<ntt_engine Engine, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> points_shift_divide(std::span<Coefficient const> polynomial, Coefficient shift) {
 		atl_assert(polynomial.size() <= maximum_series_length);
-		if (polynomial.size() <= polynomial_points_cutoff) return points_shift_horner<Coefficient>(polynomial, shift);
+		if (polynomial.size() <= polynomial_points_cutoff) return atl::detail::points_shift_horner<Coefficient>(polynomial, shift);
 		std::size_t const middle = polynomial.size() / 2;
-		auto lower = points_shift_divide<Engine, Coefficient>(polynomial.first(middle), shift);
-		auto upper = points_shift_divide<Engine, Coefficient>(polynomial.subspan(middle), shift);
+		auto lower = atl::detail::points_shift_divide<Engine, Coefficient>(polynomial.first(middle), shift);
+		auto upper = atl::detail::points_shift_divide<Engine, Coefficient>(polynomial.subspan(middle), shift);
 		std::vector<Coefficient> power{Coefficient(1)}, base{shift, Coefficient(1)};
 		std::size_t exponent = middle;
 		while (exponent != 0) {
-			if (exponent % 2 != 0) power = series_product<Engine, Coefficient>(power, base, power.size() + base.size() - 1);
+			if (exponent % 2 != 0) power = atl::detail::series_product<Engine, Coefficient>(power, base, power.size() + base.size() - 1);
 			exponent /= 2;
-			if (exponent != 0) base = series_product<Engine, Coefficient>(base, base, 2 * base.size() - 1);
+			if (exponent != 0) base = atl::detail::series_product<Engine, Coefficient>(base, base, 2 * base.size() - 1);
 		}
-		auto result = series_product<Engine, Coefficient>(upper, power, polynomial.size());
+		auto result = atl::detail::series_product<Engine, Coefficient>(upper, power, polynomial.size());
 		for (std::size_t i = 0; i < lower.size(); ++i) result[i] += lower[i];
 		return result;
 	}
@@ -143,7 +146,7 @@ namespace atl::detail {
 	[[nodiscard]] constexpr std::vector<Coefficient> points_shift_factorial(std::span<Coefficient const> polynomial, Coefficient shift) {
 		atl_assert(polynomial.size() <= maximum_series_length);
 		std::size_t const length = polynomial.size();
-		if (length > Coefficient::mod()) return points_shift_divide<Engine, Coefficient>(polynomial, shift);
+		if (length > Coefficient::mod()) return atl::detail::points_shift_divide<Engine, Coefficient>(polynomial, shift);
 		if (length == 0) return {};
 		factorial_table<Coefficient> const table(length - 1);
 		std::vector<Coefficient> left(length), right(length);
@@ -153,7 +156,7 @@ namespace atl::detail {
 			right[i] = power * table.inverse_factorial(i);
 			power *= shift;
 		}
-		auto const product = series_product<Engine, Coefficient>(left, right, length);
+		auto const product = atl::detail::series_product<Engine, Coefficient>(left, right, length);
 		for (std::size_t i = 0; i < length; ++i) left[i] = product[length - 1 - i] * table.inverse_factorial(i);
 		return left;
 	}
@@ -201,10 +204,10 @@ namespace atl::detail {
 	template<ntt_engine Engine, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr std::vector<Coefficient> points_roots_balanced(std::span<Coefficient const> roots) {
 		atl_assert(roots.size() < maximum_series_length);
-		if (roots.size() <= polynomial_points_cutoff) return points_roots_sequential<Coefficient>(roots);
-		auto const left = points_roots_balanced<Engine, Coefficient>(roots.first(roots.size() / 2));
-		auto const right = points_roots_balanced<Engine, Coefficient>(roots.subspan(roots.size() / 2));
-		return series_product<Engine, Coefficient>(left, right, roots.size() + 1);
+		if (roots.size() <= polynomial_points_cutoff) return atl::detail::points_roots_sequential<Coefficient>(roots);
+		auto const left = atl::detail::points_roots_balanced<Engine, Coefficient>(roots.first(roots.size() / 2));
+		auto const right = atl::detail::points_roots_balanced<Engine, Coefficient>(roots.subspan(roots.size() / 2));
+		return atl::detail::series_product<Engine, Coefficient>(left, right, roots.size() + 1);
 	}
 
 	/** @brief A const range of prime-field polynomial ranges with one coefficient type. */
@@ -212,19 +215,22 @@ namespace atl::detail {
 	concept points_polynomial_range = std::ranges::input_range<Polynomials const>
 								   && prime_mod_int_range<std::ranges::range_value_t<Polynomials const>>;
 
-	/** @brief Consume and normalize factors, checking the total nonzero product length. */
+	/** @brief Consume and normalize factors, stopping at a zero and checking the total nonzero product length.
+	 * @complexity O(L + k) time and memory for k visited factors with L raw coefficients; trimmed capacities remain.
+	 */
 	template<points_polynomial_range Polynomials>
 	[[nodiscard]] constexpr auto points_factors(Polynomials const &polynomials) {
 		using Coefficient = series_coefficient_t<std::ranges::range_value_t<Polynomials const>>;
 		std::vector<std::vector<Coefficient>> factors;
-		bool has_zero = false;
-		for (auto const &polynomial : polynomials) {
-			auto factor = points_copy(polynomial);
-			series_normalize_polynomial(factor);
-			has_zero = has_zero || factor.empty();
+		auto first = std::ranges::begin(polynomials);
+		auto const last = std::ranges::end(polynomials);
+		for (; first != last; ++first) {
+			auto const &polynomial = *first;
+			auto factor = atl::detail::points_copy(polynomial);
+			atl::detail::series_normalize_polynomial(factor);
+			if (factor.empty()) return std::vector<std::vector<Coefficient>>{{}};
 			factors.push_back(std::move(factor));
 		}
-		if (has_zero) return std::vector<std::vector<Coefficient>>{{}};
 		std::size_t degree = 0;
 		for (auto const &factor : factors) {
 			atl_assert(factor.size() - 1 < maximum_series_length - degree);
@@ -238,11 +244,11 @@ namespace atl::detail {
 	[[nodiscard]] constexpr std::vector<Coefficient> points_product_balanced(std::span<std::vector<Coefficient> const> factors) {
 		if (factors.empty()) return {Coefficient(1)};
 		if (factors.size() == 1) return factors.front();
-		auto const left = points_product_balanced<Engine, Coefficient>(factors.first(factors.size() / 2));
-		auto const right = points_product_balanced<Engine, Coefficient>(factors.subspan(factors.size() / 2));
+		auto const left = atl::detail::points_product_balanced<Engine, Coefficient>(factors.first(factors.size() / 2));
+		auto const right = atl::detail::points_product_balanced<Engine, Coefficient>(factors.subspan(factors.size() / 2));
 		if (left.empty() || right.empty()) return {};
 		atl_assert(left.size() <= maximum_series_length && right.size() <= maximum_series_length - left.size() + 1);
-		return series_product<Engine, Coefficient>(left, right, left.size() + right.size() - 1);
+		return atl::detail::series_product<Engine, Coefficient>(left, right, left.size() + right.size() - 1);
 	}
 
 	/** @brief Chirp-z evaluation via triangular exponents and just the middle product; race pending.
@@ -260,7 +266,7 @@ namespace atl::detail {
 		}
 		if (ratio == Coefficient(0)) {
 			std::ranges::fill(result, polynomial[0]);
-			result[0] = points_horner<Coefficient>(polynomial, first);
+			result[0] = atl::detail::points_horner<Coefficient>(polynomial, first);
 			return result;
 		}
 		// Blocking preserves the public cap even when n + count - 1 exceeds it.
@@ -288,7 +294,7 @@ namespace atl::detail {
 						power *= target;
 					}
 				}
-				auto const middle = points_middle_product<Engine, Coefficient>(left, right);
+				auto const middle = atl::detail::points_middle_product<Engine, Coefficient>(left, right);
 				Coefficient scale = target.power(offset), scale_step = ratio.power(offset);
 				for (std::size_t j = 0; j < outputs; ++j) {
 					result[start + j] += middle[j] * inverse_chirp[j] * scale;
@@ -330,7 +336,7 @@ namespace atl::detail {
 			denominators[i] = shift + Coefficient(i) - Coefficient(length - 1);
 			if (denominators[i] == Coefficient(0)) denominators[i] = Coefficient(1);
 		}
-		auto const inverses = batch_inverse(denominators);
+		auto const inverses = atl::batch_inverse(denominators);
 		// Blocking both axes avoids tiny output blocks when the sample count reaches the series cap.
 		std::size_t const block = (std::min)(length, working_length_limit / 2);
 		for (std::size_t offset = 0; offset < length; offset += block) {
@@ -339,7 +345,7 @@ namespace atl::detail {
 			for (std::size_t start = 0; start < count; start += output_block) {
 				std::size_t const outputs = (std::min)(output_block, count - start);
 				auto const window = std::span(inverses).subspan(length - offset - width + start, width + outputs - 1);
-				auto const middle = points_middle_product<Engine, Coefficient>(window, std::span(weights).subspan(offset, width));
+				auto const middle = atl::detail::points_middle_product<Engine, Coefficient>(window, std::span(weights).subspan(offset, width));
 				for (std::size_t j = 0; j < outputs; ++j) result[start + j] += middle[j];
 			}
 		}
@@ -373,7 +379,7 @@ namespace atl::detail {
 		constexpr void build(std::size_t node, std::size_t begin, std::size_t end) {
 			std::size_t const count = end - begin;
 			if (count <= cutoff_) {
-				products_[node] = points_roots_sequential<Coefficient>(std::span(points_).subspan(begin, count));
+				products_[node] = atl::detail::points_roots_sequential<Coefficient>(std::span(points_).subspan(begin, count));
 				std::ranges::reverse(products_[node]);
 				return;
 			}
@@ -384,16 +390,16 @@ namespace atl::detail {
 			auto const &right = products_[2 * node + 1];
 			if constexpr (points_transform_coefficient<Coefficient>) {
 				std::size_t const size = std::bit_ceil(count);
-				if (points_can_transform<Coefficient>(size)) {
+				if (atl::detail::points_can_transform<Coefficient>(size)) {
 					left_spectra_[node].resize(size);
 					right_spectra_[node].resize(size);
 					std::ranges::copy(left, left_spectra_[node].begin());
 					std::ranges::copy(right, right_spectra_[node].begin());
-					ntt<Engine>(left_spectra_[node]);
-					ntt<Engine>(right_spectra_[node]);
+					atl::ntt<Engine>(left_spectra_[node]);
+					atl::ntt<Engine>(right_spectra_[node]);
 					auto product = left_spectra_[node];
 					for (std::size_t i = 0; i < size; ++i) product[i] *= right_spectra_[node][i];
-					inverse_ntt<Engine>(product);
+					atl::inverse_ntt<Engine>(product);
 					product.resize(count + 1);
 					// At a full cyclic length only the top coefficient wraps, into the known constant one.
 					product[0] = Coefficient(1);
@@ -402,7 +408,7 @@ namespace atl::detail {
 					return;
 				}
 			}
-			products_[node] = series_product<Engine, Coefficient>(left, right, (std::min)(count + 1, maximum_series_length));
+			products_[node] = atl::detail::series_product<Engine, Coefficient>(left, right, (std::min)(count + 1, maximum_series_length));
 			if (count == maximum_series_length) products_[node].push_back(left.back() * right.back());
 		}
 
@@ -410,9 +416,9 @@ namespace atl::detail {
 		constexpr void descend(std::size_t node, std::size_t begin, std::size_t end, std::vector<Coefficient> state, std::span<Coefficient> values) const {
 			std::size_t const count = end - begin;
 			if (count <= cutoff_) {
-				auto remainder = series_product<Engine, Coefficient>(state, std::span(products_[node]).first(count), count);
+				auto remainder = atl::detail::series_product<Engine, Coefficient>(state, std::span(products_[node]).first(count), count);
 				std::ranges::reverse(remainder);
-				for (std::size_t i = begin; i < end; ++i) values[i] = points_horner<Coefficient>(remainder, points_[i]);
+				for (std::size_t i = begin; i < end; ++i) values[i] = atl::detail::points_horner<Coefficient>(remainder, points_[i]);
 				return;
 			}
 			std::size_t const middle = begin + count / 2, left_count = middle - begin, right_count = end - middle;
@@ -421,21 +427,21 @@ namespace atl::detail {
 				if (!left_spectra_[node].empty()) {
 					std::size_t const size = left_spectra_[node].size();
 					state.resize(size);
-					ntt<Engine>(state);
+					atl::ntt<Engine>(state);
 					auto spectrum = state;
 					for (std::size_t i = 0; i < size; ++i) spectrum[i] *= right_spectra_[node][i];
-					inverse_ntt<Engine>(spectrum);
+					atl::inverse_ntt<Engine>(spectrum);
 					left.assign(spectrum.begin() + right_count, spectrum.begin() + count);
 					for (std::size_t i = 0; i < size; ++i) state[i] *= left_spectra_[node][i];
-					inverse_ntt<Engine>(state);
+					atl::inverse_ntt<Engine>(state);
 					right.assign(state.begin() + left_count, state.begin() + count);
 				} else {
-					left = points_middle_product<Engine, Coefficient>(state, products_[2 * node + 1]);
-					right = points_middle_product<Engine, Coefficient>(state, products_[2 * node]);
+					left = atl::detail::points_middle_product<Engine, Coefficient>(state, products_[2 * node + 1]);
+					right = atl::detail::points_middle_product<Engine, Coefficient>(state, products_[2 * node]);
 				}
 			} else {
-				left = points_middle_product<Engine, Coefficient>(state, products_[2 * node + 1]);
-				right = points_middle_product<Engine, Coefficient>(state, products_[2 * node]);
+				left = atl::detail::points_middle_product<Engine, Coefficient>(state, products_[2 * node + 1]);
+				right = atl::detail::points_middle_product<Engine, Coefficient>(state, products_[2 * node]);
 			}
 			descend(2 * node, begin, middle, std::move(left), values);
 			descend(2 * node + 1, middle, end, std::move(right), values);
@@ -443,15 +449,15 @@ namespace atl::detail {
 
 		constexpr void descend_remainders(std::size_t node, std::size_t begin, std::size_t end, std::vector<Coefficient> polynomial, std::span<Coefficient> values) const {
 			if (end - begin <= cutoff_) {
-				for (std::size_t i = begin; i < end; ++i) values[i] = points_horner<Coefficient>(polynomial, points_[i]);
+				for (std::size_t i = begin; i < end; ++i) values[i] = atl::detail::points_horner<Coefficient>(polynomial, points_[i]);
 				return;
 			}
 			std::size_t const middle = begin + (end - begin) / 2;
 			auto left_divisor = products_[2 * node], right_divisor = products_[2 * node + 1];
 			std::ranges::reverse(left_divisor);
 			std::ranges::reverse(right_divisor);
-			auto left = polynomial_division<Engine>(polynomial, left_divisor).remainder;
-			auto right = polynomial_division<Engine>(polynomial, right_divisor).remainder;
+			auto left = atl::polynomial_division<Engine>(polynomial, left_divisor).remainder;
+			auto right = atl::polynomial_division<Engine>(polynomial, right_divisor).remainder;
 			descend_remainders(2 * node, begin, middle, std::move(left), values);
 			descend_remainders(2 * node + 1, middle, end, std::move(right), values);
 		}
@@ -478,21 +484,53 @@ namespace atl::detail {
 					std::size_t const size = left_spectra_[node].size();
 					left.resize(size);
 					right.resize(size);
-					ntt<Engine>(left);
-					ntt<Engine>(right);
+					atl::ntt<Engine>(left);
+					atl::ntt<Engine>(right);
 					for (std::size_t i = 0; i < size; ++i) left[i] = left[i] * right_spectra_[node][i] + right[i] * left_spectra_[node][i];
-					inverse_ntt<Engine>(left);
+					atl::inverse_ntt<Engine>(left);
 					left.resize(count);
 					return left;
 				}
 			}
-			left = series_product<Engine, Coefficient>(left, products_[2 * node + 1], count);
-			right = series_product<Engine, Coefficient>(right, products_[2 * node], count);
+			left = atl::detail::series_product<Engine, Coefficient>(left, products_[2 * node + 1], count);
+			right = atl::detail::series_product<Engine, Coefficient>(right, products_[2 * node], count);
 			for (std::size_t i = 0; i < count; ++i) left[i] += right[i];
 			return left;
 		}
 
 	public:
+		/** @brief Copy a complete tree. */
+		constexpr points_tree_storage(points_tree_storage const &) = default;
+
+		/** @brief Transfer the tree and leave the source valid and empty. */
+		constexpr points_tree_storage(points_tree_storage &&other) noexcept : cutoff_(other.cutoff_) { swap(other); }
+
+		/** @brief Copy and commit all tree data together. */
+		constexpr points_tree_storage &operator=(points_tree_storage const &other) {
+			points_tree_storage temporary(other);
+			swap(temporary);
+			return *this;
+		}
+
+		/** @brief Move through a temporary, including self-move. */
+		constexpr points_tree_storage &operator=(points_tree_storage &&other) noexcept {
+			points_tree_storage temporary(std::move(other));
+			swap(temporary);
+			return *this;
+		}
+
+		/** @brief Exchange the entire tree state. */
+		constexpr void swap(points_tree_storage &other) noexcept {
+			points_.swap(other.points_);
+			products_.swap(other.products_);
+			left_spectra_.swap(other.left_spectra_);
+			right_spectra_.swap(other.right_spectra_);
+			std::swap(cutoff_, other.cutoff_);
+		}
+
+		/** @brief Exchange entire tree states through ADL. */
+		friend constexpr void swap(points_tree_storage &left, points_tree_storage &right) noexcept { left.swap(right); }
+
 		/** @brief Build one immutable tree; cutoff is exposed internally for the pending leaf race.
 		 * @pre points.size() <= maximum_series_length; 1 <= cutoff < maximum_series_length.
 		 */
@@ -511,7 +549,7 @@ namespace atl::detail {
 
 		constexpr std::span<Coefficient const> points() const { return points_; }
 
-		/** @brief Evaluate arbitrary-length input, first reducing it at the root when necessary.
+		/** @brief Evaluate input by Horner for count <= cutoff_; larger trees first reduce long inputs at the root.
 		 * With `uses_remainders` the descent divides by the child products instead of using middle products.
 		 * @pre Polynomial length <= maximum_series_length.
 		 */
@@ -521,13 +559,13 @@ namespace atl::detail {
 			std::vector<Coefficient> values(count);
 			if (count == 0) return values;
 			if (count <= cutoff_) {
-				for (std::size_t i = 0; i < count; ++i) values[i] = points_horner<Coefficient>(polynomial, points_[i]);
+				for (std::size_t i = 0; i < count; ++i) values[i] = atl::detail::points_horner<Coefficient>(polynomial, points_[i]);
 				return values;
 			}
 			if (polynomial.size() > count) {
 				auto divisor = products_[1];
 				std::ranges::reverse(divisor);
-				polynomial = polynomial_division<Engine>(polynomial, divisor).remainder;
+				polynomial = atl::polynomial_division<Engine>(polynomial, divisor).remainder;
 			}
 			if (uses_remainders) {
 				descend_remainders(1, 0, count, std::move(polynomial), values);
@@ -535,23 +573,24 @@ namespace atl::detail {
 			}
 			polynomial.resize(count);
 			std::ranges::reverse(polynomial);
-			auto const inverse = series_inverse<Engine>(std::span(products_[1]).first(count), count);
-			auto state = series_product<Engine, Coefficient>(polynomial, inverse, count);
+			auto const inverse = atl::series_inverse<Engine>(std::span(products_[1]).first(count), count);
+			auto state = atl::detail::series_product<Engine, Coefficient>(polynomial, inverse, count);
 			descend(1, 0, count, std::move(state), values);
 			return values;
 		}
 
-		/** @brief Interpolate using derivative weights and a shared upward combination.
-		 * @pre values.size() == point_count(); derivative values are nonzero (distinct points).
+		/** @brief Use Newton interpolation for count <= cutoff_; otherwise derivative weights and an upward combination.
+		 * @pre values.size() == point_count(); points are distinct (checked by pairwise differences in the Newton
+		 * branch and nonzero root-product derivative values otherwise).
 		 */
 		[[nodiscard]] constexpr std::vector<Coefficient> interpolate(std::span<Coefficient const> values, bool uses_remainders = false) const {
 			std::size_t const count = points_.size();
 			atl_assert(values.size() == count);
 			if (count == 0) return {};
-			if (count <= cutoff_) return points_interpolation_newton<Coefficient>(points_, values);
+			if (count <= cutoff_) return atl::detail::points_interpolation_newton<Coefficient>(points_, values);
 			std::vector<Coefficient> derivative(count);
 			for (std::size_t i = 1; i <= count; ++i) derivative[i - 1] = Coefficient(i) * products_[1][count - i];
-			auto weights = batch_inverse(evaluate(std::move(derivative), uses_remainders));
+			auto weights = atl::batch_inverse(evaluate(std::move(derivative), uses_remainders));
 			for (std::size_t i = 0; i < count; ++i) weights[i] *= values[i];
 			auto result = ascend(1, 0, count, weights);
 			std::ranges::reverse(result);

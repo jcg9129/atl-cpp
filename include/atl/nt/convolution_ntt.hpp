@@ -35,12 +35,17 @@ namespace atl {
 	 * @complexity O((n+m) log(n+m)) time and O(n+m) storage; tiny products use schoolbook multiplication.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, mod_int_range A, mod_int_range B>
-		requires std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>
+		requires std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>
 			  && mod_int_range<A const> && mod_int_range<B const>
-			  && detail::ntt_modulus<std::ranges::range_value_t<A>>
+			  && detail::ntt_modulus<std::ranges::range_value_t<A const>>
 	constexpr auto convolution_ntt(A const &a, B const &b) {
-		using Z = std::ranges::range_value_t<A>;
-		std::size_t const n = std::ranges::size(a), m = std::ranges::size(b);
+		using Z = std::ranges::range_value_t<A const>;
+		using SizeA = std::common_type_t<decltype(std::ranges::size(a)), std::size_t>;
+		using SizeB = std::common_type_t<decltype(std::ranges::size(b)), std::size_t>;
+		// Check the original sizes before narrowing them.
+		atl_assert(SizeA(std::ranges::size(a)) <= SizeA((std::numeric_limits<std::size_t>::max)())
+				   && SizeB(std::ranges::size(b)) <= SizeB((std::numeric_limits<std::size_t>::max)()));
+		std::size_t const n = std::size_t(std::ranges::size(a)), m = std::size_t(std::ranges::size(b));
 		auto const first_a = std::ranges::begin(a);
 		auto const first_b = std::ranges::begin(b);
 		if (n == 0 || m == 0) return std::vector<Z>{};

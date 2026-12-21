@@ -110,21 +110,26 @@ Every free function returns `std::vector<Coefficient>`.
 |---|---|---|
 | `polynomial_taylor_shift(f, c)` | coefficients of `f(x + c)`, input length | `O(M(n))`; `O(M(n) log n)` when `n > p` |
 | `polynomial_from_roots(roots)` | monic product of `x - root` | `O(M(n) log n)` |
-| `polynomial_product(factors)` | normalized product of all factors | `O(M(d) log k)` for `k` factors of total degree `d` |
+| `polynomial_product(factors)` | normalized product of all factors | `O(L + k + M(D + 1) log(k + 1))` |
 | `polynomial_evaluation(f, points)` | `f` at each point, duplicates allowed | `O(M(n) log n + M(d))` |
 | `polynomial_interpolation(points, values)` | the unique polynomial of degree below `n` | `O(M(n) log n)` |
 | `polynomial_geometric_evaluation(f, first, ratio, count)` | `f(first * ratio^j)` for `j < count` | `O(M(d + count))` |
 | `sample_point_shift(samples, shift, count)` | `f(shift + j)` for `j < count`, from `f(0), ..., f(n - 1)` | `O(M(n + count))` |
 
 Here `n` is the number of roots, points or samples, and `d` the polynomial length.
+For a product, `k` counts visited factors, `L` their total raw coefficient count
+and `D` their total normalized degree before a zero factor, if any.
 `polynomial_point_tree` owns its points, their product tree and the transforms of every
 child product. Building it costs `O(M(n) log n)` time and `O(n log n)` storage;
 each `evaluate` costs `O(M(n) log n + M(d))` and each `interpolate` `O(M(n) log n)`.
 The free evaluation and interpolation build such a tree on every call, so reuse one
-tree when the points stay fixed. A polynomial longer than the point count is reduced
-modulo the root product first; a shorter one is padded internally. `points()` views the
-stored points exactly as given (caller order, duplicates included, no padding); the view
-lives as long as the tree and is not available on a temporary tree.
+tree when the points stay fixed. Trees with at most 32 points evaluate the original
+polynomial directly by Horner's rule. Larger trees first reduce a polynomial longer
+than the point count modulo the root product; shorter ones are padded internally.
+`points()` views the stored points exactly as given (caller order, duplicates included,
+no padding) and is unavailable on a temporary tree. Views follow their storage on
+moves and swaps. Assignment or destruction of the tree that owns that storage
+invalidates them. A moved-from tree is valid and empty.
 
 \include polynomial-points/sampling.cpp
 
@@ -142,13 +147,15 @@ equals a source node, also after wrapping modulo `p`, returns the known sample, 
 |---|---|---|
 | Taylor shift | `O(M(n))`, `O(M(n) log n)` beyond `p` | `O(n)` |
 | from roots | `O(M(n) log n)` | `O(n)` |
-| product of `k` polynomials of total degree `d` | `O(M(d) log k)` | `O(d)` |
+| product of `k` polynomials | `O(L + k + M(D + 1) log(k + 1))` | `O(L + k + D + 1)` |
 | tree build | `O(M(n) log n)` | `O(n log n)` |
 | tree `evaluate` / free evaluation | `O(M(n) log n + M(d))` | `O(n log n + d)` |
 | tree `interpolate` / free interpolation | `O(M(n) log n)` | `O(n log n)` |
 | geometric evaluation | `O(M(d + count))` | `O(d + count)` |
 | sample shift | `O(M(n + count))` | `O(n + count)` |
 
+Product storage includes retained raw factor capacities, even after trailing zeros
+are stripped. Constant-size base cases are included in `M`.
 `M` depends on the modulus: with a transform-friendly prime it is `O(n log n)`; other
 primes go through the convolution fallbacks, and constant evaluation can be quadratic.
 Allocation failures propagate.
@@ -157,11 +164,14 @@ Allocation failures propagate.
 
 Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
 
-- Every whole input length and every `count` is at most `maximum_series_length`.
+- Every whole coefficient input length and every `count` is at most `maximum_series_length`.
+  The number of product factors is unrestricted; reading stops at the first zero factor,
+  and subsequent factors are not checked.
   `polynomial_from_roots` additionally needs fewer than `maximum_series_length` roots,
   and a nonzero `polynomial_product` a total degree below it.
-- Interpolation: equal point and value counts, and distinct points, detected as a zero
-  value of the derivative of the root product at a point (a repeated point gives zero).
+- Interpolation: equal point and value counts, and distinct points. At most 32
+  points use Newton divided differences and check pairwise differences. Larger
+  trees check nonzero derivative values of the root product at every point.
   This also holds for `polynomial_point_tree::interpolate`.
 - `sample_point_shift`: `n <= p`, also for `count = 0`.
 
@@ -241,21 +251,23 @@ transforms and one inverse, and when `k` is a power of two the single wrapped to
 coefficient is restored from the children and the known constant one. Other fields use
 ordinary products and keep no spectra.
 
-**Evaluation.** For a polynomial of length at most `n`, the initial state is the reversed
-polynomial divided by the root product modulo `t^n`. A child state is the middle interval
+**Evaluation.** Trees with at most 32 points use Horner's rule on the original
+polynomial, without root reduction. For larger trees and a polynomial of length
+at most `n`, the initial state is the reversed polynomial divided by the root product modulo `t^n`. A child state is the middle interval
 of its parent's state times the sibling's reversed product, which is the transposed
 product (Tellegen's principle applied to the remainder tree); at a leaf, multiplying back
 by the leaf product and reversing recovers the local remainder for Horner's rule. This
 derivation works with repeated points and with zero points. Each descent step uses one
-forward and two inverse transforms, reusing the stored spectra. A longer polynomial is
-reduced at the root by polynomial division first. The contender
+forward and two inverse transforms where supported, reusing the stored spectra.
+Other fields use ordinary products. A longer polynomial is reduced at the root by polynomial division first. The contender
 `polynomial_evaluation_by_remainder_tree` divides by each child product instead.
 
-**Interpolation.** The weights are `v_i / P'(x_i)`, with `P'` evaluated at the points by the
-same descent and the inverses taken with one batch inversion; the combination goes up the
+**Interpolation.** Trees with at most 32 points use Newton divided differences
+and check nonzero pairwise differences directly. Larger trees use weights
+`v_i / P'(x_i)`, with `P'` evaluated at the points by the same descent and the inverses taken with one batch inversion; the combination goes up the
 tree as `F_L P_R + F_R P_L`, in reversed coordinates through the same stored spectra (two
-forward transforms and one inverse per node). Small point counts use Newton divided
-differences after the derivative check.
+forward transforms and one inverse per supported node). Other fields use ordinary
+products.
 
 **Middle product.** The coefficients `[b - 1, a)` of an `a`-by-`b` product with `a >= b`
 are all the chirp-z and sample-shift steps need. A cyclic transform padded only to
@@ -286,7 +298,8 @@ three-convolution contender converts samples to Newton differences, translates t
 factorials by Vandermonde's identity and converts back, computing at most one field period.
 
 **Products of many polynomials.** Normalize the factors (strip trailing zeros), return at
-once on a zero factor, and multiply in a balanced tree so each level costs `O(M(d))`.
+once on a zero factor, and multiply in a tree balanced by factor count. Reading
+costs `O(L + k)`; the products cost `O(M(D + 1) log(k + 1))`.
 
 References by name: the product tree, remainder tree and transposed evaluation (von zur
 Gathen and Gerhard, *Modern Computer Algebra*, chapter 10; Bostan, Lecerf and Schost,

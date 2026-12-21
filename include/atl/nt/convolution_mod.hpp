@@ -38,28 +38,37 @@ namespace atl {
 		inline constexpr uint32 crt_primes[3] = {167772161, 469762049, 998244353};
 
 		/**
+		 * @brief Measured numerical bound for split FFTs, with a 2x margin to
+		 *        the half-integer rounding threshold.
+		 */
+		inline constexpr std::size_t fft_split_size_limit = std::size_t(1) << 17;
+
+		/**
 		 * @brief Whether every true coefficient of `a * b` stays below the product
 		 *        of `crt_primes`, determined from the inputs' maxima: the
 		 *        precondition of the Garner tier.
 		 */
 		template<mod_int_range A, mod_int_range B>
 		bool garner_fits(A const &a, B const &b) {
-			using ZA = std::ranges::range_value_t<A>;
-			using ZB = std::ranges::range_value_t<B>;
+			using ZA = std::ranges::range_value_t<A const>;
+			using ZB = std::ranges::range_value_t<B const>;
 			uint64 top_a = 0, top_b = 0;
-			for (auto const &x : a) top_a = (std::max)(top_a, uint64(ZA(x).value()));
-			for (auto const &x : b) top_b = (std::max)(top_b, uint64(ZB(x).value()));
+			for (auto first = std::ranges::begin(a); first != std::ranges::end(a); ++first)
+				top_a = (std::max)(top_a, uint64(ZA(*first).value()));
+			for (auto first = std::ranges::begin(b); first != std::ranges::end(b); ++first)
+				top_b = (std::max)(top_b, uint64(ZB(*first).value()));
 			uint128 const bound = uint128(crt_primes[0]) * crt_primes[1] * crt_primes[2];
 			return top_a == 0 || top_b == 0
-				|| uint128(top_a) <= (bound - 1) / (std::min)(std::ranges::size(a), std::ranges::size(b)) / top_b;
+				|| uint128(top_a) <= (bound - 1) / (std::min)(std::size_t(std::ranges::size(a)), std::size_t(std::ranges::size(b))) / top_b;
 		}
 
 		/**
 		 * @brief Balanced 15-bit FFT split with overlap-add for lopsided inputs.
-		 * @pre Nonzero lengths, modulus <= 2^30, planned size <= 2^19 (asserted).
+		 * @pre Nonzero lengths, modulus <= 2^30, planned size <= 2^17 (asserted).
 		 * Centered residues split into signed halves bounded by 2^14. Anchored
 		 * roots limit accumulated phase error; integer recovery rounds each of
-		 * the ll, lh, hl and hh products separately.
+		 * the ll, lh, hl and hh products separately. The size limit is a measured
+		 * numerical bound with a 2x margin to the half-integer rounding threshold.
 		 */
 		template<static_mod_int Z, residue_accessor<Z> GetA, residue_accessor<Z> GetB>
 			requires(Z::mod() <= (uint64(1) << 30))
@@ -67,9 +76,9 @@ namespace atl {
 											 GetB const &at_b, bool is_square = false) {
 			using U = decltype(Z::mod());
 			atl_assert(n != 0 && m != 0 && Z::mod() <= (uint64(1) << 30));
-			atl_assert(planned_ntt_size(n, m) <= (std::size_t(1) << 19));
+			atl_assert(atl::detail::planned_ntt_size(n, m) <= atl::detail::fft_split_size_limit);
 			std::size_t const need = n + m - 1;
-			std::size_t const size = planned_ntt_size(n, m);
+			std::size_t const size = atl::detail::planned_ntt_size(n, m);
 			std::size_t const shortest = (std::min)(n, m), longest = (std::max)(n, m);
 			std::size_t const step = size - shortest + 1;
 			auto const at_short = [&](std::size_t i) { return n <= m ? at_a(i) : at_b(i); };
@@ -83,7 +92,7 @@ namespace atl {
 			if (!is_square) {
 				in2.resize(size);
 				for (std::size_t i = 0; i < shortest; ++i) in2[i] = split(at_short(i));
-				fft(in2);
+				atl::fft(in2);
 			}
 			std::vector<cplx> const &rhs = is_square ? in1 : in2;
 			std::vector<cplx> out1(size), out2(size);
@@ -95,7 +104,7 @@ namespace atl {
 				std::size_t const len = (std::min)(step, longest - at);
 				for (std::size_t i = 0; i < len; ++i) in1[i] = split(at_long(at + i));
 				std::ranges::fill(in1.begin() + std::ptrdiff_t(len), in1.end(), cplx{0, 0});
-				fft(in1);
+				atl::fft(in1);
 				for (std::size_t j = 0; j < size; ++j) {
 					std::size_t const k = (size - j) & (size - 1);
 					cplx const pa = (in1[j] + in1[k].conj()) * cplx{0.5, 0};
@@ -103,8 +112,8 @@ namespace atl {
 					out1[j] = (pa * rhs[j]).conj();
 					out2[j] = (qa * rhs[j]).conj();
 				}
-				fft(out1);
-				fft(out2);
+				atl::fft(out1);
+				atl::fft(out2);
 				for (std::size_t i = 0, valid = (std::min)(size, len + shortest - 1); i < valid; ++i) {
 					int64 const ll = std::llround(out1[i].re * inv);
 					int64 const lh_hl = std::llround(-out1[i].im * inv) + std::llround(out2[i].re * inv);
@@ -127,21 +136,29 @@ namespace atl {
 	 * @return Empty if either input is empty; otherwise n+m-1 coefficients.
 	 * @pre Nonempty input lengths are at most `2^(size_t digits - 2)` (asserted).
 	 *      Direct NTTs require a prime below 2^30 and sufficient 2-adic order.
-	 *      The balanced FFT split uses modulus <= 2^30 and planned size <= 2^19;
-	 *      round-to-nearest arithmetic without fast-math is required.
+	 *      The balanced FFT split uses modulus <= 2^30 and planned size <= 2^17,
+	 *      a measured numerical bound with a 2x margin to the half-integer rounding
+	 *      threshold; round-to-nearest arithmetic without fast-math is required.
 	 *      Garner requires the planned size <= 2^23 and
 	 *      `min(n,m) max(a) max(b) < 167772161*469762049*998244353` (asserted).
 	 * @complexity O((n+m) log(n+m)) time, O(n+m) storage. Constant evaluation
 	 *             uses O(nm) for moduli without a suitable direct transform.
-	 * @note Identical storage uses one forward transform per prime or FFT split.
+	 * @note Identical storage uses the engine's optional square operation, or a copied second buffer and ordinary
+	 *       convolve if it is unavailable. On NTT paths, standard engines use one forward transform per prime for a square;
+	 *       the FFT split also reuses one forward transform.
 	 *       Constant evaluation uses scalar transforms or naive multiplication.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, mod_int_range A, mod_int_range B>
-		requires std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>
+		requires std::same_as<std::ranges::range_value_t<A const>, std::ranges::range_value_t<B const>>
 			  && mod_int_range<A const> && mod_int_range<B const>
 	constexpr auto convolution(A const &a, B const &b) {
-		using Z = std::ranges::range_value_t<A>;
-		std::size_t const n = std::ranges::size(a), m = std::ranges::size(b);
+		using Z = std::ranges::range_value_t<A const>;
+		using SizeA = std::common_type_t<decltype(std::ranges::size(a)), std::size_t>;
+		using SizeB = std::common_type_t<decltype(std::ranges::size(b)), std::size_t>;
+		// Check the original sizes before narrowing them.
+		atl_assert(SizeA(std::ranges::size(a)) <= SizeA((std::numeric_limits<std::size_t>::max)())
+				   && SizeB(std::ranges::size(b)) <= SizeB((std::numeric_limits<std::size_t>::max)()));
+		std::size_t const n = std::size_t(std::ranges::size(a)), m = std::size_t(std::ranges::size(b));
 		auto const first_a = std::ranges::begin(a);
 		auto const first_b = std::ranges::begin(b);
 		if (n == 0 || m == 0) return std::vector<Z>{};
@@ -179,8 +196,8 @@ namespace atl {
 			return naive();
 		} else {
 			if constexpr (Z::mod() <= (decltype(Z::mod())(1) << 30)) {
-				if (detail::planned_ntt_size(n, m) <= (std::size_t(1) << 19))
-					return detail::fft_split_convolution<Z>(
+				if (atl::detail::planned_ntt_size(n, m) <= atl::detail::fft_split_size_limit)
+					return atl::detail::fft_split_convolution<Z>(
 						n, [&](std::size_t i) { return Z(first_a[i]).value(); }, m,
 						[&](std::size_t i) { return Z(first_b[i]).value(); }, is_square);
 			}
@@ -197,9 +214,9 @@ namespace atl {
 							 p2 = detail::crt_primes[2];
 			// Fixed 32-bit residues keep inverse products within uint64.
 			constexpr uint64 inv_p0_p1 =
-				power(mod_int<uint32, detail::crt_primes[1]>(uint32(p0 % p1)), p1 - 2).value();
+				atl::power(mod_int<uint32, detail::crt_primes[1]>(uint32(p0 % p1)), p1 - 2).value();
 			constexpr uint64 inv_p01_p2 =
-				power(mod_int<uint32, detail::crt_primes[2]>(uint32(p0 * p1 % p2)), p2 - 2).value();
+				atl::power(mod_int<uint32, detail::crt_primes[2]>(uint32(p0 * p1 % p2)), p2 - 2).value();
 			Z const zp0(p0), zp01(p0 * p1 % uint64(Z::mod()));
 			std::vector<Z> c(need);
 			for (std::size_t i = 0; i < need; ++i) {

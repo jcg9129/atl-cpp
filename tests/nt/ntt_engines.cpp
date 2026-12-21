@@ -168,3 +168,56 @@ TEST_CASE("ntt engines: fused sums near the modulus ceiling", "[nt]") {
 	conv8_ntt::conv8_block_reference<CeilingZ>(expected.data(), b.data(), root);
 	for (std::size_t i = 0; i < a.size(); ++i) REQUIRE(a[i] % CeilingZ::mod() == expected[i]);
 }
+
+namespace ntt_adl_audit {
+	struct Field : atl::mod_int32<998244353> {
+		using Base = atl::mod_int32<998244353>;
+		using Base::Base;
+
+		Field(Base value) : Base(value) {}
+
+		Field &operator+=(Field const &other) {
+			Base::operator+=(other);
+			return *this;
+		}
+
+		Field &operator-=(Field const &other) {
+			Base::operator-=(other);
+			return *this;
+		}
+
+		Field &operator*=(Field const &other) {
+			Base::operator*=(other);
+			return *this;
+		}
+
+		Field &operator/=(Field const &other) {
+			Base::operator/=(other);
+			return *this;
+		}
+
+		friend Field operator+(Field left, Field const &right) { return left += right; }
+
+		friend Field operator-(Field left, Field const &right) { return left -= right; }
+
+		friend Field operator*(Field left, Field const &right) { return left *= right; }
+
+		friend Field operator/(Field left, Field const &right) { return left /= right; }
+
+		friend Field operator-(Field const &value) { return Field(-static_cast<Base const &>(value)); }
+
+		Field inverse() const { return Base::inverse(); }
+
+		Field power(atl::uint64 exponent) const { return Base::power(exponent); }
+	};
+
+	Field power(Field, atl::uint32) { return Field(1); }
+
+	static_assert(atl::static_mod_int<Field>);
+}
+
+TEST_CASE("ntt engines: twiddle construction ignores coefficient ADL power hijacks", "[nt][audit]") {
+	atl::detail::conv8_rates<ntt_adl_audit::Field> const actual;
+	atl::detail::conv8_rates<ntt_test_mint> const expected;
+	for (std::size_t i = 0; i < 30; ++i) CHECK(actual.rate[i] == expected.rate[i]);
+}

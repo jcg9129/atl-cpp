@@ -409,3 +409,12 @@ TEST_CASE("series_composition: blocked packed products", "[series_composition]")
 	CHECK(atl_test::aborts([&] { (void)atl::detail::composition_product<atl::default_ntt_engine, C>(left, right, 1, 0); }));
 	CHECK(atl_test::aborts([&] { (void)atl::detail::composition_product<atl::default_ntt_engine, C>(left, right, 1, atl::maximum_series_length); }));
 }
+
+TEST_CASE("series_composition: transpose rejects numerator rows beyond denominator rows", "[series_composition][audit]") {
+	using F = atl::mod_int32<998244353>;
+	std::vector<F> const denominator{1, 0, 0, -1}, outer{1, 2, 3, 4};
+	CHECK(atl_test::aborts([&] {
+		(void)atl::detail::composition_transpose<atl::scalar_ntt, F>(outer, denominator, 2, 4);
+	}));
+	CHECK(atl::detail::composition_transpose<atl::scalar_ntt, F>(outer, denominator, 2, 2).size() == 4);
+}

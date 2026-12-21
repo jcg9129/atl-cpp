@@ -31,6 +31,7 @@ namespace atl {
 	 * @param inner Coefficients of the inner series in increasing degree order.
 	 * @param length Number of output coefficients.
 	 * @return Exactly `length` coefficients, trailing zeros included.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre The outer length and `length` are at most `maximum_series_length` (asserted).
 	 * @complexity O(M(m) log(m + 1) + M(n) log(n + 1)) time and O(m + n log(n + 1)) memory for outer length `m` and
 	 *             precision `n`, where M(k) is the cost of a length-k product.
@@ -62,8 +63,10 @@ namespace atl {
 	 * @param series Coefficients of the series in increasing degree order.
 	 * @param count Number of output coefficients; may be smaller or larger than `n`.
 	 * @return Exactly `count` coefficients.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre The weight length and `count` are at most `maximum_series_length` (asserted).
-	 * @complexity O(M(n) log(n + 1) + M(count)) time and O(n + count) memory; O(count M(n)) for `count <= 8`.
+	 * @complexity O(M(n) log(n + 1) + M(count)) time and O(n + count) memory;
+	 *             O(n + count + count M(n)) time for `count <= 8`, including input copying at count zero.
 	 * @note Bivariate Bostan-Mori with paired spectra, repeated products for small counts; race pending.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Weights, prime_mod_int_range Series>

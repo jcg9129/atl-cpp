@@ -88,7 +88,17 @@ its per-modulus `twiddles<Z>` and `twiddle_table<Z>()`; the latter returns a
 shared immutable table and cannot be constant-evaluated.
 
 `default_ntt_engine` aliases `scalar_ntt` unless `ATL_NTT_ENGINE` names another
-engine whose header is already included. An explicit template argument selects
+engine. Define the macro before **any ATL header**, then include the optional
+engine header before the public drivers (the built-in engines are forward declared
+in the base header). For example:
+
+```cpp
+#define ATL_NTT_ENGINE atl::conv8_ntt
+#include <atl/nt/detail/ntt_conv8.hpp>
+#include <atl/nt/convolution.hpp>
+```
+
+An explicit template argument selects
 an engine per call. The driver falls back to scalar for a direct-NTT modulus
 unsupported by the requested engine. Constant evaluation always uses scalar
 transforms, with naive multiplication for a modulus without a suitable direct NTT.
@@ -153,7 +163,7 @@ Asserted with `ATL_ASSERT`:
   even when their actual coefficients would fit. Both integer transform tiers
   are capped at 2^23 points. The bound applies even below the naive cutoff.
   Its exact calculation and path selection run independently of `ATL_ASSERT`.
-- The internal balanced FFT split checks modulus <= 2^30 and planned size <= 2^19.
+- The internal balanced FFT split checks modulus <= 2^30 and planned size <= 2^17.
 
 Constrained: NTT representations are 32- or 64-bit unsigned words, with odd
 prime moduli below 2^30; arbitrary modular convolution
@@ -161,13 +171,21 @@ also accepts composite and even moduli. Mutating transforms require writable ran
 
 Documented-only: valid raw buffers, canonical or lazy residue ranges as specified,
 nonaliasing of the two raw convolve buffers, and consistent modular arithmetic.
+In-place transforms require independently writable positions: writing one position
+must not change any other position. Noncontiguous ranges are allowed.
 For floating arithmetic use finite samples, round-to-nearest, and no fast-math.
+Every intermediate component must remain finite, including the unnormalized
+butterflies before inverse scaling. Finite inputs and a representable final
+result alone do not ensure this.
 Raw FFTs are approximate and have no general exact-integer rounding guarantee.
-The integer split's supported envelope is modulus <= 2^30 and at most 2^19
-points per transform. Centering and balanced splitting bound each signed half
-by 2^14 in magnitude. The tests exercise the size and magnitude limits together
-against exact triangular products, including opposite signs and squares, on every
-target; they compare integer coefficients, never floating bit patterns. These are
+The integer split's supported envelope is modulus <= 2^30 and at most 2^17
+points per transform. This limit is a measured numerical bound with a 2x margin
+to the half-integer rounding threshold. Centering and balanced splitting bound
+each signed half by 2^14 in magnitude. The tests exercise the size and magnitude
+limits together against exact triangular products, including opposite signs,
+squares, and full-magnitude block signs that flip every quarter of the transform
+length, on every target; they also verify the Garner transition just above the
+limit and compare integer coefficients, never floating bit patterns. These are
 numerical regression bounds, not a guarantee for arbitrary libm implementations
 or floating rounding modes. Use exact NTT/CRT entries when such assumptions are
 unacceptable. Serialize FFT calls that can grow the shared root cache.
@@ -176,6 +194,10 @@ The planned size is `bit_ceil(n+m-1)`, except that overlap-add uses
 `bit_ceil(2*min(n,m))` when that is at most a quarter of the padded size.
 A direct NTT is selected when the modulus and this planned size permit it;
 then the split envelope is considered, then three-prime Garner.
+Moduli without a suitable direct NTT, such as 1e9+7, therefore use Garner above
+2^17 planned points. Garner runs three NTTs on the selected engine, so
+`ATL_NTT_ENGINE` or an explicit engine argument (for example `conv8_ntt` on an
+AVX2-capable CPU) speeds up this tier; see the Garner with conv8 column below.
 
 ## Measured performance
 
@@ -259,18 +281,16 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | 1e9+7, square 2^19 (now Garner) | not measured yet | — | — |
 | 2^32−5, balanced 2^19 × 2^19 (Garner) | 192 / 205 | — | 45.6 / 45 |
 | 2^32−5, square 2^19 (Garner) | 130 / 137 | — | 37.2 / 37.6 |
-| uint64 three-prime, balanced 2^19 × 2^19 | 123 / 125 | — | — |
-| uint64 three-prime, square 2^19 | 78.8 / 81.4 | — | — |
+| uint64 small-coefficient, balanced 2^19 × 2^19 | 123 / 125 | — | — |
+| uint64 small-coefficient, square 2^19 | 78.8 / 81.4 | — | — |
 
 The 1e9+7 balanced and square 2^19 inputs have planned size 2^20, above the
-FFT split's exact range, so they use three-prime Garner.
-`benchmarks/nt/convolution.cpp` measures 183/191 ms balanced and 121/122 ms
-square. FFT splitting is not exact there for worst-case inputs.
+FFT split's measured numerical bound of 2^17, so they use three-prime Garner.
+The table leaves those cells unmeasured. FFT splitting is not exact there for
+worst-case inputs.
 
-The dedicated large-coefficient uint64 three-prime shapes take
-182/191 ms balanced and 119/123 ms square. The table's
-123/125 and 78.8/81.4 ms uint64 rows are the separate small-coefficient
-workloads; they do not measure the dedicated three-prime shapes.
+The uint64 rows are small-coefficient workloads. They do not measure the
+dedicated large-coefficient three-prime shapes.
 
 On balanced products the scalar default loses to conv8 by
 59.5/10.2 = 5.83 times plain and 62.6/10.4 = 6.02 native; simd is
@@ -295,8 +315,13 @@ for balanced 2^32−5 products and 3.49/3.64 times for squares.
 ## Pitfalls and notes
 
 Equal contents in separate buffers are treated as a product. Identical contiguous
-storage and length, or the same range object, uses one forward transform for a
-square. The integer entry's coefficient limit is smaller than UINT64_MAX.
+storage and length, or the same range object, is recognized as a square.
+The NTT path uses the engine's optional `square` operation when available;
+an engine without it receives a copied second buffer and an ordinary product.
+The standard engines use one forward transform per prime for a square.
+The FFT split also reuses one forward transform.
+The integer entry's sufficient coefficient bound permits `UINT64_MAX`, but can
+reject sparse inputs whose actual coefficients would fit.
 Use modular convolution for signed values reduced modulo a static modulus.
 For polynomial-series operations, see [formal power series](power-series.md).
 
@@ -322,7 +347,8 @@ still use direct multiplication; constant evaluation uses the scalar engine
 for both transform paths.
 
 After direct NTT dispatch, the FFT tier is used only for modulus <= 2^30
-and planned size <= 2^19; larger planned sizes use three-prime Garner,
+and planned size <= 2^17, a measured numerical bound with a 2x margin to the
+half-integer rounding threshold; larger planned sizes use three-prime Garner,
 which supports up to 2^23 points. The FFT tier packs balanced low/high halves
 into real/imaginary components.
 Conjugate symmetry separates their products; two inverse transforms and rounding

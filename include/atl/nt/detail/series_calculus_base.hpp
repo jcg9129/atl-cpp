@@ -56,7 +56,10 @@ namespace atl {
 			result.reserve(std::size_t(size) + 1);
 			inverses.reserve(std::size_t(size) + 1);
 		}
-		for (auto const &value : values) {
+		auto first = std::ranges::begin(values);
+		auto const last = std::ranges::end(values);
+		for (; first != last; ++first) {
+			auto const &value = *first;
 			std::size_t const degree = result.size();
 			atl_assert(degree < Coefficient::mod());
 			Coefficient const inverse = degree == 1 ? Coefficient(1)

@@ -26,7 +26,7 @@ namespace atl::detail {
 	struct native_series_convolution<Coefficient> {
 		template<ntt_engine Engine>
 		static constexpr auto multiply(std::span<Coefficient const> left, std::span<Coefficient const> right) {
-			return convolution<Engine>(left, right);
+			return atl::convolution<Engine>(left, right);
 		}
 	};
 }

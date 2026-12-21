@@ -1,13 +1,16 @@
 #include <atl/experimental/nt/convolution_variants.hpp>
 #include <atl/nt/convolution.hpp>
+#include <atl/nt/convolution_ntt.hpp>
 #include <atl/nt/dynamic_mod_int.hpp>
 #include <atl/nt/fft.hpp>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <catch2/catch.hpp>
 #include <cmath>
 #include <limits>
 #include <random>
+#include <ranges>
 #include <span>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -287,12 +290,13 @@ static_assert(experimental_ntt_rejected<mod_int<uint32, 3221225473u>>); // 3 * 2
 
 TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 	using LimitZ = mod_int<uint32, uint32(1) << 30>;
-	int const height = GENERATE(19, 20); // FFT limit, then Garner fallback
-	std::size_t const n = std::size_t(1) << (height - 1);
+	unsigned const beyond = GENERATE(0U, 1U); // FFT limit, then Garner fallback
+	std::size_t const size = atl::detail::fft_split_size_limit << beyond;
+	std::size_t const n = size / 2;
 	// Centered value 2^29 - 2^14 splits into (-2^14, 2^14).
 	LimitZ const coefficient((uint32(1) << 29) - (uint32(1) << 14));
 	std::vector<LimitZ> a(n, coefficient), b(n, coefficient);
-	REQUIRE(detail::planned_ntt_size(n, n) == (std::size_t(1) << height));
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == size);
 	auto const product = convolution(a, b);
 	auto const square = convolution(a, a);
 	std::ranges::fill(b, -coefficient);
@@ -307,6 +311,62 @@ TEST_CASE("convolution: FFT split at the size and magnitude bounds", "[nt]") {
 	CHECK(has_exact_product);
 	CHECK(has_exact_square);
 	CHECK(has_exact_negative_product);
+}
+
+namespace {
+	struct fft_boundary_ntt : scalar_ntt {
+		static inline unsigned products = 0;
+
+		template<static_mod_int Z>
+		static void convolve(decltype(Z::mod()) *fa, decltype(Z::mod()) *fb, uint32 h) {
+			++products;
+			atl::scalar_ntt::convolve<Z>(fa, fb, h);
+		}
+
+		template<static_mod_int Z>
+		static void square(decltype(Z::mod()) *f, uint32 h) {
+			++products;
+			atl::scalar_ntt::square<Z>(f, h);
+		}
+	};
+}
+
+TEST_CASE("convolution: full-magnitude block signs at the FFT boundary", "[nt]") {
+	std::size_t const extra = GENERATE(std::size_t(0), std::size_t(1));
+	std::size_t const n = atl::detail::fft_split_size_limit / 2 + extra, block = n / 2;
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == atl::detail::fft_split_size_limit * (extra == 0 ? 1 : 2));
+
+	auto const check = [&]<static_mod_int Z>(Z coefficient) {
+		std::vector<Z> a(n);
+		for (std::size_t i = 0; i < n; ++i) a[i] = i < block ? coefficient : -coefficient;
+		auto const b = a; // Distinct storage exercises the two-forward path.
+		// Count pairs of indices in two constant runs, independently of transforms.
+		auto const overlap = [](int64 first, int64 second, int64 k) {
+			int64 const lo = (std::max)(int64(0), k - second + 1), hi = (std::min)(first - 1, k);
+			return (std::max)(int64(0), hi - lo + 1);
+		};
+		std::vector<Z> expected(2 * n - 1);
+		int64 const positive = int64(block), negative = int64(n - block);
+		for (std::size_t k = 0; k < expected.size(); ++k) {
+			int64 const count = overlap(positive, positive, int64(k))
+							  - 2 * overlap(positive, negative, int64(k) - positive)
+							  + overlap(negative, negative, int64(k) - 2 * positive);
+			expected[k] = Z(count) * coefficient * coefficient;
+		}
+
+		fft_boundary_ntt::products = 0;
+		auto const square = convolution<fft_boundary_ntt>(a, a);
+		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(std::ranges::equal(square, expected));
+		fft_boundary_ntt::products = 0;
+		auto const product = convolution<fft_boundary_ntt>(a, b);
+		REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+		REQUIRE(std::ranges::equal(product, expected));
+	};
+	check(M7(16383)); // The defect's low-half sign pattern.
+	using FullZ = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
+	// Both balanced halves have the same full-magnitude block signs.
+	check(FullZ(uint32(16383) * ((uint32(1) << 15) + uint32(1))));
 }
 
 TEST_CASE("convolution: coefficient and size preconditions", "[nt]") {
@@ -365,3 +425,89 @@ TEST_CASE("convolution_uint64: adaptive CRT against widened definition", "[nt]")
 		(void)convolution_uint64(a, a);
 	}));
 }
+
+namespace convolution_audit {
+	struct ConstValues {
+		atl::uint32 operator()(int) { return 0; }
+
+		atl::uint64 operator()(int) const { return atl::uint64(1) << 32; }
+	};
+
+	struct ConstModValues {
+		atl::mod_int32<17> operator()(int) { return 0; }
+
+		convolution_mint operator()(int) const { return 3; }
+	};
+
+	struct Small {
+		convolution_mint value{3}; ///< Single coefficient with a narrow size type.
+
+		auto begin() const { return &value; }
+
+		auto end() const { return &value + 1; }
+
+		unsigned short size() const { return 1; }
+	};
+
+	struct Samples : std::array<atl::cplx, 2> {};
+
+	void fft(Samples &) {}
+}
+
+// libc++ invokes a transform view's function differently through const iterators; the test needs
+// libstdc++'s distinct const call operator.
+#if defined(__GLIBCXX__)
+TEST_CASE("convolution: const iteration determines coefficient values", "[nt][audit]") {
+	auto const a = std::views::iota(0, 49) | std::views::transform(convolution_audit::ConstValues{});
+	std::vector<atl::uint32> const b(49, 1U << 22);
+	auto const product = atl::convolution_uint64(a, b);
+	REQUIRE(product[48] == (atl::uint64(49) << 54));
+	auto const modular = std::views::iota(0, 49) | std::views::transform(convolution_audit::ConstModValues{});
+	std::vector<convolution_mint> const ones(49, 1);
+	auto const full = atl::convolution(modular, ones);
+	static_assert(std::same_as<typename decltype(full)::value_type, convolution_mint>);
+	REQUIRE(full[48] == convolution_mint(147));
+	REQUIRE(atl::convolution_ntt(modular, ones) == full);
+}
+#endif
+
+TEST_CASE("convolution: mixed range size types compile with assertions", "[nt][audit]") {
+	convolution_audit::Small a;
+	convolution_mint b[]{4};
+	REQUIRE(atl::convolution(a, b) == std::vector<convolution_mint>{12});
+}
+
+TEST_CASE("fft: inverse ignores ADL transform hijacks", "[nt][audit]") {
+	convolution_audit::Samples samples{};
+	samples[0].re = 2;
+	samples[1].re = 4;
+	atl::inverse_fft(samples);
+	CHECK(samples[0].re == Catch::Approx(3));
+	CHECK(samples[1].re == Catch::Approx(-1));
+}
+
+TEST_CASE("fft: roots assert their power of two requirement", "[nt][audit]") {
+	CHECK(atl_test::aborts([] { (void)atl::detail::fft_roots(3); }));
+	CHECK(atl_test::aborts([] { (void)atl::detail::fft_roots(0); }));
+	CHECK(atl::detail::fft_roots(8).size() >= 8);
+}
+
+#if defined(__GLIBCXX__) && ATL_HAS_INT128
+namespace convolution_audit {
+	template<typename T>
+	struct Oversized : std::array<T, 1> {
+		atl::uint128 size() const { return (atl::uint128(1) << std::numeric_limits<std::size_t>::digits) + 1; }
+	};
+
+	static_assert(std::ranges::sized_range<Oversized<int> const>);
+}
+
+TEST_CASE("convolution: original wide sizes are checked before narrowing", "[nt][audit]") {
+	using Z = mod_int<uint32, 998244353>;
+	convolution_audit::Oversized<Z> range{};
+	convolution_audit::Oversized<uint32> integers{};
+	CHECK(atl_test::aborts([&] { (void)convolution(range, range); }));
+	CHECK(atl_test::aborts([&] { (void)convolution_ntt(range, range); }));
+	CHECK(atl_test::aborts([&] { (void)convolution_uint64(integers, integers); }));
+}
+#endif

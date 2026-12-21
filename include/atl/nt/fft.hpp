@@ -42,8 +42,10 @@ namespace atl {
 		 * Anchoring every 64th root with trigonometry limits multiplication-chain
 		 * phase error without the cost of trigonometry for every root.
 		 * Callers serialize growth of this mutable cache.
+		 * @pre `n` is a nonzero power of two (asserted).
 		 */
 		inline std::vector<cplx> const &fft_roots(std::size_t n) {
+			atl_assert(std::has_single_bit(n));
 			static std::vector<cplx> rt{{1, 0}, {1, 0}};
 			static std::size_t built = 2;
 			if (built < n) {
@@ -75,14 +77,17 @@ namespace atl {
 	 *        precision budget; this is for the scenarios that genuinely
 	 *        want doubles (signals, geometry sums, custom splits).
 	 * @pre `std::ranges::size(a)` is a power of two (asserted).
+	 * @pre Positions are independently writable: writing one must not change another.
+	 * @pre Samples and all intermediate components remain finite, including butterflies before inverse scaling.
 	 * @param a Mutable complex samples; length n is nonzero.
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
 	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^21 points and signed halves to magnitude 2^14. It requires
-	 *       round-to-nearest arithmetic without fast-math. See the guide for the
-	 *       tested integer envelope.
+	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
+	 *       a measured numerical bound with a 2x margin to the half-integer rounding
+	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>
 	void fft(R &&a) {
@@ -112,14 +117,17 @@ namespace atl {
 	/**
 	 * @brief The inverse of @ref atl::fft (conjugation trick + 1/n scaling).
 	 * @pre `std::ranges::size(a)` is a power of two (asserted).
+	 * @pre Positions are independently writable: writing one must not change another.
+	 * @pre Samples and all intermediate components remain finite, including butterflies before inverse scaling.
 	 * @param a Mutable complex samples; length n is nonzero.
 	 * @complexity O(n log n) time, O(n) shared cached roots.
 	 * @note Not constexpr (uses trigonometry and a shared root cache).
 	 * @note Approximate arithmetic; integer samples have no general exact-rounding
 	 *       guarantee. The balanced split in atl::convolution limits each transform
-	 *       to 2^21 points and signed halves to magnitude 2^14. It requires
-	 *       round-to-nearest arithmetic without fast-math. See the guide for the
-	 *       tested integer envelope.
+	 *       to 2^17 points and signed halves to magnitude 2^14. This size limit is
+	 *       a measured numerical bound with a 2x margin to the half-integer rounding
+	 *       threshold. It requires round-to-nearest arithmetic without fast-math.
+	 *       See the guide for the tested integer envelope.
 	 */
 	template<cplx_range R>
 	void inverse_fft(R &&a) {
@@ -129,7 +137,7 @@ namespace atl {
 			cplx const z = first[i];
 			first[i] = z.conj();
 		}
-		fft(a);
+		atl::fft(a);
 		double const inv = 1.0 / double(n);
 		for (std::size_t i = 0; i < n; ++i) {
 			cplx const z = first[i];

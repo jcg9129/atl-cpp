@@ -35,8 +35,8 @@ namespace atl::detail {
 	/** @brief Two consecutive Euclidean remainders; `earlier` is the one of larger degree and is divided by `later` next. */
 	template<static_prime_mod_int Coefficient>
 	struct polynomial_remainders {
-		std::vector<Coefficient> earlier;
-		std::vector<Coefficient> later;
+		std::vector<Coefficient> earlier; ///< Earlier normalized Euclidean remainder.
+		std::vector<Coefficient> later;	  ///< Later normalized Euclidean remainder.
 	};
 
 	/** @brief Row-major two-by-two matrix of polynomials. */
@@ -48,10 +48,10 @@ namespace atl::detail {
 	 */
 	template<ntt_engine Engine, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr auto gcd_product(std::span<Coefficient const> first, std::span<Coefficient const> second) -> std::vector<Coefficient> {
-		if (first.empty() || second.empty()) return {};
 		atl_assert(first.size() <= maximum_series_length && second.size() <= maximum_series_length);
-		auto result = series_product<Engine, Coefficient>(first, second, (std::min)(maximum_series_length, first.size() + second.size() - 1));
-		series_normalize_polynomial(result);
+		if (first.empty() || second.empty()) return {};
+		auto result = atl::detail::series_product<Engine, Coefficient>(first, second, (std::min)(maximum_series_length, first.size() + second.size() - 1));
+		atl::detail::series_normalize_polynomial(result);
 		return result;
 	}
 
@@ -61,9 +61,9 @@ namespace atl::detail {
 	template<static_prime_mod_int Coefficient>
 	constexpr void gcd_accumulate(std::vector<Coefficient> &target, std::span<Coefficient const> source, bool should_subtract = false) {
 		atl_assert(source.size() <= maximum_series_length && target.size() <= maximum_series_length);
-		target.resize(std::max(target.size(), source.size()));
+		target.resize((std::max)(target.size(), source.size()));
 		for (std::size_t i = 0; i < source.size(); ++i) target[i] += should_subtract ? -source[i] : source[i];
-		series_normalize_polynomial(target);
+		atl::detail::series_normalize_polynomial(target);
 	}
 
 	/** @brief Product of rectangular polynomial matrices; with `ShouldTransform` and a transform-friendly field, each input
@@ -87,16 +87,16 @@ namespace atl::detail {
 		if (length == 0) return result;
 		if constexpr (ShouldTransform && points_transform_coefficient<Coefficient>) {
 			auto const size = std::bit_ceil(length);
-			if (length > polynomial_half_gcd_cutoff && size <= maximum_series_length && points_can_transform<Coefficient>(size)) {
+			if (length > polynomial_half_gcd_cutoff && size <= maximum_series_length && atl::detail::points_can_transform<Coefficient>(size)) {
 				auto first_spectra = left;
 				auto second_spectra = right;
 				for (auto &entry : first_spectra) {
 					entry.resize(size);
-					ntt<Engine>(entry);
+					atl::ntt<Engine>(entry);
 				}
 				for (auto &entry : second_spectra) {
 					entry.resize(size);
-					ntt<Engine>(entry);
+					atl::ntt<Engine>(entry);
 				}
 				for (std::size_t row = 0; row < Rows; ++row)
 					for (std::size_t column = 0; column < Columns; ++column) {
@@ -105,9 +105,9 @@ namespace atl::detail {
 						for (std::size_t index = 0; index < Inner; ++index)
 							for (std::size_t i = 0; i < size; ++i)
 								entry[i] += first_spectra[row * Inner + index][i] * second_spectra[index * Columns + column][i];
-						inverse_ntt<Engine>(entry);
+						atl::inverse_ntt<Engine>(entry);
 						entry.resize(length);
-						series_normalize_polynomial(entry);
+						atl::detail::series_normalize_polynomial(entry);
 					}
 				return result;
 			}
@@ -115,13 +115,13 @@ namespace atl::detail {
 		for (std::size_t row = 0; row < Rows; ++row)
 			for (std::size_t column = 0; column < Columns; ++column)
 				for (std::size_t index = 0; index < Inner; ++index)
-					gcd_accumulate<Coefficient>(result[row * Columns + column], gcd_product<Engine, Coefficient>(left[row * Inner + index], right[index * Columns + column]));
+					atl::detail::gcd_accumulate<Coefficient>(result[row * Columns + column], atl::detail::gcd_product<Engine, Coefficient>(left[row * Inner + index], right[index * Columns + column]));
 		return result;
 	}
 
 	template<ntt_engine Engine, bool ShouldTransform, static_prime_mod_int Coefficient>
 	[[nodiscard]] constexpr auto gcd_apply(polynomial_transition<Coefficient> const &transition, std::vector<Coefficient> first, std::vector<Coefficient> second) -> polynomial_remainders<Coefficient> {
-		auto result = gcd_matrix_product<Engine, ShouldTransform, 2, 2, 1, Coefficient>(transition, {std::move(first), std::move(second)});
+		auto result = atl::detail::gcd_matrix_product<Engine, ShouldTransform, 2, 2, 1, Coefficient>(transition, {std::move(first), std::move(second)});
 		return {std::move(result[0]), std::move(result[1])};
 	}
 
@@ -130,7 +130,7 @@ namespace atl::detail {
 	constexpr void gcd_transition_step(polynomial_transition<Coefficient> &transition, std::span<Coefficient const> quotient) {
 		for (std::size_t column = 0; column < 2; ++column) {
 			auto next = std::move(transition[column]);
-			gcd_accumulate<Coefficient>(next, gcd_product<Engine, Coefficient>(quotient, transition[2 + column]), true);
+			atl::detail::gcd_accumulate<Coefficient>(next, atl::detail::gcd_product<Engine, Coefficient>(quotient, transition[2 + column]), true);
 			transition[column] = std::move(transition[2 + column]);
 			transition[2 + column] = std::move(next);
 		}
@@ -158,24 +158,24 @@ namespace atl::detail {
 		if (first.size() <= cutoff || middle == 0) {
 			auto earlier = std::move(first), later = std::move(second);
 			while (later.size() > middle) {
-				auto division = polynomial_division<Engine>(earlier, later);
-				gcd_transition_step<Engine, Coefficient>(transition, division.quotient);
+				auto division = atl::polynomial_division<Engine>(earlier, later);
+				atl::detail::gcd_transition_step<Engine, Coefficient>(transition, division.quotient);
 				earlier = std::move(later);
 				later = std::move(division.remainder);
 			}
 			return transition;
 		}
-		transition = gcd_half<Engine, ShouldTransform>(gcd_high(first, middle), gcd_high(second, middle), cutoff);
-		auto reduced = gcd_apply<Engine, ShouldTransform>(transition, std::move(first), std::move(second));
+		transition = atl::detail::gcd_half<Engine, ShouldTransform>(atl::detail::gcd_high(first, middle), atl::detail::gcd_high(second, middle), cutoff);
+		auto reduced = atl::detail::gcd_apply<Engine, ShouldTransform>(transition, std::move(first), std::move(second));
 		if (reduced.later.size() <= middle) return transition;
-		auto division = polynomial_division<Engine>(reduced.earlier, reduced.later);
-		gcd_transition_step<Engine, Coefficient>(transition, division.quotient);
+		auto division = atl::polynomial_division<Engine>(reduced.earlier, reduced.later);
+		atl::detail::gcd_transition_step<Engine, Coefficient>(transition, division.quotient);
 		if (division.remainder.size() <= middle) return transition;
 		// The boundary quotient can skip many degrees, so the next high shift comes from the actual degree.
 		atl_assert(reduced.later.size() - 1 <= 2 * middle);
 		std::size_t const shift = 2 * middle - (reduced.later.size() - 1);
-		auto const tail = gcd_half<Engine, ShouldTransform>(gcd_high(reduced.later, shift), gcd_high(division.remainder, shift), cutoff);
-		transition = gcd_matrix_product<Engine, ShouldTransform, 2, 2, 2, Coefficient>(tail, transition);
+		auto const tail = atl::detail::gcd_half<Engine, ShouldTransform>(atl::detail::gcd_high(reduced.later, shift), atl::detail::gcd_high(division.remainder, shift), cutoff);
+		transition = atl::detail::gcd_matrix_product<Engine, ShouldTransform, 2, 2, 2, Coefficient>(tail, transition);
 		return transition;
 	}
 
@@ -192,33 +192,32 @@ namespace atl::detail {
 			std::size_t const count = first.size() - second.size() + 1;
 			auto reversed = second;
 			std::ranges::reverse(reversed);
-			auto quotient = series_inverse<Engine>(reversed, count);
+			auto quotient = atl::series_inverse<Engine>(reversed, count);
 			std::ranges::reverse(quotient);
-			auto remainder = series_product<Engine, Coefficient>(quotient, second, second.size() - 1);
+			auto remainder = atl::detail::series_product<Engine, Coefficient>(quotient, second, second.size() - 1);
 			for (auto &value : remainder) value = -value;
-			series_normalize_polynomial(remainder);
-			series_normalize_polynomial(quotient);
+			atl::detail::series_normalize_polynomial(remainder);
+			atl::detail::series_normalize_polynomial(quotient);
 			return {std::move(quotient), std::move(remainder)};
 		}
 		if constexpr (Algorithm == polynomial_gcd_algorithm::schoolbook)
-			return series_polynomial_long_division(first, second);
+			return atl::detail::series_polynomial_long_division(first, second);
 		else
-			return polynomial_division<Engine>(first, second);
+			return atl::polynomial_division<Engine>(first, second);
 	}
 
 	/** @brief Reduced remainders and, for `Columns` of one or two, the cofactors that express them in the inputs. */
 	template<static_prime_mod_int Coefficient, std::size_t Columns>
 		requires(Columns <= 2)
 	struct polynomial_euclidean_state {
-		polynomial_remainders<Coefficient> remainders;
-		/** @brief Row-major 2 by `Columns` cofactors of the original inputs; empty for the gcd alone. */
-		std::array<std::vector<Coefficient>, 2 * Columns> cofactors;
+		polynomial_remainders<Coefficient> remainders;				 ///< Current pair of Euclidean remainders.
+		std::array<std::vector<Coefficient>, 2 * Columns> cofactors; ///< Row-major 2 by `Columns` cofactors of the original inputs; empty for the gcd alone.
 	};
 
 	/** @brief Euclid until `second.size() <= bound`; zero columns never accumulate cofactors.
 	 * One column tracks only the second input (modular inverse and Pade); two track both inputs.
 	 * @pre `bound <= maximum_series_length` and `1 <= cutoff <= maximum_series_length`. Inputs are normalized, with lengths
-	 *      within the cap except an optional first input `x^maximum_series_length` (all asserted).
+	 *      within the cap except an optional first input `x^maximum_series_length`, which requires `bound >= 1` (all asserted).
 	 */
 	template<ntt_engine Engine, polynomial_gcd_algorithm Algorithm, std::size_t Columns, static_prime_mod_int Coefficient>
 		requires(Columns <= 2)
@@ -227,6 +226,7 @@ namespace atl::detail {
 		atl_assert(first.size() <= maximum_series_length + 1 && second.size() <= maximum_series_length);
 		atl_assert((first.empty() || first.back() != Coefficient(0)) && (second.empty() || second.back() != Coefficient(0)));
 		if (first.size() == maximum_series_length + 1) {
+			atl_assert(bound >= 1);
 			atl_assert(first.back() == Coefficient(1) && std::ranges::all_of(std::span(first).first(maximum_series_length), [](Coefficient value) { return value == Coefficient(0); }));
 		}
 		polynomial_euclidean_state<Coefficient, Columns> state{{std::move(first), std::move(second)}, {}};
@@ -245,21 +245,21 @@ namespace atl::detail {
 					std::size_t const target = (std::max)(bound, half);
 					if (later.size() > target && target < earlier.size() - 1) {
 						std::size_t const shift = 2 * target - (earlier.size() - 1);
-						auto const transition = gcd_half<Engine, should_transform>(gcd_high(earlier, shift), gcd_high(later, shift), cutoff);
-						auto reduced = gcd_apply<Engine, should_transform>(transition, std::move(earlier), std::move(later));
+						auto const transition = atl::detail::gcd_half<Engine, should_transform>(atl::detail::gcd_high(earlier, shift), atl::detail::gcd_high(later, shift), cutoff);
+						auto reduced = atl::detail::gcd_apply<Engine, should_transform>(transition, std::move(earlier), std::move(later));
 						earlier = std::move(reduced.earlier);
 						later = std::move(reduced.later);
 						if constexpr (Columns != 0)
-							state.cofactors = gcd_matrix_product<Engine, should_transform, 2, 2, Columns, Coefficient>(transition, state.cofactors);
+							state.cofactors = atl::detail::gcd_matrix_product<Engine, should_transform, 2, 2, Columns, Coefficient>(transition, state.cofactors);
 						if (later.empty() || later.size() <= bound) break;
 					}
 				}
 			}
-			auto division = gcd_divide<Engine, Algorithm>(earlier, later);
+			auto division = atl::detail::gcd_divide<Engine, Algorithm>(earlier, later);
 			if constexpr (Columns != 0) {
 				for (std::size_t column = 0; column < Columns; ++column) {
 					auto next = std::move(state.cofactors[column]);
-					gcd_accumulate<Coefficient>(next, gcd_product<Engine, Coefficient>(division.quotient, state.cofactors[Columns + column]), true);
+					atl::detail::gcd_accumulate<Coefficient>(next, atl::detail::gcd_product<Engine, Coefficient>(division.quotient, state.cofactors[Columns + column]), true);
 					state.cofactors[column] = std::move(state.cofactors[Columns + column]);
 					state.cofactors[Columns + column] = std::move(next);
 				}

@@ -224,3 +224,92 @@ TEST_CASE("inverse Walsh scaling with a narrow signed element", "[bitwise_convol
 	atl::inverse_walsh_hadamard(wide);
 	CHECK(wide == std::vector<atl::int128>{1, 2, 3, 4});
 }
+
+namespace bitwise_audit {
+	struct Ring {
+		unsigned value; ///< Ordinary unsigned ring value.
+
+		Ring(unsigned n = 0) : value(n) {}
+
+		bool operator==(Ring const &) const = default;
+
+		Ring &operator+=(Ring other) {
+			value += other.value;
+			return *this;
+		}
+
+		Ring &operator+=(bool other) {
+			value += unsigned(other);
+			return *this;
+		}
+
+		Ring &operator-=(Ring other) {
+			value -= other.value;
+			return *this;
+		}
+
+		Ring &operator*=(Ring other) {
+			value *= other.value;
+			return *this;
+		}
+
+		friend Ring operator+(Ring left, Ring right) { return left += right; }
+
+		friend Ring operator-(Ring left, Ring right) { return left -= right; }
+
+		friend unsigned operator*(Ring left, Ring right) { return left.value * right.value; }
+
+		friend void operator,(Ring &left, Ring &) { left.value = 0; }
+	};
+
+	struct Range : std::array<int, 1> {};
+
+	template<class T>
+	auto padded_pair(Range const &, Range const &) { return std::pair{std::vector<T>(1), std::vector<T>(1)}; }
+
+	static_assert(atl::commutative_ring<Ring>);
+	static_assert(!atl::additive_group<bool>);
+	static_assert(!atl::commutative_ring<bool>);
+	template<typename T>
+	concept product_accepted = requires(T const &a) { atl::or_convolution(a, a); atl::subset_convolution(a, a); };
+	static_assert(!product_accepted<bool[1]>);
+}
+
+TEST_CASE("bitwise_convolution: ranked arithmetic avoids comma and product overloads", "[nt][audit]") {
+	using R = bitwise_audit::Ring;
+	R a[]{1, 0}, b[]{0, 1}, c[]{2}, d[]{3};
+	CHECK(atl::subset_convolution(a, b)[1].value == 1);
+	CHECK(atl::subset_convolution(c, d)[0].value == 6);
+	CHECK(atl::or_convolution(c, d)[0].value == 6);
+}
+
+TEST_CASE("bitwise_convolution: narrow unsigned products wrap without signed overflow", "[nt][audit]") {
+	unsigned short a[]{65535};
+	CHECK(atl::or_convolution(a, a)[0] == 1);
+	CHECK(atl::and_convolution(a, a)[0] == 1);
+	CHECK(atl::subset_convolution(a, a)[0] == 1);
+}
+
+TEST_CASE("bitwise_convolution: internal padding ignores ADL hijacks", "[nt][audit]") {
+	bitwise_audit::Range a{};
+	a[0] = 3;
+	CHECK(atl::or_convolution(a, a)[0] == 9);
+	CHECK(atl::and_convolution(a, a)[0] == 9);
+	CHECK(atl::xor_convolution(a, a)[0] == 9);
+}
+
+#if defined(__GLIBCXX__) && ATL_HAS_INT128
+namespace bitwise_audit {
+	struct Oversized : std::array<int, 1> {
+		atl::uint128 size() const { return (atl::uint128(1) << std::numeric_limits<std::size_t>::digits) + 1; }
+	};
+
+	static_assert(std::ranges::sized_range<Oversized const>);
+}
+
+TEST_CASE("bitwise_convolution: original wide sizes are checked before narrowing", "[nt][audit]") {
+	bitwise_audit::Oversized range{};
+	CHECK(atl_test::aborts([&] { (void)atl::or_convolution(range, range); }));
+	CHECK(atl_test::aborts([&] { atl::subset_zeta(range); }));
+}
+#endif

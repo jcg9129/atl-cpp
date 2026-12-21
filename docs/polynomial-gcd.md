@@ -96,8 +96,8 @@ constexpr auto pade_approximant(Range const &series, std::size_t numerator_degre
 **Cofactors.** With `g` the gcd of degree `e`, the cofactor of each input has degree
 strictly below the degree of the other input minus `e`, whenever that difference is
 positive. When it is zero, one input divides the other and only the divisor has a nonzero
-cofactor, the constant `1 / lc(g)`; for equal degrees that is the second input. `(f, 0)`
-gives `(f / lc(f), {1 / lc(f)}, {})`, `(0, f)` the same with the cofactors interchanged
+cofactor, the constant `1 / lc(the selected original divisor)`; for equal degrees
+that is the second input. `(f, 0)` gives `(f / lc(f), {1 / lc(f)}, {})`, `(0, f)` the same with the cofactors interchanged
 and `(0, 0)` three empty polynomials. The gcd-only function does not accumulate cofactors,
 and `polynomial_inverse_mod` accumulates only the cofactor of the value, after reducing it
 modulo the modulus.
@@ -116,12 +116,14 @@ Expected stdout:
 
 | Operation | Time | Memory |
 |---|---|---|
-| `polynomial_gcd`, `polynomial_extended_gcd` | `O(M(n) log n)` | `O(n)` |
-| `polynomial_inverse_mod` | `O(M(n) log n)` | `O(n)` |
-| `pade_approximant` | `O(M(n) log n)` for `n = m + d + 1` | `O(n)` |
+| `polynomial_gcd`, `polynomial_extended_gcd` | `O(L + M(n) log(n + 1))` | `O(n)` |
+| `polynomial_inverse_mod` | `O(L + M(n) log(n + 1))` | `O(n)` |
+| `pade_approximant` | `O(M(n) log(n + 1))` for `n = m + d + 1` | `O(n)` |
 
-`n` bounds the normalized input lengths. `M` depends on the modulus: with a
-transform-friendly prime it is `O(n log n)`; other primes go through the convolution
+`n` bounds the normalized input lengths, with constant-size base cases. `L` is
+the total raw input length, including trailing zeros. They must all be read,
+but trailing zeros are not stored. Padé reads only its requested prefix.
+`M` depends on the modulus: with a transform-friendly prime it is `O(n log n)`; other primes go through the convolution
 fallbacks, and constant evaluation can be quadratic. The plain Euclidean algorithm is
 `O(n^2)`, also with fast division (many small degree drops are the worst case). Allocation
 failures propagate.
@@ -130,8 +132,9 @@ failures propagate.
 
 Asserted with `atl_assert` (active only under `-DATL_ASSERT`):
 
-- Every normalized input length is at most `maximum_series_length` (trailing zeros may
-  exceed it).
+- Every normalized whole-polynomial input length is at most `maximum_series_length`
+  (trailing zeros may exceed it). Padé reads only its requested prefix; its unused tail
+  has no length restriction.
 - `polynomial_inverse_mod`: the modulus has degree at least one.
 - `pade_approximant`: `m + d + 1 <= maximum_series_length`, checked without overflow. A
   precision exactly at the cap is supported.

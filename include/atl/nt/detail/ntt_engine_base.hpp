@@ -15,6 +15,9 @@
 #include <type_traits>
 
 namespace atl {
+	struct simd_ntt;  ///< Optional SIMD engine, defined by its engine header.
+	struct conv8_ntt; ///< Optional eight-way engine, defined by its engine header.
+
 	namespace detail {
 		template<typename Z>
 		concept ntt_modulus = static_mod_int<Z>
@@ -52,7 +55,7 @@ namespace atl {
 			for (U g = 2;; ++g) {
 				bool is_generator = true;
 				for (int i = 0; i < count && is_generator; ++i)
-					is_generator = power(Z(g), (mod - 1) / factors[i]) != Z(1);
+					is_generator = atl::power(Z(g), (mod - 1) / factors[i]) != Z(1);
 				if (is_generator) return Z(g);
 			}
 		}
@@ -69,12 +72,12 @@ namespace atl {
 	 * when the selected engine cannot serve a direct-NTT modulus.
 	 */
 	template<typename E>
-	concept ntt_engine = requires(decltype(mod_int<uint32, 998244353>::mod()) *f, uint32 h) {
+	concept ntt_engine = requires(decltype(mod_int<uint32, 998244353>::mod()) *f, uint32 const h) {
 		{ E::template supports<mod_int<uint32, 998244353>>() } -> std::convertible_to<bool>;
-		E::template forward<mod_int<uint32, 998244353>>(f, h);
-		E::template inverse<mod_int<uint32, 998244353>>(f, h);
+		E::template forward<mod_int<uint32, 998244353>>(static_cast<uint32 *>(f), h);
+		E::template inverse<mod_int<uint32, 998244353>>(static_cast<uint32 *>(f), h);
 		requires(!E::template supports<mod_int<uint32, 998244353>>() || requires {
-			E::template convolve<mod_int<uint32, 998244353>>(f, f, h);
+			E::template convolve<mod_int<uint32, 998244353>>(static_cast<uint32 *>(f), static_cast<uint32 *>(f), h);
 		});
 	};
 
@@ -191,8 +194,8 @@ namespace atl {
 				using mont = montgomery<mod>;
 				uint32 const levels = uint32(std::countr_zero(mod - 1));
 				Z root[30], iroot[30];
-				root[levels] = power(detail::primitive_root<Z>(), (mod - 1) >> levels);
-				iroot[levels] = power(root[levels], mod - 2);
+				root[levels] = atl::power(detail::primitive_root<Z>(), (mod - 1) >> levels);
+				iroot[levels] = atl::power(root[levels], mod - 2);
 				for (uint32 i = levels; i-- > 0;) {
 					root[i] = root[i + 1] * root[i + 1];
 					iroot[i] = iroot[i + 1] * iroot[i + 1];
@@ -303,6 +306,18 @@ namespace atl {
 	};
 
 	namespace detail {
+		/** @brief Probe the pointer prvalues and const level used by the drivers for this modulus. */
+		template<typename Engine, typename Z>
+		concept ntt_engine_for = ntt_engine<Engine> && static_mod_int<Z>
+							  && requires(decltype(Z::mod()) *f, uint32 const h) {
+									 { Engine::template supports<Z>() } -> std::convertible_to<bool>;
+									 requires(!Engine::template supports<Z>() || requires {
+										 Engine::template forward<Z>(static_cast<decltype(Z::mod()) *>(f), h);
+										 Engine::template inverse<Z>(static_cast<decltype(Z::mod()) *>(f), h);
+										 Engine::template convolve<Z>(static_cast<decltype(Z::mod()) *>(f), static_cast<decltype(Z::mod()) *>(f), h);
+									 });
+								 };
+
 		/**
 		 * @brief The engine actually used for modulus `Z`: the requested engine when
 		 *        it `supports<Z>()`, else the portable scalar fallback (e.g. a
@@ -311,14 +326,15 @@ namespace atl {
 		 *        rule lives in one place.
 		 */
 		template<ntt_engine Engine, static_mod_int Z>
+			requires ntt_engine_for<Engine, Z>
 		using engine_or_scalar_t =
-			std::conditional_t<Engine::template supports<Z>(), Engine, scalar_ntt>;
+			std::conditional_t<bool(Engine::template supports<Z>()), Engine, scalar_ntt>;
 	}
 }
 
 namespace atl {
 #if defined(ATL_NTT_ENGINE)
-	/** @brief Configured transform engine; its header must already be included. */
+	/** @brief Configured engine; define ATL_NTT_ENGINE before any ATL header, then include the engine header before the drivers. */
 	using default_ntt_engine = ATL_NTT_ENGINE;
 #else
 	/** @brief Portable scalar engine used by the convolution driver by default. */

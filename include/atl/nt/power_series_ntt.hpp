@@ -53,10 +53,11 @@ namespace atl {
 	 * @param denominator Coefficients in increasing degree order; missing coefficients are zero.
 	 * @param length Number of output coefficients.
 	 * @return Exactly `length` coefficients.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre `length <= maximum_series_length`; for positive `length`, the denominator's constant is nonzero (asserted).
 	 * @complexity O(M(length)) field work and O(length) memory.
-	 * @note Above the Newton cutoff the denominator is inverted only to half precision and the last step is
-	 *       fused; race pending.
+	 * @note At length at most 64 a full inverse is computed. Above that cutoff the inverse has
+	 *       `bit_floor(length - 1)` coefficients and the last step is fused.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Numerator, prime_mod_int_range Denominator>
 		requires std::same_as<series_coefficient_t<Numerator>, series_coefficient_t<Denominator>>
@@ -90,9 +91,9 @@ namespace atl {
 		atl_assert(length <= Coefficient::mod());
 		auto const prefix = detail::series_prefix(series, length);
 		atl_assert(prefix[0] == Coefficient(1));
-		auto const derivative = series_derivative(prefix);
+		auto const derivative = atl::series_derivative(prefix);
 		auto const denominator = std::span(prefix).first(length - 1);
-		return series_integral(detail::series_division_fused<Engine, Coefficient>(derivative, denominator, length - 1));
+		return atl::series_integral(detail::series_division_fused<Engine, Coefficient>(derivative, denominator, length - 1));
 	}
 
 	/**
@@ -144,9 +145,9 @@ namespace atl {
 		using Coefficient = series_coefficient_t<Range>;
 		return detail::series_power_normalized(detail::series_prefix(series, length), exponent, [](std::span<Coefficient const> unit, std::uint64_t integer_exponent) {
 			if (unit.size() > Coefficient::mod()) return detail::series_power_binary<Engine, Coefficient>(unit, integer_exponent);
-			auto logarithm = series_logarithm<Engine>(unit, unit.size());
+			auto logarithm = atl::series_logarithm<Engine>(unit, unit.size());
 			for (auto &value : logarithm) value *= Coefficient(integer_exponent);
-			return series_exponential<Engine>(logarithm, unit.size());
+			return atl::series_exponential<Engine>(logarithm, unit.size());
 		});
 	}
 
@@ -161,8 +162,8 @@ namespace atl {
 	 * @return Exactly `length` coefficients, or nullopt. An all-zero input gives zeros. In odd characteristic the
 	 *         input needs an even valuation `2s` and a leading coefficient that is a square; the root's leading
 	 *         coefficient is the smaller scalar root (`atl::square_root_mod`), and the last `s` coefficients, which
-	 *         the input does not determine, are zero. In characteristic two the result is `g[i] = f[2i]` and every
-	 *         odd-indexed coefficient of the input below `length` must vanish.
+	 *         the input does not determine, are zero. In characteristic two, `g[i] = f[2i]` for `2i < length` and
+	 *         zero otherwise; every odd-indexed input coefficient below `length` must vanish.
 	 * @pre `length <= maximum_series_length` (asserted). There is no bound by the characteristic.
 	 * @complexity O(M(length)) field work and O(length) memory, plus one scalar square root in odd characteristic.
 	 * @note Coupled Newton iteration on the shared driver; race pending.
@@ -184,9 +185,11 @@ namespace atl {
 	 * @param numerator The whole dividend; trailing zeros are ignored.
 	 * @param denominator The whole divisor; trailing zeros are ignored.
 	 * @return The unique quotient and remainder, both normalized (the zero polynomial is empty).
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre The divisor is not the zero polynomial, also for a zero dividend, and the normalized input lengths are at
 	 *      most `maximum_series_length` (asserted); trailing zeros may exceed it.
-	 * @complexity O(M(n)) field work and O(n) memory for n the dividend length; schoolbook below a provisional cutoff.
+	 * @complexity O(A + B + M(a)) total time and O(a + b) memory, for raw input lengths A, B and normalized
+	 *             lengths a, b, with constant-size base cases. Small divisors or quotients use schoolbook division.
 	 * @note Reversed-series inverse and a low product; race pending.
 	 */
 	template<ntt_engine Engine = default_ntt_engine, prime_mod_int_range Numerator, prime_mod_int_range Denominator>
@@ -204,7 +207,7 @@ namespace atl {
 		auto reversed_dividend = dividend, reversed_divisor = divisor;
 		std::ranges::reverse(reversed_dividend);
 		std::ranges::reverse(reversed_divisor);
-		auto const inverse = series_inverse<Engine>(reversed_divisor, count);
+		auto const inverse = atl::series_inverse<Engine>(reversed_divisor, count);
 		auto quotient = detail::series_product<Engine, Coefficient>(reversed_dividend, inverse, count);
 		std::ranges::reverse(quotient);
 		auto remainder = detail::series_product<Engine, Coefficient>(quotient, divisor, divisor.size() - 1);
@@ -239,6 +242,7 @@ namespace atl {
 	 * @param denominator Coefficients in increasing degree order; missing coefficients are zero.
 	 * @param length Number of output coefficients; there is no transform cap.
 	 * @return Exactly `length` coefficients, the same as `series_division`; no bound by the characteristic.
+	 * @pre The two arguments must not share single-pass traversal state; consuming either leaves the other available.
 	 * @pre For positive `length`, the denominator's constant is nonzero (asserted).
 	 * @complexity O(length * (s + 1)) field work and O(length + s) memory, for s nonconstant nonzero denominator terms.
 	 */
