@@ -17,12 +17,17 @@ concurrency:
 env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 500M
-  JOBS: 2
+  # Hosted runners for public repositories have four cores (three on macOS).
+  JOBS: 4
+  CTEST_PARALLEL_LEVEL: 4
 
 jobs:
   linux:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      # Debug sanitizer objects carry full debug information and overflow the default size.
+      CCACHE_MAXSIZE: ${{ matrix.preset == 'sanitizers' && '1G' || '500M' }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,13 +74,18 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # The preset is part of the key: a restore key is a prefix, and without it gcc Release would also match
+          # the Release-fallbacks, Release-no-int128 and benchmarks caches.
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.preset }}-${{ matrix.config }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.config }}-
+            ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.preset }}-${{ matrix.config }}-
       - name: Configure
-        run: cmake --preset '${{ matrix.preset }}' -DENABLE_CCACHE=ON
+        run: cmake --preset '${{ matrix.preset }}' -DENABLE_CCACHE=ON && ccache --zero-stats
       - name: Build
         run: cmake --build --preset '${{ matrix.preset }}' --parallel "$JOBS" -- -k 0 2>&1 | tee "build/${{ matrix.preset }}/build.log"
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
       - name: Test
         if: matrix.preset != 'no-int128'
         env:
@@ -239,9 +249,24 @@ jobs:
       - name: Set up the MSVC environment
         shell: pwsh
         run: ./scripts/ci-msvc-env.ps1 -Arch '${{ matrix.arch }}' -Toolset '14.44'
-      # Windows builds do not cache: no ccache is installed on these runners.
-      - run: cmake --preset 'msvc-${{ matrix.arch }}' -DBUILD_TESTS="$FULL_TESTS"
+      # The x64 image ships a ccache on PATH, which the build picks up by default; the arm64 image has none,
+      # so install one there. Keep the cache between runs.
+      - name: Install ccache
+        if: matrix.arch == 'arm64'
+        run: command -v ccache || choco install ccache --yes --no-progress
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ matrix.arch }}-msvc-14.44-Release-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.arch }}-msvc-14.44-Release-
+      - run: |
+          cmake --preset 'msvc-${{ matrix.arch }}' -DBUILD_TESTS="$FULL_TESTS"
+          if command -v ccache; then ccache --version && ccache --zero-stats; fi
       - run: cmake --build --preset 'msvc-${{ matrix.arch }}' --parallel "$JOBS" -- -k 0 2>&1 | tee "build/msvc-${{ matrix.arch }}/build.log"
+      - name: Compiler cache statistics
+        if: always()
+        run: if command -v ccache; then ccache --show-stats; fi
       - name: Assert architecture macros and run smoke checks
         run: |
           './build/msvc-${{ matrix.arch }}/architecture-check.exe'
