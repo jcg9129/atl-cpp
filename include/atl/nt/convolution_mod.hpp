@@ -45,11 +45,18 @@ namespace atl {
 		inline constexpr std::size_t fft_split_size_limit = std::size_t(1) << 17;
 
 		/**
-		 * @brief Largest planned size for the three-digit split: where it stops
-		 *        being faster than three-prime Garner. Its measured rounding error
-		 *        keeps a 2x margin to the half-integer threshold well beyond this.
+		 * @brief Largest planned size for the three-digit split (and its
+		 *        assertion): the measured speed crossover with scalar three-prime
+		 *        Garner for distinct operands. Its measured rounding error keeps a
+		 *        2x margin to the half-integer threshold well beyond this.
 		 */
 		inline constexpr std::size_t fft_split3_size_limit = std::size_t(1) << 20;
+
+		/**
+		 * @brief Largest planned size at which the driver squares through the
+		 *        three-digit split: scalar Garner squares save more transforms.
+		 */
+		inline constexpr std::size_t fft_split3_square_size_limit = std::size_t(1) << 18;
 
 		/**
 		 * @brief Whether every true coefficient of `a * b` stays below the product
@@ -336,9 +343,10 @@ namespace atl {
 	 * @pre Nonempty input lengths are at most `2^(size_t digits - 2)` (asserted).
 	 *      Direct NTTs require a prime below 2^30 and sufficient 2-adic order.
 	 *      Balanced FFT splits use modulus <= 2^30: two 15-bit digits through
-	 *      2^17 planned points, then three 10-bit digits through 2^20. Both stay
-	 *      within measured numerical bounds with a 2x margin to the half-integer
-	 *      rounding threshold (the 2^20 limit is a speed crossover with Garner);
+	 *      2^17 planned points, then three 10-bit digits through 2^20 (2^18 for
+	 *      squares; scalar-family engines only). Both stay within measured
+	 *      numerical bounds with a 2x margin to the half-integer rounding
+	 *      threshold (the three-digit limits are speed crossovers with Garner);
 	 *      round-to-nearest arithmetic without fast-math is required.
 	 *      Garner requires the planned size <= 2^23 and
 	 *      `min(n,m) max(a) max(b) < 167772161*469762049*998244353` (asserted).
@@ -401,10 +409,15 @@ namespace atl {
 					return atl::detail::fft_split_convolution<Z>(
 						n, [&](std::size_t i) { return Z(first_a[i]).value(); }, m,
 						[&](std::size_t i) { return Z(first_b[i]).value(); }, is_square);
-				if (atl::detail::planned_ntt_size(n, m) <= atl::detail::fft_split3_size_limit)
-					return atl::detail::fft_split3_convolution<Z>(
-						n, [&](std::size_t i) { return Z(first_a[i]).value(); }, m,
-						[&](std::size_t i) { return Z(first_b[i]).value(); }, is_square);
+				// Vector engines make Garner faster than the three-digit split.
+				if constexpr (std::derived_from<Engine, scalar_ntt>) {
+					std::size_t const split3_limit = is_square ? atl::detail::fft_split3_square_size_limit
+															   : atl::detail::fft_split3_size_limit;
+					if (atl::detail::planned_ntt_size(n, m) <= split3_limit)
+						return atl::detail::fft_split3_convolution<Z>(
+							n, [&](std::size_t i) { return Z(first_a[i]).value(); }, m,
+							[&](std::size_t i) { return Z(first_b[i]).value(); }, is_square);
+				}
 			}
 			atl_assert(atl::detail::garner_fits(a, b));
 			return atl::detail::garner_convolution<Engine, Z>(first_a, n, first_b, m, is_square);

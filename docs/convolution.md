@@ -200,10 +200,12 @@ The planned size is `bit_ceil(n+m-1)`, except that overlap-add uses
 `bit_ceil(2*min(n,m))` when that is at most a quarter of the padded size.
 A direct NTT is selected when the modulus and this planned size permit it.
 Otherwise, for moduli up to 2^30, the three fallback tiers are the two-digit FFT
-split through 2^17, the three-digit FFT split through 2^20, and three-prime
-Garner above 2^20 planned points. Larger moduli use Garner directly. Garner
-runs three NTT products on the selected engine and supports planned sizes
-through 2^23.
+split through 2^17, the three-digit FFT split through 2^20 (2^18 for squares),
+and three-prime Garner above. Larger moduli use Garner directly. Garner runs
+three NTT products on the selected engine and supports planned sizes through
+2^23. The three-digit tier applies only to engines derived from `scalar_ntt`:
+with a vector engine such as `conv8_ntt`, Garner is faster in that band and is
+used directly.
 
 ## Measured performance
 
@@ -284,14 +286,15 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 | lopsided 2^20 × 2^6, mod 7340033 | 36.5 / 35.5 | 303 / 280 | — |
 | lopsided 2^20 × 2^6, mod 1e9+7 | 64.8 / 52.8 | 308 / 290 | — |
 | 1e9+7, balanced 2^19 × 2^19 (three-digit FFT) | not measured yet | — | — |
-| 1e9+7, square 2^19 (three-digit FFT) | not measured yet | — | — |
+| 1e9+7, square 2^19 (Garner) | not measured yet | — | — |
 | 2^32−5, balanced 2^19 × 2^19 (Garner) | 192 / 205 | — | 45.6 / 45 |
 | 2^32−5, square 2^19 (Garner) | 130 / 137 | — | 37.2 / 37.6 |
 | uint64 small-coefficient, balanced 2^19 × 2^19 | 123 / 125 | — | — |
 | uint64 small-coefficient, square 2^19 | 78.8 / 81.4 | — | — |
 
-The 1e9+7 balanced and square 2^19 inputs have planned size 2^20 and use the
-three-digit FFT split. The table leaves those cells unmeasured for this path.
+The 1e9+7 balanced and square 2^19 inputs have planned size 2^20: the product uses
+the three-digit FFT split, the square three-prime Garner. The table leaves those
+cells unmeasured for these paths.
 
 The uint64 rows are small-coefficient workloads. They do not measure the
 dedicated large-coefficient three-prime shapes.
@@ -353,8 +356,9 @@ for both transform paths.
 After direct NTT dispatch, moduli <= 2^30 use two balanced 15-bit digits through
 2^17 planned points, then three balanced 10-bit digits through 2^20. The first
 limit is a measured numerical bound with a 2x margin to the half-integer rounding
-threshold, the second a speed crossover with Garner; larger planned sizes use three-prime Garner, which supports up to
-2^23 points. The two-digit split packs low/high halves into real/imaginary
+threshold, the second a speed crossover with scalar Garner (squares cross over
+at 2^18); larger planned sizes, and vector engines above 2^17, use three-prime
+Garner, which supports up to 2^23 points. The two-digit split packs low/high halves into real/imaginary
 components; two inverse transforms recover four integer products. The three-digit
 split packs the two lower digits of each operand and the two highest digits
 into three forward transforms. Conjugate symmetry separates them and three

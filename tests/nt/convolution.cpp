@@ -391,12 +391,62 @@ TEST_CASE("convolution: full-magnitude block signs at the three-digit FFT bounda
 						  + overlap(negative, negative, int64(k) - 2 * positive);
 		expected[k] = Z(count) * coefficient * coefficient;
 	}
+	if (extra == 0) { // The kernel's square path at its asserted limit; the driver squares by Garner here.
+		auto const at = [&](std::size_t i) { return a[i].value(); };
+		REQUIRE(atl::detail::fft_split3_convolution<Z>(n, at, n, at, true) == expected);
+	}
 	fft_boundary_ntt::products = 0;
 	REQUIRE(convolution<fft_boundary_ntt>(a, a) == expected);
-	REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+	REQUIRE(fft_boundary_ntt::products == 3U);
 	fft_boundary_ntt::products = 0;
 	REQUIRE(convolution<fft_boundary_ntt>(a, b) == expected);
 	REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+}
+
+namespace {
+	/// Engine outside the scalar family: forwards to scalar transforms and counts them.
+	struct standalone_ntt : atl::ntt_engine_base<standalone_ntt> {
+		static inline unsigned forwards = 0; ///< Number of forward transforms.
+
+		template<static_mod_int Z>
+		static constexpr bool supports() {
+			return atl::scalar_ntt::supports<Z>();
+		}
+
+		template<static_mod_int Z>
+		static void forward(decltype(Z::mod()) *f, uint32 h) {
+			++forwards;
+			atl::scalar_ntt::forward<Z>(f, h);
+		}
+
+		template<static_mod_int Z>
+		static void inverse(decltype(Z::mod()) *f, uint32 h) {
+			atl::scalar_ntt::inverse<Z>(f, h);
+		}
+	};
+}
+
+TEST_CASE("convolution: three-digit FFT square limit and engine family", "[nt]") {
+	using Z = mod_int<uint32, (uint32(1) << 30) - uint32(1)>;
+	std::size_t const extra = GENERATE(std::size_t(0), std::size_t(1));
+	std::size_t const n = atl::detail::fft_split3_square_size_limit / 2 + extra;
+	REQUIRE(atl::detail::planned_ntt_size(n, n) == atl::detail::fft_split3_square_size_limit << extra);
+	std::mt19937 rng(11);
+	std::vector<Z> a(n), b(n);
+	for (auto &x : a) x = Z(int64(rng() % (uint32(1) << 30)));
+	for (auto &x : b) x = Z(int64(rng() % (uint32(1) << 30)));
+	auto const square = atl::detail::garner_convolution<scalar_ntt>(a, a);
+	auto const product = atl::detail::garner_convolution<scalar_ntt>(a, b);
+	fft_boundary_ntt::products = 0;
+	REQUIRE(convolution<fft_boundary_ntt>(a, a) == square);
+	REQUIRE(fft_boundary_ntt::products == (extra == 0 ? 0U : 3U));
+	fft_boundary_ntt::products = 0;
+	REQUIRE(convolution<fft_boundary_ntt>(a, b) == product);
+	REQUIRE(fft_boundary_ntt::products == 0U);
+	// Engines outside the scalar family take Garner above the two-digit split.
+	standalone_ntt::forwards = 0;
+	REQUIRE(convolution<standalone_ntt>(a, b) == product);
+	REQUIRE(standalone_ntt::forwards > 0U);
 }
 
 TEST_CASE("convolution: three-digit FFT mixed products and overlap-add", "[nt]") {
