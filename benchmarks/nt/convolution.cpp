@@ -374,6 +374,8 @@ TEST_CASE("convolution contenders", "[convolution]") {
 		BENCHMARK("1e9+7 square 2^16 | library (fft split)") { return convolution(a, a)[1]; };
 		BENCHMARK("1e9+7 2^17 | library (garner)") { return convolution(c, d)[1]; };
 		BENCHMARK("1e9+7 square 2^17 | library (garner)") { return convolution(c, c)[1]; };
+		REQUIRE(convolution<conv8_ntt>(c, d) == convolution(c, d));
+		BENCHMARK("1e9+7 2^17 | library Garner with conv8") { return convolution<conv8_ntt>(c, d)[1]; };
 		BENCHMARK("1e9+7 2^17 | by padded FFT split") {
 			return contenders::convolution_by_padded_fft_split(c, d)[1];
 		};

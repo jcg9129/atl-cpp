@@ -194,6 +194,10 @@ The planned size is `bit_ceil(n+m-1)`, except that overlap-add uses
 `bit_ceil(2*min(n,m))` when that is at most a quarter of the padded size.
 A direct NTT is selected when the modulus and this planned size permit it;
 then the split envelope is considered, then three-prime Garner.
+Moduli without a suitable direct NTT, such as 1e9+7, therefore use Garner above
+2^17 planned points. Garner runs three NTTs on the selected engine, so
+`ATL_NTT_ENGINE` or an explicit engine argument (for example `conv8_ntt` on an
+AVX2-capable CPU) speeds up this tier; see the Garner with conv8 column below.
 
 ## Measured performance
 
