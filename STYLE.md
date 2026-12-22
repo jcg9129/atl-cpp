@@ -66,6 +66,22 @@ To lint a single translation unit against the build's compile database:
 clang-tidy-22 -p build/gcc path/to/test.cpp
 ```
 
+## Benchmarks
+
+PR profiles use `TEST_CASE("<benchmark> production", "[.][pr]")`, without the
+benchmark's own tag, so filters on that tag keep selecting only the full suite.
+They contain only atl's production calls, one row per distinct workload shape,
+with the full suite's sizes, generators, seeds and library row names. Reuse
+workload builders, return results that depend on the work, and keep cheap
+library correctness checks outside timing. Experimental contenders stay in the
+full suite; its row names and order must remain unchanged.
+
+The `[.]` tag hides these cases from default runs and unfiltered recordings.
+The profile must exist at **both refs** of a PR A/B comparison. With the usual
+recording environment configured, run
+`ATL_BENCH_FILTER='[pr]' benchmarks/record.sh strings-sorted_dictionary`, or
+run the benchmark binary with `"[pr]"`.
+
 ## Portability & feature fallbacks
 
 Minimum toolchains and tested platform scopes are listed in [README.md](README.md).
