@@ -121,6 +121,9 @@ Parent-array overloads require `std::ranges::forward_range<Parents const> &&
 graph::vertex_range<Parents const>`; weighted overloads retain their input-range
 and element-construction requirements for `Weights`.
 
+`update` calls `f` with a snapshot of the old value. The callback may query
+this forest; its result is materialized before exposing the node for assignment.
+
 Path `apply` takes one tag snapshot by value before exposing or modifying its path.
 
 ## Preconditions
@@ -131,7 +134,10 @@ edge id; `cut_from_parent(v)`: v is not a root; `fold`, `apply`: u and v
 connected; `assign_parents`: every vertex isolated (no edges at all on the
 edge tier), exactly `size()` parent entries, and the array is a forest
 (O(n) check). Weighted construction requires at least `size()` weights;
-additional weights are ignored.
+the range is advanced only to the last needed entry (n - 1 increments), so an
+`std::views::istream` source does not extract an extra weight; additional
+weights are ignored. An empty forest does
+not obtain the weight range's beginning iterator.
 
 Documented only: the algebra's laws, as for `lazy_segment_tree`: `(Value, op,
 identity)` a monoid, `compose(f, g)` = "`g` first, then `f`", `mapping`

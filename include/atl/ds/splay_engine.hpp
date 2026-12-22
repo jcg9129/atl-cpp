@@ -336,7 +336,9 @@ namespace atl {
 
 			/**
 			 * @brief Link the fresh node @p x at rank @p k (it ends up with k
-			 *        elements before it) and return it, the new root.
+			 *        elements before it) and return it, the new root, carrying
+			 *        root's external parent. Pending singleton state is pushed
+			 *        before attaching children.
 			 * @pre `x` is detached, both children and parent 0; `k <= size(root)`
 			 *      (asserted)
 			 * @complexity amortized O(log n)
@@ -344,8 +346,11 @@ namespace atl {
 			template<sized_splay_store Store>
 			static constexpr uint32 insert_at(Store &s, uint32 root, uint32 k, uint32 x) {
 				atl_assert(x != 0 && s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0);
+				atl::detail::splay_push(s, x);
 				uint32 const above = root != 0 ? s.parent(root) : 0;
+				atl_assert(above != x); // x must not already hang the destination tree
 				auto const [before, after] = split_at(s, root, k);
+				s.set_parent(x, above);
 				s.set_child(x, 0, before);
 				if (before != 0) s.set_parent(before, x);
 				s.set_child(x, 1, after);
@@ -359,6 +364,7 @@ namespace atl {
 						// rotates back to the top
 						s.set_child(x, 0, 0);
 						s.set_child(x, 1, 0);
+						s.set_parent(x, 0);
 						s.recover_pull(x);
 						if (before != 0 && after != 0) {
 							s.set_child(after, 0, before);

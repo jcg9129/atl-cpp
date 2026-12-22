@@ -3,14 +3,21 @@
 #include <atl/ds/dual_segment_tree.hpp>
 #include <atl/ds/dynamic_lazy_segment_tree.hpp>
 #include <atl/ds/lazy_segment_tree.hpp>
+#include <atl/ds/link_cut_tree.hpp>
 #include <atl/ds/meldable_heap_forest.hpp>
 #include <atl/ds/persistent_lazy_segment_tree.hpp>
 #include <atl/ds/segment_tree_beats.hpp>
+#include <atl/ds/splay_engine.hpp>
+#include <atl/ds/subtree_link_cut_tree.hpp>
+#include <atl/ds/top_tree.hpp>
 #include <array>
 #include <catch2/catch.hpp>
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <ranges>
+#include <sstream>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -303,5 +310,199 @@ TEST_CASE("audit: public tag snapshots add exactly one copy", "[audit][lazy_segm
 		h.add_to_all(0, tag);
 		REQUIRE(probe::sentinel_copies == 1);
 		REQUIRE(h.top(0) == probe::sentinel + 2);
+	}
+}
+
+TEST_CASE("audit: link-cut update callbacks may query the same forest", "[audit][link_cut_tree][subtree_link_cut_tree]") {
+	SECTION("subtree totals follow a query that changes preferred paths") {
+		atl::subtree_link_cut_tree<int, std::plus<int>, std::negate<int>> t(2, 0);
+		t.link(1, 0);
+		t.update(1, [&](int old) { return old + static_cast<int>(t.component_size(0)); });
+		REQUIRE(t.at(1) == 2);
+		REQUIRE(t.subtree_fold(0) == 2);
+		REQUIRE(t.subtree_fold(1) == 2);
+	}
+	SECTION("path totals follow a structural query inside the callback") {
+		atl::link_cut_tree<int, std::plus<int>> t(3, 0);
+		t.link(1, 0);
+		t.link(2, 1);
+		t.update(1, [&](int old) { return old + static_cast<int>(t.depth(2)); });
+		REQUIRE(t.at(1) == 2);
+		REQUIRE(t.fold(0, 2) == 2);
+	}
+}
+
+namespace {
+	using sum_clusters = atl::top_clusters::sum<int>;
+	using edge_sum_tree = atl::top_tree<int, sum_clusters::path_type, sum_clusters::point_type, sum_clusters::compress,
+										sum_clusters::rake, sum_clusters::add_vertex, sum_clusters::add_edge, sum_clusters::reverse,
+										sum_clusters::tag_type, sum_clusters::mapping, sum_clusters::map_path, sum_clusters::map_point,
+										sum_clusters::compose, atl::edge_values_t>;
+}
+
+TEST_CASE("audit: top-tree update callbacks may query the same forest", "[audit][top_tree]") {
+	SECTION("vertex updates and the update_vertex alias") {
+		atl::sum_top_tree<int> t(2);
+		t.set(0, 1);
+		t.set(1, 1);
+		t.link(1, 0);
+		bool const use_vertex_alias = GENERATE(false, true);
+		auto add_parent = [&](int old) { return old + t.at(0); };
+		if (use_vertex_alias)
+			t.update_vertex(1, add_parent);
+		else
+			t.update(1, add_parent);
+		REQUIRE(t.subtree_sum(0) == 3);
+		REQUIRE(t.at(1) == 2);
+	}
+	SECTION("edge updates and edge-tier vertex updates") {
+		edge_sum_tree t(2);
+		t.set_vertex(0, 1);
+		t.set_vertex(1, 1);
+		auto const e = t.link(1, 0, 3);
+		bool const update_vertex = GENERATE(false, true);
+		auto add_parent = [&](int old) { return old + t.at_vertex(0); };
+		if (update_vertex)
+			t.update_vertex(1, add_parent);
+		else
+			t.update(e, add_parent);
+		REQUIRE(t.subtree_sum(0) == 6);
+		REQUIRE(t.at_vertex(1) == (update_vertex ? 2 : 1));
+		REQUIRE(t.at(e) == (update_vertex ? 3 : 4));
+	}
+}
+
+TEST_CASE("audit: top-tree parent construction settles singleton updates", "[audit][top_tree]") {
+	std::array<atl::uint32, 3> const parents{0, 0, 1};
+	SECTION("vertex parent array") {
+		atl::sum_top_tree<int> t(3);
+		t.component_apply(0, atl::top_clusters::sum_tag<int>::add_of(7));
+		t.component_apply(1, atl::top_clusters::sum_tag<int>::add_of(3));
+		t.make_root(0);
+		t.assign_parents(parents);
+		REQUIRE(t.at(2) == 0);
+		REQUIRE(t.at(1) == 3);
+		REQUIRE(t.at(0) == 7);
+		REQUIRE(t.component_sum(0) == 10);
+		REQUIRE(t.subtree_sum(1) == 3);
+	}
+	SECTION("weighted parent array") {
+		edge_sum_tree t(3);
+		t.component_apply(0, atl::top_clusters::sum_tag<int>::add_of(7));
+		t.component_apply(1, atl::top_clusters::sum_tag<int>::add_of(3));
+		t.make_root(1);
+		t.assign_parents(parents, std::array{99, 2, 4});
+		REQUIRE(t.at_vertex(2) == 0);
+		REQUIRE(t.at_vertex(1) == 3);
+		REQUIRE(t.at_vertex(0) == 7);
+		REQUIRE(t.at(0) == 2);
+		REQUIRE(t.at(1) == 4);
+		REQUIRE(t.component_sum(0) == 16);
+	}
+}
+
+TEST_CASE("audit: weighted parent arrays consume exactly the needed stream entries", "[audit][link_cut_tree][top_tree]") {
+	auto const n = GENERATE(atl::uint32(0), atl::uint32(1), atl::uint32(2));
+	std::vector<atl::uint32> const parents(n, 0);
+	std::istringstream input("10 20 30 40");
+	SECTION("edge link-cut tree") {
+		atl::edge_link_cut_tree<int, std::plus<int>> t(n, 0);
+		t.assign_parents(parents, std::views::istream<int>(input));
+		if (n == 2) REQUIRE(t.at(0) == 20);
+	}
+	SECTION("weighted top tree") {
+		atl::diameter_top_tree<int> t(n);
+		t.assign_parents(parents, std::views::istream<int>(input));
+		if (n == 2) REQUIRE(t.path_length(0, 1) == 20);
+	}
+	int next = -1;
+	input >> next;
+	REQUIRE(next == 10 * (static_cast<int>(n) + 1));
+}
+
+namespace {
+	struct audit_splay_store : atl::sized_splay_links {
+		std::array<bool, 8> reversed{}; ///< Pending subtree reversals.
+		std::array<int, 8> tags{};		///< Pending subtree additions.
+		std::array<int, 8> values{};	///< Node values.
+		std::array<int, 8> sums{};		///< Subtree sums.
+		atl::uint32 throw_on = 0;		///< Node whose pull throws.
+
+		bool is_splay_root(atl::uint32 x) const {
+			atl::uint32 const p = parent(x);
+			return p == 0 || (child(p, false) != x && child(p, true) != x);
+		}
+
+		void add(atl::uint32 x, int delta) {
+			values[x] += delta;
+			sums[x] += delta * static_cast<int>(size(x));
+			tags[x] += delta;
+		}
+
+		void push(atl::uint32 x) {
+			if (reversed[x]) std::swap(links[x].child[0], links[x].child[1]);
+			for (atl::uint32 const c : links[x].child) {
+				if (c == 0) continue;
+				if (reversed[x]) reversed[c] = !reversed[c];
+				if (tags[x] != 0) add(c, tags[x]);
+			}
+			reversed[x] = false;
+			tags[x] = 0;
+		}
+
+		void recover_pull(atl::uint32 x) {
+			pull_size(x);
+			sums[x] = sums[child(x, false)] + values[x] + sums[child(x, true)];
+		}
+
+		void pull(atl::uint32 x) {
+			if (x == throw_on) throw std::runtime_error("pull");
+			recover_pull(x);
+		}
+	};
+}
+
+TEST_CASE("audit: splay insertion preserves the external parent and settles the singleton", "[audit][splay_engine]") {
+	auto const rank = GENERATE(atl::uint32(0), atl::uint32(1), atl::uint32(2));
+	audit_splay_store s;
+	atl::uint32 const external = s.add_node();
+	atl::uint32 const a = s.add_node();
+	atl::uint32 const b = s.add_node();
+	atl::uint32 const fresh = s.add_node();
+	s.values[a] = 1;
+	s.values[b] = 2;
+	s.values[fresh] = 3;
+	s.pull(a);
+	s.pull(b);
+	s.pull(fresh);
+	atl::uint32 const root = atl::splay_engine::insert_at(s, a, 1, b);
+	s.set_parent(root, external);
+	s.reversed[fresh] = true;
+	s.add(fresh, 7);
+	SECTION("successful insertion") {
+		atl::uint32 const top = atl::splay_engine::insert_at(s, root, rank, fresh);
+		REQUIRE(top == fresh);
+		CHECK(s.parent(top) == external);
+		REQUIRE(s.sums[top] == 13);
+		std::vector<atl::uint32> order;
+		atl::splay_engine::for_each(s, top, [&](atl::uint32 x) { order.push_back(x); });
+		std::vector<atl::uint32> expected{a, b};
+		expected.insert(expected.begin() + rank, fresh);
+		CHECK(order == expected);
+		CHECK(s.values[a] == 1);
+		CHECK(s.values[b] == 2);
+		REQUIRE(s.values[fresh] == 10);
+	}
+	SECTION("failed insertion detaches the singleton and restores the destination") {
+		s.throw_on = fresh;
+		REQUIRE_THROWS_AS(atl::splay_engine::insert_at(s, root, rank, fresh), std::runtime_error);
+		REQUIRE(s.parent(fresh) == 0);
+		REQUIRE(s.child(fresh, false) == 0);
+		REQUIRE(s.child(fresh, true) == 0);
+		REQUIRE(s.parent(root) == external);
+		REQUIRE(s.size(root) == 2);
+		std::vector<atl::uint32> order;
+		atl::splay_engine::for_each(s, root, [&](atl::uint32 x) { order.push_back(x); });
+		REQUIRE(order == std::vector<atl::uint32>{a, b});
 	}
 }

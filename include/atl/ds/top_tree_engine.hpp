@@ -1264,11 +1264,14 @@ namespace atl {
 			 */
 			constexpr void link_parent_array(std::vector<uint32> const &p, std::vector<uint32> const &above) {
 				std::vector<uint32> start(n_ + 1, 0), pending(n_, 0);
-				for (uint32 v = 0; v < n_; ++v)
+				for (uint32 v = 0; v < n_; ++v) {
+					// Settle singleton state before any new descendants are attached.
+					pool_.cpush(node_of(v));
 					if (p[v] != none && p[v] != v) {
 						++start[p[v] + 1];
 						++pending[p[v]];
 					}
+				}
 				for (uint32 v = 0; v < n_; ++v) start[v + 1] += start[v];
 				std::vector<uint32> children(start[n_]), fill(start.begin(), start.end() - 1);
 				for (uint32 v = 0; v < n_; ++v)
@@ -1682,12 +1685,15 @@ namespace atl {
 
 			/**
 			 * @brief Replace the value `a` of vertex @p id (edge @p id on the edge
-			 *        tier) by `f(a)`.
+			 *        tier) by `f(a)`. The callback may query this forest; its result
+			 *        is materialized before exposing the node for the write.
 			 * @complexity amortized O(log n)
 			 */
 			template<update_function<Value> Update>
 			constexpr void update(uint32 id, Update &&f) {
-				modify_value(value_node(id), [&f](Value &value) { value = std::invoke(f, std::as_const(value)); });
+				Value const old = at(id);
+				Value next = std::invoke(f, old);
+				set(id, std::move(next));
 			}
 
 			/** @brief The value of vertex @p v's node (edge tier). @complexity as `at` */
@@ -1715,12 +1721,13 @@ namespace atl {
 				modify_value(node_of(v), [&x](Value &value) { value = std::forward<NewValue>(x); });
 			}
 
-			/** @brief Replace the value `a` of vertex @p v's node by `f(a)` (edge tier). @complexity amortized O(log n) */
+			/** @brief Replace vertex @p v's value by `f(a)` (edge tier); @p f may query this forest. @complexity amortized O(log n) */
 			template<update_function<Value> Update>
 				requires has_edge_values
 			constexpr void update_vertex(uint32 v, Update &&f) {
-				check_vertex(v);
-				modify_value(node_of(v), [&f](Value &value) { value = std::invoke(f, std::as_const(value)); });
+				Value const old = at_vertex(v);
+				Value next = std::invoke(f, old);
+				set_vertex(v, std::move(next));
 			}
 
 			/** @brief Vertex tier: `update` on vertex @p v (the spelling the edge tier shares). */
@@ -1909,9 +1916,11 @@ namespace atl {
 				std::vector<uint32> p(std::ranges::begin(parents), std::ranges::end(parents));
 				atl_assert(is_parent_forest(p, n_));
 				edges_.reset(edges_.endpoints.size());
+				if (n_ == 0) return;
 				std::vector<uint32> above(n_, 0);
 				auto weight = std::ranges::begin(weights);
-				for (uint32 v = 0; v < n_; ++v, ++weight) {
+				for (uint32 v = 0; v < n_; ++v) {
+					if (v != 0) ++weight;
 					atl_assert(weight != std::ranges::end(weights));
 					if (p[v] != none && p[v] != v) {
 						uint32 const y = edge_node(edges_.acquire(v, p[v]));
