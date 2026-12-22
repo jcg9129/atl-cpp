@@ -586,7 +586,7 @@ namespace atl {
 		 * @pre `heap < heap_count()` (asserted)
 		 * @complexity O(1)
 		 */
-		constexpr void add_to_all(heap_id heap, tag_type const &shift)
+		constexpr void add_to_all(heap_id heap, tag_type const shift)
 			requires has_shift
 		{
 			uint32 const x = record(heap).root;

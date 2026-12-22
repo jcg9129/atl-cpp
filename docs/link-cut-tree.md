@@ -121,6 +121,8 @@ Parent-array overloads require `std::ranges::forward_range<Parents const> &&
 graph::vertex_range<Parents const>`; weighted overloads retain their input-range
 and element-construction requirements for `Weights`.
 
+Path `apply` takes one tag snapshot by value before exposing or modifying its path.
+
 ## Preconditions
 
 Asserted (`-DATL_ASSERT`): ids in range; `link`: u and v in different trees;

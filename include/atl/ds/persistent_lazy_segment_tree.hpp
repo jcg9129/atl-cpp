@@ -300,10 +300,10 @@ namespace atl {
 		 * @brief The version with tag @p f applied to every element of `[l, r)`.
 		 * @pre `l <= r <= size()` @complexity O(log n) time and new nodes
 		 */
-		[[nodiscard]] persistent_lazy_segment_tree apply(std::size_t l, std::size_t r, Tag const &f) const & { return apply_in(pool_, l, r, f); }
+		[[nodiscard]] persistent_lazy_segment_tree apply(std::size_t l, std::size_t r, Tag const f) const & { return apply_in(pool_, l, r, f); }
 
 		/** @brief `apply` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).apply(...)` is the cheap linear idiom. The moved-from tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
-		[[nodiscard]] persistent_lazy_segment_tree apply(std::size_t l, std::size_t r, Tag const &f) && {
+		[[nodiscard]] persistent_lazy_segment_tree apply(std::size_t l, std::size_t r, Tag const f) && {
 			return apply_in(std::move(pool_), l, r, f);
 		}
 

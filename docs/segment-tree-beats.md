@@ -144,8 +144,8 @@ constexpr segment_tree_beats(R &&values, std::type_identity_t<Value> identity, T
                              Mapping mapping = Mapping{}, Compose compose = Compose{});
 constexpr void set(std::size_t i, Value x);
 [[nodiscard]] constexpr Value const &at(std::size_t i);
-constexpr void apply(std::size_t i, Tag const &f);
-constexpr void apply(std::size_t l, std::size_t r, Tag const &f);
+constexpr void apply(std::size_t i, Tag f);
+constexpr void apply(std::size_t l, std::size_t r, Tag f);
 template<beats_tag_rule<Value, Tag> Rule> constexpr void apply_derived(std::size_t l, std::size_t r, Rule const &rule);
 [[nodiscard]] constexpr Value fold(std::size_t l, std::size_t r);
 [[nodiscard]] constexpr Value const &fold() const;
@@ -245,6 +245,9 @@ potential bounds it. Memory: `2 · 2^⌈log2 n⌉` summaries plus `2^⌈log2 n�
 pending tags. At n = 2e5 (power-of-two padding to 2^18) with int64 and two
 56-byte summaries per leaf slot, `beats_segment_tree` adds an 8-byte pending add,
 about 31 MB, and the engine on clamp-add a 24-byte tag, about 36 MB.
+
+Point and range `apply` take the tag by value before propagation or mutation,
+so the argument may alias a summary returned by `fold()` or `at()`.
 
 ## Preconditions
 

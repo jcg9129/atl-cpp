@@ -724,7 +724,7 @@ namespace atl {
 		 */
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
-		[[nodiscard]] persistent_treap_sequence apply(std::size_t l, std::size_t r, FArg const &f) const & {
+		[[nodiscard]] persistent_treap_sequence apply(std::size_t l, std::size_t r, FArg const f) const & {
 			uint32 const root = apply_root(l, r, f);
 			return {pool_, root};
 		}
@@ -732,7 +732,7 @@ namespace atl {
 		/** @brief `apply` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).apply(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
-		[[nodiscard]] persistent_treap_sequence apply(std::size_t l, std::size_t r, FArg const &f) && {
+		[[nodiscard]] persistent_treap_sequence apply(std::size_t l, std::size_t r, FArg const f) && {
 			uint32 const root = apply_root(l, r, f);
 			return {std::move(pool_), root};
 		}

@@ -198,8 +198,8 @@ TEST_CASE("persistent_lazy_segment_tree: rvalue overloads match the lvalue ones 
 	std::vector<node> init;
 	using tree = decltype(atl::persistent_lazy_segment_tree(init, node{0, 0}, affine{1, 0}, sum_op, affine_map,
 															affine_compose));
-	static_assert(requires { static_cast<tree (tree::*)(std::size_t, std::size_t, affine const &) const &>(&tree::apply); });
-	static_assert(requires { static_cast<tree (tree::*)(std::size_t, std::size_t, affine const &) &&>(&tree::apply); });
+	static_assert(requires { static_cast<tree (tree::*)(std::size_t, std::size_t, affine) const &>(&tree::apply); });
+	static_assert(requires { static_cast<tree (tree::*)(std::size_t, std::size_t, affine) &&>(&tree::apply); });
 	static_assert(requires { static_cast<tree (tree::*)(std::size_t, node) const &>(&tree::set); });
 	static_assert(requires { static_cast<tree (tree::*)(std::size_t, node) &&>(&tree::set); });
 	static_assert(requires { static_cast<tree (tree::*)(tree const &, std::size_t, std::size_t) const &>(&tree::copy_range); });

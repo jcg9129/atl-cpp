@@ -51,9 +51,10 @@ namespace atl {
 		 * subtree below — including children not yet materialized.
 		 */
 		struct node {
-			Value aggregate;
-			Tag tag;
-			uint32 left = 0, right = 0;
+			Value aggregate;  ///< Fold including this node's applied tag.
+			Tag tag;		  ///< Work owed to descendants; always the identity at leaves.
+			uint32 left = 0;  ///< Left child id, or zero when unmaterialized.
+			uint32 right = 0; ///< Right child id, or zero when unmaterialized.
 		};
 
 		[[no_unique_address]] Op op_;
@@ -109,7 +110,8 @@ namespace atl {
 			for (uint32 const c : {nd.left, nd.right}) {
 				node &ch = nodes_[c];
 				ch.aggregate = std::invoke(std::as_const(mapping_), nd.tag, ch.aggregate);
-				ch.tag = std::invoke(std::as_const(compose_), nd.tag, ch.tag);
+				std::size_t const width = c == nd.left ? mid - lo : hi - mid;
+				if (width > 1) ch.tag = std::invoke(std::as_const(compose_), nd.tag, ch.tag);
 			}
 			nd.tag = tag_identity_;
 		}
@@ -133,7 +135,7 @@ namespace atl {
 			if (l <= lo && hi <= r) {
 				node &nd = nodes_[x];
 				nd.aggregate = std::invoke(std::as_const(mapping_), f, nd.aggregate);
-				nd.tag = std::invoke(std::as_const(compose_), f, nd.tag);
+				if (hi - lo > 1) nd.tag = std::invoke(std::as_const(compose_), f, nd.tag);
 				return;
 			}
 			std::size_t const mid = lo + (hi - lo) / 2;
@@ -242,7 +244,7 @@ namespace atl {
 		 * @brief Apply tag @p f to every element of `[l, r)`.
 		 * @pre `l <= r <= size()` @complexity O(log n) time and new nodes
 		 */
-		constexpr void apply(std::size_t l, std::size_t r, Tag const &f) {
+		constexpr void apply(std::size_t l, std::size_t r, Tag const f) {
 			atl_assert(l <= r && r <= n_);
 			if (l == r) return;
 			apply_rec(root_, 0, n_, l, r, f);
@@ -259,7 +261,7 @@ namespace atl {
 		 * @brief Apply tag @p f to the single element at @p i. @pre `i < size()`
 		 * @complexity O(log n) time and new nodes
 		 */
-		constexpr void apply(std::size_t i, Tag const &f) {
+		constexpr void apply(std::size_t i, Tag const f) {
 			atl_assert(i < n_);
 			uint32 const leaf = settle_to_leaf(i);
 			nodes_[leaf].aggregate = std::invoke(std::as_const(mapping_), f, nodes_[leaf].aggregate);

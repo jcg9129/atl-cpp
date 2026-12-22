@@ -29,7 +29,7 @@ move; lvalues and views copy.
 |---|---|
 | `insert(std::size_t i, T x)`, `erase(std::size_t i)`, `erase(std::size_t l, std::size_t r)`, `set(std::size_t i, T x)` | new version; expected O(log n) time/new nodes |
 | `push_back(T x)`, `push_front(T x)` | new version; expected O(log n) |
-| `apply(std::size_t l, std::size_t r, FArg const& f)` | new version, tagged tier; expected O(log n) |
+| `apply(std::size_t l, std::size_t r, FArg f)` | new version, tagged tier; expected O(log n) |
 | `split(std::size_t i)` | pair of prefix/suffix versions; expected O(log n) |
 | `split_first()`, `split_last()` | pair of singleton/rest or rest/singleton versions; end-path cost, valid at saturated sizes |
 | `concat(persistent_treap_sequence const& other)` | new version, same arena; expected O(log n) below saturation |
@@ -87,6 +87,8 @@ callable types accept ordinary callable arguments.
 (!has_tags || (std::copy_constructible<Mapping> && std::copy_constructible<Compose>))`.
 An operation with a deleted copy constructor, or with an explicitly deleted
 move constructor that prevents `std::copy_constructible`, cannot be compacted.
+
+Both `apply` overloads take one tag snapshot by value before allocating nodes.
 
 ## Preconditions
 

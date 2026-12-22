@@ -390,7 +390,10 @@ namespace atl {
 	template<typename Op = std::plus<>, std::ranges::sized_range Range, integral... Sizes>
 		requires std::same_as<Op, std::plus<>> && binary_operation<Op, detail::range_scalar_t<Range>>
 	constexpr auto make_binary_indexed_tree_from(Range &&values, Sizes... sizes) {
-		if constexpr (sizeof...(Sizes) == 0)
+		if constexpr (sizeof...(Sizes) == 0 && atl::detail::range_rank_v<Range> == 1)
+			return binary_indexed_tree<atl::detail::range_scalar_t<Range>, 1, Op>(
+				std::array<std::size_t, 1>{atl::detail::checked_extent(std::ranges::size(values))}, std::forward<Range>(values));
+		else if constexpr (sizeof...(Sizes) == 0)
 			return binary_indexed_tree<detail::range_scalar_t<Range>, detail::range_rank_v<Range>, Op>(
 				std::forward<Range>(values));
 		else
@@ -410,7 +413,10 @@ namespace atl {
 			 && std::convertible_to<Identity, detail::range_scalar_t<Range>>
 	constexpr auto make_binary_indexed_tree_from(Identity identity, Range &&values, Sizes... sizes) {
 		using T = detail::range_scalar_t<Range>;
-		if constexpr (sizeof...(Sizes) == 0)
+		if constexpr (sizeof...(Sizes) == 0 && atl::detail::range_rank_v<Range> == 1)
+			return binary_indexed_tree<T, 1, Op>(std::array<std::size_t, 1>{atl::detail::checked_extent(std::ranges::size(values))},
+												 std::forward<Range>(values), T(std::move(identity)));
+		else if constexpr (sizeof...(Sizes) == 0)
 			return binary_indexed_tree<T, detail::range_rank_v<Range>, Op>(std::forward<Range>(values),
 																		   T(std::move(identity)));
 		else
