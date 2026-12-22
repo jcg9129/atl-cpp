@@ -239,6 +239,13 @@ Every parent-array overload requires
 Weighted overloads also require an input range of weights whose references
 can construct `Value`.
 
+`update` and both `update_vertex` forms call `f` with a snapshot of the old
+value. The callback may query this forest; its result is materialized before
+a fresh exposure and assignment repair all affected clusters.
+
+`assign_parents` settles each isolated vertex's pending tags and reversal
+before attaching children. Earlier singleton updates affect only that vertex.
+
 Path `apply`, both `subtree_apply` overloads, and `component_apply` take one tag
 snapshot by value before exposing or modifying the affected tree.
 
@@ -251,7 +258,9 @@ root; `fold`, `apply`: u and v connected; `subtree_fold(v, p)`,
 `subtree_apply(v, p, f)`: {v, p} is an edge; `assign_parents`: every vertex
 isolated (no edges on the edge tier), `size()` entries, a forest (O(n)
 check); weighted construction consumes the first `size()` weights and
-ignores further entries.
+advances the range only to the last needed entry (n - 1 increments), so an
+`std::views::istream` source does not extract an extra weight. An empty
+forest does not obtain the weight range's beginning iterator.
 
 Documented only: the laws in the algebra table (associativity, `rake`
 commutativity, a one-vertex cluster equal to its reversal, distributivity of

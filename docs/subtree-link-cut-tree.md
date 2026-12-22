@@ -57,6 +57,10 @@ a values range converting without narrowing. `n < 2^32 - 1` is asserted.
 size, the value, the path aggregate, the virtual fold, the splay-subtree
 total, two `uint32` counts and a flag: 64 bytes for `long long`.
 
+`update` calls `f` with a snapshot of the old value. The callback may query
+this forest (including `component_size` or subtree folds); its result is
+materialized before a fresh access and assignment repair all affected totals.
+
 `Value` must satisfy `std::default_initializable`. The inherited
 `assign_parents` requires `std::ranges::forward_range<Parents const> &&
 graph::vertex_range<Parents const>`.

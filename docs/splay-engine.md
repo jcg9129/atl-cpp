@@ -146,7 +146,12 @@ small differences alone do not establish stable push-strategy rankings.
 A handle is a nonzero valid node id, not an arbitrary integer. Keep returned
 roots. Splits keep the external parent pointer with the portion containing the
 splayed root and detach the other portion; erase transfers the removed root's
-external parent to the remaining tree. A callback should store its own search
+external parent to the remaining tree. Insertion transfers the old root's
+external parent to the new root and pushes the detached singleton's pending
+state before attaching children, so its earlier tags or reversal do not affect
+the destination elements. If insertion's pull fails and the store provides
+`recover_pull`, recovery restores the destination and leaves the singleton's
+links zero. A callback should store its own search
 state; probes see each visited node once through the same lvalue.
 `ancestor_buffer` is scratch whose contents may be overwritten by engine calls.
 Every other engine operation supports constant evaluation when its store and

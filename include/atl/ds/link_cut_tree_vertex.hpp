@@ -1249,16 +1249,16 @@ namespace atl {
 
 			/**
 			 * @brief Replace the value `a` of vertex @p id (edge @p id on the edge
-			 *        tier) by `f(a)`.
+			 *        tier) by `f(a)`. The callback may query this forest; its result
+			 *        is materialized before exposing the node for the write.
 			 * @complexity amortized O(log n)
 			 */
 			template<update_function<value_type> Update>
 				requires has_value
 			constexpr void update(uint32 id, Update &&f) {
-				uint32 const node = value_node(id);
-				raise_for_update(node);
-				s_.value(node) = std::invoke(f, std::as_const(s_.value(node)));
-				s_.pull(node);
+				value_type const old = at(id);
+				value_type next = std::invoke(f, old);
+				set(id, std::move(next));
 			}
 
 			/**
@@ -1380,9 +1380,11 @@ namespace atl {
 				atl_assert(is_all_isolated());
 				atl_assert(is_forest(parents));
 				reset_free_ids();
+				if (n_ == 0) return;
 				auto weight = std::ranges::begin(weights);
 				uint32 v = 0;
 				for (auto const p : parents) {
+					if (v != 0) ++weight;
 					atl_assert(v < n_ && weight != std::ranges::end(weights));
 					if (uint32(p) != none && uint32(p) != v) {
 						uint32 const e = edges_.free_ids.back();
@@ -1394,7 +1396,6 @@ namespace atl {
 						edges_.ids.insert_entry(edge_key(v, uint32(p)), e);
 						edges_.endpoints[e] = {v, uint32(p)};
 					}
-					++weight;
 					++v;
 				}
 				atl_assert(v == n_);
