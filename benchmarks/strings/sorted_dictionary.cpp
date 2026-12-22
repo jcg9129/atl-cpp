@@ -379,7 +379,9 @@ namespace {
 		for (auto &q : unique) q = words[std::size_t(rng() % words.size())];
 		for (auto &q : wide) {
 			auto const &word = words[std::size_t(rng() % words.size())];
-			q.assign(word.begin(), word.begin() + std::ptrdiff_t(500 + std::size_t(rng() % 3)));
+			// Words have 501 to 520 symbols; clamp so a 502-symbol request stays in range.
+			auto const length = (std::min)(word.size(), 500 + std::size_t(rng() % 3));
+			q.assign(word.begin(), word.begin() + std::ptrdiff_t(length));
 		}
 		return {std::move(words), {{"2e4 misses", std::move(miss)}, {"2e4 unique hits", std::move(unique)}, {"2e4 wide", std::move(wide)}}};
 	}
@@ -404,6 +406,21 @@ namespace {
 			q.assign(word.begin(), word.begin() + std::ptrdiff_t(20 + std::size_t(rng() % 31)));
 		}
 		return {std::move(words), {{"2e4 queries", std::move(queries)}}};
+	}
+
+	/** @brief The build-layout and PR workloads, including whole-word char queries, in seed order. */
+	template<typename F>
+	void for_each_production_shape(F const &run) {
+		std::mt19937_64 rng(2);
+		{
+			auto s = char_shape(rng);
+			std::vector<std::vector<char>> whole(500'000);
+			for (auto &q : whole) q = s.words[std::size_t(rng() % s.words.size())];
+			s.streams.emplace_back("5e5 whole words", std::move(whole));
+			std::invoke(run, "char 1e6 words", s);
+		}
+		std::invoke(run, "uint64 prefix500 2e4 words", uint64_shape(rng));
+		std::invoke(run, "tokens 2e4x50", token_shape(rng));
 	}
 }
 
@@ -520,7 +537,6 @@ TEST_CASE("sorted_dictionary build layout, LCP descent and linear scan", "[sorte
 	using atl::experimental::sorted_dictionary_by_inplace_build;
 	using atl::experimental::sorted_dictionary_by_parts_build;
 	using atl::experimental::sorted_dictionary_options;
-	std::mt19937_64 rng(2);
 
 	auto const contend = [&]<std::totally_ordered Symbol>(std::string const &name, dictionary_shape<Symbol> const &s) {
 		auto const &words = s.words;
@@ -577,13 +593,27 @@ TEST_CASE("sorted_dictionary build layout, LCP descent and linear scan", "[sorte
 		}
 	};
 
-	{
-		auto s = char_shape(rng);
-		std::vector<std::vector<char>> whole(500'000);
-		for (auto &q : whole) q = s.words[std::size_t(rng() % s.words.size())];
-		s.streams.emplace_back("5e5 whole words", std::move(whole));
-		contend.template operator()<char>("char 1e6 words", s);
-	}
-	contend.template operator()<uint64>("uint64 prefix500 2e4 words", uint64_shape(rng));
-	contend.template operator()<std::string>("tokens 2e4x50", token_shape(rng));
+	for_each_production_shape(contend);
+}
+
+TEST_CASE("sorted_dictionary production", "[.][pr]") {
+	for_each_production_shape([]<std::totally_ordered Symbol>(std::string const &name, dictionary_shape<Symbol> const &s) {
+		auto const &words = s.words;
+		atl::sorted_dictionary const reference(words);
+		// Keep a library-only oracle check outside the timed region.
+		auto const &probe = s.streams.front().second.front();
+		REQUIRE(reference.prefix_interval(probe) == brute_interval(words, probe));
+
+		measure(name + " | build sorted_dictionary library", [&] { return atl::sorted_dictionary(words).size(); });
+		for (auto const &[stream_name, stream] : s.streams) {
+			measure(name + " " + stream_name + " | sorted_dictionary library", [&] {
+				uint64 total = 0;
+				for (auto const &q : stream) {
+					auto const [begin, end] = reference.prefix_interval(q);
+					total += end - begin;
+				}
+				return total;
+			});
+		}
+	});
 }
