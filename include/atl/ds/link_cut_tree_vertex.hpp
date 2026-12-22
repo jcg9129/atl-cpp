@@ -1319,7 +1319,7 @@ namespace atl {
 			 *        values on the edge tier). The root is unchanged.
 			 * @pre u and v connected (asserted) @complexity amortized O(log n)
 			 */
-			constexpr void apply(uint32 u, uint32 v, tag_type const &f)
+			constexpr void apply(uint32 u, uint32 v, tag_type const f)
 				requires has_tags
 			{
 				check_vertex(u);

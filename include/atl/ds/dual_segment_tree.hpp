@@ -133,7 +133,7 @@ namespace atl {
 		 * @pre `l <= r <= size()`
 		 * @complexity O(log n)
 		 */
-		constexpr void apply(std::size_t l, std::size_t r, Tag const &f) {
+		constexpr void apply(std::size_t l, std::size_t r, Tag const f) {
 			atl_assert(l <= r && r <= n_);
 			if (l == r) return;
 			if constexpr (!is_commutative) descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
@@ -147,7 +147,7 @@ namespace atl {
 		 * @pre `i < size()`
 		 * @complexity O(log n)
 		 */
-		constexpr void apply(std::size_t i, Tag const &f) {
+		constexpr void apply(std::size_t i, Tag const f) {
 			atl_assert(i < n_);
 			std::size_t const k = leaf(i);
 			if constexpr (!is_commutative) push_to_leaf(k);

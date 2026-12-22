@@ -28,8 +28,8 @@ Costs assume constant-time algebra and fill calls.
 |---|---|---|
 | `constexpr dynamic_lazy_segment_tree()` | empty, value-initialized identities and callables; every type must be default-initializable | O(1) |
 | `constexpr dynamic_lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{}, Compose compose = Compose{}, Fill fill = Fill{})` | initialize implicit defaults with `fill` | O(1) |
-| `constexpr void apply(std::size_t l, std::size_t r, Tag const& f)` | tag every element in `[l, r)` | O(log n) time and new nodes |
-| `constexpr void apply(std::size_t i, Tag const& f)` | tag one element | O(log n) time and new nodes |
+| `constexpr void apply(std::size_t l, std::size_t r, Tag f)` | tag every element in `[l, r)` | O(log n) time and new nodes |
+| `constexpr void apply(std::size_t i, Tag f)` | tag one element | O(log n) time and new nodes |
 | `constexpr void set(std::size_t i, Value x)` | assign one element | O(log n) time and new nodes |
 | `constexpr Value fold(std::size_t l, std::size_t r) const` | ordered fold, identity if empty | O(log n), no allocation |
 | `constexpr Value const& fold() const` | whole-domain fold | O(1) |
@@ -44,6 +44,11 @@ Memory is O(q log n) after q mutations. Child ids are 32-bit. `fold()` returns
 a pool reference that may become invalid after mutation or assignment. All
 operations are constexpr when their value, tag and callable types support
 constant evaluation.
+
+`apply` takes its tag by value before propagation, allocation, or mutation, so
+a tag may refer to the aggregate returned by `fold()`. Leaves apply tags directly
+to their values and never retain pending tags; assigning a leaf cannot leave
+obsolete tag compositions behind.
 
 ## Preconditions
 

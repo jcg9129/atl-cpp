@@ -48,7 +48,7 @@ callable; reference wrappers can refer to non-const callables.
 | `T const& at(std::size_t i) const` | untagged tier, reference to value |
 | `T at(std::size_t i) const` | tagged tier, current value |
 | `T fold(std::size_t l, std::size_t r) const` / `T fold() const` | ordered range / whole fold; identity for an empty range |
-| `void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> const& f)` | apply one tag to `[l, r)` |
+| `void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> f)` | apply one tag to `[l, r)` |
 | `void reverse(std::size_t l, std::size_t r)` | reversible tier; reverse `[l, r)` |
 | `std::size_t max_right(std::size_t l, Pred pred)` | largest r with `pred(fold(l, r))` |
 | `treap_sequence split(std::size_t i)` | retain `[0, i)`, return the suffix on the same pool |
@@ -103,6 +103,8 @@ tags, while retaining the slots for reuse. If an optional reset throws, its
 exception is suppressed and that object remains in its slot until reuse or pool destruction.
 
 Logarithmic bounds assume independent random priorities and inputs independent of the seed. Worst-case depth is linear; structural recursion can consume linear stack space.
+
+`apply` takes one tag snapshot by value before splitting or modifying its range.
 
 ## Preconditions
 

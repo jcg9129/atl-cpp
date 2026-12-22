@@ -37,7 +37,7 @@ All operations are constexpr when their element and callable operations permit.
 | `T pop(heap_id heap)` | remove and return top; O(log n) amortized |
 | `void meld(heap_id into, heap_id from)` | transfer from into into, leaving from empty; self-meld is a no-op; O(1) |
 | `void release(heap_id heap)` | empty heap and recycle every node; O(n), O(1) extra space |
-| `void add_to_all(heap_id heap, tag_type const& shift)` | shift existing elements, lazy tier only; O(1) |
+| `void add_to_all(heap_id heap, tag_type shift)` | shift existing elements, lazy tier only; O(1) |
 | `T const& value(handle x) const` | live element, handles only; O(1) |
 | `void promote(heap_id heap, handle x, T value)` | improve priority, handles only; O(1) actual plus later pop costs |
 | `T erase(heap_id heap, handle x)` | remove live element, handles only; O(log n) amortized |
@@ -53,6 +53,9 @@ Two-pass pairing gives logarithmic amortized pop. Promote has constant actual
 cost; its deferred restructuring is charged to subsequent pops. The pool size
 is bounded by peak live elements and keeps storage for recycled values until
 reuse or destruction. Heap directory storage is O(heap_count).
+
+`add_to_all` takes its shift by value before changing the heap, so
+`heap.add_to_all(id, heap.top(id))` uses the original top value for every element.
 
 ## Preconditions
 

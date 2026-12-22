@@ -162,6 +162,15 @@ namespace atl {
 		/** @brief An empty universe: every rank is 0. Requires a default-initializable comparator. */
 		constexpr coordinate_compression() = default;
 
+		/** @brief Build from a range with the identity projection. Copying this specialization preserves its comparator. */
+		template<std::ranges::input_range R>
+			requires(!std::same_as<std::remove_cvref_t<R>, coordinate_compression>)
+				 && std::invocable<std::identity &, atl::detail::forwarded_element_t<R>>
+				 && requires { static_cast<T>(std::declval<atl::detail::forwarded_element_t<R>>()); }
+				 && requires { Compare{}; } && std::is_constructible_v<Compare, Compare &&>
+		constexpr explicit coordinate_compression(R &&values)
+			: coordinate_compression(std::forward<R>(values), std::identity{}, Compare{}) {}
+
 		/**
 		 * @brief Build the universe from @p values, each seen through @p proj (as
 		 *        in the std::ranges algorithms); duplicates are dropped. Elements
@@ -176,10 +185,10 @@ namespace atl {
 		 * @complexity O(n log n)
 		 */
 		template<std::ranges::input_range R, typename Proj = std::identity>
-			requires std::invocable<Proj &, detail::forwarded_element_t<R>>
-				  && requires { static_cast<T>(std::invoke(std::declval<Proj &>(), std::declval<detail::forwarded_element_t<R>>())); }
+			requires std::invocable<Proj &, atl::detail::forwarded_element_t<R>>
+				  && requires { static_cast<T>(std::invoke(std::declval<Proj &>(), std::declval<atl::detail::forwarded_element_t<R>>())); }
 				  && std::is_constructible_v<Compare, Compare &&>
-		constexpr explicit coordinate_compression(R &&values, Proj proj = {}, Compare comp = {}) : comp_(std::move(comp)) {
+		constexpr explicit coordinate_compression(R &&values, Proj proj, Compare comp = {}) : comp_(std::move(comp)) {
 			if constexpr (std::ranges::sized_range<R>) values_.reserve(std::ranges::size(values));
 			for (auto &&e : values) values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e)))));
 			std::ranges::sort(values_, std::reference_wrapper<Compare const>{comp_});
@@ -302,8 +311,8 @@ namespace atl {
 			return it != values_.end() && !comp_(x, *it);
 		}
 
-		/** @brief The @p i-th distinct value (inverse of @ref rank). @pre `i < size()` */
-		constexpr T const &operator[](std::size_t i) const {
+		/** @brief The @p i-th distinct value (inverse of @ref rank), as a const reference except for the vector Boolean const-reference type. @pre `i < size()` */
+		constexpr typename std::vector<T>::const_reference operator[](std::size_t i) const {
 			atl_assert(i < values_.size());
 			return values_[i];
 		}

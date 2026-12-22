@@ -671,7 +671,7 @@ namespace atl {
 		 * @brief Apply tag @p f to every vertex value in v's tree.
 		 * @pre `v < size()` (asserted) @complexity expected O(log n)
 		 */
-		constexpr void component_apply(uint32 v, tag_type const &f)
+		constexpr void component_apply(uint32 v, tag_type const f)
 			requires has_tags
 		{
 			check_vertex(v);
@@ -704,7 +704,7 @@ namespace atl {
 		 * @pre `v, parent < size()`, v - parent is an edge (asserted)
 		 * @complexity expected O(log n) plus a hash lookup
 		 */
-		constexpr void subtree_apply(uint32 v, uint32 parent, tag_type const &f)
+		constexpr void subtree_apply(uint32 v, uint32 parent, tag_type const f)
 			requires has_tags
 		{
 			check_vertex(v);

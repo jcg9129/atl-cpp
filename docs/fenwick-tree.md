@@ -75,6 +75,11 @@ Deduce `T` and `Dim` without spelling the class template arguments:
 | `make_binary_indexed_tree_from<Op = std::plus<>>(Range&& values, Sizes... sizes)` → tree | build from a flat row-major range; `Dim` is the number of `sizes` |
 | `make_binary_indexed_tree_from<Op>(Identity identity, Range&& values, Sizes... sizes)` → tree | the same two builds for any other operation: the identity comes first (`make_binary_indexed_tree_from<std::multiplies<>>(1LL, values)`) |
 
+The `make_binary_indexed_tree_from` factories always interpret their range as
+initial values, including `std::array<std::size_t, 1>{7}`: this builds one cell
+containing 7. Direct construction from `std::array<std::size_t, Dim>` continues
+to interpret that array as a shape.
+
 Class-template-argument deduction guides are also provided, so
 `atl::binary_indexed_tree(std::vector<std::vector<int>>{…})` deduces `<int, 2>`.
 

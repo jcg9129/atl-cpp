@@ -848,7 +848,7 @@ namespace atl {
 		 */
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
-		void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> const &f) {
+		void apply(std::size_t l, std::size_t r, std::type_identity_t<FArg> const f) {
 			atl_assert(pool_ && l <= r && r <= size());
 			if (l == r) return;
 			parts pieces(*this);

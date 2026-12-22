@@ -1805,7 +1805,7 @@ namespace atl {
 			 *        the edge tier its vertex and edge nodes). The root is unchanged.
 			 * @pre u and v connected (asserted) @complexity amortized O(log n)
 			 */
-			constexpr void apply(uint32 u, uint32 v, tag_type const &f)
+			constexpr void apply(uint32 u, uint32 v, tag_type const f)
 				requires has_tags
 			{
 				check_vertex(u);
@@ -1829,7 +1829,7 @@ namespace atl {
 			}
 
 			/** @brief Apply tag @p f to every value in v's subtree under the current root. @complexity amortized O(log n) */
-			constexpr void subtree_apply(uint32 v, tag_type const &f)
+			constexpr void subtree_apply(uint32 v, tag_type const f)
 				requires has_tags
 			{
 				check_vertex(v);
@@ -1843,7 +1843,7 @@ namespace atl {
 			 * @brief Apply tag @p f to every value on v's side of the edge {v, p}.
 			 * @pre {v, p} is an edge (asserted) @complexity amortized O(log n)
 			 */
-			constexpr void subtree_apply(uint32 v, uint32 p, tag_type const &f)
+			constexpr void subtree_apply(uint32 v, uint32 p, tag_type const f)
 				requires has_tags
 			{
 				auto const [x, y, saved_root] = locate_edge_side(v, p);
@@ -1865,7 +1865,7 @@ namespace atl {
 			}
 
 			/** @brief Apply tag @p f to every value in v's tree. @complexity amortized O(log n) */
-			constexpr void component_apply(uint32 v, tag_type const &f)
+			constexpr void component_apply(uint32 v, tag_type const f)
 				requires has_tags
 			{
 				check_vertex(v);

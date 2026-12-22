@@ -49,8 +49,8 @@ compile error; spell the class arguments explicitly if intended). Owned rvalue r
 
 | function | description | complexity |
 |---|---|---|
-| `apply(std::size_t l, std::size_t r, Tag const& f)` | apply tag `f` to every element of `[l, r)` | O(log n) |
-| `apply(std::size_t i, Tag const& f)` | apply tag `f` to the single element at `i` | O(log n) |
+| `apply(std::size_t l, std::size_t r, Tag f)` | apply tag `f` to every element of `[l, r)` | O(log n) |
+| `apply(std::size_t i, Tag f)` | apply tag `f` to the single element at `i` | O(log n) |
 | `fold(std::size_t l, std::size_t r)` → `Value` | fold of `[l, r)`, or `identity` if empty | O(log n) |
 | `fold()` → `Value const&` | fold of the whole range (always current), by reference | O(1) |
 | `set(std::size_t i, Value x)` | assign `x` to position `i` | O(log n) |
@@ -90,6 +90,9 @@ affine functions. This keeps the cache update independent of the number of
 covered nodes.
 Keep such state a pure cache: results must depend only on the arguments, or the
 tree's folds become order-dependent.
+
+`apply` takes its tag by value before propagation or mutation, so a tag may
+refer to a value returned by `fold()` or `at()`.
 
 ## Preconditions
 

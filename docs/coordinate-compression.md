@@ -17,6 +17,10 @@ Expected stdout:
 
 ## API
 
+Copy construction preserves the stored comparator and coordinate ordering, including
+when the source is a non-const lvalue. An explicit projection still rebuilds a
+universe from another compression object.
+
 ```cpp
 template<std::movable T, typename Compare = std::ranges::less>
     requires std::strict_weak_order<Compare const&, T const&, T const&>
@@ -44,12 +48,13 @@ references cannot construct stored values; owning rvalues can donate them.
 
 | function | description | complexity |
 |---|---|---|
-| `coordinate_compression(R&& values, Proj proj = {}, Compare comp = {})` | build from a range, each element seen through `proj`; duplicates dropped; elements are moved only out of an owning rvalue range (never through a borrowed range or a view such as `views::filter`, whose source stays intact) and `proj` is checked against the element as forwarded | O(n log n) |
+| `coordinate_compression(R&& values)` | build from a range with the identity projection and default comparator; excludes this same compression specialization so copying preserves state | O(n log n) |
+| `coordinate_compression(R&& values, Proj proj, Compare comp = {})` | build from a range, each element seen through `proj`; duplicates dropped; elements are moved only out of an owning rvalue range (never through a borrowed range or a view such as `views::filter`, whose source stays intact) and `proj` is checked against the element as forwarded | O(n log n) |
 | `rank(T const& x)` → `std::size_t` | number of distinct values before `x` — the compressed index of `x` if present; lower-bound semantics if absent | O(log n) |
 | `ranks(R&& queries)` → `std::vector<uint32>` | the `rank` of every query, in order; forward ranges with `q >= ceil(size()/64)` detect sortedness during a merge walk; at a descent, keep prefix ranks and sort and merge only the suffix for eligible trivially copyable query values, or search the suffix otherwise; smaller batches and non-forward inputs use binary searches | O(q + n) sorted; O(q log q + n) sort-merge; otherwise O(q log n) |
 | `coordinate_compression(sorted_unique_t, std::vector<T> universe, Compare comp = {})` | adopt an already strictly increasing universe, no sort (order asserted) | O(1) |
 | `rank_upper(T const& x)` → `std::size_t` | number of distinct values not after `x` — exclusive end for an *inclusive* right endpoint, no `rank(x + 1)` overflow trap | O(log n) |
-| `operator[](std::size_t i)` → `T const&` | the `i`-th distinct value (inverse of `rank`) | O(1) |
+| `operator[](std::size_t i)` → `std::vector<T>::const_reference` | the `i`-th distinct value (inverse of `rank`) | O(1) |
 | `contains(T const& x)` → `bool` | whether `x` is in the universe | O(log n) |
 | `size()` / `empty()` | number of distinct values / emptiness | O(1) |
 | `begin()` / `end()` | iterate the distinct values in order | — |
@@ -74,7 +79,9 @@ projected-value cast without requiring a comparator.
 
 \verbinclude coordinate-compression/move-only.out
 
-Iterators are read-only; `operator[]` returns a reference. `size`, `empty`, `begin` and `end` are
+Iterators are read-only; `operator[]` returns `T const&` except for `T = bool`,
+where it returns `std::vector<bool>::const_reference` (a Boolean value or
+read-only proxy, depending on the standard library). `size`, `empty`, `begin` and `end` are
 `const noexcept`. Constructors invalidate any previous storage on assignment;
 queries preserve references and iterators.
 

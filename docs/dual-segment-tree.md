@@ -63,8 +63,8 @@ argument deduction picks that mode from the leading `atl::commutative_tags`.
 
 | function | description | complexity |
 |---|---|---|
-| `apply(std::size_t l, std::size_t r, Tag const& f)` | apply tag `f` to every element of `[l, r)` | O(log n) |
-| `apply(std::size_t i, Tag const& f)` | apply tag `f` to the single element at `i` | O(log n) |
+| `apply(std::size_t l, std::size_t r, Tag f)` | apply tag `f` to every element of `[l, r)` | O(log n) |
+| `apply(std::size_t i, Tag f)` | apply tag `f` to the single element at `i` | O(log n) |
 | `at(std::size_t i)` → `Value` | the value at `i` — **`const` and write-free**: path tags are folded on the fly, never settled | O(log n) |
 | `set(std::size_t i, Value x)` | assign `x` to position `i` (settles the path tags first) | O(log n) |
 | `values()` → `std::vector<Value>` | every element with its pending tags folded in, by one top-down pass composing each node's tag into its children's — `const`, nothing settled; use it instead of `n` calls to `at` to read everything back | O(n) |
@@ -92,6 +92,8 @@ auto v = st.at(i);  // unchanged: folds the path tags
 skips the root-to-leaf push; `at`, `set` and `values()` are unchanged. Commutativity
 is a documented precondition only: nothing checks it, and a non-commuting algebra
 in this mode returns wrong values. The default mode (`TagOrder = void`) preserves composition order.
+
+`apply` takes one tag snapshot by value at the public entry point.
 
 ## Preconditions
 

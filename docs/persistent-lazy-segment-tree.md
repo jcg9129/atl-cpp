@@ -63,7 +63,7 @@ Each version-returning member also has an rvalue (`&&`) overload that moves the 
 
 | function | description | new nodes |
 |---|---|---|
-| `apply(l, r, Tag const& f)` → version | tag `f` applied to `[l, r)` | O(log n) |
+| `apply(l, r, Tag f)` → version | tag `f` applied to `[l, r)` | O(log n) |
 | `set(i, Value x)` → version | element `i` replaced | O(log n) |
 | `update(i, f)` → version | element `i` replaced by `f(current)` in one descent (`f` invoked on `Value const &`, result convertible to `Value`) | O(log n) |
 | `copy_range(source, l, r)` → version | this version outside `[l, r)`, `source`'s values inside; both must share an arena | O(log n) |
@@ -105,6 +105,8 @@ geometrically.
 The fill and range constructors take O(n) time. `apply`, `set` and `update`
 take O(log n) time and create O(log n) new nodes. `copy_range`, `fold(l, r)`
 and `at(i)` take O(log n) time; `fold()` takes O(1) time.
+
+Both `apply` overloads take one tag snapshot by value before allocating nodes.
 
 ## Preconditions
 

@@ -239,6 +239,9 @@ Every parent-array overload requires
 Weighted overloads also require an input range of weights whose references
 can construct `Value`.
 
+Path `apply`, both `subtree_apply` overloads, and `component_apply` take one tag
+snapshot by value before exposing or modifying the affected tree.
+
 ## Preconditions
 
 Asserted (`-DATL_ASSERT`): ids in range (`n < 2^31`, `2^30` on the edge

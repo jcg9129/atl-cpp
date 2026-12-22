@@ -50,7 +50,7 @@ callable; reference wrappers can refer to non-const callables.
 | `T const& at(std::size_t i)` | untagged tier, reference to value |
 | `T at(std::size_t i)` | tagged tier, current value |
 | `T fold(std::size_t l, std::size_t r)` / `T fold() const` | ordered range / whole fold; identity for an empty range |
-| `void apply(std::size_t l, std::size_t r, FArg const& f)` | apply one tag to `[l, r)` |
+| `void apply(std::size_t l, std::size_t r, FArg f)` | apply one tag to `[l, r)` |
 | `void reverse(std::size_t l, std::size_t r)` | reversible tier; reverse `[l, r)` |
 | `std::size_t max_right(std::size_t l, Pred pred)` | largest r with `pred(fold(l, r))` |
 | `splay_sequence split(std::size_t i)` | retain `[0, i)`, return the suffix on the same pool |
@@ -92,6 +92,8 @@ Costs assume constant-time payload operations. Reversal stores a flag and,
 with folds, one additional aggregate per node. Tags add one `F` per node.
 
 The logarithmic bound is amortized; one access can be linear. Traversal, copying, balanced construction and recycling use explicit stacks or parent pointers, avoiding recursive call-stack growth. Prepending is O(1) apart from amortized allocation; appending repeatedly is O(1) amortized per append.
+
+`apply` takes one tag snapshot by value before isolating or modifying its range.
 
 ## Preconditions
 
