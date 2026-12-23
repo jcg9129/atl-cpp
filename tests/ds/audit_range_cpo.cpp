@@ -135,7 +135,7 @@ namespace {
 	static_assert(prvalue_materialization());
 
 	/** @brief An idempotent fold usable by sparse tables and additive lazy actions. */
-	constexpr auto maximum = [](int a, int b) { return (std::max)(a, b); };
+	constexpr auto max_of = [](int a, int b) { return (std::max)(a, b); };
 
 	/** @brief Check CPO traversal during constant evaluation, including nested ranges. */
 	constexpr bool constexpr_ranges() {
@@ -164,7 +164,7 @@ TEMPLATE_TEST_CASE("audit: constructors traverse ADL-only ranges", "[audit][rang
 	atl::binary_indexed_tree nested(rows);
 	CHECK(nested.prefix_fold(2, 3) == 12);
 
-	atl::sparse_table sparse(values, maximum);
+	atl::sparse_table sparse(values, max_of);
 	CHECK(sparse.fold(0, 3) == 3);
 	atl::disjoint_sparse_table disjoint(values, std::plus<int>{});
 	CHECK(disjoint.fold(0, 3) == 6);
@@ -177,7 +177,7 @@ TEMPLATE_TEST_CASE("audit: constructors traverse ADL-only ranges", "[audit][rang
 
 	atl::segment_tree segment(values, 0, std::plus<int>{});
 	CHECK(segment.fold() == 6);
-	atl::lazy_segment_tree lazy(values, 0, 0, maximum, std::plus<int>{}, std::plus<int>{});
+	atl::lazy_segment_tree lazy(values, 0, 0, max_of, std::plus<int>{}, std::plus<int>{});
 	CHECK(lazy.fold() == 3);
 	CHECK(lazy.at(1) == 2);
 	atl::dual_segment_tree dual(values, 0, std::plus<int>{}, std::plus<int>{});
@@ -196,7 +196,7 @@ TEMPLATE_TEST_CASE("audit: constructors traverse ADL-only ranges", "[audit][rang
 	CHECK(std::ranges::equal(fixed, values));
 	atl::persistent_segment_tree persistent(values, 0, std::plus<int>{});
 	CHECK(persistent.fold(0, 3) == 6);
-	atl::persistent_lazy_segment_tree persistent_lazy(values, 0, 0, maximum, std::plus<int>{}, std::plus<int>{});
+	atl::persistent_lazy_segment_tree persistent_lazy(values, 0, 0, max_of, std::plus<int>{}, std::plus<int>{});
 	CHECK(persistent_lazy.fold(0, 3) == 3);
 	CHECK(persistent_lazy.at(1) == 2);
 	atl::persistent_heap heap(values);
