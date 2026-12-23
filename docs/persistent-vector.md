@@ -17,6 +17,8 @@ A growable persistent indexed sequence with concat, slice and insertion. The ful
 | `T` | element type |
 | `Radix` | trie branching factor, a power of two from 2 through 65536, inclusive (default 16) |
 
+`bool` is not supported for `T` in `persistent_vector` or its internal `detail::rrb_tree_pool`; use `uint8` or a small struct instead.
+
 ### Member functions
 
 The following table covers both variants unless marked otherwise. Bounds assume a fixed radix except where shown.

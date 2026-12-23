@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/hash_table.hpp>
 #include <atl/ds/detail/heterogeneous_key.hpp>
@@ -37,7 +38,7 @@ namespace atl {
 	 * @tparam Eq   Key equality.
 	 */
 	template<typename Key, typename Hash = hash<Key>, typename Eq = std::equal_to<>>
-		requires std::default_initializable<Key> && std::copyable<Key> && detail::nothrow_hasher_for<Hash, Key>
+		requires atl::detail::not_bool_storage<Key> && std::default_initializable<Key> && std::copyable<Key> && detail::nothrow_hasher_for<Hash, Key>
 			  && detail::key_eq_for<Eq, Key> && std::default_initializable<Hash>
 			  && std::default_initializable<Eq>
 	class flat_hash_set {

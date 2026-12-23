@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
@@ -37,6 +38,7 @@ namespace atl {
 	 *      table size must fit vector<T>::max_size() (asserted before multiplication).
 	 */
 	template<std::copyable T, binary_operation<T> Op>
+		requires atl::detail::not_bool_storage<T>
 	class sparse_table {
 		[[no_unique_address]] Op op_;
 		std::vector<T> table_; // Fixed row stride avoids per-level offset lookup.
@@ -132,6 +134,7 @@ namespace atl {
 	 *      must fit vector<T>::max_size() (asserted before multiplication).
 	 */
 	template<std::copyable T, binary_operation<T> Op>
+		requires atl::detail::not_bool_storage<T>
 	class disjoint_sparse_table {
 		[[no_unique_address]] Op op_;
 		std::vector<T> table_; // Fixed row stride avoids per-level offset lookup.

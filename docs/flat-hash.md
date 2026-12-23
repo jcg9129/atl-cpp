@@ -26,6 +26,8 @@ The header `<atl/utils/hash_seed.hpp>` provides the shared seed and mixing primi
 
 ## API
 
+`bool` is not supported for `Key` in `flat_hash_set` or `Slot` in its internal `detail::hash_table`; use `uint8` or a small struct instead.
+
 ```cpp
 template<typename Key, typename Hash = hash<Key>, typename Eq = std::equal_to<>>
     requires std::default_initializable<Key> && std::copyable<Key>

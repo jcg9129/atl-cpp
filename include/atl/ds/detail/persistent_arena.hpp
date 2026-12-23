@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -28,6 +29,7 @@ namespace atl::detail {
 	 * not).
 	 */
 	template<std::move_constructible Node>
+		requires atl::detail::not_bool_storage<Node>
 	class persistent_arena {
 		friend struct atl::detail::persistent_arena_test_access;
 		std::vector<Node> nodes_;

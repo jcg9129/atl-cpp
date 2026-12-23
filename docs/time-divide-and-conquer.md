@@ -59,6 +59,8 @@ template<typename Structure>
 `every_time` returns true, and `default_restore` returns the member-pointer rollback
 policy or `by_copy`. `by_copy_t` has `explicit by_copy_t() = default;`.
 
+`bool` is not supported for `Structure` in copy mode (including internal `detail::copy_frames`); use `uint8` or a small struct instead.
+
 | parameter | meaning |
 |---|---|
 | `structure` | the state with no items; rollback mode returns it to that state, copy mode never inserts into it |

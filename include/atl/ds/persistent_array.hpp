@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/config.hpp>
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
@@ -31,7 +32,7 @@ namespace atl {
 		 * update logic, so those are left to the derived pool.
 		 */
 		template<std::semiregular T, std::size_t Radix, std::movable Leaf, std::movable Branch>
-			requires valid_radix<Radix>
+			requires atl::detail::not_bool_storage<Leaf> && atl::detail::not_bool_storage<Branch> && valid_radix<Radix>
 		struct trie_node_pool {
 			using radix = radix_index<Radix>;
 

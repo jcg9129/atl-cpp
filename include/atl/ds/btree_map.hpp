@@ -33,7 +33,7 @@ namespace atl {
 	 * @tparam Op Associative operation on mapped values (keys for a set), or void to disable folds.
 	 */
 	template<typename Key, typename Value = void, typename Compare = std::ranges::less, typename Op = void>
-		requires(std::strict_weak_order<Compare const &, Key const &, Key const &>
+		requires((!std::is_void_v<Value> || atl::detail::not_bool_storage<Key>) && std::strict_weak_order<Compare const &, Key const &, Key const &>
 				 && (std::is_void_v<Op> || (std::is_void_v<Value> ? binary_operation<Op, Key> : binary_operation<Op, Value>)))
 	class btree_map {
 		static constexpr bool has_value = !std::is_void_v<Value>;

@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/config.hpp>
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
 #include <atl/ds/detail/persistent_pool.hpp>
@@ -77,7 +78,7 @@ namespace atl {
 		 * intervening leaf, preserving the untouched interior.
 		 */
 		template<std::semiregular T, std::size_t Radix>
-			requires valid_radix<Radix>
+			requires atl::detail::not_bool_storage<T> && valid_radix<Radix>
 		struct rrb_tree_pool {
 			using radix = radix_index<Radix>;
 			using handle = version_handle;
@@ -1420,7 +1421,7 @@ namespace atl {
 	 *
 	 */
 	template<std::semiregular T, std::size_t Radix = 16>
-		requires detail::valid_radix<Radix>
+		requires atl::detail::not_bool_storage<T> && detail::valid_radix<Radix>
 	class persistent_vector {
 		friend struct atl::detail::persistent_vector_test_access;
 		using pool = detail::rrb_tree_pool<T, Radix>;

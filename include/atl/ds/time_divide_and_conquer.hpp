@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/flat_hash_map.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -199,7 +200,7 @@ namespace atl {
 	 * @tparam Mode Restoration policy. @tparam Structure State restored by the policy.
 	 */
 	template<typename Mode, typename Structure>
-	concept restore_mode = (std::same_as<Mode, by_copy_t> && std::copyable<Structure>) || (detail::is_by_rollback<Mode> && requires(Mode &m, Structure &s) {
+	concept restore_mode = (std::same_as<Mode, by_copy_t> && atl::detail::not_bool_storage<Structure> && std::copyable<Structure>) || (detail::is_by_rollback<Mode> && requires(Mode &m, Structure &s) {
 							   requires std::move_constructible<detail::rollback_token_t<decltype(m.save), Structure>>;
 							   std::invoke(m.restore, s, std::invoke(m.save, s));
 						   });
@@ -266,6 +267,7 @@ namespace atl {
 		 *        reuses their capacity instead of reallocating per node.
 		 */
 		template<std::copyable Structure>
+			requires atl::detail::not_bool_storage<Structure>
 		class copy_frames {
 			Structure &root_;
 			std::vector<Structure> copies_;

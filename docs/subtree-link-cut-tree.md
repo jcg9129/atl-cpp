@@ -25,6 +25,8 @@ The header `<atl/ds/subtree_link_cut_tree_core.hpp>` provides the tree implement
 
 ## API
 
+The internal columnar `detail::subtree_link_cut_tree_impl` does not support `bool` for `Value`; use `uint8` or a small struct instead.
+
 ```cpp
 template<std::copyable Value, binary_operation<Value> Op, inverse_operation<Value> Inverse>
     requires (std::is_void_v<Value> || std::default_initializable<Value>)

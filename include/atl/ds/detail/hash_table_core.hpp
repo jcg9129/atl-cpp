@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -100,7 +101,7 @@ namespace atl::detail {
 	 * @tparam Eq    Key equality.
 	 */
 	template<typename Slot, typename Key, typename KeyOf, nothrow_hasher_for<Key> Hash, key_eq_for<Key> Eq>
-		requires std::default_initializable<Slot> && std::movable<Slot> && std::default_initializable<KeyOf>
+		requires atl::detail::not_bool_storage<Slot> && std::default_initializable<Slot> && std::movable<Slot> && std::default_initializable<KeyOf>
 			  && std::default_initializable<Hash> && std::default_initializable<Eq>
 			  && std::copyable<Key>
 			  && requires(KeyOf const &key_of, Slot &slot, Slot const &const_slot) {

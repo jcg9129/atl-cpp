@@ -85,6 +85,7 @@ namespace atl {
 				 typename FoldOrder, typename Inverse = void>
 			requires link_cut_algebra<Value, Op, Tag, Mapping, Compose, FoldOrder, void> && (std::is_void_v<Value> || std::default_initializable<Value>) && (std::is_void_v<Tag> || std::default_initializable<Tag>)
 				  && link_cut_subtree_algebra<Value, Tag, FoldOrder, Inverse>
+				  && (!std::same_as<Layout, splay_layout_columnar> || (atl::detail::not_bool_storage<Value> && atl::detail::not_bool_storage<Tag>))
 		struct link_cut_store {
 			static constexpr bool has_value = !std::is_void_v<Value>;
 			static constexpr bool has_tags = !std::is_void_v<Tag>;
@@ -575,6 +576,7 @@ namespace atl {
 				 typename Mapping, typename Compose, typename FoldOrder, typename ValuePlacement, typename Inverse = void>
 			requires link_cut_algebra<Value, Op, Tag, Mapping, Compose, FoldOrder, ValuePlacement> && (std::is_void_v<Value> || std::default_initializable<Value>) && (std::is_void_v<Tag> || std::default_initializable<Tag>)
 				  && link_cut_subtree_algebra<Value, Tag, FoldOrder, Inverse> && (std::is_void_v<Inverse> || std::is_void_v<ValuePlacement>)
+				  && (!std::same_as<Layout, splay_layout_columnar> || (atl::detail::not_bool_storage<Value> && atl::detail::not_bool_storage<Tag>))
 				  && link_cut_engine_for<Engine, link_cut_store<Layout, IsSized, Value, Op, Tag, Mapping, Compose, FoldOrder, Inverse>>
 		class link_cut_tree_impl {
 		protected:

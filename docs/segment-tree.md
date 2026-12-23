@@ -43,6 +43,8 @@ class segment_tree;
   function pointer, lambda). Stored `[[no_unique_address]]`, so a stateless `Op` is free.
 - `value_type` = `T`, `size_type` = `std::size_t`.
 
+`bool` is not supported for `T`; use `uint8` or a small struct instead.
+
 **Constructors.** Class-template-argument deduction fills in `T` (from `identity`) and
 `Op` (from `op`), so the class arguments are never spelled.
 

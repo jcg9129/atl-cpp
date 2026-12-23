@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/segment_tree_base.hpp>
 #include <atl/types/algebraic.hpp>
@@ -27,6 +28,7 @@ namespace atl {
 	 *            function pointer, lambda), enforced by @ref atl::binary_operation.
 	 */
 	template<std::copyable T, binary_operation<T> Op>
+		requires atl::detail::not_bool_storage<T>
 	class segment_tree : detail::segment_tree_base<T> {
 		using base = detail::segment_tree_base<T>;
 		using base::build;

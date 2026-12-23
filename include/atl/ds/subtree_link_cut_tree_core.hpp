@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/splay_layout.hpp>
 #include <atl/ds/link_cut_tree_vertex.hpp>
@@ -25,6 +26,7 @@ namespace atl {
 		 */
 		template<splay_layout Layout, std::copyable Value, binary_operation<Value> Op, inverse_operation<Value> Inverse>
 			requires(std::is_void_v<Value> || std::default_initializable<Value>)
+				 && (!std::same_as<Layout, splay_layout_columnar> || atl::detail::not_bool_storage<Value>)
 		class subtree_link_cut_tree_impl
 			: link_cut_tree_impl<splay_engine, Layout, true, false, Value, Op, void, void, void, commutative_fold_t, void, Inverse> {
 			using base = link_cut_tree_impl<splay_engine, Layout, true, false, Value, Op, void, void, void, commutative_fold_t, void,

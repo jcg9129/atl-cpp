@@ -781,3 +781,95 @@ TEST_CASE("functional graph: nonassignable operations are rejected before move a
 	STATIC_REQUIRE(functional_refix3::admitted<std::plus<int>>);
 	STATIC_REQUIRE(std::is_move_assignable_v<g::detail::functional_graph_walk_engine<int, std::plus<int>, false>>);
 }
+
+namespace {
+	/** @brief Independent walk oracle using the finite (vertex, bool fold) state space. */
+	template<typename Operation>
+	constexpr g::functional_graph_walk_result<bool> bool_walk_oracle(std::vector<uint32> const &successors,
+																	 std::vector<bool> const &values, uint32 start, uint64 steps, bool identity, Operation operation) {
+		std::vector<std::size_t> seen(2 * successors.size(), (std::numeric_limits<std::size_t>::max)());
+		std::vector<g::functional_graph_walk_result<bool>> states;
+		bool fold = identity;
+		uint32 vertex = start;
+		while (true) {
+			if (states.size() == steps) return {vertex, fold};
+			auto &first = seen[2 * std::size_t(vertex) + std::size_t(fold)];
+			if (first != (std::numeric_limits<std::size_t>::max)())
+				return states[first + std::size_t((steps - first) % (states.size() - first))];
+			first = states.size();
+			states.push_back({vertex, fold});
+			fold = operation(fold, values[vertex]);
+			vertex = successors[vertex];
+		}
+	}
+
+	/** @brief Verify bool boundaries against state enumeration, including tails, rotations and huge laps. */
+	template<typename Operation>
+	constexpr bool check_bool_walks(bool identity, Operation operation) {
+		std::vector<uint32> const successors{1, 2, 0, 4, 2, 4, 5, 7, 7, 8};
+		std::vector<bool> const values{true, false, true, true, false, true, false, false, true, true};
+		g::functional_graph_walk_index<bool, Operation> const index(successors, values, identity, operation);
+		e::functional_graph_walk_index_by_chain_prefix<bool, Operation> const prefix(successors, values, identity, operation);
+		e::functional_graph_walk_index_by_lifting<bool, Operation> const lifting(successors, values, identity, operation);
+		std::vector<g::functional_graph_successor_query> queries;
+		for (uint32 start = 0; start < successors.size(); ++start) {
+			for (uint64 steps = 0; steps <= 32; ++steps) queries.push_back({start, steps});
+			queries.push_back({start, g::maximum_functional_graph_steps});
+			queries.push_back({start, g::maximum_functional_graph_steps - 1});
+		}
+		auto const batch = e::functional_graph_walks_by_reverse_dfs(successors, values, queries, identity, operation);
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			auto const [start, steps] = queries[i];
+			auto const expected = bool_walk_oracle(successors, values, start, steps, identity, operation);
+			for (auto const &actual : {index.walk(start, steps), prefix.walk(start, steps), lifting.walk(start, steps), batch[i]})
+				if (actual.vertex != expected.vertex || actual.fold != expected.fold) return false;
+		}
+		return true;
+	}
+
+	/** @brief Operation whose result needs conversion and whose mutable operands are forbidden. */
+	struct bool_xor_const {
+		/** @brief Bool-convertible result, distinct from the stored slot. */
+		struct result {
+			bool value; ///< Computed parity.
+
+			/** @brief Convert parity at the public bool boundary. */
+			constexpr operator bool() const { return value; }
+		};
+
+		/** @brief Compute parity from the documented const bool operands. */
+		constexpr result operator()(bool const &left, bool const &right) const { return {left != right}; }
+
+		/** @brief Reject accidental dispatch to mutable operands. */
+		result operator()(bool &, bool &) const = delete;
+	};
+
+	/** @brief Small constant-evaluation check for every bool walk API. */
+	constexpr bool constexpr_bool_walks() {
+		std::array<uint32, 4> const successors{1, 2, 0, 2};
+		std::array<bool, 4> const values{true, false, true, true};
+		std::array<g::functional_graph_successor_query, 3> const queries{{{3, 0}, {3, 4}, {3, g::maximum_functional_graph_steps}}};
+		g::functional_graph_walk_index<bool, bool_xor_const> const index(successors, values, false, {});
+		e::functional_graph_walk_index_by_chain_prefix<bool, bool_xor_const> const prefix(successors, values, false, {});
+		e::functional_graph_walk_index_by_lifting<bool, bool_xor_const> const lifting(successors, values, false, {});
+		auto const batch = e::functional_graph_walks_by_reverse_dfs(successors, values, queries, false, bool_xor_const{});
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			auto const [start, steps] = queries[i];
+			auto const expected = index.walk(start, steps);
+			for (auto const &actual : {prefix.walk(start, steps), lifting.walk(start, steps), batch[i]})
+				if (actual.vertex != expected.vertex || actual.fold != expected.fold) return false;
+		}
+		return !index.walk(3, 0).fold && index.walk(3, 4).fold;
+	}
+
+	static_assert(constexpr_bool_walks());
+	static_assert(std::same_as<atl::detail::bool_storage_t<uint32>, uint32>);
+}
+
+TEST_CASE("functional graph bool walks retain bool results across all engines", "[graph][functional_graph][bool]") {
+	REQUIRE(check_bool_walks(false, std::not_equal_to<bool>{}));
+	REQUIRE(check_bool_walks(true, std::equal_to<bool>{}));
+	REQUIRE(check_bool_walks(false, std::logical_or<bool>{}));
+	REQUIRE(check_bool_walks(true, std::logical_and<bool>{}));
+	REQUIRE(check_bool_walks(false, bool_xor_const{}));
+}
