@@ -10,10 +10,10 @@ namespace atl::detail {
 		constexpr bool_storage() = default;
 
 		/** @brief Store a boolean value. */
-		constexpr bool_storage(bool initial) noexcept : value(initial) {}
+		constexpr bool_storage(bool initial) noexcept : value(initial) {} // NOLINT(google-explicit-constructor): a bool converts, as in a vector<bool>
 
 		/** @brief Read the stored bool without a vector proxy. */
-		[[nodiscard]] constexpr operator bool const &() const noexcept { return value; }
+		[[nodiscard]] constexpr operator bool const &() const noexcept { return value; } // NOLINT(google-explicit-constructor): reads as a bool
 	};
 
 	/** @brief Substitute an ordinary slot only for bool; leave every other type unchanged. */
