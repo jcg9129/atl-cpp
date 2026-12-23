@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
@@ -113,29 +114,46 @@ namespace atl {
 			: pool_(std::move(shared)), root_(root) {}
 
 		/** @brief `set` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_segment_tree set_in(std::shared_ptr<pool> shared, std::size_t i, T x) const {
-			atl_assert(i < shared->n);
-			auto const next = shared->rebuild(root_, 0, shared->n, i, [&x](T const &) { return std::move(x); });
+		static persistent_segment_tree set_in(std::shared_ptr<pool> shared, uint32 root, std::size_t i, T x) {
+			atl_assert(root != 0 && i < shared->n);
+			auto const next = shared->rebuild(root, 0, shared->n, i, [&x](T const &) { return std::move(x); });
 			return {std::move(shared), next};
 		}
 
 		/** @brief `update` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
 		template<update_function<T> Update>
-		persistent_segment_tree update_in(std::shared_ptr<pool> shared, std::size_t i, Update &&f) const {
-			atl_assert(i < shared->n);
-			auto const next = shared->rebuild(root_, 0, shared->n, i, f);
+		static persistent_segment_tree update_in(std::shared_ptr<pool> shared, uint32 root, std::size_t i, Update &&f) {
+			atl_assert(root != 0 && i < shared->n);
+			auto const next = shared->rebuild(root, 0, shared->n, i, f);
 			return {std::move(shared), next};
 		}
 
 		/** @brief `copy_range` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_segment_tree copy_range_in(std::shared_ptr<pool> shared, persistent_segment_tree const &source, std::size_t l, std::size_t r) const {
-			atl_assert(shared == source.pool_ && l <= r && r <= shared->n);
-			if (l == r) return {std::move(shared), root_};
-			auto const next = shared->copy_range(root_, source.root_, 0, shared->n, l, r);
+		static persistent_segment_tree copy_range_in(std::shared_ptr<pool> shared, uint32 root, persistent_segment_tree const &source, std::size_t l, std::size_t r) {
+			atl_assert(l <= r && r <= (root == 0 ? 0 : shared->n));
+			if (l == r) return {std::move(shared), root};
+			atl_assert(shared == source.pool_ && r <= source.size());
+			auto const next = shared->copy_range(root, source.root_, 0, shared->n, l, r);
 			return {std::move(shared), next};
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_segment_tree(persistent_segment_tree const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_segment_tree &operator=(persistent_segment_tree const &) = default;
+
+		/** @brief Transfer this version, sharing the pool to keep configuration in the empty source. @note Not constexpr (runtime pool ownership). */
+		persistent_segment_tree(persistent_segment_tree &&other) noexcept : pool_(other.pool_), root_(atl::detail::take_and_reset(other.root_)) {}
+
+		/** @brief Transfer this version, keeping configuration in the source; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_segment_tree &operator=(persistent_segment_tree &&other) noexcept {
+			if (this != std::addressof(other)) pool_ = other.pool_;
+			atl::detail::move_and_reset(root_, other.root_);
+
+			return *this;
+		}
+
 		/** @brief Element type. */
 		using value_type = T;
 		/** @brief Type of element counts and positions. */
@@ -183,7 +201,7 @@ namespace atl {
 		}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
-		std::size_t size() const noexcept { return pool_->n; }
+		std::size_t size() const noexcept { return root_ == 0 ? 0 : pool_->n; }
 
 		/** @brief Whether this version contains no elements. @complexity O(1) */
 		bool empty() const noexcept { return size() == 0; }
@@ -192,11 +210,11 @@ namespace atl {
 		 * @brief The version with element @p i replaced by @p x.
 		 * @pre `i < size()` @complexity O(log n) time and new nodes
 		 */
-		[[nodiscard]] persistent_segment_tree set(std::size_t i, T x) const & { return set_in(pool_, i, std::move(x)); }
+		[[nodiscard]] persistent_segment_tree set(std::size_t i, T x) const & { return set_in(pool_, root_, i, std::move(x)); }
 
-		/** @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).set(...)` is the cheap linear idiom. The moved-from tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).set(...)` is the cheap linear idiom. The consumed tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_segment_tree set(std::size_t i, T x) && {
-			return set_in(std::move(pool_), i, std::move(x));
+			return set_in(std::move(pool_), atl::detail::take_and_reset(root_), i, std::move(x));
 		}
 
 		/**
@@ -205,28 +223,31 @@ namespace atl {
 		 * @pre `i < size()` @complexity O(log n) time and new nodes
 		 */
 		template<update_function<T> Update>
-		[[nodiscard]] persistent_segment_tree update(std::size_t i, Update &&f) const & { return update_in(pool_, i, std::forward<Update>(f)); }
+		[[nodiscard]] persistent_segment_tree update(std::size_t i, Update &&f) const & { return update_in(pool_, root_, i, std::forward<Update>(f)); }
 
-		/** @brief `update` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).update(...)` is the cheap linear idiom. The moved-from tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `update` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).update(...)` is the cheap linear idiom. The consumed tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		template<update_function<T> Update>
 		[[nodiscard]] persistent_segment_tree update(std::size_t i, Update &&f) && {
-			return update_in(std::move(pool_), i, std::forward<Update>(f));
+			return update_in(std::move(pool_), atl::detail::take_and_reset(root_), i, std::forward<Update>(f));
 		}
 
 		/**
 		 * @brief The version equal to this one outside `[l, r)` and to @p source
 		 *        inside — "paste `[l, r)` from another version". Subtrees fully
 		 *        inside (or outside) are adopted whole, so this is O(log n).
-		 * @pre Both versions share one arena (derived from the same origin) and
-		 *      `l <= r <= size()`.
+		 * @pre `l <= r <= size()`; a non-empty range requires both versions to
+		 *      share one arena (derived from the same origin).
 		 * @complexity O(log n) time and new nodes
 		 */
-		[[nodiscard]] persistent_segment_tree copy_range(persistent_segment_tree const &source, std::size_t l, std::size_t r) const & { return copy_range_in(pool_, source, l, r); }
+		[[nodiscard]] persistent_segment_tree copy_range(persistent_segment_tree const &source, std::size_t l, std::size_t r) const & { return copy_range_in(pool_, root_, source, l, r); }
 
-		/** @brief `copy_range` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).copy_range(...)` is the cheap linear idiom. The moved-from tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `copy_range` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `t = std::move(t).copy_range(...)` is the cheap linear idiom. The consumed tree may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_segment_tree copy_range(persistent_segment_tree const &source, std::size_t l, std::size_t r) && {
-			if (&source == this) return copy_range_in(pool_, source, l, r);
-			return copy_range_in(std::move(pool_), source, l, r);
+			if (std::addressof(source) == this) {
+				atl_assert(l <= r && r <= size());
+				return {std::move(pool_), atl::detail::take_and_reset(root_)};
+			}
+			return copy_range_in(std::move(pool_), atl::detail::take_and_reset(root_), source, l, r);
 		}
 
 		/**
@@ -241,7 +262,7 @@ namespace atl {
 		}
 
 		/** @brief Fold of the whole range `[0, size())`. @complexity O(1) */
-		[[nodiscard]] T fold() const { return empty() ? pool_->identity : pool_->nodes[root_].aggregate; }
+		[[nodiscard]] T fold() const { return root_ != 0 ? pool_->nodes[root_].aggregate : pool_->identity; }
 
 		/**
 		 * @brief The value at position @p i, by value: the arena is shared by every

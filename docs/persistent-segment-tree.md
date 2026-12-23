@@ -29,9 +29,12 @@ T and Op; this value must be a valid identity before folding it.
 | `std::size_t size() const noexcept`, `bool empty() const noexcept` | O(1) |
 | `std::size_t arena_size() const noexcept`, `void reserve(std::size_t ops)` | node footprint, capacity hint in mutations |
 
+Move construction and assignment leave the source empty while sharing its pool,
+so its configured identities and callables are kept, including on self-move.
+
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
-overloads: the latter consumes the handle; the moved-from object may only be
+overloads: the latter consumes the handle; the consumed object may only be
 destroyed or assigned to. Allocation failure propagates an exception; mutations
 are not transactional if allocation, element operations or callables throw.
 
@@ -45,7 +48,7 @@ relocate the entire shared arena and is a capacity hint.
 ## Preconditions
 
 Asserted under `ATL_ASSERT`: i < size, l <= r <= size; both versions share a
-pool for range copy/descent; nonempty descent; n <= 2^31; available uint32 ids;
+pool for nonempty range copy/descent; nonempty descent; n <= 2^31; available uint32 ids;
 reserve products fit std::size_t. Op's monoid laws and user arithmetic bounds are
 documented only. Choose is invoked as an lvalue and may keep search state.
 It must choose the side containing the desired result; descent itself enforces

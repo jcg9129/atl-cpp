@@ -78,8 +78,8 @@ The mutators are `[[nodiscard]]` — they return the new version rather than mut
 
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
-overloads: the latter consumes the handle; the moved-from object may only be
-destroyed or assigned to. Allocation failure propagates an exception; mutations
+overloads: the latter consumes the handle; the moved-from object is valid, empty
+and reusable. Allocation failure propagates an exception; mutations
 are not transactional if allocation, element operations or callables throw.
 
 ## Complexity

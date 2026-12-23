@@ -36,8 +36,7 @@ namespace atl {
 	 * Sequences derived from one origin (via `split` / copies) share a node
 	 * pool; each handle owns its nodes (destruction recycles them). `concat`
 	 * requires the shared pool. Copying is a deep amortized O(n) rebuild — use `split` /
-	 * moves for the cheap paths. A moved-from handle is empty and supports
-	 * destruction, assignment, clear, size and empty. Priorities are seeded per process (see `atl::set_hash_seed`), expected bounds assume inputs independent of the seed; worst-case depth is linear.
+	 * moves for the cheap paths. Priorities are seeded per process (see `atl::set_hash_seed`), expected bounds assume inputs independent of the seed; worst-case depth is linear.
 	 *
 	 * @note References returned by `at` point into the shared pool's node
 	 *       storage: any call that allocates a node (`insert`, `push_back`,
@@ -564,8 +563,8 @@ namespace atl {
 		}
 
 		/** @brief From initial values (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
-		template<std::ranges::sized_range R>
-			requires(!has_op && std::ranges::input_range<R> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
+		template<typename R>
+			requires(!std::derived_from<std::remove_cvref_t<R>, treap_sequence>) && std::ranges::sized_range<R> && (!has_op && std::ranges::input_range<R> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		explicit treap_sequence(R &&values) : pool_(std::make_shared<pool>()) {
 			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
 		}
@@ -632,11 +631,11 @@ namespace atl {
 		}
 
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
-		treap_sequence(treap_sequence &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
+		treap_sequence(treap_sequence &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
 		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity amortized O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence &operator=(treap_sequence const &o) {
-			if (this != &o) {
+			if (this != std::addressof(o)) {
 				treap_sequence copy(o);
 				std::swap(pool_, copy.pool_);
 				std::swap(root_, copy.root_);
@@ -646,11 +645,13 @@ namespace atl {
 
 		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence &operator=(treap_sequence &&o) noexcept {
-			if (this != &o) {
+			if (this != std::addressof(o)) {
 				if (pool_) pool_->recycle(root_);
-				pool_ = std::move(o.pool_);
+				pool_ = o.pool_;
 				root_ = o.root_;
 				o.root_ = 0;
+			} else {
+				clear();
 			}
 			return *this;
 		}
@@ -920,7 +921,7 @@ namespace atl {
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void concat(treap_sequence &&other) {
-			atl_assert(this != &other && pool_ && other.pool_ == pool_);
+			atl_assert(this != std::addressof(other) && pool_ && other.pool_ == pool_);
 			parts pieces(*this);
 			pieces.middle = std::exchange(other.root_, 0);
 			pieces.join();

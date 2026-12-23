@@ -110,8 +110,7 @@ needs segment length. A search predicate accepts a prefix of the growing
 folds. Callback arithmetic must remain representable; callbacks must not
 mutate related handles during traversal. Returned references are invalidated
 by erasing their node or reallocating their pool, including via a sibling.
-A moved-from handle supports destruction, assignment, clear and size/empty;
-other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations.
+Callable/allocation exceptions propagate from non-noexcept operations.
 Mutations provide no transactional rollback guarantee.
 
 ## Exceptions

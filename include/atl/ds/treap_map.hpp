@@ -500,11 +500,11 @@ namespace atl {
 		}
 
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
-		treap_map(treap_map &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
+		treap_map(treap_map &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
 		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map &operator=(treap_map const &o) {
-			if (this != &o) {
+			if (this != std::addressof(o)) {
 				treap_map copy(o);
 				std::swap(pool_, copy.pool_);
 				std::swap(root_, copy.root_);
@@ -514,11 +514,13 @@ namespace atl {
 
 		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map &operator=(treap_map &&o) noexcept {
-			if (this != &o) {
+			if (this != std::addressof(o)) {
 				if (pool_) pool_->recycle(root_);
-				pool_ = std::move(o.pool_);
+				pool_ = o.pool_;
 				root_ = o.root_;
 				o.root_ = 0;
+			} else {
+				clear();
 			}
 			return *this;
 		}
@@ -863,7 +865,7 @@ namespace atl {
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void merge_union(treap_map &&other) {
-			atl_assert(this != &other && pool_ && other.pool_ == pool_);
+			atl_assert(this != std::addressof(other) && pool_ && other.pool_ == pool_);
 			if constexpr (!has_op && std::is_nothrow_copy_constructible_v<Key>
 						  && std::is_nothrow_invocable_r_v<bool, Compare const &, Key const &, Key const &>
 						  && (!has_value || std::is_nothrow_move_assignable_v<Value>)) {

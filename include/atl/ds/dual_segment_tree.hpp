@@ -1,12 +1,15 @@
 #pragma once
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/segment_tree_base.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/utils/assert.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -76,6 +79,30 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr dual_segment_tree(dual_segment_tree const &) = default;
+		/** @brief Copy the container state. */
+		constexpr dual_segment_tree &operator=(dual_segment_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr dual_segment_tree(dual_segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dual_segment_tree::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dual_segment_tree::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dual_segment_tree::tag_identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&dual_segment_tree::mapping_>> && atl::detail::keep_constructible<atl::detail::member_type<&dual_segment_tree::compose_>> && atl::detail::keep_constructible<atl::detail::member_type<&dual_segment_tree::tag_identity_>>)
+			: base(std::move(other)), mapping_(atl::detail::keep_or_move(other.mapping_)), compose_(atl::detail::keep_or_move(other.compose_)), tag_identity_(atl::detail::keep_or_move(other.tag_identity_)), values_(atl::detail::take_and_reset(other.values_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr dual_segment_tree &operator=(dual_segment_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dual_segment_tree::mapping_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dual_segment_tree::compose_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dual_segment_tree::tag_identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&dual_segment_tree::mapping_>> && atl::detail::keep_assignable<atl::detail::member_type<&dual_segment_tree::compose_>> && atl::detail::keep_assignable<atl::detail::member_type<&dual_segment_tree::tag_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				mapping_ = atl::detail::keep_or_move_for_assign(other.mapping_);
+				compose_ = atl::detail::keep_or_move_for_assign(other.compose_);
+				tag_identity_ = atl::detail::keep_or_move_for_assign(other.tag_identity_);
+			}
+			base::operator=(std::move(other));
+			atl::detail::move_and_reset(values_, other.values_);
+			return *this;
+		}
+
 		/** @brief Stored element or aggregate type. */
 		using value_type = Value;
 		/** @brief Range action type. */

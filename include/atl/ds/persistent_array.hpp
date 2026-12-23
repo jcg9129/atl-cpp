@@ -1,6 +1,9 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
+#include <atl/ds/detail/persistent_pool.hpp>
 #include <atl/ds/detail/radix.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -187,8 +190,9 @@ namespace atl {
 
 		std::shared_ptr<pool> pool_;
 		uint32 root_ = 0;
+		std::size_t size_ = 0;
 
-		persistent_array(std::shared_ptr<pool> shared, uint32 root) : pool_(std::move(shared)), root_(root) {}
+		persistent_array(std::shared_ptr<pool> shared, uint32 root) : pool_(std::move(shared)), root_(root), size_(pool_->size) {}
 
 		persistent_array set_in(std::shared_ptr<pool> shared, std::size_t index, T value) const {
 			atl_assert(index < shared->size);
@@ -197,6 +201,36 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_array(persistent_array const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_array &operator=(persistent_array const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_array(persistent_array &&other) noexcept : pool_(std::move(other.pool_)), root_(atl::detail::take_and_reset(other.root_)), size_(atl::detail::take_and_reset(other.size_)) {}
+
+	private:
+		/** @brief Self-move result (valid and empty), kept off the move-assignment fast path. */
+		ATL_COLD_NOINLINE void become_empty() noexcept {
+			pool_.reset();
+			root_ = {};
+			size_ = {};
+		}
+
+	public:
+		/** @brief Transfer this version; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_array &operator=(persistent_array &&other) noexcept {
+			if (this == std::addressof(other)) [[unlikely]] {
+				become_empty();
+				return *this;
+			}
+			pool_ = std::move(other.pool_);
+			root_ = atl::detail::take_and_reset(other.root_);
+			size_ = atl::detail::take_and_reset(other.size_);
+
+			return *this;
+		}
+
 		/** @brief An empty array.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
@@ -211,9 +245,10 @@ namespace atl {
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		template<std::ranges::sized_range Range>
-			requires std::ranges::input_range<Range> && std::convertible_to<detail::forwarded_element_t<Range>, T>
+			requires(!std::same_as<std::remove_cvref_t<Range>, persistent_array>) && std::ranges::input_range<Range> && std::convertible_to<detail::forwarded_element_t<Range>, T>
 		explicit persistent_array(Range &&values) : pool_(std::make_shared<pool>()) {
 			root_ = pool_->build(std::forward<Range>(values));
+			size_ = pool_->size;
 		}
 
 		/**
@@ -227,7 +262,7 @@ namespace atl {
 
 		/** @brief Number of elements in every version of this family.
 		 * @note Not constexpr (shared_ptr access). */
-		std::size_t size() const noexcept { return pool_->size; }
+		std::size_t size() const noexcept { return size_; }
 
 		/** @brief Whether this version has no elements.
 		 * @note Not constexpr (shared_ptr access). */
@@ -263,8 +298,8 @@ namespace atl {
 
 			friend class persistent_array;
 
-			iterator(pool const *p, uint32 root, std::size_t index) : pool_(p), root_(root), index_(index) {
-				if (index_ < pool_->size) leaf_ = pool_->leaf_at(root_, index_).value.data();
+			iterator(pool const *p, uint32 root, std::size_t index, std::size_t size) : pool_(p), root_(root), index_(index) {
+				if (index_ < size) leaf_ = pool_->leaf_at(root_, index_).value.data();
 			}
 
 		public:
@@ -320,14 +355,14 @@ namespace atl {
 		 * @complexity O(1 + log_Radix n)
 		 * @note Not constexpr (shared_ptr access and pool lookup).
 		 */
-		[[nodiscard]] iterator begin() const { return iterator(pool_.get(), root_, 0); }
+		[[nodiscard]] iterator begin() const { return iterator(pool_.get(), root_, 0, size_); }
 
 		/** @brief Past the last element.
 		 * @return Iterator at index size().
 		 * @complexity O(1)
 		 * @note Not constexpr (shared_ptr access).
 		 */
-		[[nodiscard]] iterator end() const { return iterator(pool_.get(), root_, size()); }
+		[[nodiscard]] iterator end() const { return iterator(pool_.get(), root_, size_, size_); }
 
 		/**
 		 * @brief The version with element `index` replaced by `value`.
@@ -344,7 +379,7 @@ namespace atl {
 
 		/**
 		 * @brief `set` consuming this version: the pool is moved, not copied (no atomic
-		 *        refcount traffic), so `a = std::move(a).set(i, x)` is the cheap linear idiom. The moved-from array may only be destroyed or assigned to.
+		 *        refcount traffic), so `a = std::move(a).set(i, x)` is the cheap linear idiom. The moved-from array is valid, empty and reusable.
 		 * @param index Element index.
 		 * @param value Replacement value.
 		 * @pre `index < size()` (asserted).
@@ -353,7 +388,8 @@ namespace atl {
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		[[nodiscard]] persistent_array set(std::size_t index, T value) && {
-			return set_in(std::move(pool_), index, std::move(value));
+			auto source = std::move(*this);
+			return source.set_in(std::move(source.pool_), index, std::move(value));
 		}
 
 		/** @brief Reserve arena capacity for `updates` further set()s.
@@ -363,7 +399,10 @@ namespace atl {
 		 * @complexity Linear in existing node storage if relocation occurs.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
-		void reserve(std::size_t updates) { pool_->reserve(updates); }
+		void reserve(std::size_t updates) {
+			atl::detail::ensure_persistent_pool(pool_);
+			pool_->reserve(updates);
+		}
 	};
 
 	/** @brief Deduce the element type from a sized input range. @tparam Range Source range. */
@@ -502,9 +541,10 @@ namespace atl {
 		std::shared_ptr<pool> pool_;
 		uint32 root_ = 0;
 		int32 version_ = 0;
+		std::size_t size_ = 0;
 
 		semi_persistent_array(std::shared_ptr<pool> shared, uint32 root, int32 version)
-			: pool_(std::move(shared)), root_(root), version_(version) {}
+			: pool_(std::move(shared)), root_(root), version_(version), size_(pool_->size) {}
 
 		semi_persistent_array set_in(std::shared_ptr<pool> shared, std::size_t index, T value) const {
 			atl_assert(index < shared->size);
@@ -514,6 +554,38 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		semi_persistent_array(semi_persistent_array const &) = default;
+		/** @brief Copy this version's state. */
+		semi_persistent_array &operator=(semi_persistent_array const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		semi_persistent_array(semi_persistent_array &&other) noexcept : pool_(std::move(other.pool_)), root_(atl::detail::take_and_reset(other.root_)), version_(atl::detail::take_and_reset(other.version_)), size_(atl::detail::take_and_reset(other.size_)) {}
+
+	private:
+		/** @brief Self-move result (valid and empty), kept off the move-assignment fast path. */
+		ATL_COLD_NOINLINE void become_empty() noexcept {
+			pool_.reset();
+			root_ = {};
+			size_ = {};
+			version_ = {};
+		}
+
+	public:
+		/** @brief Transfer this version; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		semi_persistent_array &operator=(semi_persistent_array &&other) noexcept {
+			if (this == std::addressof(other)) [[unlikely]] {
+				become_empty();
+				return *this;
+			}
+			pool_ = std::move(other.pool_);
+			root_ = atl::detail::take_and_reset(other.root_);
+			size_ = atl::detail::take_and_reset(other.size_);
+			version_ = atl::detail::take_and_reset(other.version_);
+
+			return *this;
+		}
+
 		/** @brief An empty array.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
@@ -528,9 +600,10 @@ namespace atl {
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		template<std::ranges::sized_range Range>
-			requires std::ranges::input_range<Range> && std::convertible_to<detail::forwarded_element_t<Range>, T>
+			requires(!std::same_as<std::remove_cvref_t<Range>, semi_persistent_array>) && std::ranges::input_range<Range> && std::convertible_to<detail::forwarded_element_t<Range>, T>
 		explicit semi_persistent_array(Range &&values) : pool_(std::make_shared<pool>()) {
 			root_ = pool_->build(std::forward<Range>(values));
+			size_ = pool_->size;
 		}
 
 		/**
@@ -545,7 +618,7 @@ namespace atl {
 
 		/** @brief Number of elements in every version of this family.
 		 * @note Not constexpr (shared_ptr access). */
-		std::size_t size() const noexcept { return pool_->size; }
+		std::size_t size() const noexcept { return size_; }
 
 		/** @brief Whether this version has no elements.
 		 * @note Not constexpr (shared_ptr access). */
@@ -579,7 +652,7 @@ namespace atl {
 		}
 
 		/**
-		 * @brief `set` consuming this version: the pool is moved, not copied. The moved-from array may only be destroyed or assigned to.
+		 * @brief `set` consuming this version: the pool is moved, not copied. The moved-from array is valid, empty and reusable.
 		 * @pre This must be the newest version (partial persistence).
 		 * @param index Element index.
 		 * @param value Replacement value.
@@ -589,7 +662,8 @@ namespace atl {
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		[[nodiscard]] semi_persistent_array set(std::size_t index, T value) && {
-			return set_in(std::move(pool_), index, std::move(value));
+			auto source = std::move(*this);
+			return source.set_in(std::move(source.pool_), index, std::move(value));
 		}
 
 		/** @brief Reserve arena capacity for `updates` further set()s.
@@ -599,7 +673,10 @@ namespace atl {
 		 * @complexity Linear in existing node storage if relocation occurs.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
-		void reserve(std::size_t updates) { pool_->reserve(updates); }
+		void reserve(std::size_t updates) {
+			atl::detail::ensure_persistent_pool(pool_);
+			pool_->reserve(updates);
+		}
 	};
 
 	/** @brief Deduce the element type from a sized input range. @tparam Range Source range. */

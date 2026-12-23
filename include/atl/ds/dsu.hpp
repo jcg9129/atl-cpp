@@ -1,8 +1,10 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,23 @@ namespace atl {
 		std::size_t count_ = 0;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr dsu(dsu const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr dsu &operator=(dsu const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr dsu(dsu &&other) noexcept
+			: parent_or_size_(atl::detail::take_and_reset(other.parent_or_size_)), count_(atl::detail::take_and_reset(other.count_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr dsu &operator=(dsu &&other) noexcept {
+			atl::detail::move_and_reset(parent_or_size_, other.parent_or_size_);
+			atl::detail::move_and_reset(count_, other.count_);
+			return *this;
+		}
+
 		/** @brief An empty DSU (0 elements). */
 		dsu() = default;
 

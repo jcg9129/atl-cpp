@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -7,7 +8,9 @@
 #include <concepts>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -40,6 +43,29 @@ namespace atl {
 		std::size_t n_ = 0;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr sparse_table(sparse_table const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr sparse_table &operator=(sparse_table const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr sparse_table(sparse_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&sparse_table::op_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&sparse_table::op_>>)
+			: op_(atl::detail::keep_or_move(other.op_)), table_(atl::detail::take_and_reset(other.table_)), n_(atl::detail::take_and_reset(other.n_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr sparse_table &operator=(sparse_table &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&sparse_table::op_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&sparse_table::op_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+			}
+			atl::detail::move_and_reset(table_, other.table_);
+			atl::detail::move_and_reset(n_, other.n_);
+			return *this;
+		}
+
 		/** @brief Construct an empty table; no folds are valid. */
 		constexpr sparse_table() = default;
 
@@ -112,6 +138,29 @@ namespace atl {
 		std::size_t n_ = 0;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr disjoint_sparse_table(disjoint_sparse_table const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr disjoint_sparse_table &operator=(disjoint_sparse_table const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr disjoint_sparse_table(disjoint_sparse_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&disjoint_sparse_table::op_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&disjoint_sparse_table::op_>>)
+			: op_(atl::detail::keep_or_move(other.op_)), table_(atl::detail::take_and_reset(other.table_)), n_(atl::detail::take_and_reset(other.n_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr disjoint_sparse_table &operator=(disjoint_sparse_table &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&disjoint_sparse_table::op_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&disjoint_sparse_table::op_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+			}
+			atl::detail::move_and_reset(table_, other.table_);
+			atl::detail::move_and_reset(n_, other.n_);
+			return *this;
+		}
+
 		/** @brief Construct an empty table; no folds are valid. */
 		constexpr disjoint_sparse_table() = default;
 

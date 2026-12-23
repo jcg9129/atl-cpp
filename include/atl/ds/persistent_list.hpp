@@ -1,6 +1,8 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
+#include <atl/ds/detail/persistent_pool.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <array>
@@ -185,34 +187,56 @@ namespace atl {
 		using pool = detail::skew_list_pool<T>;
 		std::shared_ptr<pool> pool_;
 		uint32 head_ = 0;
-		std::size_t size_ = 0;
+		uint32 size_ = 0;
 
 		/** @brief Wraps head cell @p head of a list of @p size elements living in @p shared. */
 		persistent_list(std::shared_ptr<pool> shared, uint32 head, std::size_t size)
-			: pool_(std::move(shared)), head_(head), size_(size) {}
+			: pool_(std::move(shared)), head_(head), size_(uint32(size)) {}
 
 		/** @brief `push_front` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_list push_front_in(std::shared_ptr<pool> shared, T value) const {
-			atl_assert(size_ < (std::numeric_limits<uint32>::max)());
-			uint32 head = shared->push_front(head_, std::move(value));
-			return {std::move(shared), head, size_ + 1};
+		static persistent_list push_front_in(std::shared_ptr<pool> shared, uint32 head, std::size_t size, T value) {
+			atl_assert(!shared || size < (std::numeric_limits<uint32>::max)());
+			head = shared ? head : 0;
+			if (head == 0) [[unlikely]] {
+				atl::detail::ensure_persistent_pool(shared);
+				size = 0;
+			}
+			uint32 next = shared->push_front(head, std::move(value));
+			return {std::move(shared), next, size + 1};
 		}
 
 		/** @brief `pop_front` with the pool passed by value. */
-		persistent_list pop_front_in(std::shared_ptr<pool> shared) const {
-			atl_assert(size_ > 0);
-			uint32 head = shared->pop_front(head_);
-			return {std::move(shared), head, size_ - 1};
+		static persistent_list pop_front_in(std::shared_ptr<pool> shared, uint32 head, std::size_t size) {
+			atl_assert(shared && size > 0);
+			uint32 next = shared->pop_front(head);
+			return {std::move(shared), next, size - 1};
 		}
 
 		/** @brief `set` with the pool passed by value. */
-		persistent_list set_in(std::shared_ptr<pool> shared, std::size_t i, T value) const {
-			atl_assert(i < size_);
-			uint32 head = shared->set(head_, uint32(i), std::move(value));
-			return {std::move(shared), head, size_};
+		static persistent_list set_in(std::shared_ptr<pool> shared, uint32 head, std::size_t size, std::size_t i, T value) {
+			atl_assert(shared && i < size);
+			uint32 next = shared->set(head, uint32(i), std::move(value));
+			return {std::move(shared), next, size};
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_list(persistent_list const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_list &operator=(persistent_list const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_list(persistent_list &&) noexcept = default;
+
+		/** @brief Transfer this version; self-move also becomes empty. */
+		persistent_list &operator=(persistent_list &&other) noexcept {
+			pool_.swap(other.pool_);
+			head_ = other.head_;
+			size_ = other.size_;
+			other.pool_.reset();
+			return *this;
+		}
+
 		/** @brief An empty list. */
 		persistent_list() : pool_(std::make_shared<pool>()) {}
 
@@ -221,7 +245,7 @@ namespace atl {
 		 * @complexity O(n)
 		 */
 		template<std::ranges::sized_range Range>
-			requires std::convertible_to<detail::forwarded_element_t<Range>, T>
+			requires(!std::same_as<std::remove_cvref_t<Range>, persistent_list>) && std::convertible_to<detail::forwarded_element_t<Range>, T>
 		explicit persistent_list(Range &&values) : pool_(std::make_shared<pool>()) {
 			atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
 			std::vector<T> buffer;
@@ -230,7 +254,7 @@ namespace atl {
 			for (auto &&v : values)
 				buffer.push_back(static_cast<T>(detail::forward_element<Range>(std::forward<decltype(v)>(v))));
 			for (std::size_t i = buffer.size(); i-- > 0;) head_ = pool_->push_front(head_, std::move(buffer[i]));
-			size_ = buffer.size();
+			size_ = uint32(buffer.size());
 		}
 
 		/**
@@ -240,10 +264,10 @@ namespace atl {
 		explicit persistent_list(std::size_t n, T value = T{}) : persistent_list(std::vector<T>(n, std::move(value))) {}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
-		std::size_t size() const noexcept { return size_; }
+		std::size_t size() const noexcept { return pool_ ? size_ : 0; }
 
 		/** @brief Whether this version contains no elements. @complexity O(1) */
-		bool empty() const noexcept { return size_ == 0; }
+		bool empty() const noexcept { return size() == 0; }
 
 		/**
 		 * @brief Allocation-free forward iterator, front to back: walks the
@@ -313,7 +337,10 @@ namespace atl {
 		};
 
 		/** @brief The front. @complexity O(1) */
-		[[nodiscard]] iterator begin() const { return iterator(pool_.get(), head_, size_); }
+		[[nodiscard]] iterator begin() const {
+			if (!pool_) return {};
+			return iterator(pool_.get(), head_, size_);
+		}
 
 		/** @brief Past the back. @complexity O(1) */
 		[[nodiscard]] iterator end() const { return iterator(pool_.get(), 0, 0); }
@@ -322,14 +349,21 @@ namespace atl {
 		 * @brief Reserve arena room for @p pushes further `push_front`s (on this
 		 *        or any version sharing the arena), so they do not reallocate.
 		 */
-		void reserve(std::size_t pushes) { pool_->reserve(pushes); }
+		void reserve(std::size_t pushes) {
+			if (!pool_) {
+				atl::detail::ensure_persistent_pool(pool_);
+				head_ = 0;
+				size_ = 0;
+			}
+			pool_->reserve(pushes);
+		}
 
 		/**
 		 * @brief The element at `index` (0 is the front / most recently pushed).
 		 * @complexity O(log n)
 		 */
 		[[nodiscard]] T const &operator[](std::size_t i) const {
-			atl_assert(i < size_);
+			atl_assert(i < size());
 			return pool_->at(head_, uint32(i));
 		}
 
@@ -339,7 +373,7 @@ namespace atl {
 		 * @complexity O(1)
 		 */
 		[[nodiscard]] T const &front() const {
-			atl_assert(size_ > 0);
+			atl_assert(!empty());
 			return pool_->front(head_);
 		}
 
@@ -347,15 +381,26 @@ namespace atl {
 		 * @brief The list with `value` prepended at the front.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_list push_front(T value) const & { return push_front_in(pool_, std::move(value)); }
+		[[nodiscard]] persistent_list push_front(T value) const & {
+			if (!pool_) return push_front_in(pool_, 0, 0, std::move(value));
+			atl_assert(size_ < (std::numeric_limits<uint32>::max)());
+			auto shared = pool_;
+			uint32 count = size_;
+			uint32 next = shared->push_front(head_, std::move(value));
+			return {std::move(shared), next, count + 1};
+		}
 
 		/**
 		 * @brief `push_front` consuming this version: the pool is moved, not copied
 		 *        (no atomic refcount traffic), so `v = std::move(v).push_front(x)` is the
-		 *        cheap linear idiom. The moved-from list may only be destroyed or assigned to.
+		 *        cheap linear idiom. The moved-from list is valid, empty and reusable.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_list push_front(T value) && { return push_front_in(std::move(pool_), std::move(value)); }
+		[[nodiscard]] persistent_list push_front(T value) && {
+			auto head = head_;
+			auto size = size_;
+			return push_front_in(std::move(pool_), head, size, std::move(value));
+		}
 
 		/**
 		 * @brief `push_front` of an element constructed in place from `args`.
@@ -364,7 +409,7 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		[[nodiscard]] persistent_list emplace_front(Args &&...args) const & {
-			return push_front_in(pool_, T(std::forward<Args>(args)...));
+			return push_front_in(pool_, head_, size_, T(std::forward<Args>(args)...));
 		}
 
 		/**
@@ -374,7 +419,9 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		[[nodiscard]] persistent_list emplace_front(Args &&...args) && {
-			return push_front_in(std::move(pool_), T(std::forward<Args>(args)...));
+			auto head = head_;
+			auto size = size_;
+			return push_front_in(std::move(pool_), head, size, T(std::forward<Args>(args)...));
 		}
 
 		/**
@@ -382,26 +429,34 @@ namespace atl {
 		 * @pre The list is non-empty.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_list pop_front() const & { return pop_front_in(pool_); }
+		[[nodiscard]] persistent_list pop_front() const & { return pop_front_in(pool_, head_, size_); }
 
 		/**
 		 * @brief `pop_front` consuming this version (see the rvalue `push_front`).
 		 * @pre The list is non-empty.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_list pop_front() && { return pop_front_in(std::move(pool_)); }
+		[[nodiscard]] persistent_list pop_front() && {
+			auto head = head_;
+			auto size = size_;
+			return pop_front_in(std::move(pool_), head, size);
+		}
 
 		/**
 		 * @brief The list with element `index` replaced by `value`.
 		 * @complexity O(log n)
 		 */
-		[[nodiscard]] persistent_list set(std::size_t i, T value) const & { return set_in(pool_, i, std::move(value)); }
+		[[nodiscard]] persistent_list set(std::size_t i, T value) const & { return set_in(pool_, head_, size_, i, std::move(value)); }
 
 		/**
 		 * @brief `set` consuming this version (see the rvalue `push_front`).
 		 * @complexity O(log n)
 		 */
-		[[nodiscard]] persistent_list set(std::size_t i, T value) && { return set_in(std::move(pool_), i, std::move(value)); }
+		[[nodiscard]] persistent_list set(std::size_t i, T value) && {
+			auto head = head_;
+			auto size = size_;
+			return set_in(std::move(pool_), head, size, i, std::move(value));
+		}
 	};
 
 	/** @brief Deduce the element type from a sized range. */

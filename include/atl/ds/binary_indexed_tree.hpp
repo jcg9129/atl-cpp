@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/traits/integral.hpp>
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -204,6 +206,31 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr binary_indexed_tree(binary_indexed_tree const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr binary_indexed_tree &operator=(binary_indexed_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr binary_indexed_tree(binary_indexed_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&binary_indexed_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&binary_indexed_tree::identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&binary_indexed_tree::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&binary_indexed_tree::identity_>>)
+			: sizes_(atl::detail::take_and_reset(other.sizes_)), strides_(atl::detail::take_and_reset(other.strides_)), data_(atl::detail::take_and_reset(other.data_)), op_(atl::detail::keep_or_move(other.op_)), identity_(atl::detail::keep_or_move(other.identity_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr binary_indexed_tree &operator=(binary_indexed_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&binary_indexed_tree::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&binary_indexed_tree::identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&binary_indexed_tree::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&binary_indexed_tree::identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				identity_ = atl::detail::keep_or_move_for_assign(other.identity_);
+			}
+			atl::detail::move_and_reset(sizes_, other.sizes_);
+			atl::detail::move_and_reset(strides_, other.strides_);
+			atl::detail::move_and_reset(data_, other.data_);
+			return *this;
+		}
+
 		// The two sizes constructors assign sizes_ in their bodies: MSVC ARM64 (14.44)
 		// miscompiles the member initializer together with strides_'s default initializer
 		// and init_strides' checked loop, storing 0 as the first extent.

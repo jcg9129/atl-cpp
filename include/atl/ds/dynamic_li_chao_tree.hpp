@@ -1,4 +1,6 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <memory>
 
 /**
  * @file
@@ -65,6 +67,32 @@ namespace atl {
 		requires integral<Coordinate> && envelope_function<Function, Coordinate, Compare>
 	class dynamic_li_chao_tree {
 	public:
+		/** @brief Copy the container state. */
+		constexpr dynamic_li_chao_tree(dynamic_li_chao_tree const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr dynamic_li_chao_tree &operator=(dynamic_li_chao_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr dynamic_li_chao_tree(dynamic_li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::first_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::last_>>)
+			requires(atl::detail::keep_constructible<Compare> && atl::detail::keep_constructible<Coordinate> && atl::detail::keep_constructible<Coordinate>)
+			: comp_(atl::detail::keep_or_move(other.comp_)), nodes_(atl::detail::take_and_reset(other.nodes_)), first_(atl::detail::keep_or_move(other.first_)), last_(atl::detail::keep_or_move(other.last_)), root_(atl::detail::take_and_reset(other.root_)), is_empty_(atl::detail::take_and_reset(other.is_empty_, true)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr dynamic_li_chao_tree &operator=(dynamic_li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dynamic_li_chao_tree::comp_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dynamic_li_chao_tree::first_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dynamic_li_chao_tree::last_>>)
+			requires(atl::detail::keep_assignable<Compare> && atl::detail::keep_assignable<Coordinate> && atl::detail::keep_assignable<Coordinate>)
+		{
+			if (this != std::addressof(other)) {
+				comp_ = atl::detail::keep_or_move_for_assign(other.comp_);
+				first_ = atl::detail::keep_or_move_for_assign(other.first_);
+				last_ = atl::detail::keep_or_move_for_assign(other.last_);
+			}
+			atl::detail::move_and_reset(is_empty_, other.is_empty_, true);
+			atl::detail::move_and_reset(root_, other.root_);
+			atl::detail::move_and_reset(nodes_, other.nodes_);
+			return *this;
+		}
+
 		/** @brief The domain coordinate type. */
 		using coordinate_type = Coordinate;
 		/** @brief The inserted function type. */

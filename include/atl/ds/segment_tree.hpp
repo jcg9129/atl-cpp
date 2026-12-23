@@ -53,6 +53,28 @@ namespace atl {
 		constexpr static bool reuse_ascent_fold = !std::is_scalar_v<T>;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr segment_tree(segment_tree const &) = default;
+		/** @brief Copy the container state. */
+		constexpr segment_tree &operator=(segment_tree const &) = default;
+
+		/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+		constexpr segment_tree(segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree::identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&segment_tree::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&segment_tree::identity_>>)
+			: base(std::move(other)), op_(atl::detail::keep_or_move(other.op_)), identity_(atl::detail::keep_or_move(other.identity_)) {}
+
+		/** @brief Transfer storage; self-move leaves an empty container. */
+		constexpr segment_tree &operator=(segment_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree::identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&segment_tree::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&segment_tree::identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				identity_ = atl::detail::keep_or_move_for_assign(other.identity_);
+			}
+			base::operator=(std::move(other));
+			return *this;
+		}
+
 		/** @brief Stored element or aggregate type. */
 		using value_type = T;
 		/** @brief Type of positions and element counts. */
@@ -130,7 +152,7 @@ namespace atl {
 		}
 
 		/** @brief Fold of the whole range `[0, size())`. @complexity O(1) */
-		[[nodiscard]] constexpr T const &fold() const { return nodes_[1]; }
+		[[nodiscard]] constexpr T const &fold() const { return n_ == 0 ? identity_ : nodes_[1]; }
 
 		/**
 		 * @brief Invoke `f(node_value)` on each of the O(log n) canonical nodes tiling

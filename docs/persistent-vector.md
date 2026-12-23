@@ -50,8 +50,10 @@ Both variants provide these:
 
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
-overloads: the latter consumes the handle; the moved-from object may only be
-destroyed or assigned to. Allocation failure propagates an exception; mutations
+overloads: the latter consumes the handle; the moved-from object is valid, empty
+and reusable. A moved-from or consumed `semi_persistent_vector` belongs to no
+family: each update from it starts a new independent family, so the newest-version
+rule applies only to the results. Allocation failure propagates an exception; mutations
 are not transactional if allocation, element operations or callables throw.
 
 ## Complexity

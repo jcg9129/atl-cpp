@@ -87,8 +87,8 @@ Documented-only: iterators compared with each other must belong to the same
 version (or both be value-initialized); increment/dereference need a valid position.
 Iterators do not own the pool, so a family handle must outlive them. References
 and iterators may be invalidated by `set` **or `reserve` on any shared version**.
-Copy a value out before updating. A moved-from version may only be destroyed or
-assigned to. Concurrent updates require external synchronization.
+Copy a value out before updating. A version consumed by an `&&` overload is
+valid, empty and reusable. Concurrent updates require external synchronization.
 Allocation and element-operation failures propagate; partial updates do not promise
 transactional recovery after a throwing element operation.
 

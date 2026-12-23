@@ -68,10 +68,8 @@ constraints check lvalue invocation and the update's convertible result.
 Copy construction/assignment deep-clones nodes into the source pool. Assignment
 builds a temporary before replacing the destination. Moves
 transfer the handle. Destruction recycles the owned nodes if another handle
-shares the pool. The last handle releases the pool directly. A moved-from handle
-may be destroyed, assigned, cleared or queried for emptiness; operations that
-need its pool require an active handle. These containers are runtime-only
-because their ownership uses `std::shared_ptr`.
+shares the pool. The last handle releases the pool directly. These containers
+are runtime-only because their ownership uses `std::shared_ptr`.
 
 ## Complexity
 

@@ -91,8 +91,8 @@ history. It is a length, not a saved copy: after undoing and making different me
 an old token cannot recover the abandoned branch. With a partially persistent
 backing, only the newest version may be updated; the supplied array asserts this
 when an actual backing update occurs. Shared persistent pools need external
-synchronization for concurrent updates. The moved-from persistent object may only
-be destroyed or assigned to. Allocation failures propagate; rollback restoration
+synchronization for concurrent updates. A persistent object consumed by an `&&`
+overload is valid, empty and reusable. Allocation failures propagate; rollback restoration
 on exceptional exit is not promised.
 
 ## Measured performance

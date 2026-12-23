@@ -1,4 +1,6 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <memory>
 
 #include <atl/ds/detail/aggregate_stack.hpp>
 #include <atl/types/algebraic.hpp>
@@ -25,8 +27,7 @@ namespace atl {
 	 * throw during a mutation.
 	 * @complexity push_back O(1) amortized (vector growth), O(n) worst case; pop_front O(1) amortized, O(n) worst case (the transfer); readers O(1) with at
 	 * most one operation call. Live storage O(n); retained storage O(H + reserved elements) for the largest
-	 * occupancy H so far. Copies are deep, O(n); moves are O(1) container work and leave the source only
-	 * destructible or assignable.
+	 * occupancy H so far. Copies are deep, O(n); moves are O(1) container work and leave the source valid and empty.
 	 * @note A failed allocation throws and leaves the contents unchanged. References from front() and back() are
 	 * valid until the next mutation, reserve, move or assignment of this object.
 	 */
@@ -51,22 +52,34 @@ namespace atl {
 		/** @brief Deep copy, O(n). */
 		constexpr aggregate_queue(aggregate_queue const &) = default;
 
-		/** @brief O(1) container work; the source is left only destructible or assignable. */
-		constexpr aggregate_queue(aggregate_queue &&) = default;
+		/** @brief O(1) container work; the source is left valid and empty. */
+		constexpr aggregate_queue(aggregate_queue &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&aggregate_queue::identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&aggregate_queue::operation_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&aggregate_queue::identity_>> && atl::detail::keep_constructible<atl::detail::member_type<&aggregate_queue::operation_>>)
+			: left_(atl::detail::take_and_reset(other.left_)), right_(atl::detail::take_and_reset(other.right_)), identity_(atl::detail::keep_or_move(other.identity_)), operation_(atl::detail::keep_or_move(other.operation_)) {}
 
-		/** @brief Copy into a temporary, then commit by move, so a failed allocation leaves this object unchanged. */
+		/** @brief Copy into a temporary, then commit by move, so a failed allocation leaves this object unchanged (when assigning the identity and operation cannot throw). */
 		constexpr aggregate_queue &operator=(aggregate_queue const &other)
-			requires std::is_move_assignable_v<Operation>
+			requires(std::is_copy_constructible_v<Operation> && atl::detail::keep_constructible<Operation> && atl::detail::keep_constructible<Value> && atl::detail::keep_assignable<Operation> && atl::detail::keep_assignable<Value>)
 		{
-			if (this != &other) {
+			if (this != std::addressof(other)) {
 				aggregate_queue copy(other);
 				*this = std::move(copy);
 			}
 			return *this;
 		}
 
-		/** @brief O(1) container work plus releasing this object's values; the source is left only destructible or assignable. */
-		constexpr aggregate_queue &operator=(aggregate_queue &&) = default;
+		/** @brief O(1) container work plus releasing this object's values; the source is left valid and empty. */
+		constexpr aggregate_queue &operator=(aggregate_queue &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&aggregate_queue::identity_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&aggregate_queue::operation_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&aggregate_queue::identity_>> && atl::detail::keep_assignable<atl::detail::member_type<&aggregate_queue::operation_>>)
+		{
+			if (this != std::addressof(other)) {
+				identity_ = atl::detail::keep_or_move_for_assign(other.identity_);
+				operation_ = atl::detail::keep_or_move_for_assign(other.operation_);
+			}
+			atl::detail::move_and_reset(left_, other.left_);
+			atl::detail::move_and_reset(right_, other.right_);
+			return *this;
+		}
 
 		/**
 		 * @brief Append @p value.

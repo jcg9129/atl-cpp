@@ -51,9 +51,8 @@ or a callable with a deleted non-const call operator is accepted.
 | `constexpr void clear()` | destroy the live values; keep the allocation, identity and operation | O(n) |
 | `constexpr void reserve(size_type elements)` | allocate for `elements` simultaneously live values, transfer and split storage included: no later operation allocates while `size() <= elements` | O(n + elements) |
 
-Everything is `constexpr`. Copies are deep (O(n)); moves are O(1) container work and leave
-the source only destructible or assignable. References from `front()` and `back()` stay valid
-until the next mutation, `reserve`, move or assignment of the container.
+Everything is `constexpr`. Copies are deep (O(n)); moves are O(1) container work.
+References from `front()` and `back()` stay valid until the next mutation, `reserve`, move or assignment of the container.
 
 ## Complexity
 

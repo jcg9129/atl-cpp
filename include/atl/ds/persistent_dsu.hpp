@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/persistent_array.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/traits/integral.hpp>
@@ -98,6 +99,26 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_dsu(persistent_dsu const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_dsu &operator=(persistent_dsu const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_dsu(persistent_dsu &&other) noexcept(std::is_nothrow_move_constructible_v<Backing>)
+			requires std::is_move_constructible_v<Backing>
+			: parent_or_size_(std::move(other.parent_or_size_)), count_(atl::detail::take_and_reset(other.count_)) {}
+
+		/** @brief Transfer this version; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_dsu &operator=(persistent_dsu &&other) noexcept(std::is_nothrow_move_assignable_v<Backing>)
+			requires std::is_move_assignable_v<Backing>
+		{
+			parent_or_size_ = std::move(other.parent_or_size_);
+			atl::detail::move_and_reset(count_, other.count_);
+
+			return *this;
+		}
+
 		/** @brief An empty DSU (0 elements).
 		 * @note Not constexpr (the backing uses shared runtime storage).
 		 */
@@ -172,7 +193,7 @@ namespace atl {
 		/**
 		 * @brief `unite` consuming this version: the backing is moved, not copied, so
 		 *        `d = std::move(d).unite(a, b)` is the cheap linear idiom. The moved-from
-		 *        DSU may only be destroyed or assigned to.
+		 *        DSU is valid, empty and reusable.
 		 * @param a First element index.
 		 * @param b Second element index.
 		 * @pre Both indices are in range (asserted). With partial persistence, only
@@ -182,7 +203,8 @@ namespace atl {
 		 * @note Not constexpr (the backing uses shared runtime storage).
 		 */
 		[[nodiscard]] persistent_dsu unite(std::size_t a, std::size_t b) && {
-			return unite_in(std::move(parent_or_size_), a, b);
+			auto source = std::move(*this);
+			return source.unite_in(std::move(source.parent_or_size_), a, b);
 		}
 	};
 }

@@ -59,7 +59,10 @@ rvalue that is neither a `borrowed_range` nor a view); an lvalue, an rvalue
 
 All mutators are `const`, `[[nodiscard]]`, and return a new version.
 
-Each version-returning member also has an rvalue (`&&`) overload that moves the pool instead of copying it, so `t = std::move(t).apply(...)` skips the atomic refcount traffic of the linear idiom; the moved-from object may only be destroyed or assigned to (see [conventions](conventions.md)).
+Move construction and assignment leave the source empty while sharing its pool,
+so its configured identities and callables are kept, including on self-move.
+
+Each version-returning member also has an rvalue (`&&`) overload that moves the pool instead of copying it, so `t = std::move(t).apply(...)` skips the atomic refcount traffic of the linear idiom; the consumed object may only be destroyed or assigned to (see [conventions](conventions.md)).
 
 | function | description | new nodes |
 |---|---|---|
@@ -111,7 +114,7 @@ Both `apply` overloads take one tag snapshot by value before allocating nodes.
 ## Preconditions
 
 Asserted (`-DATL_ASSERT`): `l <= r <= size()`, `i < size()`, and that
-`copy_range`'s source shares this version's arena. Initial size is at most
+`copy_range`'s source shares this version's arena when the copied range is nonempty. Initial size is at most
 2^31, node ids fit uint32, and reserve products fit size_t. User arithmetic
 must remain representable. APIs are runtime-only because versions use
 std::shared_ptr ownership. Allocation failures propagate; mutations are not
@@ -124,7 +127,7 @@ Documented only:
   `mapping(f, op(a, b)) == op(mapping(f, a), mapping(f, b))`.
 - In the [commutative mode](#commutative-mode), every pair of tags commutes
   (never checked).
-- A version moved from by an rvalue overload may only be destroyed or assigned to.
+- A version consumed by an rvalue overload may only be destroyed or assigned to.
 
 ## Measured performance
 

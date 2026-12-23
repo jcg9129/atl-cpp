@@ -1,4 +1,7 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <memory>
+#include <type_traits>
 
 /**
  * @file
@@ -63,6 +66,34 @@ namespace atl {
 			  && envelope_function<Function, Coordinate, Compare>
 	class li_chao_tree {
 	public:
+		/** @brief Copy the container state. */
+		constexpr li_chao_tree(li_chao_tree const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr li_chao_tree &operator=(li_chao_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr li_chao_tree(li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&li_chao_tree::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&li_chao_tree::lo_>>)
+			requires(atl::detail::keep_constructible<Compare> && atl::detail::keep_constructible<Coordinate>)
+			: comp_(atl::detail::keep_or_move(other.comp_)), coordinates_(atl::detail::take_and_reset(other.coordinates_)), functions_(atl::detail::take_and_reset(other.functions_)), used_(atl::detail::take_and_reset(other.used_)), lo_(atl::detail::keep_or_move(other.lo_)), size_(atl::detail::take_and_reset(other.size_)), leaves_(atl::detail::take_and_reset(other.leaves_)), has_coordinates_(atl::detail::take_and_reset(other.has_coordinates_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr li_chao_tree &operator=(li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&li_chao_tree::comp_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&li_chao_tree::lo_>>)
+			requires(atl::detail::keep_assignable<Compare> && atl::detail::keep_assignable<Coordinate>)
+		{
+			if (this != std::addressof(other)) {
+				comp_ = atl::detail::keep_or_move_for_assign(other.comp_);
+				lo_ = atl::detail::keep_or_move_for_assign(other.lo_);
+			}
+			atl::detail::move_and_reset(coordinates_, other.coordinates_);
+			atl::detail::move_and_reset(size_, other.size_);
+			atl::detail::move_and_reset(leaves_, other.leaves_);
+			atl::detail::move_and_reset(functions_, other.functions_);
+			atl::detail::move_and_reset(used_, other.used_);
+			atl::detail::move_and_reset(has_coordinates_, other.has_coordinates_);
+			return *this;
+		}
+
 		/** @brief Domain coordinate type. */
 		using coordinate_type = Coordinate;
 		/** @brief Stored function type. */

@@ -808,7 +808,7 @@ namespace atl {
 		btree_map &operator=(btree_map const &other)
 			requires(can_copy)
 		{
-			if (this != &other) {
+			if (this != std::addressof(other)) {
 				btree_map copy(other);
 				state_.swap(copy.state_);
 			}

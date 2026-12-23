@@ -1,4 +1,6 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <type_traits>
 
 #include <atl/types/algebraic.hpp>
 #include <atl/utils/assert.hpp>
@@ -40,6 +42,24 @@ namespace atl::detail {
 		std::vector<aggregate_entry<Value>> entries_; ///< Bottom to top.
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr aggregate_stack(aggregate_stack const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr aggregate_stack &operator=(aggregate_stack const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr aggregate_stack(aggregate_stack &&other) noexcept
+			: entries_(atl::detail::take_and_reset(other.entries_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr aggregate_stack &operator=(aggregate_stack &&other) noexcept {
+			atl::detail::move_and_reset(entries_, other.entries_);
+			return *this;
+		}
+
+		constexpr aggregate_stack() = default;
+
 		constexpr std::size_t size() const noexcept { return entries_.size(); }
 
 		constexpr bool empty() const noexcept { return entries_.empty(); }
