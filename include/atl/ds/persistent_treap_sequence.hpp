@@ -7,8 +7,9 @@
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
+// treap_base.hpp and hash.hpp are unused since AVL balancing; kept so this header still provides what it did.
 #include <atl/utils/hash.hpp>
-#include <bit>
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <iterator>
@@ -19,21 +20,19 @@
 #include <utility>
 #include <vector>
 
+namespace atl::detail {
+	struct persistent_treap_sequence_test_access;
+}
+
 namespace atl {
 	/**
-	 * @brief Fully persistent implicit treap: O(log n) sequence surgery where
-	 *        every version is kept.
+	 * @brief Fully persistent sequence with worst-case O(log n) edits.
 	 *
-	 * The path-copying counterpart of @ref atl::treap_sequence, driven by the *same*
-	 * `detail::treap_base` engine — the store's `rebind`/`push` return fresh
-	 * ids from a `detail::persistent_arena` instead of mutating, chosen at
-	 * compile time. The tags tier is the exception: it joins and splits with its
-	 * own accumulator-carrying descents (pending tags are composed down rather
-	 * than pushed into shared nodes), bypassing the engine. Mutators are `const`
-	 * and return new versions; any version stays usable; copies are O(1) handle
-	 * copies (structure is shared, never aliased mutably). Reads (`at`, `fold`)
-	 * accumulate pending tags instead of settling them: const and
-	 * allocation-free.
+	 * The path-copying counterpart of @ref atl::treap_sequence. All tiers use
+	 * deterministic AVL joins and splits. Mutators return new roots in a
+	 * shared arena, so versions can branch, overlap and even concatenate with
+	 * themselves. Copying a handle takes O(1). Reads (`at`, `fold`) carry
+	 * pending tags and allocate no nodes.
 	 *
 	 * Tiers and algebra exactly as @ref atl::treap_sequence (plain / `Op` folds /
 	 * `F` tags), minus reversal and `max_right` (add on demand).
@@ -58,6 +57,8 @@ namespace atl {
 				 && (std::is_void_v<Mapping> || action<Mapping, F, T>)
 				 && (std::is_void_v<Compose> || binary_operation<Compose, F>))
 	class persistent_treap_sequence {
+		friend struct atl::detail::persistent_treap_sequence_test_access;
+
 		static constexpr bool has_op = !std::is_void_v<Op>;
 		static constexpr bool has_tags = !std::is_void_v<F>;
 
@@ -81,80 +82,68 @@ namespace atl {
 			std::conditional_t<has_tags, F, no_slot> tag;
 		};
 
-		// No priority field: the persistent tree joins with a size-weighted coin
-		// per call (see treap_base::merge_weighted) — stored priorities would be
-		// correlated by version sharing (e.g. concatenating a list with itself).
 		struct node : std::conditional_t<has_op, aggregate_slot, no_agg_slot>,
 					  std::conditional_t<has_tags, tag_slot, no_tag_slot> {
 			T value;
 			uint32 left = 0, right = 0, size = 1;
+			int32 height = 1; ///< Shared subtrees allow heights far beyond log2(size); a height overflowing int32 would need more nodes than uint32 ids address.
 		};
 
 		template<typename X>
 		using slot = std::conditional_t<std::is_void_v<X>, no_slot, X>;
 
-		/**
-		 * @brief Path-copying treap_store: `rebind`/`push` allocate copies in the
-		 * arena and return fresh ids — old versions never change.
-		 */
+		// Keep only ids and local copies across allocations. Appending a node
+		// can relocate the entire arena.
 		struct pool {
-			uint64 rng;
 			[[no_unique_address]] slot<Op> op{};
 			[[no_unique_address]] slot<Mapping> mapping{};
 			[[no_unique_address]] slot<Compose> compose{};
 			[[no_unique_address]] std::conditional_t<has_op, T, no_slot> element_identity{};
 			[[no_unique_address]] slot<F> tag_identity{};
-			detail::persistent_arena<node> nodes;
+			atl::detail::persistent_arena<node> nodes;
 
 			pool()
 				requires std::default_initializable<slot<Op>> && std::default_initializable<slot<Mapping>> && std::default_initializable<slot<Compose>>
-				: rng(detail::hash_seed() ^ 0x9e3779b97f4a7c15ULL), nodes(sentinel()) {}
+				: nodes(sentinel()) {}
 
 			pool(T identity, slot<Op> operation)
 				requires has_op && (!has_tags)
-				: rng(detail::hash_seed() ^ 0x9e3779b97f4a7c15ULL), op(detail::move_or_copy(operation)),
+				: op(atl::detail::move_or_copy(operation)),
 				  element_identity(std::move(identity)), nodes(sentinel()) {
 				nodes[0].aggregate = element_identity;
 			}
 
 			pool(T identity, slot<F> tag, slot<Op> operation, slot<Mapping> map, slot<Compose> composition)
 				requires has_tags
-				: rng(detail::hash_seed() ^ 0x9e3779b97f4a7c15ULL), op(detail::move_or_copy(operation)), mapping(detail::move_or_copy(map)),
-				  compose(detail::move_or_copy(composition)), element_identity(std::move(identity)), tag_identity(std::move(tag)), nodes(sentinel()) {
+				: op(atl::detail::move_or_copy(operation)), mapping(atl::detail::move_or_copy(map)),
+				  compose(atl::detail::move_or_copy(composition)), element_identity(std::move(identity)), tag_identity(std::move(tag)), nodes(sentinel()) {
 				nodes[0].aggregate = element_identity;
 			}
 
 			static node sentinel() {
 				node nd{};
 				nd.size = 0;
+				nd.height = 0;
 				return nd;
 			}
 
-			uint32 left(uint32 t) const { return nodes[t].left; }
+			int height(uint32 t) const { return nodes[t].height; }
 
-			uint32 right(uint32 t) const { return nodes[t].right; }
-
-			uint32 size(uint32 t) const { return nodes[t].size; }
-
-			uint32 priority(uint32) const { return 0; } // unused: weighted joins only
-
-			uint64 rand() { return detail::splitmix64(rng += 0x9e3779b97f4a7c15ULL); }
-
-			// Sizes saturate at uint32 max: versions can grow beyond 2^32 logical
-			// elements (repeated self-concat). Positional ops (insert/split_at)
-			// remain exact only below the cap; the structural end-splits never
-			// look at sizes, and saturated joins switch to the spine-pinning
-			// merge (see joined).
-			void pull_into(node &nd) const {
-				uint64 const total = 1 + uint64(nodes[nd.left].size) + nodes[nd.right].size;
+			// Only sizes saturate. Balance always uses the actual subtree heights.
+			void pull_into(node &nd, node const &l, node const &r) const {
+				int const lh = l.height, rh = r.height;
+				atl_assert(lh <= rh + 1 && rh <= lh + 1);
+				int const h = 1 + (std::max)(lh, rh);
+				atl_assert(h <= (std::numeric_limits<int32>::max)());
+				nd.height = int32(h);
+				uint64 const total = 1 + uint64(l.size) + r.size;
 				nd.size = total > uint64(saturated) ? saturated : uint32(total);
-				if constexpr (has_op) nd.aggregate = op(op(nodes[nd.left].aggregate, nd.value), nodes[nd.right].aggregate);
+				if constexpr (has_op) nd.aggregate = op(op(l.aggregate, nd.value), r.aggregate);
 			}
 
-			uint32 rebind(uint32 t, uint32 l, uint32 r) {
-				node nd = nodes[t]; // copied out per the arena contract
-				nd.left = l;
-				nd.right = r;
+			void pull_into(node &nd) const { pull_into(nd, nodes[nd.left], nodes[nd.right]); }
+
+			uint32 store(node &&nd) {
 				pull_into(nd);
 				return nodes.make(std::move(nd));
 			}
@@ -173,37 +162,13 @@ namespace atl {
 				return nodes.make(std::move(nd));
 			}
 
-			uint32 push(uint32 t) {
-				if constexpr (has_tags) {
-					node nd = nodes[t];
-					// An identity tag has nothing to settle: skipping it turns
-					// the ~5 copies per descent level (self + both children,
-					// then the caller's rebind) into the rebind's single copy.
-					// Only detectable when F can be compared.
-					if constexpr (std::equality_comparable<F>)
-						if (nd.tag == tag_identity) return t;
-					if (nd.left != 0) nd.left = with_tag(nd.left, nd.tag);
-					if (nd.right != 0) nd.right = with_tag(nd.right, nd.tag);
-					nd.tag = tag_identity;
-					return nodes.make(std::move(nd));
-				} else {
-					return t;
-				}
-			}
-
-			uint32 make(T value) {
+			node singleton(T &&value) const {
 				node nd{};
 				nd.value = std::move(value);
 				if constexpr (has_op) nd.aggregate = nd.value;
 				if constexpr (has_tags) nd.tag = tag_identity;
-				return nodes.make(std::move(nd));
+				return nd;
 			}
-
-			// The engine's push-then-rebind settles a pending tag with up to four
-			// node copies per descent level (self, both children, the rebind).
-			// These carry the composed ancestor tag down as `acc` instead and
-			// fold it into the path copy the operation makes anyway: one copy
-			// per level, plus one for the off-path child under a live tag.
 
 			/**
 			 * @brief Whether @p g is knowably the identity tag: detectable only when F
@@ -212,7 +177,7 @@ namespace atl {
 			 */
 			template<typename FArg = F>
 				requires(has_tags && std::same_as<FArg, F>)
-			bool is_identity(FArg const &g) const {
+			bool is_identity([[maybe_unused]] FArg const &g) const {
 				if constexpr (std::equality_comparable<F>)
 					return g == tag_identity;
 				else
@@ -263,106 +228,304 @@ namespace atl {
 										  : with_tag_if_live(nd.right, down, is_down_live);
 					nd.value = mapping(f, nd.value);
 				}
-				pull_into(nd);
-				return nodes.make(std::move(nd));
-			}
-
-			/** @brief As treap_base::split_at, with `acc` carried instead of settling. */
-			template<typename FArg = F>
-				requires(has_tags && std::same_as<FArg, F>)
-			std::pair<uint32, uint32> split_at_tagged(uint32 t, uint32 k, FArg const &acc, bool is_live) {
-				if (k == 0) return {0, with_tag_if_live(t, acc, is_live)};
-				node nd = nodes[t];
-				if (k >= nd.size) return {with_tag_if_live(t, acc, is_live), 0};
-				if (is_live) {
-					nd.value = mapping(acc, nd.value); // aggregate recomputed by the pull
-					nd.tag = compose(acc, nd.tag);
-				}
-				F const down = nd.tag;
-				bool const is_down_live = !is_identity(down);
-				nd.tag = tag_identity;
-				uint32 const ls = nodes[nd.left].size;
-				if (k <= ls) {
-					auto const parts = split_at_tagged(nd.left, k, down, is_down_live);
-					uint32 const a = parts.first;
-					nd.left = parts.second;
-					nd.right = with_tag_if_live(nd.right, down, is_down_live);
-					pull_into(nd);
-					return {a, nodes.make(std::move(nd))};
-				}
-				auto const parts = split_at_tagged(nd.right, k - ls - 1, down, is_down_live);
-				uint32 const b = parts.second;
-				nd.right = parts.first;
-				nd.left = with_tag_if_live(nd.left, down, is_down_live);
-				pull_into(nd);
-				return {nodes.make(std::move(nd)), b};
+				return store(std::move(nd));
 			}
 
 			/**
-			 * @brief As treap_base::merge_weighted, with per-side accumulators carried
-			 * instead of settling.
+			 * @brief One structural edit's temporary forest.
+			 *
+			 * Links above uint32 refer to drafts, never to arena nodes. Rotations relink
+			 * these drafts in place; only the forest reachable from the results is
+			 * published, so neither rotations nor a later join discard arena allocations.
 			 */
-			template<typename FArg = F>
-				requires(has_tags && std::same_as<FArg, F>)
-			uint32 merge_tagged(uint32 a, uint32 b, FArg const &fa, bool is_a_live, FArg const &fb, bool is_b_live) {
-				if (a == 0 || b == 0) return with_tag_if_live(a | b, a == 0 ? fb : fa, a == 0 ? is_b_live : is_a_live);
-				uint64 const sa = nodes[a].size, total = sa + nodes[b].size;
-				if (detail::treap_base::bounded_draw(rand(), total) < sa) {
-					node nd = nodes[a];
-					if (is_a_live) {
-						nd.value = mapping(fa, nd.value);
-						nd.tag = compose(fa, nd.tag);
+			struct edit {
+				/** @brief An arena id, or a draft index offset by `draft_base`. */
+				using link = uint64;
+				static constexpr link draft_base = link(1) << 32; ///< First temporary link, beyond all arena ids.
+
+				/** @brief A mutable copy of a node, with children that may be drafts. */
+				struct draft {
+					node nd;			  ///< Payload and current metadata.
+					link left;			  ///< Original or draft left child.
+					link right;			  ///< Original or draft right child.
+					uint32 published = 0; ///< Arena id after publication.
+				};
+
+				pool &owner;			 ///< Arena and algebra for this edit.
+				std::vector<draft> work; ///< Unpublished copies, addressed by temporary links.
+
+				/** @brief Start an edit of a tree of height @p h in @p p. */
+				explicit edit(pool &p, int h) : owner(p) { work.reserve(2 * std::size_t(h) + 8); }
+
+				/** @brief Whether @p t names a draft rather than an arena node. */
+				bool is_draft(link t) const { return t >= draft_base; }
+
+				/** @brief The draft named by @p t. */
+				draft &local(link t) { return work[std::size_t(t - draft_base)]; }
+
+				/** @brief The node data behind @p t, draft or arena. */
+				node const &metadata(link t) const {
+					return is_draft(t) ? work[std::size_t(t - draft_base)].nd : owner.nodes[uint32(t)];
+				}
+
+				/** @brief AVL height of the subtree at @p t. */
+				int height(link t) const { return metadata(t).height; }
+
+				/** @brief A new draft holding @p nd with children @p l and @p r. */
+				link make(node nd, link l, link r) {
+					work.push_back({std::move(nd), l, r});
+					return draft_base + work.size() - 1;
+				}
+
+				/** @brief @p t itself if it is a draft, else a draft copy of the arena node. */
+				link own(link t) {
+					if (is_draft(t)) return t;
+					node nd = owner.nodes[uint32(t)];
+					link const l = nd.left, r = nd.right;
+					return make(std::move(nd), l, r);
+				}
+
+				/** @brief A draft of @p t with tag @p f applied to its value, aggregate and pending tag. */
+				template<typename FArg = F>
+					requires(has_tags && std::same_as<FArg, F>)
+				link tagged(link t, FArg const &f) {
+					if (t == 0) return 0;
+					t = own(t);
+					node &nd = local(t).nd;
+					nd.value = owner.mapping(f, nd.value);
+					nd.aggregate = owner.mapping(f, nd.aggregate);
+					nd.tag = owner.compose(f, nd.tag);
+					return t;
+				}
+
+				// No reference into work survives an own/make, which may relocate it.
+				/** @brief A draft of @p t whose pending tag has moved into draft copies of its children. */
+				link push(link t) {
+					t = own(t);
+					if constexpr (has_tags) {
+						F const tag = local(t).nd.tag;
+						if (!owner.is_identity(tag)) {
+							link const l = local(t).left, r = local(t).right;
+							link const next_l = tagged(l, tag);
+							link const next_r = tagged(r, tag);
+							local(t).left = next_l;
+							local(t).right = next_r;
+							local(t).nd.tag = owner.tag_identity;
+						}
 					}
-					F const down = nd.tag;
-					bool const is_down_live = !is_identity(down);
-					nd.tag = tag_identity;
-					nd.left = with_tag_if_live(nd.left, down, is_down_live);
-					nd.right = merge_tagged(nd.right, b, down, is_down_live, fb, is_b_live);
-					pull_into(nd);
-					return nodes.make(std::move(nd));
+					return t;
 				}
-				node nd = nodes[b];
-				if (is_b_live) {
-					nd.value = mapping(fb, nd.value);
-					nd.tag = compose(fb, nd.tag);
+
+				/** @brief Recompute size, height and aggregate of draft @p t from its children. */
+				void pull(link t) {
+					draft &d = local(t);
+					owner.pull_into(d.nd, metadata(d.left), metadata(d.right));
 				}
-				F const down = nd.tag;
-				bool const is_down_live = !is_identity(down);
-				nd.tag = tag_identity;
-				nd.right = with_tag_if_live(nd.right, down, is_down_live);
-				nd.left = merge_tagged(a, nd.left, fa, is_a_live, down, is_down_live);
-				pull_into(nd);
-				return nodes.make(std::move(nd));
+
+				// Each changed child differs in height by at most one. Push every
+				// pivot before moving its children, then pull children before parents.
+				/** @brief Restore the AVL invariant at draft @p t after one child changed height by at most one. */
+				link rebalance(link t) {
+					int const diff = height(local(t).left) - height(local(t).right);
+					if (-1 <= diff && diff <= 1) {
+						pull(t);
+						return t;
+					}
+					atl_assert(diff == 2 || diff == -2);
+					auto const outer = diff > 0 ? &draft::left : &draft::right;
+					auto const inner = diff > 0 ? &draft::right : &draft::left;
+					link const child = push(local(t).*outer);
+					if (height(local(child).*outer) >= height(local(child).*inner)) {
+						local(t).*outer = local(child).*inner;
+						pull(t);
+						local(child).*inner = t;
+						pull(child);
+						return child;
+					}
+					link const pivot = push(local(child).*inner);
+					local(child).*inner = local(pivot).*outer;
+					local(t).*outer = local(pivot).*inner;
+					pull(child);
+					pull(t);
+					local(pivot).*outer = child;
+					local(pivot).*inner = t;
+					pull(pivot);
+					return pivot;
+				}
+
+				/** @brief Join @p l ++ [@p middle] ++ @p r, descending only the height difference. */
+				link join(link l, link middle, link r) {
+					if (height(l) > height(r) + 1) {
+						link const t = push(l);
+						link const joined = join(local(t).right, middle, r);
+						local(t).right = joined;
+						return rebalance(t);
+					}
+					if (height(r) > height(l) + 1) {
+						link const t = push(r);
+						link const joined = join(l, middle, local(t).left);
+						local(t).left = joined;
+						return rebalance(t);
+					}
+					local(middle).left = l;
+					local(middle).right = r;
+					pull(middle);
+					return middle;
+				}
+
+				/** @brief Detach the first or last node of @p t; returns it and the remaining tree. */
+				std::pair<link, link> extract_end(link t, bool is_front) {
+					t = push(t);
+					link const edge = is_front ? local(t).left : local(t).right;
+					if (edge == 0) {
+						link const rest = is_front ? local(t).right : local(t).left;
+						local(t).left = local(t).right = 0;
+						pull(t);
+						return {t, rest};
+					}
+					auto result = extract_end(edge, is_front);
+					(is_front ? local(t).left : local(t).right) = result.second;
+					result.second = rebalance(t);
+					return result;
+				}
+
+				/** @brief Concatenate @p l and @p r. */
+				link join2(link l, link r) {
+					if (l == 0 || r == 0) return l == 0 ? r : l;
+					if (height(l) <= height(r)) {
+						auto const [middle, rest] = extract_end(l, false);
+						return join(rest, middle, r);
+					}
+					auto const [middle, rest] = extract_end(r, true);
+					return join(l, middle, rest);
+				}
+
+				// Join costs telescope along each result's increasing heights.
+				/** @brief Split @p t into its first @p k elements and the rest. */
+				std::pair<link, link> split(link t, uint32 k) {
+					if (k == 0) return {0, t};
+					if (k == metadata(t).size) return {t, 0};
+					t = push(t);
+					link const l = local(t).left, r = local(t).right;
+					uint32 const ls = metadata(l).size;
+					if (k <= ls) {
+						auto const [a, b] = split(l, k);
+						return {a, join(b, t, r)};
+					}
+					auto const [a, b] = split(r, k - ls - 1);
+					return {join(l, t, a), b};
+				}
+
+				/** @brief Insert @p value before position @p k in one descent. */
+				link insert(link t, uint32 k, T &&value) {
+					if (height(t) <= 1) {
+						link const single = make(owner.singleton(std::move(value)), k == 0 ? 0 : t, k == 0 ? t : 0);
+						pull(single);
+						return single;
+					}
+					t = push(t);
+					uint32 const ls = metadata(local(t).left).size;
+					if (k <= ls) {
+						link const child = insert(local(t).left, k, std::move(value));
+						local(t).left = child;
+					} else {
+						link const child = insert(local(t).right, k - ls - 1, std::move(value));
+						local(t).right = child;
+					}
+					return rebalance(t);
+				}
+
+				/** @brief Insert @p value at the front or back along the end path. */
+				link push_end(link t, T &&value, bool is_front) {
+					if (height(t) <= 1) {
+						link const single = make(owner.singleton(std::move(value)), is_front ? 0 : t, is_front ? t : 0);
+						pull(single);
+						return single;
+					}
+					t = push(t);
+					link const child = push_end(is_front ? local(t).left : local(t).right, std::move(value), is_front);
+					(is_front ? local(t).left : local(t).right) = child;
+					return rebalance(t);
+				}
+
+				/** @brief Erase position @p k, through its successor when the node has two children. */
+				link erase_one(link t, uint32 k) {
+					t = push(t);
+					link const l = local(t).left, r = local(t).right;
+					uint32 const ls = metadata(l).size;
+					if (k < ls) {
+						link const child = erase_one(l, k);
+						local(t).left = child;
+					} else if (k > ls) {
+						link const child = erase_one(r, k - ls - 1);
+						local(t).right = child;
+					} else {
+						if (l == 0 || r == 0) return l == 0 ? r : l;
+						auto const [middle, rest] = extract_end(r, true);
+						local(t).nd.value = std::move(local(middle).nd.value);
+						local(t).right = rest;
+					}
+					return rebalance(t);
+				}
+
+				/** @brief Erase positions [@p l, @p r), pruning covered subtrees. */
+				link erase_range(link t, uint32 l, uint32 r) {
+					if (l == r) return t;
+					if (l == 0 && r == metadata(t).size) return 0;
+					t = push(t);
+					link const a = local(t).left, b = local(t).right;
+					uint32 const ls = metadata(a).size;
+					if (r <= ls) return join(erase_range(a, l, r), t, b);
+					if (l > ls) return join(a, t, erase_range(b, l - ls - 1, r - ls - 1));
+					link const prefix = erase_range(a, l, ls);
+					link const suffix = erase_range(b, 0, r - ls - 1);
+					return join2(prefix, suffix);
+				}
+
+				/** @brief Replace position @p k with @p value in one descent. */
+				link set(link t, uint32 k, T &&value) {
+					t = push(t);
+					uint32 const ls = metadata(local(t).left).size;
+					if (k < ls) {
+						link const child = set(local(t).left, k, std::move(value));
+						local(t).left = child;
+					} else if (k > ls) {
+						link const child = set(local(t).right, k - ls - 1, std::move(value));
+						local(t).right = child;
+					} else
+						local(t).nd.value = std::move(value);
+					pull(t);
+					return t;
+				}
+
+				/** @brief Write the drafts reachable from @p t to the arena, children first; returns its arena id. */
+				uint32 publish(link t) {
+					if (!is_draft(t)) return uint32(t);
+					if (local(t).published != 0) return local(t).published;
+					node nd = std::move(local(t).nd);
+					nd.left = publish(local(t).left);
+					nd.right = publish(local(t).right);
+					uint32 const result = owner.nodes.make(std::move(nd));
+					local(t).published = result;
+					return result;
+				}
+			};
+
+			std::pair<uint32, uint32> split(uint32 t, uint32 k) {
+				if (k == 0) return {0, t};
+				if (k == nodes[t].size) return {t, 0};
+				edit change(*this, height(t));
+				auto const [l, r] = change.split(t, k);
+				return {change.publish(l), change.publish(r)};
+			}
+
+			uint32 join2(uint32 l, uint32 r) {
+				edit change(*this, (std::max)(height(l), height(r)));
+				return change.publish(change.join2(l, r));
 			}
 		};
 
-		using base = detail::treap_base;
-
 		std::shared_ptr<pool> pool_;
-
-		uint32 joined(uint32 a, uint32 b) const {
-			if (a == 0 || b == 0) return a | b;
-			// Saturated sizes make the weighted coin ~50/50 and an interleaving
-			// merge then compounds both spines; the spine-pinning join keeps
-			// giant merges O(shorter opposing spine) instead.
-			if (pool_->size(a) == saturated || pool_->size(b) == saturated)
-				return base::merge_spines(*pool_, a, b);
-			if constexpr (has_tags)
-				return pool_->merge_tagged(a, b, pool_->tag_identity, false, pool_->tag_identity, false);
-			else
-				return base::merge_weighted(*pool_, a, b, [p = pool_.get()] { return p->rand(); });
-		}
-
-		// Split off the first k elements — the accumulator-carrying descent when
-		// tags exist, the engine's otherwise.
-		std::pair<uint32, uint32> cut(uint32 root, std::size_t k) const {
-			if (root == 0) return {0, 0};
-			if constexpr (has_tags)
-				return pool_->split_at_tagged(root, uint32(k), pool_->tag_identity, false);
-			else
-				return base::split_at(*pool_, root, uint32(k));
-		}
-
 		uint32 root_ = 0;
 
 		persistent_treap_sequence(std::shared_ptr<pool> shared, uint32 root)
@@ -372,8 +535,8 @@ namespace atl {
 		uint32 insert_root(std::size_t i, T x) const {
 			atl_assert(i <= size());
 			atl_assert(!is_saturated());
-			auto [l, r] = base::split_at(*pool_, root_, uint32(i));
-			return joined(joined(l, pool_->make(std::move(x))), r);
+			typename pool::edit change(*pool_, pool_->height(root_));
+			return change.publish(change.insert(root_, uint32(i), std::move(x)));
 		}
 
 		/** @brief The root of `erase`'s result; the public overloads wrap it with a copied or moved pool. */
@@ -381,32 +544,30 @@ namespace atl {
 			atl_assert(l <= r && r <= size());
 			atl_assert(!is_saturated());
 			if (l == r) return root_;
-			auto [a, b, c] = split_range(root_, l, r);
-			return joined(a, c);
+			typename pool::edit change(*pool_, pool_->height(root_));
+			return change.publish(r == l + 1 ? change.erase_one(root_, uint32(l)) : change.erase_range(root_, uint32(l), uint32(r)));
 		}
 
 		/** @brief The root of `push_back`'s result; the public overloads wrap it with a copied or moved pool. */
 		uint32 push_back_root(T x) const {
 			atl_assert(pool_ != nullptr);
-			return joined(root_, pool_->make(std::move(x)));
+			typename pool::edit change(*pool_, pool_->height(root_));
+			return change.publish(change.push_end(root_, std::move(x), false));
 		}
 
 		/** @brief The root of `push_front`'s result; the public overloads wrap it with a copied or moved pool. */
 		uint32 push_front_root(T x) const {
 			atl_assert(pool_ != nullptr);
-			return joined(pool_->make(std::move(x)), root_);
+			typename pool::edit change(*pool_, pool_->height(root_));
+			return change.publish(change.push_end(root_, std::move(x), true));
 		}
 
 		/** @brief The root of `set`'s result; the public overloads wrap it with a copied or moved pool. */
 		uint32 set_root(std::size_t i, T x) const {
 			atl_assert(pool_ && i < size());
 			atl_assert(!is_saturated());
-			auto [a, b, c] = split_range(root_, i, i + 1);
-			node nd = pool_->nodes[b]; // a settled single node; rebuild it
-			nd.value = std::move(x);
-			if constexpr (has_op) nd.aggregate = nd.value;
-			uint32 const fresh = pool_->nodes.make(std::move(nd));
-			return joined(joined(a, fresh), c);
+			typename pool::edit change(*pool_, pool_->height(root_));
+			return change.publish(change.set(root_, uint32(i), std::move(x)));
 		}
 
 		/** @brief The root of `apply`'s result; the public overloads wrap it with a copied or moved pool. */
@@ -416,71 +577,39 @@ namespace atl {
 			atl_assert(l <= r && r <= size());
 			atl_assert(!is_saturated());
 			if (l == r) return root_;
-			// A direct descent, not split + with_tag + merge: applies change no
-			// structure, so no tag ever needs settling — O(log n) path copies.
+			// A direct descent keeps the shape and composes tags into the path copies.
 			return pool_->apply_range(root_, uint32(l), uint32(r), f, pool_->tag_identity, false);
 		}
 
-		// O(n) bulk build: perfectly balanced midpoint recursion (fresh nodes, so
-		// in-place writes are fine; subsequent randomized joins keep the shape
-		// balanced in expectation).
+		// In-order consumption builds a midpoint tree in a single pass.
 		template<std::ranges::input_range R, std::input_iterator It>
-			requires std::constructible_from<T, detail::forwarded_element_t<R>>
-		std::pair<uint32, It> build_tree(It it, std::size_t count) {
-			if (count == 0) return {0, std::move(it)};
+			requires std::constructible_from<T, atl::detail::forwarded_element_t<R>>
+		uint32 build_tree(It &it, std::size_t count) {
+			if (count == 0) return 0;
 			std::size_t const half = count / 2;
-			auto left = build_tree<R>(std::move(it), half);
-			uint32 const id = pool_->make(static_cast<T>(detail::forward_element<R>(*left.second)));
-			++left.second;
-			auto right = build_tree<R>(std::move(left.second), count - half - 1);
-			pool_->nodes[id].left = left.first;
-			pool_->nodes[id].right = right.first;
-			pool_->pull_into(pool_->nodes[id]);
-			return {id, std::move(right.second)};
+			uint32 const l = build_tree<R>(it, half);
+			node nd = pool_->singleton(static_cast<T>(atl::detail::forward_element<R>(*it)));
+			++it;
+			nd.left = l;
+			nd.right = build_tree<R>(it, count - half - 1);
+			return pool_->store(std::move(nd));
 		}
 
-		// Balanced rebuild of a copied end-path: path[lo, hi) are the settled
-		// spine nodes root-first, each keeping its off-spine subtree; `edge` is
-		// the subtree at the sequence's inner end (past the deepest node). The
-		// path nodes must be copied regardless, so shaping the copies as a
-		// balanced tree is free — a long end spine costs its length once and
-		// O(log) on every later end-split.
-		uint32 rebuild_path(std::vector<uint32> const &path, std::size_t lo, std::size_t hi, uint32 edge,
-							bool is_front) const {
-			if (lo == hi) return edge;
-			std::size_t const mid = lo + (hi - lo) / 2;
-			if (is_front) {
-				// left spine: sequence order is deepest-first, i.e. descending
-				// indices — everything past mid goes left, the rest right
-				uint32 const l = rebuild_path(path, mid + 1, hi, edge, is_front);
-				uint32 const r = rebuild_path(path, lo, mid, pool_->right(path[mid]), is_front);
-				return pool_->rebind(path[mid], l, r);
-			}
-			uint32 const l = rebuild_path(path, lo, mid, pool_->left(path[mid]), is_front);
-			uint32 const r = rebuild_path(path, mid + 1, hi, edge, is_front);
-			return pool_->rebind(path[mid], l, r);
+		template<std::ranges::sized_range R>
+		uint32 build_range(R &&values) {
+			// begin() can consume the first element of a single-pass range.
+			auto const count = std::ranges::size(values);
+			atl_assert(count <= saturated);
+			pool_->nodes.reserve_extra(std::size_t(count));
+			auto it = std::ranges::begin(values);
+			return build_tree<R>(it, std::size_t(count));
 		}
 
-		// Detach the extreme element on side `is_front`: (that element as a fresh
-		// singleton, the rest). Pure descent — no size arithmetic.
 		std::pair<uint32, uint32> split_off_end(uint32 t, bool is_front) const {
-			std::vector<uint32> path;
-			for (;;) {
-				t = pool_->push(t); // settle a possible pending tag one level (copies)
-				uint32 const into = is_front ? pool_->left(t) : pool_->right(t);
-				if (into == 0) break;
-				path.push_back(t);
-				t = into;
-			}
-			node const nd = pool_->nodes[t]; // copied out per the arena contract
-			uint32 const single = pool_->make(nd.value);
-			uint32 const rest = rebuild_path(path, 0, path.size(), is_front ? nd.right : nd.left, is_front);
-			return {single, rest};
+			typename pool::edit change(*pool_, pool_->height(t));
+			auto const [single, rest] = change.extract_end(t, is_front);
+			return {change.publish(single), change.publish(rest)};
 		}
-
-		struct parts {
-			uint32 prefix, middle, suffix;
-		};
 
 		/**
 		 * @brief Whether this version's stored size has saturated: its logical
@@ -489,12 +618,6 @@ namespace atl {
 		 *        2^32 - 1 elements also reports saturated.)
 		 */
 		bool is_saturated() const { return size() == saturated; }
-
-		parts split_range(uint32 root, std::size_t l, std::size_t r) const {
-			auto [ab, c] = cut(root, r);
-			auto [a, b] = cut(ab, l);
-			return {a, b, c};
-		}
 
 		// Fold of the non-empty [l, r) inside subtree t — read-only, tags
 		// accumulated (identical to treap_sequence's descent).
@@ -564,11 +687,9 @@ namespace atl {
 		/** @brief From initial values (plain tier). @complexity O(n) */
 		template<std::ranges::sized_range R>
 			requires(!has_op && std::ranges::input_range<R> && std::convertible_to<std::ranges::range_value_t<R>, T>
-					 && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
+					 && requires { static_cast<T>(std::declval<atl::detail::forwarded_element_t<R>>()); })
 		explicit persistent_treap_sequence(R &&values) : pool_(std::make_shared<pool>()) {
-			auto it = std::ranges::begin(values);
-			atl_assert(std::ranges::size(values) <= saturated);
-			root_ = build_tree<R>(std::move(it), std::ranges::size(values)).first;
+			root_ = build_range(std::forward<R>(values));
 		}
 
 		/**
@@ -578,12 +699,10 @@ namespace atl {
 		template<std::ranges::sized_range R, typename OpArg = Op>
 			requires(has_op && !has_tags && std::same_as<OpArg, Op>
 					 && std::ranges::input_range<R> && std::convertible_to<std::ranges::range_value_t<R>, T>
-					 && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
+					 && requires { static_cast<T>(std::declval<atl::detail::forwarded_element_t<R>>()); })
 		persistent_treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op)
-			: pool_(std::make_shared<pool>(std::move(s_identity), detail::move_or_copy(op))) {
-			auto it = std::ranges::begin(values);
-			atl_assert(std::ranges::size(values) <= saturated);
-			root_ = build_tree<R>(std::move(it), std::ranges::size(values)).first;
+			: pool_(std::make_shared<pool>(std::move(s_identity), atl::detail::move_or_copy(op))) {
+			root_ = build_range(std::forward<R>(values));
 		}
 
 		/** @brief From initial values with the full tag algebra. @complexity O(n) */
@@ -591,13 +710,11 @@ namespace atl {
 				 typename CompArg = Compose>
 			requires(has_tags && std::same_as<OpArg, Op> && std::same_as<FArg, F> && std::same_as<MapArg, Mapping>
 					 && std::same_as<CompArg, Compose> && std::ranges::input_range<R> && std::convertible_to<std::ranges::range_value_t<R>, T>
-					 && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
+					 && requires { static_cast<T>(std::declval<atl::detail::forwarded_element_t<R>>()); })
 		persistent_treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op,
 								  std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)
-			: pool_(std::make_shared<pool>(std::move(s_identity), std::move(f_identity), detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose))) {
-			auto it = std::ranges::begin(values);
-			atl_assert(std::ranges::size(values) <= saturated);
-			root_ = build_tree<R>(std::move(it), std::ranges::size(values)).first;
+			: pool_(std::make_shared<pool>(std::move(s_identity), std::move(f_identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(mapping), atl::detail::move_or_copy(compose))) {
+			root_ = build_range(std::forward<R>(values));
 		}
 
 		/** @brief Number of elements; saturates at 2^32 - 1 (see the class notes). */
@@ -651,7 +768,7 @@ namespace atl {
 		/** @brief `erase` of one element consuming this version (see the rvalue `erase`). */
 		[[nodiscard]] persistent_treap_sequence erase(std::size_t i) && { return std::move(*this).erase(i, i + 1); }
 
-		/** @brief The version with @p x appended. @complexity O(log n) expected */
+		/** @brief The version with @p x appended. @complexity O(log n) */
 		[[nodiscard]] persistent_treap_sequence push_back(T x) const & {
 			persistent_treap_sequence out(pool_, root_);
 			out.root_ = out.push_back_root(std::move(x));
@@ -665,7 +782,7 @@ namespace atl {
 			return {std::move(pool_), root};
 		}
 
-		/** @brief The version with @p x prepended. @complexity O(log n) expected */
+		/** @brief The version with @p x prepended. @complexity O(log n) */
 		[[nodiscard]] persistent_treap_sequence push_front(T x) const & {
 			persistent_treap_sequence out(pool_, root_);
 			out.root_ = out.push_front_root(std::move(x));
@@ -815,7 +932,7 @@ namespace atl {
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split(std::size_t i) const & {
 			atl_assert(i <= size());
 			atl_assert(!is_saturated());
-			auto [l, r] = cut(root_, i);
+			auto [l, r] = pool_->split(root_, uint32(i));
 			return {persistent_treap_sequence(pool_, l), persistent_treap_sequence(pool_, r)};
 		}
 
@@ -823,7 +940,7 @@ namespace atl {
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split(std::size_t i) && {
 			atl_assert(i <= size());
 			atl_assert(!is_saturated());
-			auto [l, r] = cut(root_, i);
+			auto [l, r] = pool_->split(root_, uint32(i));
 			// Copy the pool before moving it: MSVC does not keep the braced list's left-to-right order here.
 			persistent_treap_sequence first(pool_, l);
 			root_ = 0;
@@ -836,7 +953,7 @@ namespace atl {
 			if (other.empty()) return *this;
 			if (empty()) return other;
 			atl_assert(other.pool_ == pool_);
-			return {pool_, joined(root_, other.root_)};
+			return {pool_, pool_->join2(root_, other.root_)};
 		}
 
 		/** @brief `concat` consuming this version: the pool is moved, not copied. The consumed sequence may only be destroyed or assigned to. */
@@ -847,7 +964,7 @@ namespace atl {
 				return other;
 			}
 			atl_assert(other.pool_ == pool_);
-			uint32 const root = joined(root_, other.root_);
+			uint32 const root = pool_->join2(root_, other.root_);
 			root_ = 0;
 			return {std::move(pool_), root};
 		}
@@ -919,10 +1036,8 @@ namespace atl {
 			std::vector<T> values;
 			values.reserve(size());
 			for_each([&](T const &v) { values.push_back(v); });
-			fresh->nodes.reserve_extra(values.size());
 			persistent_treap_sequence out(std::move(fresh), 0);
-			auto it = values.begin();
-			out.root_ = out.template build_tree<std::vector<T>>(std::move(it), values.size()).first;
+			out.root_ = out.build_range(std::move(values));
 			return out;
 		}
 
@@ -934,7 +1049,7 @@ namespace atl {
 
 		/** @brief Reserve arena headroom for @p ops further mutations. */
 		void reserve(std::size_t ops) {
-			std::size_t const levels = std::size_t(std::bit_width(uint64(size()) + 1));
+			std::size_t const levels = std::size_t(pool_->height(root_));
 			atl_assert(ops <= (std::numeric_limits<std::size_t>::max)() / 6 / (levels + 1));
 			pool_->nodes.reserve_extra(ops * 6 * (levels + 1));
 		}
