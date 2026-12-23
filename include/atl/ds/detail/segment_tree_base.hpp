@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/utils/assert.hpp>
 #include <bit>
@@ -6,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace atl::detail {
@@ -35,6 +37,25 @@ namespace atl::detail {
 		std::vector<T> nodes_; ///< 2*size_ node payloads; leaves at [size_, size_ + n_)
 
 		segment_tree_base() = default;
+
+		/** @brief Copy the container state. */
+		constexpr segment_tree_base(segment_tree_base const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr segment_tree_base &operator=(segment_tree_base const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr segment_tree_base(segment_tree_base &&other) noexcept
+			: n_(atl::detail::take_and_reset(other.n_)), size_(atl::detail::take_and_reset(other.size_, 1)), log_(atl::detail::take_and_reset(other.log_)), nodes_(atl::detail::take_and_reset(other.nodes_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr segment_tree_base &operator=(segment_tree_base &&other) noexcept {
+			atl::detail::move_and_reset(n_, other.n_);
+			atl::detail::move_and_reset(size_, other.size_, 1);
+			atl::detail::move_and_reset(log_, other.log_);
+			atl::detail::move_and_reset(nodes_, other.nodes_);
+			return *this;
+		}
 
 		/** @brief Set the geometry for @p n elements and fill every node with @p fill. */
 		constexpr void reset(std::size_t n, T const &fill) {

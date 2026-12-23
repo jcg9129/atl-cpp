@@ -76,6 +76,27 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr difference_fenwick(difference_fenwick const &) = default;
+		/** @brief Copy the container state. */
+		constexpr difference_fenwick &operator=(difference_fenwick const &) = default;
+
+		/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+		constexpr difference_fenwick(difference_fenwick &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_nothrow_move_constructible_v<atl::detail::member_type<&difference_fenwick::diff_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_move_constructible_v<atl::detail::member_type<&difference_fenwick::diff_>>)
+			: diff_(std::move(other.diff_)), inverse_(atl::detail::keep_or_move(other.inverse_)) {}
+
+		/** @brief Transfer storage; self-move leaves an empty container. */
+		constexpr difference_fenwick &operator=(difference_fenwick &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_nothrow_move_assignable_v<atl::detail::member_type<&difference_fenwick::diff_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_move_assignable_v<atl::detail::member_type<&difference_fenwick::diff_>>)
+		{
+			if (this != std::addressof(other)) {
+				inverse_ = atl::detail::keep_or_move_for_assign(other.inverse_);
+			}
+			diff_ = std::move(other.diff_);
+			return *this;
+		}
+
 		/** @brief The element and update type. */
 		using value_type = Value;
 		/** @brief The index and size type. */

@@ -1,4 +1,7 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <memory>
+#include <type_traits>
 
 #include <atl/types/alias.hpp>
 #include <atl/types/utils.hpp>
@@ -75,6 +78,31 @@ namespace atl {
 		constexpr static auto block_size = num_bits<uint64>;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr direct_rmq(direct_rmq const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr direct_rmq &operator=(direct_rmq const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr direct_rmq(direct_rmq &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&direct_rmq::comp_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&direct_rmq::comp_>>)
+			: data_(atl::detail::take_and_reset(other.data_)), comp_(atl::detail::keep_or_move(other.comp_)), total_blocks_(atl::detail::take_and_reset(other.total_blocks_)), blocks_rmq_(atl::detail::take_and_reset(other.blocks_rmq_)), masks_(atl::detail::take_and_reset(other.masks_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr direct_rmq &operator=(direct_rmq &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&direct_rmq::comp_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&direct_rmq::comp_>>)
+		{
+			if (this != std::addressof(other)) {
+				comp_ = atl::detail::keep_or_move_for_assign(other.comp_);
+			}
+			atl::detail::move_and_reset(data_, other.data_);
+			atl::detail::move_and_reset(total_blocks_, other.total_blocks_);
+			atl::detail::move_and_reset(blocks_rmq_, other.blocks_rmq_);
+			atl::detail::move_and_reset(masks_, other.masks_);
+			return *this;
+		}
+
 		/** @brief An empty structure (no queries are valid); assign a built one before use. */
 		constexpr direct_rmq() = default;
 

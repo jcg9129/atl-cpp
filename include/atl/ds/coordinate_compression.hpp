@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/tags.hpp>
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -154,6 +156,28 @@ namespace atl {
 		[[no_unique_address]] Compare comp_;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr coordinate_compression(coordinate_compression const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr coordinate_compression &operator=(coordinate_compression const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr coordinate_compression(coordinate_compression &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&coordinate_compression::comp_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&coordinate_compression::comp_>>)
+			: values_(atl::detail::take_and_reset(other.values_)), comp_(atl::detail::keep_or_move(other.comp_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr coordinate_compression &operator=(coordinate_compression &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&coordinate_compression::comp_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&coordinate_compression::comp_>>)
+		{
+			if (this != std::addressof(other)) {
+				comp_ = atl::detail::keep_or_move_for_assign(other.comp_);
+			}
+			atl::detail::move_and_reset(values_, other.values_);
+			return *this;
+		}
+
 		/** @brief The stored coordinate type. */
 		using value_type = T;
 		/** @brief The universe size and rank type. */

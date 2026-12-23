@@ -97,7 +97,9 @@ TEST_CASE("semi_persistent_vector: linear history reads every past version", "[p
 
 TEMPLATE_TEST_CASE("growable vectors: bulk build == push_back, across radices", "[persistent_vector]",
 				   (atl::persistent_vector<int, 2>), (atl::persistent_vector<int, 4>),
-				   (atl::persistent_vector<int, 16>), (atl::persistent_vector<int, 32>)) {
+				   (atl::persistent_vector<int, 16>), (atl::persistent_vector<int, 32>),
+				   (atl::semi_persistent_vector<int, 2>), (atl::semi_persistent_vector<int, 4>),
+				   (atl::semi_persistent_vector<int, 16>), (atl::semi_persistent_vector<int, 32>)) {
 	auto seed = GENERATE(take(2, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	std::size_t const n = GENERATE(0, 1, 15, 16, 17, 33, 260, 5000);
@@ -118,6 +120,29 @@ TEMPLATE_TEST_CASE("growable vectors: bulk build == push_back, across radices", 
 	if (n > 0) {
 		REQUIRE(bulk.back() == data[n - 1]);
 		REQUIRE(bulk.front() == data[0]);
+	}
+}
+
+TEMPLATE_TEST_CASE("semi_persistent_vector: derived heights survive shrinking and revisiting", "[persistent_vector]",
+				   (atl::semi_persistent_vector<int, 2>), (atl::semi_persistent_vector<int, 4>),
+				   (atl::semi_persistent_vector<int, 16>), (atl::semi_persistent_vector<int, 32>)) {
+	int const n = GENERATE(1, 2, 3, 15, 16, 17, 31, 32, 33, 255, 256, 257, 4095, 4096, 4097);
+	TestType current;
+	for (int i = 0; i < n; ++i) current = current.push_back(i);
+	auto retained = current;
+	for (int i = n; i > 0; --i) {
+		REQUIRE(current.size() == std::size_t(i));
+		CHECK(current.front() == 0);
+		CHECK(current.back() == i - 1);
+		CHECK(current[std::size_t(i / 2)] == i / 2);
+		current = std::move(current).pop_back();
+	}
+	REQUIRE(current.empty());
+	for (int i = 0; i < n; ++i) current = std::move(current).push_back(i + 1);
+	current = std::move(current).set(std::size_t(n / 2), -1);
+	for (int i = 0; i < n; ++i) {
+		CHECK(retained[std::size_t(i)] == i);
+		CHECK(current[std::size_t(i)] == (i == n / 2 ? -1 : i + 1));
 	}
 }
 

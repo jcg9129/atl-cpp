@@ -3,6 +3,7 @@
 #include <atl/ds/detail/dynamic_forest_core.hpp>
 #include <atl/ds/detail/edge_id_table.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/treap_base.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
@@ -12,6 +13,7 @@
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -80,6 +82,31 @@ namespace atl {
 			[[no_unique_address]] slot<Mapping, 3> mapping;
 			[[no_unique_address]] slot<Compose, 4> compose;
 			[[no_unique_address]] tag_field tag_identity{};
+
+			/** @brief Copy the container state. */
+			constexpr euler_tour_store(euler_tour_store const &) = default;
+			/** @brief Copy the container state. */
+			constexpr euler_tour_store &operator=(euler_tour_store const &) = default;
+
+			/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+			constexpr euler_tour_store(euler_tour_store &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&euler_tour_store::op>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&euler_tour_store::mapping>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&euler_tour_store::compose>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&euler_tour_store::tag_identity>>)
+				requires(atl::detail::keep_constructible<atl::detail::member_type<&euler_tour_store::op>> && atl::detail::keep_constructible<atl::detail::member_type<&euler_tour_store::mapping>> && atl::detail::keep_constructible<atl::detail::member_type<&euler_tour_store::compose>> && atl::detail::keep_constructible<atl::detail::member_type<&euler_tour_store::tag_identity>>)
+				: nodes(atl::detail::take_and_reset(other.nodes)), parents(atl::detail::take_and_reset(other.parents)), op(atl::detail::keep_or_move(other.op)), mapping(atl::detail::keep_or_move(other.mapping)), compose(atl::detail::keep_or_move(other.compose)), tag_identity(atl::detail::keep_or_move(other.tag_identity)) {}
+
+			/** @brief Transfer storage; self-move leaves an empty container. */
+			constexpr euler_tour_store &operator=(euler_tour_store &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&euler_tour_store::op>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&euler_tour_store::mapping>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&euler_tour_store::compose>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&euler_tour_store::tag_identity>>)
+				requires(atl::detail::keep_assignable<atl::detail::member_type<&euler_tour_store::op>> && atl::detail::keep_assignable<atl::detail::member_type<&euler_tour_store::mapping>> && atl::detail::keep_assignable<atl::detail::member_type<&euler_tour_store::compose>> && atl::detail::keep_assignable<atl::detail::member_type<&euler_tour_store::tag_identity>>)
+			{
+				if (this != std::addressof(other)) {
+					op = atl::detail::keep_or_move_for_assign(other.op);
+					mapping = atl::detail::keep_or_move_for_assign(other.mapping);
+					compose = atl::detail::keep_or_move_for_assign(other.compose);
+					tag_identity = atl::detail::keep_or_move_for_assign(other.tag_identity);
+				}
+				atl::detail::move_and_reset(nodes, other.nodes);
+				atl::detail::move_and_reset(parents, other.parents);
+				return *this;
+			}
 
 			constexpr euler_tour_store() = default;
 
@@ -252,6 +279,31 @@ namespace atl {
 		static constexpr bool has_tags = store_type::has_tags;
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr euler_tour_tree(euler_tour_tree const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr euler_tour_tree &operator=(euler_tour_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr euler_tour_tree(euler_tour_tree &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&euler_tour_tree::s_>>)
+			requires std::is_move_constructible_v<store_type>
+			: s_(std::move(other.s_)), n_(atl::detail::take_and_reset(other.n_)), edges_(atl::detail::take_and_reset(other.edges_)), free_ids_(atl::detail::take_and_reset(other.free_ids_)), path_(atl::detail::take_and_reset(other.path_)), other_path_(atl::detail::take_and_reset(other.other_path_)) {
+		}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr euler_tour_tree &operator=(euler_tour_tree &&other) noexcept(std::is_nothrow_move_assignable_v<atl::detail::member_type<&euler_tour_tree::s_>>)
+			requires std::is_move_assignable_v<store_type>
+		{
+			s_ = std::move(other.s_);
+			atl::detail::move_and_reset(n_, other.n_);
+			atl::detail::move_and_reset(edges_, other.edges_);
+			atl::detail::move_and_reset(free_ids_, other.free_ids_);
+			atl::detail::move_and_reset(path_, other.path_);
+			atl::detail::move_and_reset(other_path_, other.other_path_);
+			return *this;
+		}
+
 		/** @brief The value type (a placeholder on the structure-only tier). */
 		using value_type = typename store_type::value_field;
 		/** @brief The tag type (a placeholder below the lazy tier). */

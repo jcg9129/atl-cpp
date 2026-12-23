@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/persistent_array.hpp>
 #include <atl/ds/persistent_list.hpp>
 #include <atl/utils/assert.hpp>
@@ -67,6 +68,22 @@ namespace atl {
 		persistent_queue(persistent_list<T> pushes, std::size_t popped) : pushes_(std::move(pushes)), popped_(popped) {}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_queue(persistent_queue const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_queue &operator=(persistent_queue const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_queue(persistent_queue &&other) noexcept : pushes_(std::move(other.pushes_)), popped_(atl::detail::take_and_reset(other.popped_)) {}
+
+		/** @brief Transfer this version; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_queue &operator=(persistent_queue &&other) noexcept {
+			pushes_ = std::move(other.pushes_);
+			atl::detail::move_and_reset(popped_, other.popped_);
+
+			return *this;
+		}
+
 		/** @brief An empty queue. */
 		persistent_queue() = default;
 
@@ -105,10 +122,13 @@ namespace atl {
 
 		/**
 		 * @brief `push` consuming this version: the underlying list's pool is moved, not
-		 *        copied (`q = std::move(q).push(x)`). The moved-from object may only be destroyed or assigned to.
+		 *        copied (`q = std::move(q).push(x)`). The moved-from object is valid, empty and reusable.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_queue push(T value) && { return {std::move(pushes_).push_front(std::move(value)), popped_}; }
+		[[nodiscard]] persistent_queue push(T value) && {
+			auto source = std::move(*this);
+			return {std::move(source.pushes_).push_front(std::move(value)), source.popped_};
+		}
 
 		/**
 		 * @brief `push` of an element constructed in place from `args`.
@@ -147,7 +167,8 @@ namespace atl {
 		 */
 		[[nodiscard]] persistent_queue pop() && {
 			atl_assert(!empty());
-			return {std::move(pushes_), popped_ + 1};
+			auto source = std::move(*this);
+			return {std::move(source.pushes_), source.popped_ + 1};
 		}
 	};
 
@@ -198,6 +219,27 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_deque(persistent_deque const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_deque &operator=(persistent_deque const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_deque(persistent_deque &&other) noexcept(std::is_nothrow_move_constructible_v<Backing>)
+			requires std::is_move_constructible_v<Backing>
+			: data_(std::move(other.data_)), head_(atl::detail::take_and_reset(other.head_)), count_(atl::detail::take_and_reset(other.count_)) {}
+
+		/** @brief Transfer this version; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_deque &operator=(persistent_deque &&other) noexcept(std::is_nothrow_move_assignable_v<Backing>)
+			requires std::is_move_assignable_v<Backing>
+		{
+			data_ = std::move(other.data_);
+			atl::detail::move_and_reset(head_, other.head_);
+			atl::detail::move_and_reset(count_, other.count_);
+
+			return *this;
+		}
+
 		/**
 		 * @brief An empty deque of capacity 0 — a placeholder (e.g. a member)
 		 *        to be assigned a sized deque later; nothing can be pushed.
@@ -270,11 +312,14 @@ namespace atl {
 		[[nodiscard]] persistent_deque push_back(T value) const & { return push_back_in(data_, std::move(value)); }
 
 		/**
-		 * @brief `push_back` consuming this version: the backing is moved, not copied. The moved-from object may only be destroyed or assigned to.
+		 * @brief `push_back` consuming this version: the backing is moved, not copied. The moved-from object is valid, empty and reusable.
 		 * @pre size() < capacity().
 		 * @complexity O(log capacity)
 		 */
-		[[nodiscard]] persistent_deque push_back(T value) && { return push_back_in(std::move(data_), std::move(value)); }
+		[[nodiscard]] persistent_deque push_back(T value) && {
+			auto source = std::move(*this);
+			return source.push_back_in(std::move(source.data_), std::move(value));
+		}
 
 		/**
 		 * @brief The deque with `value` added at the front.
@@ -284,11 +329,14 @@ namespace atl {
 		[[nodiscard]] persistent_deque push_front(T value) const & { return push_front_in(data_, std::move(value)); }
 
 		/**
-		 * @brief `push_front` consuming this version: the backing is moved, not copied. The moved-from object may only be destroyed or assigned to.
+		 * @brief `push_front` consuming this version: the backing is moved, not copied. The moved-from object is valid, empty and reusable.
 		 * @pre size() < capacity().
 		 * @complexity O(log capacity)
 		 */
-		[[nodiscard]] persistent_deque push_front(T value) && { return push_front_in(std::move(data_), std::move(value)); }
+		[[nodiscard]] persistent_deque push_front(T value) && {
+			auto source = std::move(*this);
+			return source.push_front_in(std::move(source.data_), std::move(value));
+		}
 
 		/**
 		 * @brief `push_back` of an element constructed in place from `args`.
@@ -297,7 +345,7 @@ namespace atl {
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
-		[[nodiscard]] persistent_deque emplace_back(Args &&...args) const {
+		[[nodiscard]] persistent_deque emplace_back(Args &&...args) const & {
 			return push_back(T(std::forward<Args>(args)...));
 		}
 
@@ -308,9 +356,19 @@ namespace atl {
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
-		[[nodiscard]] persistent_deque emplace_front(Args &&...args) const {
+		[[nodiscard]] persistent_deque emplace_front(Args &&...args) const & {
 			return push_front(T(std::forward<Args>(args)...));
 		}
+
+		/** @brief `emplace_back` consuming this version (see the rvalue `push_back`). */
+		template<typename... Args>
+			requires std::constructible_from<T, Args...>
+		[[nodiscard]] persistent_deque emplace_back(Args &&...args) && { return std::move(*this).push_back(T(std::forward<Args>(args)...)); }
+
+		/** @brief `emplace_front` consuming this version (see the rvalue `push_front`). */
+		template<typename... Args>
+			requires std::constructible_from<T, Args...>
+		[[nodiscard]] persistent_deque emplace_front(Args &&...args) && { return std::move(*this).push_front(T(std::forward<Args>(args)...)); }
 
 		/**
 		 * @brief The deque with its back element removed.
@@ -329,7 +387,8 @@ namespace atl {
 		 */
 		[[nodiscard]] persistent_deque pop_back() && {
 			atl_assert(count_ > 0);
-			return {std::move(data_), head_, count_ - 1};
+			auto source = std::move(*this);
+			return {std::move(source.data_), source.head_, source.count_ - 1};
 		}
 
 		/**
@@ -344,6 +403,9 @@ namespace atl {
 		 * @pre The deque is non-empty.
 		 * @complexity O(1)
 		 */
-		[[nodiscard]] persistent_deque pop_front() && { return pop_front_in(std::move(data_)); }
+		[[nodiscard]] persistent_deque pop_front() && {
+			auto source = std::move(*this);
+			return source.pop_front_in(std::move(source.data_));
+		}
 	};
 }

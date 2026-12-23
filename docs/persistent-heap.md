@@ -59,8 +59,12 @@ a capturing-lambda comparator explicitly.
 Every version-returning member is `[[nodiscard]]` and has a `const &` and a
 `&&` overload; the `&&` one moves the pool handle instead of copying it, so
 the linear idiom `h = std::move(h).push(x)` skips the atomic refcount traffic
-([conventions](conventions.md)). The moved-from heap may only be destroyed or
-assigned to. CTAD: `persistent_heap(R &&)` and `persistent_heap(R &&, Compare)`
+([conventions](conventions.md)). The consumed heap may only be destroyed or assigned to.
+
+Move construction and assignment leave the source empty while sharing its pool,
+so its comparator is kept, including on self-move.
+
+CTAD: `persistent_heap(R &&)` and `persistent_heap(R &&, Compare)`
 deduce `T` as the range's value type.
 
 **`node_view`** is a read-only position in a version's heap tree: `empty()`,
@@ -170,10 +174,13 @@ Asserted (`atl_assert`, active under `-DATL_ASSERT`):
 
 - `top`, `pop`, `node_view::value` / `left` / `right`, the forest's `top` /
   `pop` / `left` / `right`: not empty.
-- `persistent_heap::meld(other)`: both versions share one pool, that is, both
+- `persistent_heap::meld(other)`: non-empty operands share one pool, that is, both
   derive from one heap. A default-constructed heap starts a new pool, so build
   a family of heaps from one empty heap: `std::vector<persistent_heap<T>> h(n,
-  empty)`.
+  empty)`. Empty operands, including null-pool versions, are identities.
+  On a null-pool heap, call `reserve(0)` before copying or branching from it
+  to establish a shared arena; each edit of a null handle otherwise starts its
+  own arena.
 - Operations accessing nodes check forest ids (`id < arena_size()`).
   `empty(id)` only compares with zero; callers still supply a valid id.
 - A class version holds fewer than 2^32-1 elements; the pool holds fewer than

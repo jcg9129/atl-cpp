@@ -3,6 +3,7 @@
 #include <atl/ds/detail/dynamic_forest_core.hpp>
 #include <atl/ds/detail/forest_edge_registry.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/splay_layout.hpp>
 #include <atl/ds/splay_engine.hpp>
 #include <atl/ds/top_clusters/common.hpp>
@@ -13,6 +14,7 @@
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -181,6 +183,37 @@ namespace atl {
 			[[no_unique_address]] map_point_slot map_point;
 			[[no_unique_address]] compose_slot compose;
 			[[no_unique_address]] tag_field tag_identity;
+
+			/** @brief Copy the container state. */
+			constexpr top_pool(top_pool const &) = default;
+			/** @brief Copy the container state. */
+			constexpr top_pool &operator=(top_pool const &) = default;
+
+			/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+			constexpr top_pool(top_pool &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::compress>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::rake>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::add_vertex>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::add_edge>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::reverse>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::mapping>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::map_path>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::map_point>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::compose>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&top_pool::tag_identity>>)
+				requires(atl::detail::keep_constructible<atl::detail::member_type<&top_pool::compress>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::rake>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::add_vertex>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::add_edge>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::reverse>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::mapping>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::map_path>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::map_point>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::compose>> && atl::detail::keep_constructible<atl::detail::member_type<&top_pool::tag_identity>>)
+				: store(atl::detail::take_and_reset(other.store)), free_rakes(atl::detail::take_and_reset(other.free_rakes)), compress(atl::detail::keep_or_move(other.compress)), rake(atl::detail::keep_or_move(other.rake)), add_vertex(atl::detail::keep_or_move(other.add_vertex)), add_edge(atl::detail::keep_or_move(other.add_edge)), reverse(atl::detail::keep_or_move(other.reverse)), mapping(atl::detail::keep_or_move(other.mapping)), map_path(atl::detail::keep_or_move(other.map_path)), map_point(atl::detail::keep_or_move(other.map_point)), compose(atl::detail::keep_or_move(other.compose)), tag_identity(atl::detail::keep_or_move(other.tag_identity)) {}
+
+			/** @brief Transfer storage; self-move leaves an empty container. */
+			constexpr top_pool &operator=(top_pool &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::compress>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::rake>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::add_vertex>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::add_edge>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::reverse>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::mapping>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::map_path>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::map_point>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::compose>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&top_pool::tag_identity>>)
+				requires(atl::detail::keep_assignable<atl::detail::member_type<&top_pool::compress>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::rake>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::add_vertex>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::add_edge>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::reverse>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::mapping>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::map_path>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::map_point>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::compose>> && atl::detail::keep_assignable<atl::detail::member_type<&top_pool::tag_identity>>)
+			{
+				if (this != std::addressof(other)) {
+					compress = atl::detail::keep_or_move_for_assign(other.compress);
+					rake = atl::detail::keep_or_move_for_assign(other.rake);
+					add_vertex = atl::detail::keep_or_move_for_assign(other.add_vertex);
+					add_edge = atl::detail::keep_or_move_for_assign(other.add_edge);
+					reverse = atl::detail::keep_or_move_for_assign(other.reverse);
+					mapping = atl::detail::keep_or_move_for_assign(other.mapping);
+					map_path = atl::detail::keep_or_move_for_assign(other.map_path);
+					map_point = atl::detail::keep_or_move_for_assign(other.map_point);
+					compose = atl::detail::keep_or_move_for_assign(other.compose);
+					tag_identity = atl::detail::keep_or_move_for_assign(other.tag_identity);
+				}
+				atl::detail::move_and_reset(store, other.store);
+				atl::detail::move_and_reset(free_rakes, other.free_rakes);
+				return *this;
+			}
 
 			/** @brief Install the algebra; the pools stay empty. */
 			constexpr top_pool(Compress compress_op, Rake rake_op, AddVertex add_vertex_op, AddEdge add_edge_op,
@@ -582,6 +615,28 @@ namespace atl {
 			static constexpr uint32 stride = has_edge_values && !has_edge_leaves ? 2 : 1;
 
 		public:
+			/** @brief Copy the container state. */
+			constexpr top_tree_impl(top_tree_impl const &) = default;
+
+			/** @brief Copy the container state. */
+			constexpr top_tree_impl &operator=(top_tree_impl const &) = default;
+
+			/** @brief Transfer storage, leaving the source valid and empty. */
+			constexpr top_tree_impl(top_tree_impl &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&top_tree_impl::pool_>>)
+				requires std::is_move_constructible_v<pool_type>
+				: pool_(std::move(other.pool_)), n_(atl::detail::take_and_reset(other.n_)), edges_(atl::detail::take_and_reset(other.edges_)) {
+			}
+
+			/** @brief Transfer storage; self-move also leaves an empty container. */
+			constexpr top_tree_impl &operator=(top_tree_impl &&other) noexcept(std::is_nothrow_move_assignable_v<atl::detail::member_type<&top_tree_impl::pool_>>)
+				requires std::is_move_assignable_v<pool_type>
+			{
+				pool_ = std::move(other.pool_);
+				atl::detail::move_and_reset(n_, other.n_);
+				atl::detail::move_and_reset(edges_, other.edges_);
+				return *this;
+			}
+
 			/** @brief "No vertex / no edge": equal to @ref atl::graph::none. */
 			static constexpr uint32 none = graph::none;
 

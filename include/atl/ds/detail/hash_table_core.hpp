@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash_core.hpp>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -107,6 +109,33 @@ namespace atl::detail {
 				 }
 	class hash_table {
 	public:
+		/** @brief Copy the container state. */
+		constexpr hash_table(hash_table const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr hash_table &operator=(hash_table const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr hash_table(hash_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::hash_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::eq_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::key_of_>>)
+			requires(atl::detail::keep_constructible<Hash> && atl::detail::keep_constructible<Eq> && atl::detail::keep_constructible<KeyOf>)
+			: slots_(atl::detail::take_and_reset(other.slots_)), control_(atl::detail::take_and_reset(other.control_)), size_(atl::detail::take_and_reset(other.size_)), tombstones_(atl::detail::take_and_reset(other.tombstones_)), hash_(atl::detail::keep_or_move(other.hash_)), eq_(atl::detail::keep_or_move(other.eq_)), key_of_(atl::detail::keep_or_move(other.key_of_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr hash_table &operator=(hash_table &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&hash_table::hash_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&hash_table::eq_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&hash_table::key_of_>>)
+			requires(atl::detail::keep_assignable<Hash> && atl::detail::keep_assignable<Eq> && atl::detail::keep_assignable<KeyOf>)
+		{
+			if (this != std::addressof(other)) {
+				hash_ = atl::detail::keep_or_move_for_assign(other.hash_);
+				eq_ = atl::detail::keep_or_move_for_assign(other.eq_);
+				key_of_ = atl::detail::keep_or_move_for_assign(other.key_of_);
+			}
+			atl::detail::move_and_reset(size_, other.size_);
+			atl::detail::move_and_reset(control_, other.control_);
+			atl::detail::move_and_reset(tombstones_, other.tombstones_);
+			atl::detail::move_and_reset(slots_, other.slots_);
+			return *this;
+		}
+
 		static constexpr std::size_t npos = std::size_t(-1);
 
 		constexpr hash_table() = default;
@@ -120,7 +149,6 @@ namespace atl::detail {
 		constexpr std::size_t capacity() const noexcept { return slots_.size(); }
 
 		constexpr void clear() {
-			if (control_.empty()) return;
 			std::ranges::fill(control_, uint8(slot_empty));
 			size_ = 0;
 			tombstones_ = 0;

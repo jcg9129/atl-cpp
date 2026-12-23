@@ -3,6 +3,48 @@
 The rules the library holds itself to, extending README's Code style section.
 Document new conventions here alongside their technical rationale.
 
+Moved-from data-structure containers in `include/atl/ds` are valid and empty
+after move construction or assignment, including self-move assignment: their
+documented operations work as on a default-constructed or zero-size object,
+and they can be refilled, assigned to, or moved from again. Except for the
+persistent pool ownership rules below, configuration (identities, operations,
+mappings, comparators and other callable policies) is
+copied when it is nothrow copy constructible for move construction, or nothrow
+copy assignable for move assignment. Otherwise it is moved, and the source
+needs assignment before reuse. Moves perform no storage allocation; a required
+sentinel is recreated on first reuse. Their `noexcept` specifications follow
+the selected configuration copy or move. The exception is `static_vector`: its
+elements live inline and its implicit moves copy them with the size, which is a
+consistent state, so it keeps trivial special members (a moved-from
+`static_vector` keeps its elements, as `std::array` does).
+
+Configuration-free persistent containers (`persistent_vector`,
+`semi_persistent_vector`, `persistent_list`, `persistent_array`,
+`semi_persistent_array`, `persistent_dsu` and the queue/deque adapters) transfer
+ownership of their shared pool without copying its reference count or
+allocating storage. They make the source logically empty, including on self-move.
+After moves and version-returning `&&` overloads, the source is valid, empty and
+reusable under the empty-container preconditions.
+A null pool is a valid empty state. For growable vectors and `persistent_list`,
+it makes the version logically empty regardless of its handle: fields may remain
+unchanged after a move and are ignored without a pool. Reusing storage first
+restores a canonical empty handle. Empty reads and iteration never materialize
+a pool; the first operation needing storage uses
+`atl::detail::ensure_persistent_pool` to create the default pool lazily.
+Fixed-size arrays, DSUs and zero-capacity deques can be rebuilt by assigning a
+constructed version.
+
+Configured persistent containers (`persistent_segment_tree`,
+`persistent_lazy_segment_tree`, `persistent_treap_sequence` in every tier and
+`persistent_heap`) copy one shared reference to their pool on move construction
+or assignment, keeping all identities and callables in the empty source without
+copying the configuration itself. Self-move empties the version and keeps its
+pool. These moves are nonthrowing and allocate no storage, even when copying
+configuration could throw or it cannot be default-constructed. Fixed-size trees
+can be rebuilt by assigning a constructed version. Their version-returning `&&`
+overloads instead move the pool to the result; the consumed object has no
+configuration and may only be destroyed or assigned to.
+
 ## Interface shape
 
 - Algorithms are free functions returning result structs
@@ -36,8 +78,10 @@ Document new conventions here alongside their technical rationale.
   version-returning member a pair: `... const &` copies the pool handle into
   the result, `... &&` moves it, so the linear idiom `v = std::move(v).push_front(x)`
   skips the atomic refcount increment and decrement per operation. Both share
-  one private helper that takes the pool by value. The moved-from object may
-  only be destroyed or assigned to. Getters and queries are not overloaded.
+  one private helper that takes the pool and version state by value. An object
+  consumed by an `&&` overload is valid, empty and reusable for the
+  configuration-free types above; for configured types it may only be destroyed
+  or assigned to. Getters and queries are not overloaded.
 - A constructor callable with one argument (including one whose other
   parameters all have defaults) is `explicit`. The exception is a value
   conversion the type models on purpose, such as an integer converting to

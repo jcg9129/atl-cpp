@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/ds/detail/bit_vector.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/utils/assert.hpp>
@@ -71,6 +72,24 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr wavelet_matrix(wavelet_matrix const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr wavelet_matrix &operator=(wavelet_matrix const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr wavelet_matrix(wavelet_matrix &&other) noexcept
+			: levels_(atl::detail::take_and_reset(other.levels_)), zeros_(atl::detail::take_and_reset(other.zeros_)), n_(atl::detail::take_and_reset(other.n_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr wavelet_matrix &operator=(wavelet_matrix &&other) noexcept {
+			atl::detail::move_and_reset(levels_, other.levels_);
+			atl::detail::move_and_reset(zeros_, other.zeros_);
+			atl::detail::move_and_reset(n_, other.n_);
+			return *this;
+		}
+
 		/** @brief Stored unsigned integer type. */
 		using value_type = T;
 		/** @brief Position and count type. */
@@ -87,8 +106,8 @@ namespace atl {
 		 *      too-wide value), checked per element.
 		 * @complexity O(n log max)
 		 */
-		template<std::ranges::sized_range R>
-			requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); }
+		template<typename R>
+			requires(!std::derived_from<std::remove_cvref_t<R>, wavelet_matrix>) && std::ranges::sized_range<R> && (requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
 		constexpr explicit wavelet_matrix(R &&values) : n_(checked_size(std::ranges::size(values))) {
 			atl_assert(n_ <= (std::numeric_limits<uint32>::max)());
 			std::vector<T> cur;

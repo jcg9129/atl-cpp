@@ -1,4 +1,6 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
+#include <memory>
 
 /**
  * @file
@@ -116,6 +118,21 @@ namespace atl {
 
 			/** @brief No heaps. */
 			constexpr heap_directory() = default;
+
+			/** @brief Copy the container state. */
+			constexpr heap_directory(heap_directory const &) = default;
+			/** @brief Copy the container state. */
+			constexpr heap_directory &operator=(heap_directory const &) = default;
+
+			/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+			constexpr heap_directory(heap_directory &&other) noexcept(true)
+				: heaps_(atl::detail::take_and_reset(other.heaps_)) {}
+
+			/** @brief Transfer storage; self-move leaves an empty container. */
+			constexpr heap_directory &operator=(heap_directory &&other) noexcept(true) {
+				atl::detail::move_and_reset(heaps_, other.heaps_);
+				return *this;
+			}
 
 			/** @pre `heap_count < 2^32` (asserted) */
 			constexpr explicit heap_directory(std::size_t heap_count) {
@@ -386,6 +403,33 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr meldable_heap_forest(meldable_heap_forest const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr meldable_heap_forest &operator=(meldable_heap_forest const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr meldable_heap_forest(meldable_heap_forest &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::shift_identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&meldable_heap_forest::comp_>> && atl::detail::keep_constructible<atl::detail::member_type<&meldable_heap_forest::mapping_>> && atl::detail::keep_constructible<atl::detail::member_type<&meldable_heap_forest::compose_>> && atl::detail::keep_constructible<atl::detail::member_type<&meldable_heap_forest::shift_identity_>>)
+			: heap_directory(std::move(other)), nodes_(atl::detail::take_and_reset(other.nodes_)), free_(atl::detail::take_and_reset(other.free_)), comp_(atl::detail::keep_or_move(other.comp_)), mapping_(atl::detail::keep_or_move(other.mapping_)), compose_(atl::detail::keep_or_move(other.compose_)), shift_identity_(atl::detail::keep_or_move(other.shift_identity_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr meldable_heap_forest &operator=(meldable_heap_forest &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&meldable_heap_forest::comp_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&meldable_heap_forest::mapping_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&meldable_heap_forest::compose_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&meldable_heap_forest::shift_identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&meldable_heap_forest::comp_>> && atl::detail::keep_assignable<atl::detail::member_type<&meldable_heap_forest::mapping_>> && atl::detail::keep_assignable<atl::detail::member_type<&meldable_heap_forest::compose_>> && atl::detail::keep_assignable<atl::detail::member_type<&meldable_heap_forest::shift_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				comp_ = atl::detail::keep_or_move_for_assign(other.comp_);
+				mapping_ = atl::detail::keep_or_move_for_assign(other.mapping_);
+				compose_ = atl::detail::keep_or_move_for_assign(other.compose_);
+				shift_identity_ = atl::detail::keep_or_move_for_assign(other.shift_identity_);
+			}
+			atl::detail::move_and_reset(heaps_, other.heaps_);
+			atl::detail::move_and_reset(nodes_, other.nodes_);
+			atl::detail::move_and_reset(free_, other.free_);
+			return *this;
+		}
+
 		/** @brief The element type. */
 		using value_type = T;
 		/** @brief The lazy add's type (`void`: none). */

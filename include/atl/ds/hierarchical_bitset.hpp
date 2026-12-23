@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -29,6 +30,26 @@ namespace atl {
 	 */
 	class hierarchical_bitset {
 	public:
+		/** @brief Copy the container state. */
+		constexpr hierarchical_bitset(hierarchical_bitset const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr hierarchical_bitset &operator=(hierarchical_bitset const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr hierarchical_bitset(hierarchical_bitset &&other) noexcept
+			: universe_(atl::detail::take_and_reset(other.universe_)), size_(atl::detail::take_and_reset(other.size_)), levels_(atl::detail::take_and_reset(other.levels_)), offset_(atl::detail::take_and_reset(other.offset_)), words_(atl::detail::take_and_reset(other.words_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr hierarchical_bitset &operator=(hierarchical_bitset &&other) noexcept {
+			atl::detail::move_and_reset(levels_, other.levels_);
+			atl::detail::move_and_reset(words_, other.words_);
+			atl::detail::move_and_reset(size_, other.size_);
+			atl::detail::move_and_reset(offset_, other.offset_);
+			atl::detail::move_and_reset(universe_, other.universe_);
+			return *this;
+		}
+
 		/** @brief Returned by @ref next / @ref prev / @ref min / @ref max when none exists. */
 		static constexpr std::size_t npos = std::size_t(-1);
 

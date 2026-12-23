@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <concepts>
@@ -299,7 +300,7 @@ namespace atl {
 			 */
 			template<sized_splay_store Store>
 			static constexpr std::pair<uint32, uint32> split_at(Store &s, uint32 root, uint32 k) {
-				atl_assert(k <= s.size(root));
+				atl_assert(root == 0 ? k == 0 : k <= s.size(root));
 				if (k == 0) return {0, root};
 				if (k == s.size(root)) return {root, 0};
 				uint32 const first = Engine::splay_at(s, root, k);
@@ -549,6 +550,17 @@ namespace atl {
 			/** @brief Node link records including null sentinel zero; preserve id and link invariants when editing. */
 			std::vector<link> links = std::vector<link>(1);
 
+			constexpr splay_links_base() = default;
+			constexpr splay_links_base(splay_links_base const &) = default;
+			constexpr splay_links_base &operator=(splay_links_base const &) = default;
+
+			constexpr splay_links_base(splay_links_base &&other) noexcept : links(atl::detail::take_and_reset(other.links)) {}
+
+			constexpr splay_links_base &operator=(splay_links_base &&other) noexcept {
+				atl::detail::move_and_reset(links, other.links);
+				return *this;
+			}
+
 			/** @brief Read one child id. @pre `x < links.size()`. @complexity O(1) */
 			[[nodiscard]] constexpr uint32 child(uint32 x, bool side) const { return links[x].child[side]; }
 
@@ -556,16 +568,20 @@ namespace atl {
 			[[nodiscard]] constexpr uint32 parent(uint32 x) const { return links[x].parent; }
 
 			/** @brief Write one child id without updating other links or sizes. @pre Valid ids. @complexity O(1) */
-			constexpr void set_child(uint32 x, bool side, uint32 c) { links[x].child[side] = c; }
+			constexpr void set_child(uint32 x, bool side, uint32 c) {
+				links[x].child[side] = c;
+			}
 
 			/** @brief Write one parent id without updating other links or sizes. @pre Valid ids. @complexity O(1) */
-			constexpr void set_parent(uint32 x, uint32 p) { links[x].parent = p; }
+			constexpr void set_parent(uint32 x, uint32 p) {
+				links[x].parent = p;
+			}
 
-			/** @brief Read a subtree size. @pre `x < links.size()`. @complexity O(1) */
+			/** @brief Read a subtree size; null is zero even before sentinel restoration. @pre `x == 0 || x < links.size()`. @complexity O(1) */
 			[[nodiscard]] constexpr uint32 size(uint32 x) const
 				requires IsSized
 			{
-				return links[x].size;
+				return x == 0 ? 0 : links[x].size;
 			}
 
 			/** @brief Recompute x's size from its children: call it from `pull`. */
@@ -578,6 +594,7 @@ namespace atl {
 
 			/** @brief Append a detached node (size 1 when sized) and return its id. */
 			constexpr uint32 add_node() {
+				if (links.empty()) links.emplace_back();
 				atl_assert(links.size() < (std::numeric_limits<uint32>::max)()); // ids are 32-bit
 				link &l = links.emplace_back();
 				if constexpr (IsSized) l.size = 1;
@@ -585,7 +602,7 @@ namespace atl {
 			}
 
 			/** @brief The number of nodes, the null sentinel excluded. */
-			[[nodiscard]] constexpr uint32 node_count() const { return uint32(links.size() - 1); }
+			[[nodiscard]] constexpr uint32 node_count() const { return links.empty() ? 0 : uint32(links.size() - 1); }
 
 			/** @brief Room for @p nodes nodes besides the sentinel. */
 			constexpr void reserve(std::size_t nodes) {

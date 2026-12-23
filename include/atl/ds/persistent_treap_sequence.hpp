@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
 #include <atl/ds/detail/treap_base.hpp>
 #include <atl/types/algebraic.hpp>
@@ -98,14 +99,16 @@ namespace atl {
 		 */
 		struct pool {
 			uint64 rng;
-			[[no_unique_address]] slot<Op> op;
-			[[no_unique_address]] slot<Mapping> mapping;
-			[[no_unique_address]] slot<Compose> compose;
-			[[no_unique_address]] std::conditional_t<has_op, T, no_slot> element_identity;
-			[[no_unique_address]] slot<F> tag_identity;
+			[[no_unique_address]] slot<Op> op{};
+			[[no_unique_address]] slot<Mapping> mapping{};
+			[[no_unique_address]] slot<Compose> compose{};
+			[[no_unique_address]] std::conditional_t<has_op, T, no_slot> element_identity{};
+			[[no_unique_address]] slot<F> tag_identity{};
 			detail::persistent_arena<node> nodes;
 
-			pool() : rng(detail::hash_seed() ^ 0x9e3779b97f4a7c15ULL), nodes(sentinel()) {}
+			pool()
+				requires std::default_initializable<slot<Op>> && std::default_initializable<slot<Mapping>> && std::default_initializable<slot<Compose>>
+				: rng(detail::hash_seed() ^ 0x9e3779b97f4a7c15ULL), nodes(sentinel()) {}
 
 			pool(T identity, slot<Op> operation)
 				requires has_op && (!has_tags)
@@ -338,6 +341,7 @@ namespace atl {
 		std::shared_ptr<pool> pool_;
 
 		uint32 joined(uint32 a, uint32 b) const {
+			if (a == 0 || b == 0) return a | b;
 			// Saturated sizes make the weighted coin ~50/50 and an interleaving
 			// merge then compounds both spines; the spine-pinning join keeps
 			// giant merges O(shorter opposing spine) instead.
@@ -352,6 +356,7 @@ namespace atl {
 		// Split off the first k elements — the accumulator-carrying descent when
 		// tags exist, the engine's otherwise.
 		std::pair<uint32, uint32> cut(uint32 root, std::size_t k) const {
+			if (root == 0) return {0, 0};
 			if constexpr (has_tags)
 				return pool_->split_at_tagged(root, uint32(k), pool_->tag_identity, false);
 			else
@@ -365,7 +370,7 @@ namespace atl {
 
 		/** @brief The root of `insert`'s result; the public overloads wrap it with a copied or moved pool. */
 		uint32 insert_root(std::size_t i, T x) const {
-			atl_assert(pool_ && i <= size());
+			atl_assert(i <= size());
 			atl_assert(!is_saturated());
 			auto [l, r] = base::split_at(*pool_, root_, uint32(i));
 			return joined(joined(l, pool_->make(std::move(x))), r);
@@ -373,8 +378,9 @@ namespace atl {
 
 		/** @brief The root of `erase`'s result; the public overloads wrap it with a copied or moved pool. */
 		uint32 erase_root(std::size_t l, std::size_t r) const {
-			atl_assert(pool_ && l <= r && r <= size());
+			atl_assert(l <= r && r <= size());
 			atl_assert(!is_saturated());
+			if (l == r) return root_;
 			auto [a, b, c] = split_range(root_, l, r);
 			return joined(a, c);
 		}
@@ -407,7 +413,7 @@ namespace atl {
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
 		uint32 apply_root(std::size_t l, std::size_t r, FArg const &f) const {
-			atl_assert(pool_ && l <= r && r <= size());
+			atl_assert(l <= r && r <= size());
 			atl_assert(!is_saturated());
 			if (l == r) return root_;
 			// A direct descent, not split + with_tag + merge: applies change no
@@ -482,7 +488,7 @@ namespace atl {
 		 *        arithmetic on capped child sizes. (A version of exactly
 		 *        2^32 - 1 elements also reports saturated.)
 		 */
-		bool is_saturated() const { return pool_->size(root_) == saturated; }
+		bool is_saturated() const { return size() == saturated; }
 
 		parts split_range(uint32 root, std::size_t l, std::size_t r) const {
 			auto [ab, c] = cut(root, r);
@@ -527,6 +533,22 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_treap_sequence(persistent_treap_sequence const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_treap_sequence &operator=(persistent_treap_sequence const &) = default;
+
+		/** @brief Transfer this version, sharing the pool to keep configuration in the empty source. @note Not constexpr (runtime pool ownership). */
+		persistent_treap_sequence(persistent_treap_sequence &&other) noexcept : pool_(other.pool_), root_(atl::detail::take_and_reset(other.root_)) {}
+
+		/** @brief Transfer this version, keeping configuration in the source; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_treap_sequence &operator=(persistent_treap_sequence &&other) noexcept {
+			if (this != std::addressof(other)) pool_ = other.pool_;
+			atl::detail::move_and_reset(root_, other.root_);
+
+			return *this;
+		}
+
 		/** @brief Element type. */
 		using value_type = T;
 		/** @brief Lazy tag type. */
@@ -579,7 +601,7 @@ namespace atl {
 		}
 
 		/** @brief Number of elements; saturates at 2^32 - 1 (see the class notes). */
-		std::size_t size() const noexcept { return pool_ ? pool_->nodes[root_].size : 0; }
+		std::size_t size() const noexcept { return root_ == 0 ? 0 : pool_->nodes[root_].size; }
 
 		/** @brief Whether this version contains no elements. @complexity O(1) */
 		bool empty() const noexcept { return size() == 0; }
@@ -591,13 +613,15 @@ namespace atl {
 		 * @complexity O(log n) time and new nodes
 		 */
 		[[nodiscard]] persistent_treap_sequence insert(std::size_t i, T x) const & {
-			uint32 const root = insert_root(i, std::move(x));
-			return {pool_, root};
+			persistent_treap_sequence out(pool_, root_);
+			out.root_ = out.insert_root(i, std::move(x));
+			return out;
 		}
 
-		/** @brief `insert` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).insert(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `insert` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).insert(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_treap_sequence insert(std::size_t i, T x) && {
 			uint32 const root = insert_root(i, std::move(x));
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -610,9 +634,10 @@ namespace atl {
 			return {pool_, root};
 		}
 
-		/** @brief `erase` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).erase(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `erase` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).erase(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_treap_sequence erase(std::size_t l, std::size_t r) && {
 			uint32 const root = erase_root(l, r);
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -628,25 +653,29 @@ namespace atl {
 
 		/** @brief The version with @p x appended. @complexity O(log n) expected */
 		[[nodiscard]] persistent_treap_sequence push_back(T x) const & {
-			uint32 const root = push_back_root(std::move(x));
-			return {pool_, root};
+			persistent_treap_sequence out(pool_, root_);
+			out.root_ = out.push_back_root(std::move(x));
+			return out;
 		}
 
-		/** @brief `push_back` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).push_back(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `push_back` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).push_back(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_treap_sequence push_back(T x) && {
 			uint32 const root = push_back_root(std::move(x));
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
 		/** @brief The version with @p x prepended. @complexity O(log n) expected */
 		[[nodiscard]] persistent_treap_sequence push_front(T x) const & {
-			uint32 const root = push_front_root(std::move(x));
-			return {pool_, root};
+			persistent_treap_sequence out(pool_, root_);
+			out.root_ = out.push_front_root(std::move(x));
+			return out;
 		}
 
-		/** @brief `push_front` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).push_front(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `push_front` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).push_front(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_treap_sequence push_front(T x) && {
 			uint32 const root = push_front_root(std::move(x));
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -659,9 +688,10 @@ namespace atl {
 			return {pool_, root};
 		}
 
-		/** @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).set(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).set(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		[[nodiscard]] persistent_treap_sequence set(std::size_t i, T x) && {
 			uint32 const root = set_root(i, std::move(x));
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -701,7 +731,7 @@ namespace atl {
 		[[nodiscard]] T fold(std::size_t l, std::size_t r) const
 			requires(has_op)
 		{
-			atl_assert(pool_ && l <= r && r <= size());
+			atl_assert(l <= r && r <= size());
 			atl_assert(!is_saturated());
 			if (l == r) return pool_->element_identity;
 			if constexpr (has_tags)
@@ -714,7 +744,6 @@ namespace atl {
 		[[nodiscard]] T fold() const
 			requires(has_op)
 		{
-			atl_assert(pool_ != nullptr);
 			return root_ != 0 ? pool_->nodes[root_].aggregate : pool_->element_identity;
 		}
 
@@ -729,11 +758,12 @@ namespace atl {
 			return {pool_, root};
 		}
 
-		/** @brief `apply` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).apply(...)` is the cheap linear idiom. The moved-from sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
+		/** @brief `apply` consuming this version: the pool is moved, not copied (no atomic refcount traffic), so `s = std::move(s).apply(...)` is the cheap linear idiom. The consumed sequence may only be destroyed or assigned to. Otherwise as the lvalue overload. */
 		template<typename FArg = F>
 			requires(has_tags && std::same_as<FArg, F>)
 		[[nodiscard]] persistent_treap_sequence apply(std::size_t l, std::size_t r, FArg const f) && {
 			uint32 const root = apply_root(l, r, f);
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -748,12 +778,13 @@ namespace atl {
 			return {persistent_treap_sequence(pool_, f), persistent_treap_sequence(pool_, rest)};
 		}
 
-		/** @brief `split_first` consuming this version: the pool is moved into the second result, copied into the first. The moved-from sequence may only be destroyed or assigned to. */
+		/** @brief `split_first` consuming this version: the pool is moved into the second result, copied into the first. The consumed sequence may only be destroyed or assigned to. */
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split_first() && {
 			atl_assert(pool_ && !empty());
 			auto [f, rest] = split_off_end(root_, true);
 			// Copy the pool before moving it: MSVC does not keep the braced list's left-to-right order here.
 			persistent_treap_sequence first(pool_, f);
+			root_ = 0;
 			return {std::move(first), persistent_treap_sequence(std::move(pool_), rest)};
 		}
 
@@ -767,12 +798,13 @@ namespace atl {
 			return {persistent_treap_sequence(pool_, rest), persistent_treap_sequence(pool_, l)};
 		}
 
-		/** @brief `split_last` consuming this version: the pool is moved into the second result, copied into the first. The moved-from sequence may only be destroyed or assigned to. */
+		/** @brief `split_last` consuming this version: the pool is moved into the second result, copied into the first. The consumed sequence may only be destroyed or assigned to. */
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split_last() && {
 			atl_assert(pool_ && !empty());
 			auto [l, rest] = split_off_end(root_, false);
 			// Copy the pool before moving it: MSVC does not keep the braced list's left-to-right order here.
 			persistent_treap_sequence first(pool_, rest);
+			root_ = 0;
 			return {std::move(first), persistent_treap_sequence(std::move(pool_), l)};
 		}
 
@@ -781,32 +813,42 @@ namespace atl {
 		 * @pre `i <= size()`, `size()` not saturated @complexity O(log n)
 		 */
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split(std::size_t i) const & {
-			atl_assert(pool_ && i <= size());
+			atl_assert(i <= size());
 			atl_assert(!is_saturated());
 			auto [l, r] = cut(root_, i);
 			return {persistent_treap_sequence(pool_, l), persistent_treap_sequence(pool_, r)};
 		}
 
-		/** @brief `split` consuming this version: the pool is moved into the second result, copied into the first. The moved-from sequence may only be destroyed or assigned to. */
+		/** @brief `split` consuming this version: the pool is moved into the second result, copied into the first. The consumed sequence may only be destroyed or assigned to. */
 		[[nodiscard]] std::pair<persistent_treap_sequence, persistent_treap_sequence> split(std::size_t i) && {
-			atl_assert(pool_ && i <= size());
+			atl_assert(i <= size());
 			atl_assert(!is_saturated());
 			auto [l, r] = cut(root_, i);
 			// Copy the pool before moving it: MSVC does not keep the braced list's left-to-right order here.
 			persistent_treap_sequence first(pool_, l);
+			root_ = 0;
 			return {std::move(first), persistent_treap_sequence(std::move(pool_), r)};
 		}
 
-		/** @brief The version `this ++ other`. @pre same arena. @complexity O(log n) */
+		/** @brief The version `this ++ other`. @pre Non-empty operands share an arena. @complexity O(log n) */
 		[[nodiscard]] persistent_treap_sequence concat(persistent_treap_sequence const &other) const & {
-			atl_assert(pool_ && other.pool_ == pool_);
+			// Same order as the consuming overload: with both empty, the receiver's pool wins.
+			if (other.empty()) return *this;
+			if (empty()) return other;
+			atl_assert(other.pool_ == pool_);
 			return {pool_, joined(root_, other.root_)};
 		}
 
-		/** @brief `concat` consuming this version: the pool is moved, not copied. The moved-from sequence may only be destroyed or assigned to. */
+		/** @brief `concat` consuming this version: the pool is moved, not copied. The consumed sequence may only be destroyed or assigned to. */
 		[[nodiscard]] persistent_treap_sequence concat(persistent_treap_sequence const &other) && {
-			atl_assert(pool_ && other.pool_ == pool_);
+			if (other.empty()) return {std::move(pool_), atl::detail::take_and_reset(root_)};
+			if (empty()) {
+				pool_.reset();
+				return other;
+			}
+			atl_assert(other.pool_ == pool_);
 			uint32 const root = joined(root_, other.root_);
+			root_ = 0;
 			return {std::move(pool_), root};
 		}
 
@@ -820,7 +862,7 @@ namespace atl {
 		template<typename Visit>
 			requires std::invocable<Visit &, T const &>
 		void for_each(Visit visit) const {
-			if (!pool_) return;
+			if (root_ == 0) return;
 
 			struct frame {
 				uint32 t;
@@ -864,8 +906,8 @@ namespace atl {
 		[[nodiscard]] persistent_treap_sequence compacted() const
 			requires((!has_op || std::copy_constructible<Op>) && (!has_tags || (std::copy_constructible<Mapping> && std::copy_constructible<Compose>)))
 		{
-			atl_assert(pool_ != nullptr);
 			atl_assert(!is_saturated());
+			if (!pool_) return {nullptr, 0};
 			auto fresh = [&] {
 				if constexpr (has_tags)
 					return std::make_shared<pool>(pool_->element_identity, pool_->tag_identity, pool_->op, pool_->mapping, pool_->compose);

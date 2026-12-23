@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/rollback_dsu.hpp>
 #include <atl/ds/weighted_dsu.hpp>
 #include <atl/types/algebraic.hpp>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -127,6 +129,32 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr rollback_weighted_dsu(rollback_weighted_dsu const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr rollback_weighted_dsu &operator=(rollback_weighted_dsu const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr rollback_weighted_dsu(rollback_weighted_dsu &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::inverse_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::identity_>> && atl::detail::keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::inverse_>>)
+			: nodes_(atl::detail::take_and_reset(other.nodes_)), history_(atl::detail::take_and_reset(other.history_)), count_(atl::detail::take_and_reset(other.count_)), identity_(atl::detail::keep_or_move(other.identity_)), op_(atl::detail::keep_or_move(other.op_)), inverse_(atl::detail::keep_or_move(other.inverse_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr rollback_weighted_dsu &operator=(rollback_weighted_dsu &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::identity_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::inverse_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::identity_>> && atl::detail::keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&rollback_weighted_dsu::inverse_>>)
+		{
+			if (this != std::addressof(other)) {
+				identity_ = atl::detail::keep_or_move_for_assign(other.identity_);
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				inverse_ = atl::detail::keep_or_move_for_assign(other.inverse_);
+			}
+			atl::detail::move_and_reset(nodes_, other.nodes_);
+			atl::detail::move_and_reset(history_, other.history_);
+			atl::detail::move_and_reset(count_, other.count_);
+			return *this;
+		}
+
 		/** @brief An empty weighted DSU (0 elements). */
 		rollback_weighted_dsu() = default;
 

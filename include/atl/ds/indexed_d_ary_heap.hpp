@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -36,6 +38,29 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr indexed_d_ary_heap(indexed_d_ary_heap const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr indexed_d_ary_heap &operator=(indexed_d_ary_heap const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr indexed_d_ary_heap(indexed_d_ary_heap &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&indexed_d_ary_heap::compare_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&indexed_d_ary_heap::compare_>>)
+			: heap_(atl::detail::take_and_reset(other.heap_)), position_(atl::detail::take_and_reset(other.position_)), compare_(atl::detail::keep_or_move(other.compare_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr indexed_d_ary_heap &operator=(indexed_d_ary_heap &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&indexed_d_ary_heap::compare_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&indexed_d_ary_heap::compare_>>)
+		{
+			if (this != std::addressof(other)) {
+				compare_ = atl::detail::keep_or_move_for_assign(other.compare_);
+			}
+			atl::detail::move_and_reset(heap_, other.heap_);
+			atl::detail::move_and_reset(position_, other.position_);
+			return *this;
+		}
+
 		using key_type = Key;		 ///< Priority type.
 		using key_compare = Compare; ///< Key order; the top compares before every other key.
 		using id_type = uint32;		 ///< Id in [0, n).

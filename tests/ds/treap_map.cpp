@@ -575,11 +575,12 @@ TEMPLATE_LIST_TEST_CASE("splay_map: preconditions are asserted", "[splay_map]", 
 		m.insert(1, 2);
 		(void)m.at(3);
 	}));
-	CHECK(atl_test::aborts([] {
-		map m;
-		map moved = std::move(m);
-		m.insert(1, 2); // a moved-from map only takes destruction or assignment
-	}));
+	map source;
+	map moved = std::move(source);
+	CHECK(source.empty());
+	CHECK(source.insert(1, 2));
+	CHECK(source.at(1) == 2);
+	CHECK(moved.empty());
 }
 
 TEMPLATE_LIST_TEST_CASE("ordered map: update invokes its callable once on hits and misses", "[treap_map][splay_map]", map_kinds) {

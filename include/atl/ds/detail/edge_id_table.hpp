@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -82,6 +83,26 @@ namespace atl::detail {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr integer_key_table(integer_key_table const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr integer_key_table &operator=(integer_key_table const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr integer_key_table(integer_key_table &&other) noexcept
+			: slots_(atl::detail::take_and_reset(other.slots_)), occupancy_(atl::detail::take_and_reset(other.occupancy_)), entry_count_(atl::detail::take_and_reset(other.entry_count_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr integer_key_table &operator=(integer_key_table &&other) noexcept {
+			atl::detail::move_and_reset(slots_, other.slots_);
+			atl::detail::move_and_reset(occupancy_, other.occupancy_);
+			atl::detail::move_and_reset(entry_count_, other.entry_count_);
+			return *this;
+		}
+
+		constexpr integer_key_table() = default;
+
 		[[nodiscard]] constexpr std::size_t entry_count() const noexcept { return entry_count_; }
 
 		/** @brief Forget all entries, retaining storage. @complexity O(capacity) */

@@ -797,6 +797,32 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr segment_tree_beats(segment_tree_beats const &) = default;
+		/** @brief Copy the container state. */
+		constexpr segment_tree_beats &operator=(segment_tree_beats const &) = default;
+
+		/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+		constexpr segment_tree_beats(segment_tree_beats &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree_beats::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree_beats::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree_beats::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree_beats::element_identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&segment_tree_beats::tag_identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&segment_tree_beats::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&segment_tree_beats::mapping_>> && atl::detail::keep_constructible<atl::detail::member_type<&segment_tree_beats::compose_>> && atl::detail::keep_constructible<atl::detail::member_type<&segment_tree_beats::element_identity_>> && atl::detail::keep_constructible<atl::detail::member_type<&segment_tree_beats::tag_identity_>>)
+			: base(std::move(other)), op_(atl::detail::keep_or_move(other.op_)), mapping_(atl::detail::keep_or_move(other.mapping_)), compose_(atl::detail::keep_or_move(other.compose_)), element_identity_(atl::detail::keep_or_move(other.element_identity_)), tag_identity_(atl::detail::keep_or_move(other.tag_identity_)), pending_tags_(atl::detail::take_and_reset(other.pending_tags_)) {}
+
+		/** @brief Transfer storage; self-move leaves an empty container. */
+		constexpr segment_tree_beats &operator=(segment_tree_beats &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree_beats::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree_beats::mapping_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree_beats::compose_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree_beats::element_identity_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&segment_tree_beats::tag_identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&segment_tree_beats::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&segment_tree_beats::mapping_>> && atl::detail::keep_assignable<atl::detail::member_type<&segment_tree_beats::compose_>> && atl::detail::keep_assignable<atl::detail::member_type<&segment_tree_beats::element_identity_>> && atl::detail::keep_assignable<atl::detail::member_type<&segment_tree_beats::tag_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				mapping_ = atl::detail::keep_or_move_for_assign(other.mapping_);
+				compose_ = atl::detail::keep_or_move_for_assign(other.compose_);
+				element_identity_ = atl::detail::keep_or_move_for_assign(other.element_identity_);
+				tag_identity_ = atl::detail::keep_or_move_for_assign(other.tag_identity_);
+			}
+			base::operator=(std::move(other));
+			atl::detail::move_and_reset(pending_tags_, other.pending_tags_);
+			return *this;
+		}
+
 		/** @brief Stored element or aggregate type. */
 		using value_type = Value;
 		/** @brief Range action type. */
@@ -970,7 +996,7 @@ namespace atl {
 		}
 
 		/** @brief Fold of the whole range; the root is always current. @complexity O(1) */
-		[[nodiscard]] constexpr Value const &fold() const { return nodes_[1]; }
+		[[nodiscard]] constexpr Value const &fold() const { return n_ == 0 ? element_identity_ : nodes_[1]; }
 
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires
@@ -1168,7 +1194,7 @@ namespace atl {
 			requires beats::summary<Value> && requires(Value const &v) { v.sum; }
 		{
 			atl_assert(l <= r && r <= n_);
-			decltype(Value::sum) total{};
+			atl::detail::member_type<&Value::sum> total{};
 			if (l == r) return total;
 			visit_canonical(l, r, [&](std::size_t k) { total = detail::beats_add(total, nodes_[k].sum); });
 			return total;
@@ -1262,6 +1288,7 @@ namespace atl {
 		requires(std::numeric_limits<Sum>::digits >= std::numeric_limits<Element>::digits)
 	class beats_segment_tree : detail::segment_tree_base<beats::extremes<Element, Sum>> {
 		using node = beats::extremes<Element, Sum>;
+		static constexpr node empty_aggregate = node::identity();
 		using base = detail::segment_tree_base<node>;
 		using base::ascend_boundaries;
 		using base::build;
@@ -1518,7 +1545,7 @@ namespace atl {
 		}
 
 		/** @brief The summary of the whole range; the root is always current. @complexity O(1) */
-		[[nodiscard]] constexpr node const &fold() const { return nodes_[1]; }
+		[[nodiscard]] constexpr node const &fold() const { return n_ == 0 ? empty_aggregate : nodes_[1]; }
 
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true, the fold being

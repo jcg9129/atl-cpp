@@ -820,11 +820,11 @@ namespace atl {
 			splay_map_impl(splay_map_impl const &o) : pool_(o.pool_), root_(o.pool_ ? clone_from(o) : 0) {}
 
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
-			splay_map_impl(splay_map_impl &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
+			splay_map_impl(splay_map_impl &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
 			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl &operator=(splay_map_impl const &o) {
-				if (this != &o) {
+				if (this != std::addressof(o)) {
 					splay_map_impl copy(o);
 					std::swap(pool_, copy.pool_);
 					std::swap(root_, copy.root_);
@@ -834,11 +834,13 @@ namespace atl {
 
 			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl &operator=(splay_map_impl &&o) noexcept {
-				if (this != &o) {
+				if (this != std::addressof(o)) {
 					if (pool_) pool_->recycle(root_);
-					pool_ = std::move(o.pool_);
+					pool_ = o.pool_;
 					root_ = o.root_;
 					o.root_ = 0;
+				} else {
+					clear();
 				}
 				return *this;
 			}

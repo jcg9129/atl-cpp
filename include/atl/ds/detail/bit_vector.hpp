@@ -1,10 +1,12 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/utils/assert.hpp>
 #include <bit>
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace atl {
@@ -52,6 +54,24 @@ namespace atl::detail {
 		constexpr uint32 rank0_unchecked(std::size_t i) const { return uint32(i) - rank1_unchecked(i); }
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr bit_vector(bit_vector const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr bit_vector &operator=(bit_vector const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr bit_vector(bit_vector &&other) noexcept
+			: words_(atl::detail::take_and_reset(other.words_)), rank_(atl::detail::take_and_reset(other.rank_)), n_(atl::detail::take_and_reset(other.n_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr bit_vector &operator=(bit_vector &&other) noexcept {
+			atl::detail::move_and_reset(words_, other.words_);
+			atl::detail::move_and_reset(rank_, other.rank_);
+			atl::detail::move_and_reset(n_, other.n_);
+			return *this;
+		}
+
 		constexpr bit_vector() = default;
 
 		/** @brief An all-zero sequence of @p n bits. @pre `n` fits `uint32`. */
@@ -100,7 +120,9 @@ namespace atl::detail {
 		 * called. @complexity O(1)
 		 */
 		constexpr uint32 rank1(std::size_t i) const {
-			atl_assert(i <= n_ && !rank_.empty());
+			atl_assert(i <= n_);
+			if (n_ == 0) return 0;
+			atl_assert(!rank_.empty());
 			return rank1_unchecked(i);
 		}
 

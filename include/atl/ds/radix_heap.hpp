@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/config.hpp>
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -76,6 +78,29 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr radix_heap(radix_heap const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr radix_heap &operator=(radix_heap const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr radix_heap(radix_heap &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&radix_heap::minimum_>>)
+			: buckets_(atl::detail::take_and_reset(other.buckets_)), minimum_(std::move(other.minimum_)), occupied_(atl::detail::take_and_reset(other.occupied_)), last_(atl::detail::take_and_reset(other.last_)), size_(atl::detail::take_and_reset(other.size_)) { other.minimum_.fill((std::numeric_limits<unsigned_key>::max)()); }
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr radix_heap &operator=(radix_heap &&other) noexcept(std::is_nothrow_move_assignable_v<atl::detail::member_type<&radix_heap::minimum_>>) {
+			if (this != std::addressof(other)) {
+				minimum_ = std::move(other.minimum_);
+			}
+			atl::detail::move_and_reset(buckets_, other.buckets_);
+			atl::detail::move_and_reset(occupied_, other.occupied_);
+			atl::detail::move_and_reset(last_, other.last_);
+			atl::detail::move_and_reset(size_, other.size_);
+			other.minimum_.fill((std::numeric_limits<unsigned_key>::max)());
+			return *this;
+		}
+
 		using key_type = Key;	  ///< Priority type.
 		using value_type = Value; ///< Payload type.
 		using entry_type = entry; ///< Returned key and payload.

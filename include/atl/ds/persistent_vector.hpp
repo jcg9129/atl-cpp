@@ -1,6 +1,8 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/persistent_arena.hpp>
+#include <atl/ds/detail/persistent_pool.hpp>
 #include <atl/ds/detail/radix.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -32,6 +34,17 @@ namespace atl {
 			std::size_t height = 0;
 			int32 version = 0;
 			bool is_strict = true;
+		};
+
+		/**
+		 * @brief A strict semi-persistent version. Its trie height is determined by
+		 *        the size, so tail appends only carry node ids, size and timestamp.
+		 */
+		struct semi_version_handle {
+			uint32 root = 0;   ///< Trie root.
+			uint32 tail = 0;   ///< Tail leaf.
+			uint32 size = 0;   ///< Logical element count.
+			int32 version = 0; ///< Pool timestamp.
 		};
 
 		/**
@@ -601,7 +614,7 @@ namespace atl {
 			requires valid_radix<Radix>
 		struct semi_rrb_tree_pool {
 			using radix = radix_index<Radix>;
-			using handle = version_handle;
+			using handle = semi_version_handle;
 
 			/** @brief A full-width leaf plus one mod box overriding slot @c box_field from @c box_version on. */
 			struct leaf {
@@ -664,7 +677,7 @@ namespace atl {
 				uint32 t = trie_count<Radix>(v.size);
 				if (i >= t) return leaf_read(v.tail, uint32(i - t), v.version);
 				uint32 node = v.root;
-				for (std::size_t level = v.height; level >= 1; --level)
+				for (std::size_t level = radix::height_for(atl::detail::trie_count<Radix>(v.size)); level >= 1; --level)
 					node = branch_read(node, uint32(radix::digit(i, level)), v.version);
 				return leaf_read(node, i & radix::mask, v.version);
 			}
@@ -765,6 +778,20 @@ namespace atl {
 			 */
 			handle push_back(handle v, T &&x) {
 				atl_assert(v.size < (std::numeric_limits<uint32>::max)());
+				atl_assert(v.version < (std::numeric_limits<int32>::max)());
+				uint32 ts = v.size & uint32(Radix - 1);
+				if (ts == 0 || v.size < high_water) return push_back_slow(v, std::move(x));
+				// Write first: a throwing assignment leaves the pool's newest version unchanged.
+				leaves[v.tail].value[ts] = std::move(x);
+				int32 t = v.version + 1;
+				latest_version = t;
+				high_water = v.size + 1;
+				return {v.root, v.tail, v.size + 1, t};
+			}
+
+			/** @brief Allocate a tail or version-stamp a previously written slot. */
+			ATL_COLD_NOINLINE handle push_back_slow(handle v, T &&x) {
+				atl_assert(v.size < (std::numeric_limits<uint32>::max)());
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
 				int32 t = ++latest_version;
 				bool is_fresh = v.size >= high_water;
@@ -772,14 +799,14 @@ namespace atl {
 				if (v.size == 0) {
 					uint32 id = new_leaf();
 					leaves[id].value[0] = std::move(x);
-					return {0, id, 1, 0, t};
+					return {0, id, 1, t};
 				}
 				uint32 tc = trie_count<Radix>(v.size), ts = v.size - tc;
-				if (ts < Radix) return {v.root, leaf_set(v.tail, ts, std::move(x), t, is_fresh), v.size + 1, v.height, t};
-				auto [nr, nh] = push_leaf(v.root, v.height, tc, v.tail, v.version);
+				if (ts < Radix) return {v.root, leaf_set(v.tail, ts, std::move(x), t, is_fresh), v.size + 1, t};
+				uint32 nr = push_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), tc, v.tail, v.version).first;
 				uint32 id = new_leaf();
 				leaves[id].value[0] = std::move(x);
-				return {nr, id, v.size + 1, nh, t};
+				return {nr, id, v.size + 1, t};
 			}
 
 			/** @brief The id of leaf number @p leaf_no as of @p version. */
@@ -809,16 +836,16 @@ namespace atl {
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
 				int32 t = ++latest_version;
 				uint32 tc = trie_count<Radix>(v.size), ts = v.size - tc;
-				if (ts > 1) return {v.root, v.tail, v.size - 1, v.height, t};
-				if (tc == 0) return {0, 0, 0, 0, t};
+				if (ts > 1) return {v.root, v.tail, v.size - 1, t};
+				if (tc == 0) return {0, 0, 0, t};
 				uint32 num_leaves = tc / uint32(Radix);
-				uint32 newtail = leaf_at(v.root, v.height, num_leaves - 1, v.version);
-				if (num_leaves == 1) return {0, newtail, v.size - 1, 0, t};
-				uint32 nr = remove_leaf(v.root, v.height, num_leaves - 1, t, v.version);
-				std::size_t nh = v.height, target = 0;
+				uint32 newtail = leaf_at(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), num_leaves - 1, v.version);
+				if (num_leaves == 1) return {0, newtail, v.size - 1, t};
+				uint32 nr = remove_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), num_leaves - 1, t, v.version);
+				std::size_t nh = radix::height_for(atl::detail::trie_count<Radix>(v.size)), target = 0;
 				for (uint32 cap = 1; cap < num_leaves - 1; cap *= uint32(Radix)) ++target;
 				while (nh > target) nr = branch_read(nr, 0, t), --nh;
-				return {nr, newtail, v.size - 1, nh, t};
+				return {nr, newtail, v.size - 1, t};
 			}
 
 			/**
@@ -841,8 +868,8 @@ namespace atl {
 				int32 t = ++latest_version;
 				uint32 tc = trie_count<Radix>(v.size);
 				if (i >= tc)
-					return {v.root, leaf_set(v.tail, uint32(i - tc), std::move(x), t, false), v.size, v.height, t};
-				return {update_trie(v.root, v.height, i, std::move(x), t, v.version), v.tail, v.size, v.height, t};
+					return {v.root, leaf_set(v.tail, uint32(i - tc), std::move(x), t, false), v.size, t};
+				return {update_trie(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), i, std::move(x), t, v.version), v.tail, v.size, t};
 			}
 
 			/** @brief O(n) build from a range. */
@@ -863,9 +890,7 @@ namespace atl {
 				}
 				uint32 tail = new_leaf();
 				for (uint32 j = 0; j < ts; ++j, ++it) leaves[tail].value[j] = static_cast<T>(detail::forward_element<Range>(*it));
-				std::size_t height = 0;
 				while (below.size() > 1) {
-					++height;
 					std::vector<uint32> parents;
 					for (std::size_t i = 0; i < below.size(); i += Radix) {
 						uint32 id = new_branch();
@@ -874,7 +899,7 @@ namespace atl {
 					}
 					below = std::move(parents);
 				}
-				return {below.empty() ? 0 : below[0], tail, n, height, 0};
+				return {below.empty() ? 0 : below[0], tail, n, 0};
 			}
 		};
 	}
@@ -918,51 +943,79 @@ namespace atl {
 			: pool_(std::move(shared)), handle_(handle) {}
 
 		/** @brief `concat` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector concat_in(std::shared_ptr<pool> shared, persistent_vector const &other) const {
+		static persistent_vector concat_in(std::shared_ptr<pool> shared, detail::version_handle handle, persistent_vector const &other) {
+			if (!shared || handle.size == 0) return other;
+			if (other.empty()) return {std::move(shared), handle};
 			if (shared == other.pool_) {
-				auto next = shared->concat(handle_, other.handle_);
+				auto next = shared->concat(handle, other.handle_);
 				return {std::move(shared), next};
 			}
 			detail::version_handle imported = shared->copy_from(*other.pool_, other.handle_);
-			auto next = shared->concat(handle_, imported);
+			auto next = shared->concat(handle, imported);
 			return {std::move(shared), next};
 		}
 
 		/** @brief `push_back` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector push_back_in(std::shared_ptr<pool> shared, T value) const {
-			auto next = shared->push_back(handle_, std::move(value));
+		static persistent_vector push_back_in(std::shared_ptr<pool> shared, detail::version_handle handle, T value) {
+			if (!shared) [[unlikely]] {
+				atl::detail::ensure_persistent_pool(shared);
+				handle = {};
+			}
+			auto next = shared->push_back(handle, std::move(value));
 			return {std::move(shared), next};
 		}
 
 		/** @brief `pop_back` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector pop_back_in(std::shared_ptr<pool> shared) const {
-			atl_assert(handle_.size > 0);
-			auto next = shared->pop_back(handle_);
+		static persistent_vector pop_back_in(std::shared_ptr<pool> shared, detail::version_handle handle) {
+			atl_assert(shared && handle.size > 0);
+			auto next = shared->pop_back(handle);
 			return {std::move(shared), next};
 		}
 
 		/** @brief `set` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector set_in(std::shared_ptr<pool> shared, std::size_t i, T value) const {
-			atl_assert(i < handle_.size);
-			auto next = shared->set(handle_, uint32(i), std::move(value));
+		static persistent_vector set_in(std::shared_ptr<pool> shared, detail::version_handle handle, std::size_t i, T value) {
+			atl_assert(shared && i < handle.size);
+			auto next = shared->set(handle, uint32(i), std::move(value));
 			return {std::move(shared), next};
 		}
 
 		/** @brief `slice` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector slice_in(std::shared_ptr<pool> shared, std::size_t from, std::size_t to) const {
-			atl_assert(from <= to && to <= handle_.size);
-			auto next = shared->slice(handle_, uint32(from), uint32(to));
+		static persistent_vector slice_in(std::shared_ptr<pool> shared, detail::version_handle handle, std::size_t from, std::size_t to) {
+			atl_assert(from <= to && to <= (shared ? handle.size : 0));
+			if (from == to) return {std::move(shared), {}};
+			auto next = shared->slice(handle, uint32(from), uint32(to));
 			return {std::move(shared), next};
 		}
 
 		/** @brief `insert` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_vector insert_in(std::shared_ptr<pool> shared, std::size_t i, T value) const {
-			atl_assert(i <= handle_.size);
-			auto next = shared->insert(handle_, uint32(i), std::move(value));
+		static persistent_vector insert_in(std::shared_ptr<pool> shared, detail::version_handle handle, std::size_t i, T value) {
+			atl_assert(i <= (shared ? handle.size : 0));
+			if (!shared) {
+				atl::detail::ensure_persistent_pool(shared);
+				handle = {};
+			}
+			auto next = shared->insert(handle, uint32(i), std::move(value));
 			return {std::move(shared), next};
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_vector(persistent_vector const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_vector &operator=(persistent_vector const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		persistent_vector(persistent_vector &&) noexcept = default;
+
+		/** @brief Transfer this version; self-move also becomes empty. */
+		persistent_vector &operator=(persistent_vector &&other) noexcept {
+			// Resetting the swapped-out pool also empties an aliased source.
+			pool_.swap(other.pool_);
+			handle_ = other.handle_;
+			other.pool_.reset();
+			return *this;
+		}
+
 		/** @brief An empty vector. */
 		persistent_vector() : pool_(std::make_shared<pool>()) {}
 
@@ -970,7 +1023,7 @@ namespace atl {
 		 * @brief Build from `values` in O(n), copying lvalues/views and moving owning rvalues or yielded prvalues.
 		 */
 		template<std::ranges::sized_range Range>
-			requires std::convertible_to<detail::forwarded_element_t<Range>, T>
+			requires(!std::same_as<std::remove_cvref_t<Range>, persistent_vector>) && std::convertible_to<detail::forwarded_element_t<Range>, T>
 		explicit persistent_vector(Range &&values) : pool_(std::make_shared<pool>()) {
 			handle_ = pool_->build(std::forward<Range>(values));
 		}
@@ -982,17 +1035,17 @@ namespace atl {
 		explicit persistent_vector(std::size_t n, T value = T{}) : persistent_vector(std::vector<T>(n, std::move(value))) {}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
-		std::size_t size() const noexcept { return handle_.size; }
+		std::size_t size() const noexcept { return pool_ ? handle_.size : 0; }
 
 		/** @brief Whether this version contains no elements. @complexity O(1) */
-		bool empty() const noexcept { return handle_.size == 0; }
+		bool empty() const noexcept { return size() == 0; }
 
 		/**
 		 * @brief The element at `i`.
 		 * @complexity O(log_Radix n)
 		 */
 		[[nodiscard]] T const &operator[](std::size_t i) const {
-			atl_assert(i < handle_.size);
+			atl_assert(i < size());
 			return pool_->at(handle_, uint32(i));
 		}
 
@@ -1072,10 +1125,16 @@ namespace atl {
 		};
 
 		/** @brief The first element. @complexity O(log_Radix n) */
-		[[nodiscard]] iterator begin() const { return iterator(pool_.get(), handle_, 0); }
+		[[nodiscard]] iterator begin() const {
+			if (!pool_) return {};
+			return iterator(pool_.get(), handle_, 0);
+		}
 
 		/** @brief Past the last element. @complexity O(1) */
-		[[nodiscard]] iterator end() const { return iterator(pool_.get(), handle_, handle_.size); }
+		[[nodiscard]] iterator end() const {
+			if (!pool_) return {};
+			return iterator(pool_.get(), handle_, handle_.size);
+		}
 
 		/**
 		 * @brief Element-wise equality; O(1) for two handles of one version.
@@ -1093,90 +1152,119 @@ namespace atl {
 		 * @brief Reserve arena room for @p pushes further `push_back`s onto this
 		 *        version, so a growth loop does not reallocate mid-run.
 		 */
-		void reserve(std::size_t pushes) { pool_->reserve(handle_.size, pushes); }
+		void reserve(std::size_t pushes) {
+			if (!pool_) {
+				atl::detail::ensure_persistent_pool(pool_);
+				handle_ = {};
+			}
+			pool_->reserve(handle_.size, pushes);
+		}
 
 		/**
 		 * @brief The vector with `value` appended.
 		 * @complexity O(Radix) amortised
 		 */
-		[[nodiscard]] persistent_vector push_back(T value) const & { return push_back_in(pool_, std::move(value)); }
+		[[nodiscard]] persistent_vector push_back(T value) const & {
+			return push_back_in(pool_, handle_, std::move(value));
+		}
 
 		/**
 		 * @brief `push_back` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).push_back(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] persistent_vector push_back(T value) && { return push_back_in(std::move(pool_), std::move(value)); }
+		[[nodiscard]] persistent_vector push_back(T value) && {
+			auto handle = handle_;
+			return push_back_in(std::move(pool_), handle, std::move(value));
+		}
 
 		/**
 		 * @brief The vector with its last element removed.
 		 * @pre Non-empty.
 		 * @complexity O(Radix) amortised
 		 */
-		[[nodiscard]] persistent_vector pop_back() const & { return pop_back_in(pool_); }
+		[[nodiscard]] persistent_vector pop_back() const & { return pop_back_in(pool_, handle_); }
 
 		/**
 		 * @brief `pop_back` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).pop_back(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] persistent_vector pop_back() && { return pop_back_in(std::move(pool_)); }
+		[[nodiscard]] persistent_vector pop_back() && {
+			auto handle = handle_;
+			return pop_back_in(std::move(pool_), handle);
+		}
 
 		/**
 		 * @brief The vector with element `i` replaced by `value`.
 		 * @complexity O(log_Radix n)
 		 */
-		[[nodiscard]] persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, i, std::move(value)); }
+		[[nodiscard]] persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, handle_, i, std::move(value)); }
 
 		/**
 		 * @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).set(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] persistent_vector set(std::size_t i, T value) && { return set_in(std::move(pool_), i, std::move(value)); }
+		[[nodiscard]] persistent_vector set(std::size_t i, T value) && {
+			auto handle = handle_;
+			return set_in(std::move(pool_), handle, i, std::move(value));
+		}
 
 		/**
 		 * @brief The concatenation `*this ++ other`.
 		 * @complexity O(log n) if the two share an arena, else O(other.size()).
 		 */
-		[[nodiscard]] persistent_vector concat(persistent_vector const &other) const & { return concat_in(pool_, other); }
+		[[nodiscard]] persistent_vector concat(persistent_vector const &other) const & { return concat_in(pool_, handle_, other); }
 
 		/**
 		 * @brief `concat` consuming this version: the pool is moved, not copied. The moved-from
-		 *        vector may only be destroyed or assigned to. `std::move(v).concat(v)` is
-		 *        handled (it falls back to the copying overload).
+		 *        vector is valid, empty and reusable. `std::move(v).concat(v)` is
+		 *        handled and also leaves `v` empty.
 		 * @complexity O(log n) if the two share an arena, else O(other.size()).
 		 */
 		[[nodiscard]] persistent_vector concat(persistent_vector const &other) && {
-			if (&other == this) return concat_in(pool_, other);
-			return concat_in(std::move(pool_), other);
+			if (std::addressof(other) == this) {
+				auto handle = handle_;
+				auto shared = std::move(pool_);
+				auto next = !shared || handle.size == 0 ? detail::version_handle{} : shared->concat(handle, handle);
+				return {std::move(shared), next};
+			}
+			auto handle = handle_;
+			return concat_in(std::move(pool_), handle, other);
 		}
 
 		/**
 		 * @brief The subrange `[from, to)`.
 		 * @complexity O(log n)
 		 */
-		[[nodiscard]] persistent_vector slice(std::size_t from, std::size_t to) const & { return slice_in(pool_, from, to); }
+		[[nodiscard]] persistent_vector slice(std::size_t from, std::size_t to) const & { return slice_in(pool_, handle_, from, to); }
 
 		/**
 		 * @brief `slice` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).slice(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] persistent_vector slice(std::size_t from, std::size_t to) && { return slice_in(std::move(pool_), from, to); }
+		[[nodiscard]] persistent_vector slice(std::size_t from, std::size_t to) && {
+			auto handle = handle_;
+			return slice_in(std::move(pool_), handle, from, to);
+		}
 
 		/**
 		 * @brief A copy with `value` inserted before index `i`.
 		 * @complexity O(log n)
 		 */
-		[[nodiscard]] persistent_vector insert(std::size_t i, T value) const & { return insert_in(pool_, i, std::move(value)); }
+		[[nodiscard]] persistent_vector insert(std::size_t i, T value) const & { return insert_in(pool_, handle_, i, std::move(value)); }
 
 		/**
 		 * @brief `insert` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).insert(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] persistent_vector insert(std::size_t i, T value) && { return insert_in(std::move(pool_), i, std::move(value)); }
+		[[nodiscard]] persistent_vector insert(std::size_t i, T value) && {
+			auto handle = handle_;
+			return insert_in(std::move(pool_), handle, i, std::move(value));
+		}
 
 		/**
 		 * @brief `push_back` of an element constructed in place from `args`.
@@ -1244,35 +1332,56 @@ namespace atl {
 	class semi_persistent_vector {
 		using pool = detail::semi_rrb_tree_pool<T, Radix>;
 		std::shared_ptr<pool> pool_;
-		detail::version_handle handle_;
+		detail::semi_version_handle handle_;
 
-		semi_persistent_vector(std::shared_ptr<pool> shared, detail::version_handle handle)
+		semi_persistent_vector(std::shared_ptr<pool> shared, detail::semi_version_handle handle)
 			: pool_(std::move(shared)), handle_(handle) {}
 
 		/** @brief `push_back` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		semi_persistent_vector push_back_in(std::shared_ptr<pool> shared, T value) const {
-			atl_assert(handle_.version == shared->latest_version);
-			auto next = shared->push_back(handle_, std::move(value));
+		static semi_persistent_vector push_back_in(std::shared_ptr<pool> shared, detail::semi_version_handle handle, T value) {
+			if (!shared) [[unlikely]] {
+				atl::detail::ensure_persistent_pool(shared);
+				handle = {};
+			}
+			atl_assert(handle.version == shared->latest_version);
+			auto next = shared->push_back(handle, std::move(value));
 			return {std::move(shared), next};
 		}
 
 		/** @brief `pop_back` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		semi_persistent_vector pop_back_in(std::shared_ptr<pool> shared) const {
-			atl_assert(handle_.size > 0);
-			atl_assert(handle_.version == shared->latest_version);
-			auto next = shared->pop_back(handle_);
+		static semi_persistent_vector pop_back_in(std::shared_ptr<pool> shared, detail::semi_version_handle handle) {
+			atl_assert(shared && handle.size > 0);
+			atl_assert(handle.version == shared->latest_version);
+			auto next = shared->pop_back(handle);
 			return {std::move(shared), next};
 		}
 
 		/** @brief `set` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		semi_persistent_vector set_in(std::shared_ptr<pool> shared, std::size_t i, T value) const {
-			atl_assert(i < handle_.size);
-			atl_assert(handle_.version == shared->latest_version);
-			auto next = shared->set(handle_, uint32(i), std::move(value));
+		static semi_persistent_vector set_in(std::shared_ptr<pool> shared, detail::semi_version_handle handle, std::size_t i, T value) {
+			atl_assert(shared && i < handle.size);
+			atl_assert(handle.version == shared->latest_version);
+			auto next = shared->set(handle, uint32(i), std::move(value));
 			return {std::move(shared), next};
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		semi_persistent_vector(semi_persistent_vector const &) = default;
+		/** @brief Copy this version's state. */
+		semi_persistent_vector &operator=(semi_persistent_vector const &) = default;
+
+		/** @brief Transfer this version, leaving an empty reusable source. @note Not constexpr (runtime pool ownership). */
+		semi_persistent_vector(semi_persistent_vector &&) noexcept = default;
+
+		/** @brief Transfer this version; self-move also becomes empty. */
+		semi_persistent_vector &operator=(semi_persistent_vector &&other) noexcept {
+			// Resetting the swapped-out pool also empties an aliased source.
+			pool_.swap(other.pool_);
+			handle_ = other.handle_;
+			other.pool_.reset();
+			return *this;
+		}
+
 		/** @brief An empty vector. */
 		semi_persistent_vector() : pool_(std::make_shared<pool>()) {}
 
@@ -1280,7 +1389,7 @@ namespace atl {
 		 * @brief Build from `values` in O(n), copying lvalues/views and moving owning rvalues or yielded prvalues.
 		 */
 		template<std::ranges::sized_range Range>
-			requires std::convertible_to<detail::forwarded_element_t<Range>, T>
+			requires(!std::same_as<std::remove_cvref_t<Range>, semi_persistent_vector>) && std::convertible_to<detail::forwarded_element_t<Range>, T>
 		explicit semi_persistent_vector(Range &&values) : pool_(std::make_shared<pool>()) {
 			handle_ = pool_->build(std::forward<Range>(values));
 		}
@@ -1293,17 +1402,17 @@ namespace atl {
 			: semi_persistent_vector(std::vector<T>(n, std::move(value))) {}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
-		std::size_t size() const noexcept { return handle_.size; }
+		std::size_t size() const noexcept { return pool_ ? handle_.size : 0; }
 
 		/** @brief Whether this version contains no elements. @complexity O(1) */
-		bool empty() const noexcept { return handle_.size == 0; }
+		bool empty() const noexcept { return size() == 0; }
 
 		/**
 		 * @brief The element at `i`, as of this version.
 		 * @complexity O(log_Radix n)
 		 */
 		[[nodiscard]] T const &operator[](std::size_t i) const {
-			atl_assert(i < handle_.size);
+			atl_assert(i < size());
 			return pool_->at(handle_, uint32(i));
 		}
 
@@ -1318,42 +1427,53 @@ namespace atl {
 		 * @pre This must be the newest version (partial persistence).
 		 * @complexity O(Radix) amortised, O(1) amortised space
 		 */
-		[[nodiscard]] semi_persistent_vector push_back(T value) const & { return push_back_in(pool_, std::move(value)); }
+		[[nodiscard]] semi_persistent_vector push_back(T value) const & {
+			return push_back_in(pool_, handle_, std::move(value));
+		}
 
 		/**
 		 * @brief `push_back` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).push_back(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] semi_persistent_vector push_back(T value) && { return push_back_in(std::move(pool_), std::move(value)); }
+		[[nodiscard]] semi_persistent_vector push_back(T value) && {
+			auto handle = handle_;
+			return push_back_in(std::move(pool_), handle, std::move(value));
+		}
 
 		/**
 		 * @brief The vector with its last element removed.
 		 * @pre Non-empty and the newest version (partial persistence).
 		 * @complexity O(Radix) amortised
 		 */
-		[[nodiscard]] semi_persistent_vector pop_back() const & { return pop_back_in(pool_); }
+		[[nodiscard]] semi_persistent_vector pop_back() const & { return pop_back_in(pool_, handle_); }
 
 		/**
 		 * @brief `pop_back` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).pop_back(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] semi_persistent_vector pop_back() && { return pop_back_in(std::move(pool_)); }
+		[[nodiscard]] semi_persistent_vector pop_back() && {
+			auto handle = handle_;
+			return pop_back_in(std::move(pool_), handle);
+		}
 
 		/**
 		 * @brief The vector with element `i` replaced by `value`.
 		 * @pre This must be the newest version (partial persistence).
 		 * @complexity O(log_Radix n)
 		 */
-		[[nodiscard]] semi_persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, i, std::move(value)); }
+		[[nodiscard]] semi_persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, handle_, i, std::move(value)); }
 
 		/**
 		 * @brief `set` consuming this version: the pool is moved, not copied (no atomic refcount
 		 *        traffic), so `v = std::move(v).set(...)` is the cheap linear idiom. The moved-from
-		 *        vector may only be destroyed or assigned to. Otherwise as the lvalue overload.
+		 *        vector is valid, empty and reusable. Otherwise as the lvalue overload.
 		 */
-		[[nodiscard]] semi_persistent_vector set(std::size_t i, T value) && { return set_in(std::move(pool_), i, std::move(value)); }
+		[[nodiscard]] semi_persistent_vector set(std::size_t i, T value) && {
+			auto handle = handle_;
+			return set_in(std::move(pool_), handle, i, std::move(value));
+		}
 
 		/**
 		 * @brief `push_back` of an element constructed in place from `args`.

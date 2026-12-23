@@ -40,9 +40,12 @@ move; lvalues and views copy.
 | `size() const noexcept`, `empty() const noexcept` | O(1), size saturates at 2^32-1 |
 | `arena_size() const noexcept`, `reserve(std::size_t ops)` | shared node count, capacity hint in mutations |
 
+Move construction and assignment leave the source empty while sharing its pool,
+so its configured identities and callables are kept, including on self-move.
+
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
-overloads: the latter consumes the handle; the moved-from object may only be
+overloads: the latter consumes the handle; the consumed object may only be
 destroyed or assigned to. Allocation, element and callable exceptions propagate; see the guarantees below.
 
 ## Exceptions
@@ -93,7 +96,7 @@ Both `apply` overloads take one tag snapshot by value before allocating nodes.
 ## Preconditions
 
 Asserted under `ATL_ASSERT`: valid positions/ranges, nonempty end splits,
-same arena for concat, and unsaturated size for positional operations and
+same arena for concat of non-empty operands, and unsaturated size for positional operations and
 compacted. Range construction requires size <= 2^32-1; reserve products fit
 std::size_t and pool ids fit uint32. Algebraic laws and representable user arithmetic
 are documented only. At and fold return values; callbacks must not mutate the

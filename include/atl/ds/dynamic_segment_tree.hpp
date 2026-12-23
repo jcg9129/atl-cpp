@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -6,6 +7,8 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -173,6 +176,31 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr dynamic_segment_tree(dynamic_segment_tree const &) = default;
+
+		/** @brief Copy the container state. */
+		constexpr dynamic_segment_tree &operator=(dynamic_segment_tree const &) = default;
+
+		/** @brief Transfer storage, leaving the source valid and empty. */
+		constexpr dynamic_segment_tree(dynamic_segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_segment_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&dynamic_segment_tree::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
+			: op_(atl::detail::keep_or_move(other.op_)), element_identity_(atl::detail::keep_or_move(other.element_identity_)), n_(atl::detail::take_and_reset(other.n_)), nodes_(atl::detail::take_and_reset(other.nodes_)), root_(atl::detail::take_and_reset(other.root_)) {}
+
+		/** @brief Transfer storage; self-move also leaves an empty container. */
+		constexpr dynamic_segment_tree &operator=(dynamic_segment_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dynamic_segment_tree::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&dynamic_segment_tree::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				element_identity_ = atl::detail::keep_or_move_for_assign(other.element_identity_);
+			}
+			atl::detail::move_and_reset(n_, other.n_);
+			atl::detail::move_and_reset(nodes_, other.nodes_);
+			atl::detail::move_and_reset(root_, other.root_);
+			return *this;
+		}
+
 		/** @brief Stored element or aggregate type. */
 		using value_type = T;
 		/** @brief Type of positions and element counts. */
@@ -232,7 +260,7 @@ namespace atl {
 		}
 
 		/** @brief Fold of the whole range. @complexity O(1) */
-		[[nodiscard]] constexpr T const &fold() const { return nodes_[root_].aggregate; }
+		[[nodiscard]] constexpr T const &fold() const { return n_ == 0 ? element_identity_ : nodes_[root_].aggregate; }
 
 		/** @brief The value at @p i. @pre `i < size()` @complexity O(log n) */
 		[[nodiscard]] constexpr T const &at(std::size_t i) const {

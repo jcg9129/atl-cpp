@@ -711,8 +711,8 @@ namespace atl {
 			}
 
 			/** @brief From initial values (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
-			template<std::ranges::sized_range R>
-				requires(std::is_void_v<Op> && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
+			template<typename R>
+				requires(!std::derived_from<std::remove_cvref_t<R>, splay_sequence_impl>) && std::ranges::sized_range<R> && (std::is_void_v<Op> && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
 			explicit splay_sequence_impl(R &&values) : pool_(std::make_shared<pool>()) {
 				root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
 			}
@@ -769,11 +769,11 @@ namespace atl {
 			splay_sequence_impl(splay_sequence_impl const &o) : pool_(o.pool_), root_(o.pool_ ? clone_from(o) : 0) {}
 
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
-			splay_sequence_impl(splay_sequence_impl &&o) noexcept : pool_(std::move(o.pool_)), root_(o.root_) { o.root_ = 0; }
+			splay_sequence_impl(splay_sequence_impl &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
 			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl &operator=(splay_sequence_impl const &o) {
-				if (this != &o) {
+				if (this != std::addressof(o)) {
 					splay_sequence_impl copy(o);
 					std::swap(pool_, copy.pool_);
 					std::swap(root_, copy.root_);
@@ -783,11 +783,13 @@ namespace atl {
 
 			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl &operator=(splay_sequence_impl &&o) noexcept {
-				if (this != &o) {
+				if (this != std::addressof(o)) {
 					if (pool_) pool_->recycle(root_);
-					pool_ = std::move(o.pool_);
+					pool_ = o.pool_;
 					root_ = o.root_;
 					o.root_ = 0;
+				} else {
+					clear();
 				}
 				return *this;
 			}
@@ -1053,7 +1055,7 @@ namespace atl {
 			 */
 			void concat(Derived &&other) {
 				splay_sequence_impl &o = other;
-				atl_assert(this != &o && pool_ && o.pool_ == pool_);
+				atl_assert(this != std::addressof(o) && pool_ && o.pool_ == pool_);
 				root_ = Engine::join(*pool_, root_, o.root_);
 				o.root_ = 0;
 			}
@@ -1115,8 +1117,7 @@ namespace atl {
 	 *
 	 * Sequences derived from one origin (via `split` / copies) share a node
 	 * pool; each handle owns its nodes (destruction recycles them). `concat`
-	 * requires the shared pool. A moved-from handle is empty and only good for
-	 * destruction or assignment.
+	 * requires the shared pool.
 	 *
 	 * @note References returned by `at` point into the shared pool's node
 	 *       storage: any call that allocates a node on this handle **or any

@@ -37,3 +37,17 @@
 #else
 #define ATL_ALWAYS_INLINE
 #endif
+
+/**
+ * @brief Keep a rare path (self-move reset, first allocation) out of line and out of the hot layout.
+ *
+ * GCC otherwise inlines the release of a shared pool on the self-move branch of a move
+ * assignment into every `v = v.push_back(x)` loop. Empty on compilers without the attribute.
+ */
+#if defined(__GNUC__)
+#define ATL_COLD_NOINLINE [[gnu::noinline, gnu::cold]]
+#elif defined(_MSC_VER)
+#define ATL_COLD_NOINLINE __declspec(noinline)
+#else
+#define ATL_COLD_NOINLINE
+#endif

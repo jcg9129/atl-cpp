@@ -90,6 +90,32 @@ namespace atl {
 		}
 
 	public:
+		/** @brief Copy the container state. */
+		constexpr lazy_segment_tree(lazy_segment_tree const &) = default;
+		/** @brief Copy the container state. */
+		constexpr lazy_segment_tree &operator=(lazy_segment_tree const &) = default;
+
+		/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
+		constexpr lazy_segment_tree(lazy_segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&lazy_segment_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&lazy_segment_tree::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&lazy_segment_tree::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&lazy_segment_tree::element_identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&lazy_segment_tree::tag_identity_>>)
+			requires(atl::detail::keep_constructible<atl::detail::member_type<&lazy_segment_tree::op_>> && atl::detail::keep_constructible<atl::detail::member_type<&lazy_segment_tree::mapping_>> && atl::detail::keep_constructible<atl::detail::member_type<&lazy_segment_tree::compose_>> && atl::detail::keep_constructible<atl::detail::member_type<&lazy_segment_tree::element_identity_>> && atl::detail::keep_constructible<atl::detail::member_type<&lazy_segment_tree::tag_identity_>>)
+			: base(std::move(other)), op_(atl::detail::keep_or_move(other.op_)), mapping_(atl::detail::keep_or_move(other.mapping_)), compose_(atl::detail::keep_or_move(other.compose_)), element_identity_(atl::detail::keep_or_move(other.element_identity_)), tag_identity_(atl::detail::keep_or_move(other.tag_identity_)), pending_tags_(atl::detail::take_and_reset(other.pending_tags_)) {}
+
+		/** @brief Transfer storage; self-move leaves an empty container. */
+		constexpr lazy_segment_tree &operator=(lazy_segment_tree &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&lazy_segment_tree::op_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&lazy_segment_tree::mapping_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&lazy_segment_tree::compose_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&lazy_segment_tree::element_identity_>> && atl::detail::nothrow_keep_assignable<atl::detail::member_type<&lazy_segment_tree::tag_identity_>>)
+			requires(atl::detail::keep_assignable<atl::detail::member_type<&lazy_segment_tree::op_>> && atl::detail::keep_assignable<atl::detail::member_type<&lazy_segment_tree::mapping_>> && atl::detail::keep_assignable<atl::detail::member_type<&lazy_segment_tree::compose_>> && atl::detail::keep_assignable<atl::detail::member_type<&lazy_segment_tree::element_identity_>> && atl::detail::keep_assignable<atl::detail::member_type<&lazy_segment_tree::tag_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				op_ = atl::detail::keep_or_move_for_assign(other.op_);
+				mapping_ = atl::detail::keep_or_move_for_assign(other.mapping_);
+				compose_ = atl::detail::keep_or_move_for_assign(other.compose_);
+				element_identity_ = atl::detail::keep_or_move_for_assign(other.element_identity_);
+				tag_identity_ = atl::detail::keep_or_move_for_assign(other.tag_identity_);
+			}
+			base::operator=(std::move(other));
+			atl::detail::move_and_reset(pending_tags_, other.pending_tags_);
+			return *this;
+		}
+
 		/** @brief Stored element or aggregate type. */
 		using value_type = Value;
 		/** @brief Range action type. */
@@ -207,7 +233,7 @@ namespace atl {
 		 * current (a node's own value already includes its pending tag), so this
 		 * is const. @complexity O(1)
 		 */
-		[[nodiscard]] constexpr Value const &fold() const { return nodes_[1]; }
+		[[nodiscard]] constexpr Value const &fold() const { return n_ == 0 ? element_identity_ : nodes_[1]; }
 
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires

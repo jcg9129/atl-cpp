@@ -123,8 +123,7 @@ mutate related handles during traversal. Returned references are invalidated
 by erasing their node or reallocating their pool, including via a sibling.
 Node allocation includes `insert`, `push_front`, `push_back`, every `emplace*`,
 construction, copying and copy assignment into a handle using that pool.
-A moved-from handle supports destruction, assignment, clear and size/empty;
-other methods may require its pool. Callable/allocation exceptions propagate from non-noexcept operations.
+Callable/allocation exceptions propagate from non-noexcept operations.
 Callbacks must not change a handle or its pool through another reference.
 
 ## Exceptions

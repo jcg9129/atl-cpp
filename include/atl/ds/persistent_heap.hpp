@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/move_reset.hpp>
 
 /**
  * @file
@@ -20,6 +21,7 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 
 namespace atl {
@@ -61,6 +63,28 @@ namespace atl {
 			/** @brief How many bits of `random_bits` are unspent. */
 			uint32 random_left = 0;
 
+			constexpr persistent_heap_pool(persistent_heap_pool const &) = default;
+			constexpr persistent_heap_pool &operator=(persistent_heap_pool const &) = default;
+
+			constexpr persistent_heap_pool(persistent_heap_pool &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&persistent_heap_pool::comp>>)
+				requires(atl::detail::keep_constructible<atl::detail::member_type<&persistent_heap_pool::comp>>)
+				: nodes(atl::detail::take_and_reset(other.nodes)), comp(atl::detail::keep_or_move(other.comp)), random_state(other.random_state), random_bits(other.random_bits), random_left(other.random_left) {}
+
+			constexpr persistent_heap_pool &operator=(persistent_heap_pool &&other) noexcept(atl::detail::nothrow_keep_assignable<atl::detail::member_type<&persistent_heap_pool::comp>>)
+				requires(atl::detail::keep_assignable<atl::detail::member_type<&persistent_heap_pool::comp>>)
+			{
+				if (this != std::addressof(other)) comp = atl::detail::keep_or_move_for_assign(other.comp);
+				atl::detail::move_and_reset(nodes, other.nodes);
+				random_state = other.random_state;
+				random_bits = other.random_bits;
+				random_left = other.random_left;
+				return *this;
+			}
+
+			constexpr void ensure_sentinel() {
+				if (nodes.size() == 0) nodes.make(node{T{}, {0, 0}});
+			}
+
 			/**
 			 * @brief An empty pool; the coins are seeded per process (as @ref
 			 *        treap_map's priorities), by a fixed seed during constant evaluation.
@@ -86,7 +110,10 @@ namespace atl {
 			}
 
 			/** @brief A fresh leaf holding `value`. */
-			constexpr uint32 leaf(T &&value) { return nodes.make(node{std::move(value), {0, 0}}); }
+			constexpr uint32 leaf(T &&value) {
+				ensure_sentinel();
+				return nodes.make(node{std::move(value), {0, 0}});
+			}
 
 			/**
 			 * @brief The meld of the heaps rooted at `a` and `b` (0 = empty),
@@ -134,6 +161,7 @@ namespace atl {
 			template<std::ranges::input_range R>
 				requires std::convertible_to<forwarded_element_t<R>, T>
 			constexpr uint32 heapify(R &&values) {
+				ensure_sentinel();
 				uint32 const base = node_count();
 				if constexpr (std::ranges::sized_range<R>) {
 					atl_assert(std::ranges::size(values) < (std::numeric_limits<uint32>::max)() - base);
@@ -218,42 +246,60 @@ namespace atl {
 			: pool_(std::move(shared)), root_(root), size_(size) {}
 
 		/** @brief `push` with the pool passed by value, so the lvalue and rvalue overloads share one body. */
-		persistent_heap push_in(std::shared_ptr<pool> shared, T value) const {
-			atl_assert(size_ + 1 < (std::numeric_limits<uint32>::max)());
+		static persistent_heap push_in(std::shared_ptr<pool> shared, uint32 root, uint32 size, T value) {
+			atl_assert(size + 1 < (std::numeric_limits<uint32>::max)());
 			uint32 const fresh = shared->node_count();
 			uint32 const leaf = shared->leaf(std::move(value));
-			uint32 const root = shared->meld(root_, leaf, fresh);
-			return {std::move(shared), root, size_ + 1};
+			uint32 const next = shared->meld(root, leaf, fresh);
+			return {std::move(shared), next, size + 1};
 		}
 
 		/** @brief `pop` with the pool passed by value. */
-		persistent_heap pop_in(std::shared_ptr<pool> shared) const {
-			atl_assert(size_ > 0);
-			uint32 const root = shared->pop(root_);
-			return {std::move(shared), root, size_ - 1};
+		static persistent_heap pop_in(std::shared_ptr<pool> shared, uint32 root, uint32 size) {
+			atl_assert(size > 0);
+			uint32 const next = shared->pop(root);
+			return {std::move(shared), next, size - 1};
 		}
 
 		/** @brief `meld` with the pool passed by value (the other version's root and size given). */
-		persistent_heap meld_in(std::shared_ptr<pool> shared, uint32 other_root, uint32 other_size) const {
-			atl_assert(uint64(size_) + other_size < (std::numeric_limits<uint32>::max)());
-			uint32 const root = shared->meld(root_, other_root, shared->node_count());
-			return {std::move(shared), root, size_ + other_size};
+		static persistent_heap meld_in(std::shared_ptr<pool> shared, uint32 root, uint32 size, uint32 other_root, uint32 other_size) {
+			atl_assert(uint64(size) + other_size < (std::numeric_limits<uint32>::max)());
+			if (other_root == 0) return {std::move(shared), root, size};
+			uint32 const next = shared->meld(root, other_root, shared->node_count());
+			return {std::move(shared), next, size + other_size};
 		}
 
 		/** @brief `push_range` with the pool passed by value. */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
-		persistent_heap push_range_in(std::shared_ptr<pool> shared, R &&values) const {
+		static persistent_heap push_range_in(std::shared_ptr<pool> shared, uint32 root, uint32 size, R &&values) {
 			uint32 const fresh = shared->node_count();
 			uint32 const built = shared->heapify(std::forward<R>(values));
 			uint32 const count = shared->node_count() - fresh;
-			atl_assert(uint64(size_) + count < (std::numeric_limits<uint32>::max)());
-			uint32 const size = size_ + count;
-			uint32 const root = shared->meld(root_, built, fresh);
-			return {std::move(shared), root, size};
+			atl_assert(uint64(size) + count < (std::numeric_limits<uint32>::max)());
+			uint32 const next_size = size + count;
+			uint32 const next = shared->meld(root, built, fresh);
+			return {std::move(shared), next, next_size};
 		}
 
 	public:
+		/** @brief Copy this version's state. */
+		persistent_heap(persistent_heap const &) = default;
+		/** @brief Copy this version's state. */
+		persistent_heap &operator=(persistent_heap const &) = default;
+
+		/** @brief Transfer this version, sharing the pool to keep configuration in the empty source. @note Not constexpr (runtime pool ownership). */
+		persistent_heap(persistent_heap &&other) noexcept : pool_(other.pool_), root_(atl::detail::take_and_reset(other.root_)), size_(atl::detail::take_and_reset(other.size_)) {}
+
+		/** @brief Transfer this version, keeping configuration in the source; self-move also becomes empty. @note Not constexpr (runtime pool ownership). */
+		persistent_heap &operator=(persistent_heap &&other) noexcept {
+			if (this != std::addressof(other)) pool_ = other.pool_;
+			atl::detail::move_and_reset(root_, other.root_);
+			atl::detail::move_and_reset(size_, other.size_);
+
+			return *this;
+		}
+
 		/** @brief Element type. */
 		using value_type = T;
 
@@ -341,7 +387,7 @@ namespace atl {
 		[[nodiscard]] node_view root() const { return {pool_.get(), root_}; }
 
 		/** @brief The number of nodes in the shared pool: every version's total footprint, the null node included. */
-		std::size_t arena_size() const noexcept { return pool_->nodes.size(); }
+		std::size_t arena_size() const noexcept { return pool_ ? pool_->nodes.size() : 0; }
 
 		/**
 		 * @brief Reserve pool room for `operations` further operations (the unit
@@ -359,15 +405,19 @@ namespace atl {
 		 * @brief The heap with `value` added.
 		 * @complexity O(log n) expected time and new nodes
 		 */
-		[[nodiscard]] persistent_heap push(T value) const & { return push_in(pool_, std::move(value)); }
+		[[nodiscard]] persistent_heap push(T value) const & { return push_in(pool_, root_, size_, std::move(value)); }
 
 		/**
 		 * @brief `push` consuming this version: the pool is moved, not copied (no
 		 *        atomic refcount traffic), so `h = std::move(h).push(x)` is the cheap
-		 *        linear idiom. The moved-from heap may only be destroyed or assigned to.
+		 *        linear idiom. The consumed heap may only be destroyed or assigned to.
 		 * @complexity O(log n) expected
 		 */
-		[[nodiscard]] persistent_heap push(T value) && { return push_in(std::move(pool_), std::move(value)); }
+		[[nodiscard]] persistent_heap push(T value) && {
+			auto root = atl::detail::take_and_reset(root_);
+			auto size = atl::detail::take_and_reset(size_);
+			return push_in(std::move(pool_), root, size, std::move(value));
+		}
 
 		/**
 		 * @brief `push` of an element constructed in place from `args`.
@@ -376,7 +426,7 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		[[nodiscard]] persistent_heap emplace(Args &&...args) const & {
-			return push_in(pool_, T(std::forward<Args>(args)...));
+			return push_in(pool_, root_, size_, T(std::forward<Args>(args)...));
 		}
 
 		/**
@@ -386,7 +436,9 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		[[nodiscard]] persistent_heap emplace(Args &&...args) && {
-			return push_in(std::move(pool_), T(std::forward<Args>(args)...));
+			auto root = atl::detail::take_and_reset(root_);
+			auto size = atl::detail::take_and_reset(size_);
+			return push_in(std::move(pool_), root, size, T(std::forward<Args>(args)...));
 		}
 
 		/**
@@ -394,34 +446,53 @@ namespace atl {
 		 * @pre `!empty()` (asserted)
 		 * @complexity O(log n) expected time and new nodes
 		 */
-		[[nodiscard]] persistent_heap pop() const & { return pop_in(pool_); }
+		[[nodiscard]] persistent_heap pop() const & { return pop_in(pool_, root_, size_); }
 
 		/**
 		 * @brief `pop` consuming this version (see the rvalue `push`).
 		 * @pre `!empty()` (asserted)
 		 * @complexity O(log n) expected
 		 */
-		[[nodiscard]] persistent_heap pop() && { return pop_in(std::move(pool_)); }
+		[[nodiscard]] persistent_heap pop() && {
+			auto root = atl::detail::take_and_reset(root_);
+			auto size = atl::detail::take_and_reset(size_);
+			return pop_in(std::move(pool_), root, size);
+		}
 
 		/**
 		 * @brief The heap holding the elements of both versions (`other` may be
 		 *        this version itself).
-		 * @pre both share one pool, i.e. derive from one heap (asserted)
+		 * @pre Non-empty operands share one pool, i.e. derive from one heap (asserted)
 		 * @complexity O(log n + log m) expected time and new nodes
 		 */
 		[[nodiscard]] persistent_heap meld(persistent_heap const &other) const & {
+			// Same order as the consuming overload: with both empty, the receiver's pool wins.
+			if (other.empty()) return *this;
+			if (empty()) return other;
 			atl_assert(pool_ == other.pool_);
-			return meld_in(pool_, other.root_, other.size_);
+			return meld_in(pool_, root_, size_, other.root_, other.size_);
 		}
 
 		/**
 		 * @brief `meld` consuming this version (see the rvalue `push`).
-		 * @pre both share one pool (asserted)
+		 * @pre Non-empty operands share one pool (asserted)
 		 * @complexity O(log n + log m) expected
 		 */
 		[[nodiscard]] persistent_heap meld(persistent_heap const &other) && {
+			if (other.empty()) {
+				auto root = atl::detail::take_and_reset(root_);
+				auto size = atl::detail::take_and_reset(size_);
+				return {std::move(pool_), root, size};
+			}
+			if (empty()) {
+				pool_.reset();
+				return other;
+			}
 			atl_assert(pool_ == other.pool_);
-			return meld_in(std::move(pool_), other.root_, other.size_);
+			uint32 const other_root = other.root_, other_size = other.size_;
+			auto root = atl::detail::take_and_reset(root_);
+			auto size = atl::detail::take_and_reset(size_);
+			return meld_in(std::move(pool_), root, size, other_root, other_size);
 		}
 
 		/**
@@ -432,7 +503,7 @@ namespace atl {
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
 		[[nodiscard]] persistent_heap push_range(R &&values) const & {
-			return push_range_in(pool_, std::forward<R>(values));
+			return push_range_in(pool_, root_, size_, std::forward<R>(values));
 		}
 
 		/**
@@ -442,7 +513,9 @@ namespace atl {
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
 		[[nodiscard]] persistent_heap push_range(R &&values) && {
-			return push_range_in(std::move(pool_), std::forward<R>(values));
+			auto root = atl::detail::take_and_reset(root_);
+			auto size = atl::detail::take_and_reset(size_);
+			return push_range_in(std::move(pool_), root, size, std::forward<R>(values));
 		}
 	};
 
@@ -486,7 +559,7 @@ namespace atl {
 		detail::persistent_heap_pool<T, Compare> pool_;
 
 		/** @brief Assert that `heap` names a version of this forest. */
-		constexpr void check(heap_id heap) const { atl_assert(heap < pool_.nodes.size()); }
+		constexpr void check(heap_id heap) const { atl_assert(heap == 0 || heap < pool_.nodes.size()); }
 
 	public:
 		/** @brief The id of the empty heap. */

@@ -374,7 +374,7 @@ TEST_CASE("persistent_heap: asserted preconditions", "[persistent_heap]") {
 	CHECK(atl_test::aborts([&] { (void)empty.root().value(); }));
 	CHECK(atl_test::aborts([&] { (void)empty.root().left(); }));
 	atl::persistent_heap<int> const other_pool;
-	CHECK(atl_test::aborts([&] { (void)empty.meld(other_pool); }));
+	CHECK(empty.meld(other_pool).empty());
 	CHECK(atl_test::aborts([&] { (void)empty.push(1).meld(other_pool.push(2)); }));
 }
 
