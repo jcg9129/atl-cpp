@@ -14,11 +14,23 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace atl {
 	namespace detail {
+		struct persistent_vector_test_access;
+
+		/** @brief Shift for a 64-bit radix digit. Mask even in unchecked builds. */
+		template<std::size_t Radix>
+		constexpr std::size_t vector_shift(std::size_t level) {
+			constexpr std::size_t bits = radix_index<Radix>::bits;
+			atl_assert(level <= 63 / bits);
+			return (bits * level) & 63;
+		}
+
 		/**
 		 * @brief A version handle into a growable trie.
 		 *
@@ -28,12 +40,12 @@ namespace atl {
 		 * nodes), letting push_back take a fast strict path.
 		 */
 		struct version_handle {
-			uint32 root = 0;
-			uint32 tail = 0;
-			uint32 size = 0;
-			std::size_t height = 0;
-			int32 version = 0;
-			bool is_strict = true;
+			uint32 root = 0;		///< Trie root id, or zero for the empty trie.
+			uint32 tail = 0;		///< Tail leaf id, or zero for the empty vector.
+			uint32 size = 0;		///< Logical element count.
+			std::size_t height = 0; ///< Branch levels above a leaf.
+			int32 version = 0;		///< DSST timestamp.
+			bool is_strict = true;	///< Whether strict append is available.
 		};
 
 		/**
@@ -61,8 +73,8 @@ namespace atl {
 		 * @brief Fully persistent growable vector: a hybrid RRB trie + tail.
 		 *
 		 * Nodes stay strict (radix-addressed, fast) until concat/slice relaxes them
-		 * (size-table). Every op reduces to tailless-trie primitives
-		 * (concat/take/drop) plus the tail.
+		 * (size-table). Surgery joins two trimmed tries and an optional
+		 * intervening leaf, preserving the untouched interior.
 		 */
 		template<std::semiregular T, std::size_t Radix>
 			requires valid_radix<Radix>
@@ -72,8 +84,8 @@ namespace atl {
 
 			/** @brief A leaf: up to Radix values, the first @c count of them live. */
 			struct leaf {
-				std::array<T, Radix> value;
-				uint32 count;
+				std::array<T, Radix> value; ///< Element slots.
+				uint32 count;				///< Number of occupied slots.
 			};
 
 			/**
@@ -82,22 +94,22 @@ namespace atl {
 			 *        strict one by radix shifts.
 			 */
 			struct branch {
-				std::array<uint32, Radix> child;
-				std::array<uint32, Radix> size_table; // cumulative sizes; used only when relaxed
-				uint32 count;
-				uint32 size;
-				bool is_relaxed;
+				std::array<uint32, Radix> child;	  ///< Child ids in sequence order.
+				std::array<uint32, Radix> size_table; ///< Cumulative child sizes.
+				uint32 count;						  ///< Number of occupied slots.
+				uint32 size;						  ///< Total elements below this branch.
+				bool is_relaxed;					  ///< Use the size table for navigation.
 			};
 
 			/** @brief A tailless subtree: root id, height and element count. */
 			struct trie {
-				uint32 root = 0;
-				std::size_t height = 0;
-				uint32 size = 0;
+				uint32 root = 0;		///< Trie root id, or zero for the empty trie.
+				std::size_t height = 0; ///< Branch levels above a leaf.
+				uint32 size = 0;		///< Logical element count.
 			};
 
-			persistent_arena<leaf> leaves{leaf{}}; // id 0 = null sentinel
-			persistent_arena<branch> branches{branch{}};
+			persistent_arena<leaf> leaves{leaf{}};		 ///< Leaf arena with null id zero.
+			persistent_arena<branch> branches{branch{}}; ///< Branch arena with null id zero.
 
 			/** @brief A handle with the given fields and @c version left at 0 (unused by this pool). */
 			static handle make_handle(uint32 root, uint32 tail, uint32 size, std::size_t height, bool is_strict = true) {
@@ -125,17 +137,20 @@ namespace atl {
 
 			/** @brief A fresh leaf holding copies of the @p n values at @p src. */
 			uint32 new_leaf(T const *src, uint32 n) {
+				atl_assert(n <= Radix);
 				leaf nd{};
 				nd.count = n;
-				for (uint32 j = 0; j < n; ++j) nd.value[j] = src[j];
+				// The Radix bound is redundant with the assert; it tells GCC the copy stays in the leaf.
+				for (uint32 j = 0; j < n && j < Radix; ++j) nd.value[j] = src[j];
 				return leaves.make(std::move(nd));
 			}
 
 			/** @brief As `new_leaf`, but moves from @p src, for buffers the caller owns. */
 			uint32 new_leaf_move(T *src, uint32 n) {
+				atl_assert(n <= Radix);
 				leaf nd{};
 				nd.count = n;
-				for (uint32 j = 0; j < n; ++j) nd.value[j] = std::move(src[j]);
+				for (uint32 j = 0; j < n && j < Radix; ++j) nd.value[j] = std::move(src[j]);
 				return leaves.make(std::move(nd));
 			}
 
@@ -145,24 +160,34 @@ namespace atl {
 			 *        fast.
 			 */
 			uint32 new_branch(uint32 const *ch, uint32 n, std::size_t height) {
-				// uint32 sizes bound any reachable tree far below this; the shift
-				// arithmetic below is 64-bit-safe only under it
-				atl_assert(radix::bits * height < 64);
 				branch nd{};
 				nd.count = n;
 				uint32 acc = 0;
-				uint64 const full = uint64(1) << (radix::bits * height);
-				bool is_strict = true;
+				uint64 const full = uint64(1) << atl::detail::vector_shift<Radix>(height);
 				for (uint32 j = 0; j < n; ++j) {
 					nd.child[j] = ch[j];
 					uint32 s = subtree_size(ch[j], height - 1);
 					acc += s;
 					nd.size_table[j] = acc;
-					if (j + 1 < n && s != full) is_strict = false;
 				}
 				nd.size = acc;
-				nd.is_relaxed = !is_strict;
+				// No child exceeds full, so the prefix has maximum size exactly
+				// when every child before the last is full.
+				nd.is_relaxed = n > 1 && nd.size_table[n - 2] != uint64(n - 1) * full;
 				return branches.make(std::move(nd));
+			}
+
+			/** @brief Start at the radix estimate, then correct at most two slots to the right. */
+			static uint32 locate(branch const &nd, std::size_t height, uint32 &i) {
+				auto const shift = atl::detail::vector_shift<Radix>(height);
+				uint32 k = uint32(uint64(i) >> shift);
+				if (nd.is_relaxed) {
+					while (nd.size_table[k] <= i) ++k;
+					if (k) i -= nd.size_table[k - 1];
+				} else {
+					i -= uint32(uint64(k) << shift);
+				}
+				return k;
 			}
 
 			/**
@@ -173,15 +198,7 @@ namespace atl {
 			T const &trie_get(uint32 id, std::size_t height, uint32 i) const {
 				while (height > 0) {
 					branch const &nd = branches[id];
-					uint32 k;
-					if (nd.is_relaxed) {
-						k = 0;
-						while (nd.size_table[k] <= i) ++k;
-						if (k) i -= nd.size_table[k - 1];
-					} else {
-						k = uint32(uint64(i) >> (radix::bits * height));
-						i -= uint32(uint64(k) << (radix::bits * height));
-					}
+					uint32 const k = locate(nd, height, i);
 					id = nd.child[k];
 					--height;
 				}
@@ -190,7 +207,7 @@ namespace atl {
 
 			/**
 			 * @brief Path-copying point update of a tailless trie.
-			 * @complexity O(log n)
+			 * @complexity O(log n), with arena growth amortised over allocations.
 			 */
 			uint32 trie_set(uint32 id, std::size_t height, uint32 i, T &&x) {
 				if (height == 0) {
@@ -198,19 +215,8 @@ namespace atl {
 					nd.value[i] = std::move(x);
 					return leaves.make(std::move(nd));
 				}
-				uint32 k, sub;
-				{
-					branch const &cur = branches[id];
-					if (cur.is_relaxed) {
-						k = 0;
-						while (cur.size_table[k] <= i) ++k;
-						sub = k ? i - cur.size_table[k - 1] : i;
-					} else {
-						k = uint32(uint64(i) >> (radix::bits * height));
-						sub = i - uint32(uint64(k) << (radix::bits * height));
-					}
-				}
-				uint32 nc = trie_set(branches[id].child[k], height - 1, sub, std::move(x));
+				uint32 const k = locate(branches[id], height, i);
+				uint32 nc = trie_set(branches[id].child[k], height - 1, i, std::move(x));
 				branch nd = branches[id];
 				nd.child[k] = nc;
 				return branches.make(std::move(nd));
@@ -235,137 +241,543 @@ namespace atl {
 				return out;
 			}
 
-			/**
-			 * @brief Concatenate two nodes at a level, returning compacted nodes
-			 *        (the recursive core of concat).
-			 */
-			std::vector<uint32> concat_nodes(uint32 a, uint32 b, std::size_t height) {
-				if (height == 0) {
-					std::vector<T> vals;
-					for (uint32 j = 0; j < leaves[a].count; ++j) vals.push_back(leaves[a].value[j]);
-					for (uint32 j = 0; j < leaves[b].count; ++j) vals.push_back(leaves[b].value[j]);
-					return chunk_leaves(vals);
+			// Separate partial nodes even across parent boundaries. In any run of
+			// spacing nodes at a level at most one may have unused slots. See the
+			// guide for the resulting two-step bound on relaxed radix searches.
+			static constexpr std::size_t spacing = Radix == 2 ? 4 : 5 * Radix;	  ///< Minimum distance between partial nodes.
+			static constexpr std::size_t window = Radix == 2 ? 12 : spacing + 12; ///< Nodes exposed per operand and level.
+
+			// Omit one clipped node and up to a window of child slots. Even
+			// with maximum slack the outer border still has spacing - 1 full
+			// nodes. It also supplied a whole window to the next level down.
+			static_assert(uint64(window - 1) * Radix - ((window - 1 + spacing - 1) / spacing) * (Radix - 1)
+						  >= window + uint64(spacing - 1) * Radix);
+
+			/** @brief Position and width of a partial node in a surgery window. */
+			struct partial_node {
+				std::size_t index; ///< Offset in the window's selected id span.
+				uint32 width;	   ///< Number of occupied slots.
+			};
+
+			// Two windows and a bridge produce at most 2*window + 1 nodes.
+			// Each higher merge replaces at most a+b children by a+b+1,
+			// so this bound propagates up the entire surgery path.
+			/** @brief Bounded surgery workspace; large radices use heap storage to limit stack use. */
+			struct node_list {
+				/** @brief Enough ids for two windows and an intervening leaf. */
+				using storage_type = std::conditional_t<(window <= 256), std::array<uint32, 2 * window + 1>, std::vector<uint32>>;
+				storage_type storage;												///< Node ids; only the selected run is initialized for small radices.
+				std::size_t first = 0;												///< First selected slot, allowing left descents to fill backwards.
+				std::size_t count = 0;												///< Number of selected ids.
+				std::array<partial_node, (window + spacing - 1) / spacing> partial; ///< Sparse widths of partial nodes.
+				std::size_t partial_count = 0;										///< Number of recorded partial nodes.
+
+				/** @brief Allocate only when the fixed workspace would be too large for the stack. */
+				node_list() {
+					if constexpr (window > 256) storage.resize(2 * window + 1);
 				}
-				std::vector<uint32> mid =
-					concat_nodes(branches[a].child[branches[a].count - 1], branches[b].child[0], height - 1);
-				std::vector<uint32> children;
-				for (uint32 k = 0; k + 1 < branches[a].count; ++k) children.push_back(branches[a].child[k]);
-				for (uint32 m : mid) children.push_back(m);
-				for (uint32 k = 1; k < branches[b].count; ++k) children.push_back(branches[b].child[k]);
-				return chunk_branches(children, height);
+
+				/** @brief Number of selected ids. */
+				std::size_t size() const { return count; }
+
+				/** @brief Whether the selected run is empty. */
+				bool empty() const { return count == 0; }
+
+				/** @brief Selected contiguous run. */
+				uint32 *data() { return storage.data() + first; }
+
+				/** @brief Read-only selected run. */
+				std::span<uint32 const> view() const { return {storage.data() + first, count}; }
+
+				/** @brief Select an id by position. */
+				uint32 operator[](std::size_t i) const { return storage[first + i]; }
+
+				/** @brief Append one id to an output run starting at slot zero. */
+				void push_back(uint32 id) {
+					atl_assert(first + count < storage.size());
+					storage[first + count++] = id;
+				}
+
+				/** @brief Copy an already valid run without visiting its descendants. */
+				void assign(std::span<uint32 const> ids) {
+					atl_assert(ids.size() <= storage.size());
+					first = 0;
+					count = ids.size();
+					std::copy(ids.begin(), ids.end(), storage.data());
+				}
+			};
+
+			/** @brief Consecutive nodes on one side of a join, in sequence order. */
+			struct fringe {
+				std::span<uint32 const> ids;		   ///< Outer nodes stay shared outside this span.
+				std::size_t height;					   ///< A shorter operand joins at its own level.
+				uint32 trim;						   ///< Elements cut off the inner node, then slots replaced by the merge.
+				std::size_t slots;					   ///< Sum of occupied slots in the selected nodes, before trimming.
+				bool complete;						   ///< Whether the span reaches the operand's outer edge at this level.
+				uint32 elements;					   ///< Sum of subtree sizes in the selected nodes, before trimming.
+				std::span<partial_node const> partial; ///< Partial nodes in increasing position order.
+			};
+
+			/**
+			 * @brief Expose up to window children nearest the cut. Only the
+			 * innermost child may be cut partway through. Leave the other
+			 * children's ids in their parents until we repack on the way up.
+			 */
+			fringe descend(fringe &side, bool left, std::size_t height, std::size_t limit, node_list &ids) const {
+				if (side.height < height) return std::exchange(side, fringe{});
+				uint32 trim = 0;
+				if (side.trim) {
+					auto const &nd = branches[left ? side.ids.back() : side.ids.front()];
+					uint32 index = left ? nd.size - side.trim - 1 : side.trim;
+					uint32 const k = locate(nd, height, index);
+					trim = left ? nd.size_table[k] - (nd.size - side.trim) : index;
+					side.trim = left ? nd.count - k - 1 : k;
+				}
+				std::size_t used = 0;
+				std::size_t slots = 0;
+				uint32 elements = 0;
+				uint64 const full = uint64(1) << atl::detail::vector_shift<Radix>(height);
+				auto record = [&](std::size_t pos, uint32 width) {
+					if (width < Radix) {
+						atl_assert(ids.partial_count < ids.partial.size());
+						ids.partial[ids.partial_count++] = {pos, width};
+					}
+				};
+				for (std::size_t i = 0; i < side.ids.size() && used < limit; ++i) {
+					auto const &nd = branches[side.ids[left ? side.ids.size() - 1 - i : i]];
+					uint32 const skip = i == 0 ? side.trim : 0;
+					uint32 const n = uint32(std::min<std::size_t>(nd.count - skip, limit - used));
+					uint32 const start = left ? nd.count - skip - n : skip;
+					std::size_t const dest = left ? limit - used - n : used;
+					std::copy_n(nd.child.data() + start, n, ids.storage.data() + dest);
+					if (n) {
+						uint32 const size = nd.size_table[start + n - 1] - (start ? nd.size_table[start - 1] : 0);
+						elements += size;
+						if (height == 1) {
+							slots += size;
+							if (nd.is_relaxed) {
+								for (uint32 j = start; j < start + n; ++j)
+									record(dest + j - start, nd.size_table[j] - (j ? nd.size_table[j - 1] : 0));
+							} else if (start + n == nd.count) {
+								record(dest + n - 1, uint32(nd.size - uint64(nd.count - 1) * Radix));
+							}
+						} else if (!nd.is_relaxed) {
+							// Full subtrees have Radix occupied slots; only the last
+							// child of a strict branch can need an arena lookup.
+							slots += std::size_t(n) * Radix;
+							if (start + n == nd.count && nd.size != uint64(nd.count) * full) {
+								uint32 const width = branches[nd.child[nd.count - 1]].count;
+								slots -= Radix - width;
+								record(dest + n - 1, width);
+							}
+						} else {
+							for (uint32 j = start; j < start + n; ++j) {
+								uint32 const width = branches[nd.child[j]].count;
+								slots += width;
+								record(dest + j - start, width);
+							}
+						}
+					}
+					used += n;
+				}
+				ids.first = left ? limit - used : 0;
+				ids.count = used;
+				// Spacing permits at most one partial child per parent. Reverse
+				// the parent runs to order their sparse widths along with the ids.
+				if (left) std::reverse(ids.partial.begin(), ids.partial.begin() + std::ptrdiff_t(ids.partial_count));
+				for (std::size_t i = 0; i < ids.partial_count; ++i) ids.partial[i].index -= ids.first;
+				return {ids.view(), height - 1, trim, slots, side.complete && used == side.slots - side.trim, elements, {ids.partial.data(), ids.partial_count}};
 			}
 
-			/** @brief A one-child branch above @p id, raising a subtree one level. */
-			uint32 wrap_in_branch(uint32 id, std::size_t height) {
-				uint32 one = id;
-				return new_branch(&one, 1, height + 1);
+			/**
+			 * @brief Stream the retained prefix, replacement and suffix into
+			 * optimally packed nodes. Reuse aligned nodes and copy only the
+			 * slots that actually change groups. At height zero the replacement
+			 * is an optional leaf, otherwise it is the list of merged children.
+			 */
+			template<bool IsLeaf>
+			void redistribute(fringe left, fringe right, std::span<uint32 const> middle, std::size_t height, node_list &out) {
+				std::size_t const prefix = left.slots - left.trim;
+				std::size_t const extra = IsLeaf && !middle.empty() ? leaves[middle.front()].count : middle.size();
+				std::size_t const suffix = right.slots - right.trim;
+				std::size_t const total = prefix + extra + suffix;
+
+				// Keep the sole partial node at the join. If there are untouched
+				// neighbours on either side, that window supplied at least
+				// (spacing - 1) full nodes even after removing the cut node and
+				// window child slots. Thus the next partial stays far enough away.
+				std::size_t partial = (right.ids.empty() ? total : prefix) / Radix;
+				uint32 const remainder = uint32(total % Radix);
+				if (remainder) {
+					// A replacement with the same width can keep its old offset
+					// from the outer edge. Don't move a gap through unchanged
+					// siblings just because some of their descendants changed.
+					for (auto const &gap : left.partial) {
+						if (gap.index > prefix / Radix) break;
+						if (gap.width == remainder) {
+							partial = gap.index;
+							break;
+						}
+					}
+					for (auto it = right.partial.rbegin(); it != right.partial.rend(); ++it) {
+						std::size_t const i = right.ids.size() - 1 - it->index;
+						if (i > suffix / Radix) break;
+						if (it->width == remainder) {
+							partial = total / Radix - i;
+							break;
+						}
+					}
+				}
+				std::conditional_t<IsLeaf, std::array<T, Radix>, branch> buffer{};
+				uint32 used = 0;
+				auto emit = [&](uint32 id, uint32 start, uint32 n) {
+					while (n) {
+						uint32 const width = out.size() == partial && remainder ? remainder : uint32(Radix);
+						uint32 const step = (std::min)(width - used, n);
+						// Reacquire the source after each allocation in either arena.
+						if constexpr (IsLeaf) {
+							std::copy_n(std::as_const(leaves[id]).value.data() + start, step, buffer.data() + used);
+						} else {
+							if (id) {
+								auto const &src = branches[id];
+								uint32 const before = start ? src.size_table[start - 1] : 0;
+								uint32 const base = buffer.size - before;
+								std::copy_n(src.child.data() + start, step, buffer.child.data() + used);
+								for (uint32 j = 0; j < step; ++j)
+									buffer.size_table[used + j] = base + src.size_table[start + j];
+								buffer.size = buffer.size_table[used + step - 1];
+							} else {
+								for (uint32 j = 0; j < step; ++j) {
+									uint32 const child = middle[start + j];
+									buffer.child[used + j] = child;
+									buffer.size += subtree_size(child, height - 1);
+									buffer.size_table[used + j] = buffer.size;
+								}
+							}
+						}
+						used += step;
+						start += step;
+						n -= step;
+						if (used == width) {
+							if constexpr (IsLeaf) {
+								out.push_back(new_leaf_move(buffer.data(), used));
+							} else {
+								buffer.count = used;
+								uint64 const full = uint64(1) << atl::detail::vector_shift<Radix>(height);
+								buffer.is_relaxed = used > 1 && buffer.size_table[used - 2] != uint64(used - 1) * full;
+								// Source table differences give the same child sizes as
+								// rebuilding from the arena, without touching each child.
+								out.push_back(branches.make(std::move(buffer)));
+								buffer = branch{};
+							}
+							used = 0;
+						}
+					}
+				};
+				// Bypass the slot emitter for nodes that already have their final
+				// width and position. The packing and partial-node position are
+				// unchanged, so this preserves the same spacing as redistribution.
+				std::size_t remaining = prefix;
+				std::size_t pos = 0, gap = 0;
+				for (uint32 id : left.ids) {
+					if (!remaining) break;
+					uint32 const occupied = gap < left.partial.size() && left.partial[gap].index == pos
+											  ? left.partial[gap++].width
+											  : uint32(Radix);
+					++pos;
+					uint32 const n = uint32(std::min<std::size_t>(remaining, occupied));
+					uint32 const width = out.size() == partial && remainder ? remainder : uint32(Radix);
+					if (!used && n == width && n == occupied)
+						out.push_back(id);
+					else
+						emit(id, 0, n);
+					remaining -= n;
+				}
+				if (extra) {
+					if constexpr (IsLeaf) {
+						uint32 const width = out.size() == partial && remainder ? remainder : uint32(Radix);
+						if (!used && extra == width)
+							out.push_back(middle.front());
+						else
+							emit(middle.front(), 0, uint32(extra));
+					} else {
+						emit(0, 0, uint32(extra));
+					}
+				}
+				uint32 skip = right.trim;
+				pos = 0;
+				gap = 0;
+				for (uint32 id : right.ids) {
+					uint32 const n = gap < right.partial.size() && right.partial[gap].index == pos
+									   ? right.partial[gap++].width
+									   : uint32(Radix);
+					++pos;
+					uint32 const width = out.size() == partial && remainder ? remainder : uint32(Radix);
+					if (!used && !skip && n == width)
+						out.push_back(id);
+					else if (skip < n)
+						emit(id, skip, n - skip);
+					skip -= (std::min)(skip, n);
+				}
+				atl_assert(used == 0);
 			}
 
-			/** @brief Strips single-child roots, so a trie's height is the least that holds it. */
+			/** @brief Grow the nearest existing partial leaf during insertion, keeping all leaf positions. */
+			bool insert_leaf_gap(fringe left, fringe right, uint32 bridge, node_list &out) {
+				bool const shared_cut = !left.ids.empty() && !right.ids.empty() && left.ids.back() == right.ids.front()
+									 && uint64(left.trim) + right.trim == leaves[left.ids.back()].count;
+				std::size_t const cut = left.ids.size() - (shared_cut ? 1u : 0u);
+				std::size_t gap = 0;
+				std::size_t distance = (std::numeric_limits<std::size_t>::max)();
+				auto consider = [&](std::size_t index) {
+					std::size_t const d = index < cut ? cut - index : index - cut;
+					if (d < distance) gap = index, distance = d;
+				};
+				for (auto const &part : left.partial) consider(part.index);
+				for (auto const &part : right.partial) consider(cut + part.index);
+				if (distance == (std::numeric_limits<std::size_t>::max)()) return false;
+				out.assign(left.ids);
+				for (std::size_t i = shared_cut ? 1u : 0u; i < right.ids.size(); ++i) out.push_back(right.ids[i]);
+				uint32 const offset = shared_cut ? right.trim : 0;
+				T carry = leaves[bridge].value[0];
+				if (gap >= cut) {
+					for (std::size_t j = cut; j <= gap; ++j) {
+						leaf lf = leaves[out[j]];
+						uint32 const start = j == cut ? offset : 0;
+						if (j == gap) {
+							for (uint32 k = lf.count; k > start; --k) lf.value[k] = std::move(lf.value[k - 1]);
+							lf.value[start] = std::move(carry);
+							++lf.count;
+						} else {
+							T next = std::move(lf.value[Radix - 1]);
+							for (uint32 k = uint32(Radix) - 1; k > start; --k) lf.value[k] = std::move(lf.value[k - 1]);
+							lf.value[start] = std::move(carry);
+							carry = std::move(next);
+						}
+						out.data()[j] = leaves.make(std::move(lf));
+					}
+				} else {
+					if (offset) {
+						leaf lf = leaves[out[cut]];
+						T next = std::move(lf.value[0]);
+						for (uint32 k = 1; k < offset; ++k) lf.value[k - 1] = std::move(lf.value[k]);
+						lf.value[offset - 1] = std::move(carry);
+						carry = std::move(next);
+						out.data()[cut] = leaves.make(std::move(lf));
+					}
+					for (std::size_t j = cut; j > gap + 1;) {
+						--j;
+						leaf lf = leaves[out[j]];
+						T next = std::move(lf.value[0]);
+						for (std::size_t k = 1; k < Radix; ++k) lf.value[k - 1] = std::move(lf.value[k]);
+						lf.value[Radix - 1] = std::move(carry);
+						carry = std::move(next);
+						out.data()[j] = leaves.make(std::move(lf));
+					}
+					leaf lf = leaves[out[gap]];
+					lf.value[lf.count++] = std::move(carry);
+					out.data()[gap] = leaves.make(std::move(lf));
+				}
+				// Both fringes come from one insertion cut. Growing an existing
+				// gap leaves every leaf in its original position; the gap either
+				// stays partial or becomes full. Spacing cannot decrease, and
+				// the parent merge still receives the same number of children.
+				return true;
+			}
+
+			/** @brief Repair the clipped leaves when full neighbours isolate the join. */
+			bool merge_leaf_edges(fringe left, fringe right, uint32 bridge, node_list &out) {
+				if ((!left.ids.empty() && left.height != 1) || (!right.ids.empty() && right.height != 1)) return false;
+				if (right.ids.empty() && !left.trim && leaves[bridge].count == Radix) {
+					// A full-leaf spill preserves every existing leaf and can only
+					// increase their separation. It must not copy a partial leaf:
+					// reserve relies on spills allocating only the new tail.
+					redistribute<false>(left, right, {&bridge, 1}, 1, out);
+					return true;
+				}
+				uint32 left_leaf = 0, left_count = 0;
+				uint32 right_leaf = 0, right_start = 0, right_count = 0;
+				if (!left.ids.empty()) {
+					auto const &nd = branches[left.ids.back()];
+					uint32 index = nd.size - left.trim - 1;
+					uint32 const k = locate(nd, 1, index);
+					left.trim = nd.count - k - 1;
+					uint32 const id = nd.child[k];
+					if (index + 1 != Radix) {
+						left_leaf = id;
+						left_count = index + 1;
+						++left.trim;
+					}
+				}
+				if (!right.ids.empty()) {
+					auto const &nd = branches[right.ids.front()];
+					uint32 index = right.trim;
+					uint32 const k = locate(nd, 1, index);
+					right.trim = k;
+					uint32 const id = nd.child[k];
+					if (index || leaves[id].count != Radix) {
+						right_leaf = id;
+						right_start = index;
+						right_count = leaves[id].count - index;
+						++right.trim;
+					}
+				}
+				auto isolated = [&](fringe side, bool is_left) {
+					if (side.ids.empty() || side.elements == uint64(side.slots) * Radix) return true;
+					std::size_t full = 0;
+					for (std::size_t i = 0; i < side.ids.size(); ++i) {
+						auto const &nd = branches[side.ids[is_left ? side.ids.size() - 1 - i : i]];
+						uint32 const skip = i == 0 ? side.trim : 0;
+						if (nd.size == uint64(nd.count) * Radix) {
+							full += nd.count - skip;
+						} else {
+							for (uint32 j = skip; j < nd.count && full < spacing - 1; ++j) {
+								uint32 const id = nd.child[is_left ? nd.count - 1 - j : j];
+								if (leaves[id].count != Radix) return false;
+								++full;
+							}
+						}
+						if (full >= spacing - 1) return true;
+					}
+					return side.complete;
+				};
+				if (!isolated(left, true) || !isolated(right, false)) return false;
+
+				uint32 middle[3];
+				uint32 count = 0;
+				if (!left_count && !right_count) {
+					if (bridge) middle[count++] = bridge;
+				} else {
+					std::array<T, 3 * Radix> values;
+					uint32 used = 0;
+					auto append = [&](uint32 id, uint32 start, uint32 n) {
+						std::copy_n(std::as_const(leaves[id]).value.data() + start, n, values.data() + used);
+						used += n;
+					};
+					if (left_count) append(left_leaf, 0, left_count);
+					if (bridge) append(bridge, 0, leaves[bridge].count);
+					if (right_count) append(right_leaf, right_start, right_count);
+					atl_assert(used <= values.size());
+					for (std::size_t i = 0; i < values.size() && i < used; i += Radix)
+						middle[count++] = new_leaf_move(values.data() + i, uint32(std::min<std::size_t>(Radix, used - i)));
+				}
+				// Only the clipped inner leaves and bridge change. Each retained
+				// side has spacing - 1 full leaves before any existing partial,
+				// or ends at the operand's outer edge. The sole new partial is
+				// therefore isolated without exposing or repacking the full runs.
+				redistribute<false>(left, right, {middle, count}, 1, out);
+				return true;
+			}
+
+			/** @brief Merge both boundary paths bottom up, one bounded window per level. */
+			void concat_nodes(fringe left, fringe right, uint32 bridge, std::size_t height, std::size_t limit, bool insertion, node_list &out) {
+				// A cut on a subtree boundary only discards whole nodes. The
+				// retained consecutive run already satisfies spacing at every
+				// level, so no descendant needs to be copied or redistributed.
+				if (!bridge) {
+					if (left.ids.empty() && !right.trim && right.height == height) {
+						out.assign(right.ids);
+						return;
+					}
+					if (right.ids.empty() && !left.trim && left.height == height) {
+						out.assign(left.ids);
+						return;
+					}
+				}
+				if (height == 0) {
+					if constexpr (Radix <= 32) {
+						if (insertion && insert_leaf_gap(left, right, bridge, out)) return;
+					}
+					redistribute<true>(left, right, {&bridge, bridge ? 1u : 0u}, 0, out);
+					return;
+				}
+
+				// Bound the value workspace too, in bytes: wider radices and large
+				// elements keep using the general emitter, which holds only one leaf
+				// at a time, so the fast path never puts more than a few KiB on the stack.
+				if constexpr (Radix <= 32 && 3 * Radix * sizeof(T) <= 4096) {
+					if (height == 1 && merge_leaf_edges(left, right, bridge, out)) return;
+				}
+
+				node_list a, b, merged;
+				fringe const l = descend(left, true, height, limit, a);
+				fringe const r = descend(right, false, height, limit, b);
+				concat_nodes(l, r, bridge, height - 1, limit, insertion, merged);
+
+				// An aligned child returned unchanged need not disturb its parent.
+				std::span<uint32 const> middle = merged.view();
+				std::size_t first = 0, last = b.size();
+				while (first < a.size() && !middle.empty() && a[first] == middle.front()) {
+					++first;
+					middle = middle.subspan(1);
+				}
+				while (last && !middle.empty() && b[last - 1] == middle.back()) {
+					--last;
+					middle = middle.first(middle.size() - 1);
+				}
+				left.trim += uint32(a.size() - first);
+				right.trim += uint32(last);
+				redistribute<false>(left, right, middle, height, out);
+			}
+
+			/** @brief Strip unary roots left by a cut. */
 			void canonicalize(uint32 &root, std::size_t &height) {
 				while (height > 0 && branches[root].count == 1) root = branches[root].child[0], --height;
 			}
 
-			/** @brief Concatenate two tailless tries, O(log n). */
-			trie trie_concat(trie a, trie b) {
-				if (a.size == 0) return b;
-				if (b.size == 0) return a;
-				// sizes are 32-bit: v.concat(v) doubles in O(log n) nodes, so 32
-				// doublings would wrap the size with no memory pressure at all
-				atl_assert(uint64(a.size) + b.size <= (std::numeric_limits<uint32>::max)());
-				uint32 ar = a.root, br = b.root;
-				std::size_t ah = a.height, bh = b.height;
-				while (ah < bh) ar = wrap_in_branch(ar, ah), ++ah;
-				while (bh < ah) br = wrap_in_branch(br, bh), ++bh;
-				std::vector<uint32> list = concat_nodes(ar, br, ah);
-				trie r;
-				if (list.size() == 1)
-					r = {list[0], ah, a.size + b.size};
-				else
-					r = {new_branch(list.data(), uint32(list.size()), ah + 1), ah + 1, a.size + b.size};
-				canonicalize(r.root, r.height);
-				return r;
-			}
-
 			/**
-			 * @brief Keep the first @p n elements of a subtree (the recursive core
-			 *        of slice).
+			 * @brief Join a prefix of a, an optional bridge leaf and a suffix
+			 * of b. A slice repairs its cut with the opposite operand empty.
 			 */
-			uint32 take_node(uint32 id, std::size_t height, uint32 n) {
-				if (height == 0) return new_leaf(leaves[id].value.data(), n);
-				uint32 k, pre;
-				{
-					branch const &nd = branches[id];
-					if (nd.is_relaxed) {
-						k = 0;
-						while (nd.size_table[k] < n) ++k;
-						pre = k ? nd.size_table[k - 1] : 0;
-					} else {
-						k = uint32(uint64(n - 1) >> (radix::bits * height));
-						pre = uint32(uint64(k) << (radix::bits * height));
-					}
+			trie splice(trie a, uint32 prefix, uint32 bridge, trie b, uint32 suffix) {
+				uint64 const size = uint64(prefix) + leaves[bridge].count + suffix;
+				atl_assert(size <= (std::numeric_limits<uint32>::max)());
+				if (size == 0) return {};
+				if (!prefix) a = {};
+				if (!suffix) b = {};
+				if (!bridge && !suffix && prefix == a.size) return a;
+				if (!bridge && !prefix && suffix == b.size) return b;
+				std::size_t height = (std::max)(a.height, b.height);
+				partial_node const left_partial{0, prefix ? (a.height ? branches[a.root].count : leaves[a.root].count) : 0};
+				partial_node const right_partial{0, suffix ? (b.height ? branches[b.root].count : leaves[b.root].count) : 0};
+				fringe const left{{&a.root, prefix ? 1u : 0u}, a.height, a.size - prefix, left_partial.width, true, a.size, {&left_partial, prefix && left_partial.width < Radix ? 1u : 0u}};
+				fringe const right{{&b.root, suffix ? 1u : 0u}, b.height, b.size - suffix, right_partial.width, true, b.size, {&right_partial, suffix && right_partial.width < Radix ? 1u : 0u}};
+				// Appending one full leaf cannot reduce any level's node
+				// count. Only the final spacing nodes can conflict with a
+				// new partial, and the leaf itself stays shared.
+				bool const spill = !suffix && prefix == a.size && leaves[bridge].count == Radix;
+				node_list roots;
+				bool const insertion = a.root == b.root && a.height == b.height && a.size == b.size
+									&& uint64(prefix) + suffix == a.size && leaves[bridge].count == 1;
+				concat_nodes(left, right, bridge, height, spill ? spacing : window, insertion, roots);
+				while (roots.size() > 1) {
+					node_list next;
+					++height;
+					for (std::size_t i = 0; i < roots.size(); i += Radix)
+						next.push_back(new_branch(roots.data() + i, uint32(std::min<std::size_t>(Radix, roots.size() - i)), height));
+					roots.assign(next.view());
 				}
-				uint32 rem = n - pre;
-				std::vector<uint32> kept;
-				for (uint32 j = 0; j < k; ++j) kept.push_back(branches[id].child[j]);
-				if (rem == subtree_size(branches[id].child[k], height - 1))
-					kept.push_back(branches[id].child[k]);
-				else
-					kept.push_back(take_node(branches[id].child[k], height - 1, rem));
-				return new_branch(kept.data(), uint32(kept.size()), height);
+				uint32 root = roots[0];
+				canonicalize(root, height);
+				return {root, height, uint32(size)};
 			}
 
-			/**
-			 * @brief Drop the first @p n elements of a subtree (the recursive core
-			 *        of slice).
-			 */
-			uint32 drop_node(uint32 id, std::size_t height, uint32 n) {
-				if (height == 0) {
-					T tmp[Radix];
-					for (uint32 j = n; j < leaves[id].count; ++j) tmp[j - n] = leaves[id].value[j];
-					return new_leaf_move(tmp, leaves[id].count - n);
+			/** @brief Copy the strict right path up to the last retained leaf. */
+			uint32 take_strict(uint32 id, std::size_t height, uint32 n) {
+				if (n == branches[id].size) return id;
+				branch nd = branches[id];
+				uint32 const k = uint32((uint64(n - 1) >> atl::detail::vector_shift<Radix>(height)) & radix::mask);
+				if (nd.size_table[k] != n) {
+					uint32 const rem = k ? n - nd.size_table[k - 1] : n;
+					nd.child[k] = take_strict(nd.child[k], height - 1, rem);
 				}
-				uint32 k, pre;
-				{
-					branch const &nd = branches[id];
-					if (nd.is_relaxed) {
-						k = 0;
-						while (nd.size_table[k] <= n) ++k;
-						pre = k ? nd.size_table[k - 1] : 0;
-					} else {
-						k = uint32(uint64(n) >> (radix::bits * height));
-						pre = uint32(uint64(k) << (radix::bits * height));
-					}
-				}
-				uint32 off = n - pre;
-				std::vector<uint32> kept;
-				kept.push_back(off == 0 ? branches[id].child[k] : drop_node(branches[id].child[k], height - 1, off));
-				for (uint32 j = k + 1; j < branches[id].count; ++j) kept.push_back(branches[id].child[j]);
-				return new_branch(kept.data(), uint32(kept.size()), height);
-			}
-
-			/**
-			 * @brief The first @p n elements as a tailless trie.
-			 * @complexity O(log n)
-			 */
-			trie take(trie t, uint32 n) {
-				if (n == 0) return {};
-				if (n >= t.size) return t;
-				trie r{take_node(t.root, t.height, n), t.height, n};
-				canonicalize(r.root, r.height);
-				return r;
-			}
-
-			/**
-			 * @brief All-but-first @p n elements as a tailless trie.
-			 * @complexity O(log n)
-			 */
-			trie drop(trie t, uint32 n) {
-				if (n == 0) return t;
-				if (n >= t.size) return {};
-				trie r{drop_node(t.root, t.height, n), t.height, t.size - n};
-				canonicalize(r.root, r.height);
-				return r;
+				// All retained children before k are still full. Reuse their
+				// cumulative sizes; only the final child and total changed.
+				// A strict prefix has one partial per level, at its outer edge.
+				nd.count = k + 1;
+				nd.size_table[k] = n;
+				nd.size = n;
+				return branches.make(std::move(nd));
 			}
 
 			/** @brief Bottom-up O(n) build of a tailless trie from a range; elements
@@ -375,7 +787,7 @@ namespace atl {
 				atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
 				std::vector<T> buf;
 				buf.reserve(std::ranges::size(values));
-				for (auto &&v : values) buf.push_back(static_cast<T>(detail::forward_element<Range>(std::forward<decltype(v)>(v))));
+				for (auto &&v : values) buf.push_back(static_cast<T>(atl::detail::forward_element<Range>(std::forward<decltype(v)>(v))));
 				if (buf.empty()) return {};
 				std::vector<uint32> level = chunk_leaves(buf);
 				std::size_t height = 0;
@@ -385,12 +797,6 @@ namespace atl {
 
 			/** @brief The trie part of @p v, without its tail. */
 			trie trie_of(handle v) const { return {v.root, v.height, v.size - leaves[v.tail].count}; }
-
-			/** @brief The tail leaf of @p v viewed as a height-0 trie. */
-			trie tail_trie(handle v) const { return {v.tail, 0, leaves[v.tail].count}; }
-
-			/** @brief All of @p v (trie followed by tail) as one tailless trie. */
-			trie full_trie(handle v) { return trie_concat(trie_of(v), tail_trie(v)); }
 
 			/**
 			 * @brief Normalise a tailless trie into a (trie, tail) vector by pulling
@@ -402,51 +808,86 @@ namespace atl {
 				for (std::size_t h = t.height; h > 0; --h) id = branches[id].child[branches[id].count - 1];
 				uint32 c = leaves[id].count;
 				if (t.size == c) return make_handle(0, id, t.size, 0, is_strict);
-				trie tt = take(t, t.size - c);
+				trie tt;
+				if (is_strict) {
+					tt = {take_strict(t.root, t.height, t.size - c), t.height, t.size - c};
+					canonicalize(tt.root, tt.height);
+				} else {
+					tt = splice(t, t.size - c, 0, {}, 0);
+				}
 				return make_handle(tt.root, id, t.size, tt.height, is_strict);
 			}
 
 			/**
-			 * @brief The leaf of @p v holding element @p i, with @p i's offset in it
-			 *        written to @p offset (the iterator's leaf reload).
+			 * @brief Id of the leaf holding element @p i, with its offset written
+			 *        to @p offset (also used by the iterator's leaf reload).
 			 * @complexity O(log_Radix n)
 			 */
-			leaf const &leaf_at(handle v, uint32 i, uint32 &offset) const {
+			uint32 leaf_id_at(handle v, uint32 i, uint32 &offset) const {
 				uint32 const tc = v.size - leaves[v.tail].count;
 				if (i >= tc) {
 					offset = i - tc;
-					return leaves[v.tail];
+					return v.tail;
 				}
 				uint32 id = v.root;
 				for (std::size_t height = v.height; height > 0; --height) {
 					branch const &nd = branches[id];
-					uint32 k;
-					if (nd.is_relaxed) {
-						k = 0;
-						while (nd.size_table[k] <= i) ++k;
-						if (k) i -= nd.size_table[k - 1];
-					} else {
-						k = uint32(uint64(i) >> (radix::bits * height));
-						i -= uint32(uint64(k) << (radix::bits * height));
-					}
+					uint32 const k = locate(nd, height, i);
 					id = nd.child[k];
 				}
 				offset = i;
-				return leaves[id];
+				return id;
 			}
 
-			/**
-			 * @brief Room for @p pushes further `push_back`s onto a vector of
-			 *        @p size: one tail leaf per push, and one spill path of at most
-			 *        height + 2 branches per `Radix` pushes.
-			 */
-			void reserve(std::size_t size, std::size_t pushes) {
-				atl_assert(pushes <= (std::numeric_limits<uint32>::max)() - size);
+			/** @brief The leaf holding element @p i, and its offset within the leaf. */
+			leaf const &leaf_at(handle v, uint32 i, uint32 &offset) const {
+				return leaves[leaf_id_at(v, i, offset)];
+			}
+
+			/** @brief Room for a linear run of pushes, including relaxed spills. */
+			void reserve(handle v, std::size_t pushes) {
+				atl_assert(pushes <= (std::numeric_limits<uint32>::max)() - v.size);
 				leaves.reserve_extra(pushes);
-				std::size_t const paths = pushes / Radix + 1;
-				std::size_t const per_path = radix::height_for(size + pushes) + 2;
-				atl_assert(paths <= (std::numeric_limits<std::size_t>::max)() / per_path);
-				branches.reserve_extra(paths * per_path);
+				uint64 const tail = leaves[v.tail].count;
+				if (pushes <= Radix - tail) return;
+				uint64 const spills = (tail + uint64(pushes) - 1) / Radix;
+				uint64 const total = uint64(v.size) + pushes;
+				uint64 const dense = radix::height_for(total);
+				// Exactly spills full tails enter the trie. Strict spills copy at most
+				// dense + 2 branches each, including a new root and spine.
+				uint64 needed = spills * (dense + 2);
+				if (!v.is_strict) {
+					// Appending a full leaf preserves its alignment and every
+					// existing leaf, so each push allocates just its new tail.
+					// At each branch level a spill repacks at most spacing old
+					// nodes plus one new node: adding one leaf increases the
+					// child count by at most one at each level. Counts cannot
+					// decrease, so the output also bounds allocations.
+					//
+					// For k nodes, spacing gives at least k*Radix -
+					// ceil(k/spacing)*(Radix-1) occupied slots. Using
+					// ceil(k/spacing) <= (k+spacing-1)/spacing and inverting
+					// bounds the nodes at each successive level from total
+					// elements. This bounds every intermediate push as well.
+					auto parent_bound = [](uint64 slots) {
+						return (uint64(spacing) * slots + uint64(spacing - 1) * (Radix - 1))
+							 / (uint64(spacing) * Radix - (Radix - 1));
+					};
+					uint64 nodes = parent_bound(total); // Leaves, excluding the tail only loosens the bound.
+					// Each level multiplies occupancy by at least sqrt(Radix)
+					// from two nodes, so 2*(dense+1) bounds branch height.
+					uint64 const levels = 2 * (dense + 1);
+					needed = 0;
+					for (uint64 level = 0; level < levels; ++level) {
+						nodes = parent_bound(nodes);
+						needed += spills * (std::min)(uint64(spacing + 1), nodes + 1);
+					}
+					// One spare node per level covers root construction before
+					// canonicalization. Summing the per-spill bounds and reserving
+					// pushes leaves prevents either arena relocating during the run.
+				}
+				atl_assert(needed <= (std::numeric_limits<std::size_t>::max)());
+				branches.reserve_extra(std::size_t(needed));
 			}
 
 			/**
@@ -461,7 +902,7 @@ namespace atl {
 
 			/**
 			 * @brief Point update returning a new version.
-			 * @complexity O(log_Radix n)
+			 * @complexity O(log_Radix n), with arena growth amortised over allocations.
 			 */
 			handle set(handle v, uint32 i, T &&x) {
 				uint32 tc = v.size - leaves[v.tail].count;
@@ -482,7 +923,7 @@ namespace atl {
 
 			/** @brief Path-copy @p leafid into position @p leaf_no (push_leaf helper). */
 			uint32 append_leaf(uint32 node, std::size_t level, uint32 leaf_no, uint32 leafid) {
-				uint32 d = uint32((uint64(leaf_no) >> (radix::bits * (level - 1))) & radix::mask);
+				uint32 d = uint32((uint64(leaf_no) >> atl::detail::vector_shift<Radix>(level - 1)) & radix::mask);
 				uint32 cnt = branches[node].count;
 				uint32 kids[Radix];
 				for (uint32 j = 0; j < cnt; ++j) kids[j] = branches[node].child[j];
@@ -507,7 +948,7 @@ namespace atl {
 				atl_assert(height < (std::numeric_limits<uint32>::max)());
 				if (tc == 0) return {leafid, 0};
 				uint32 leaf_no = tc / uint32(Radix);
-				if (uint64(leaf_no) == (uint64(1) << (radix::bits * height))) {
+				if (uint64(leaf_no) == (uint64(1) << atl::detail::vector_shift<Radix>(height))) {
 					uint32 kids[2] = {root, build_spine(height, leafid)};
 					return {new_branch(kids, 2, height + 1), uint32(height + 1)};
 				}
@@ -515,8 +956,8 @@ namespace atl {
 			}
 
 			/**
-			 * @brief Append; O(Radix) amortised. Uses a fast strict append when the
-			 *        vector is still strict, else the general concat spill.
+			 * @brief Append using the strict path or a relaxed boundary merge.
+			 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 			 */
 			handle push_back(handle v, T &&x) {
 				if (v.size == 0) return make_handle(0, new_singleton_leaf(std::move(x)), 1, 0);
@@ -532,7 +973,7 @@ namespace atl {
 					auto [nr, nh] = push_leaf(v.root, v.height, v.size - uint32(Radix), v.tail);
 					return make_handle(nr, new_singleton_leaf(std::move(x)), v.size + 1, nh, true);
 				}
-				trie t = trie_concat(trie_of(v), tail_trie(v));
+				trie t = splice(trie_of(v), v.size - tc, v.tail, {}, 0);
 				return make_handle(t.root, new_singleton_leaf(std::move(x)), v.size + 1, t.height, false);
 			}
 
@@ -557,24 +998,71 @@ namespace atl {
 				return extract_tail(trie_build(std::forward<Range>(values)));
 			}
 
-			/** @brief The subrange [from, to), O(log n). */
+			/** @brief The subrange [from, to), O(log n) with arena growth amortised over allocations. */
 			handle slice(handle v, uint32 from, uint32 to) {
-				if (from >= to) return make_handle(0, 0, 0, 0);
-				return extract_tail(drop(take(full_trie(v), to), from), false);
+				if (from >= to) return {};
+				if (!from && to == v.size) return v;
+				uint32 offset;
+				uint32 tail = leaf_id_at(v, to - 1, offset);
+				uint32 const end = to - offset - 1;
+				if (from >= end) {
+					if (from != end || offset + 1 != leaves[tail].count)
+						tail = new_leaf(leaves[tail].value.data() + (from - end), to - from);
+					return make_handle(0, tail, to - from, 0);
+				}
+				if (offset + 1 != leaves[tail].count) tail = new_leaf(leaves[tail].value.data(), offset + 1);
+
+				// Select the tail before repairing the trie, so removing it does
+				// not require another boundary merge. The tail is outside spacing.
+				trie t = trie_of(v);
+				if (end < t.size) {
+					if (v.is_strict) {
+						// A strict prefix ending at a leaf boundary keeps full leaves
+						// and only one partial branch per level, on its right edge.
+						t = {take_strict(t.root, t.height, end), t.height, end};
+						canonicalize(t.root, t.height);
+					} else {
+						t = splice(t, end, 0, {}, 0);
+					}
+				}
+				t = splice({}, 0, 0, t, end - from);
+				return make_handle(t.root, tail, to - from, t.height, v.is_strict && from == 0);
 			}
 
-			/** @brief Insert before index @p i (take ++ [x] ++ drop), O(log n). */
+			/** @brief Merge the two sides of the cut with a singleton between them. */
 			handle insert(handle v, uint32 i, T &&x) {
-				trie f = full_trie(v);
-				trie mid{new_singleton_leaf(std::move(x)), 0, 1};
-				return extract_tail(trie_concat(trie_concat(take(f, i), mid), drop(f, i)), false);
+				if (i == v.size) return push_back(v, std::move(x));
+				atl_assert(v.size < (std::numeric_limits<uint32>::max)());
+				trie t = trie_of(v);
+				uint32 tail = v.tail;
+				if (i <= t.size) {
+					t = splice(t, i, new_singleton_leaf(std::move(x)), t, t.size - i);
+				} else {
+					leaf nd = leaves[tail];
+					if (nd.count == Radix) {
+						tail = new_singleton_leaf(std::move(nd.value[--nd.count]));
+					}
+					for (uint32 j = nd.count; j > i - t.size; --j) nd.value[j] = std::move(nd.value[j - 1]);
+					nd.value[i - t.size] = std::move(x);
+					++nd.count;
+					uint32 const edited = leaves.make(std::move(nd));
+					if (tail == v.tail)
+						tail = edited;
+					else
+						t = splice(t, t.size, edited, {}, 0);
+				}
+				return make_handle(t.root, tail, v.size + 1, t.height, false);
 			}
 
-			/** @brief Concatenate two vectors sharing this pool. */
+			/** @brief Join the two tries with the left tail between them. */
 			handle concat(handle a, handle b) {
 				if (a.size == 0) return b;
 				if (b.size == 0) return a;
-				return extract_tail(trie_concat(full_trie(a), full_trie(b)), false);
+				atl_assert(uint64(a.size) + b.size <= (std::numeric_limits<uint32>::max)());
+				trie const l = trie_of(a);
+				trie const r = trie_of(b);
+				trie const t = splice(l, l.size, a.tail, r, r.size);
+				return make_handle(t.root, b.tail, a.size + b.size, t.height, false);
 			}
 
 			/**
@@ -605,8 +1093,8 @@ namespace atl {
 		/**
 		 * @brief Semi-persistent growable trie + tail via DSST node-copying.
 		 *
-		 * Appends into fresh territory (past a high-water mark) mutate in place with
-		 * no allocation; a slot revisited after pop_back and every set are
+		 * Appends into fresh tail slots (past a high-water mark) mutate in place.
+		 * A slot revisited after pop_back and every set are
 		 * version-stamped in a mod box so past versions keep their value. Partial
 		 * persistence (extend only the newest version).
 		 */
@@ -618,18 +1106,18 @@ namespace atl {
 
 			/** @brief A full-width leaf plus one mod box overriding slot @c box_field from @c box_version on. */
 			struct leaf {
-				std::array<T, Radix> value;
-				int32 box_version;
-				uint16 box_field;
-				T box_value;
+				std::array<T, Radix> value; ///< Element slots.
+				int32 box_version;			///< First timestamp using the override, or -1.
+				uint16 box_field;			///< Overridden slot.
+				T box_value;				///< Replacement element.
 			};
 
 			/** @brief An internal node plus one mod box overriding child @c box_field from @c box_version on. */
 			struct branch {
-				std::array<uint32, Radix> child;
-				int32 box_version;
-				uint16 box_field;
-				uint32 box_value;
+				std::array<uint32, Radix> child; ///< Child ids in sequence order.
+				int32 box_version;				 ///< First timestamp using the override, or -1.
+				uint16 box_field;				 ///< Overridden slot.
+				uint32 box_value;				 ///< Replacement child id.
 			};
 
 			/** @brief A fresh node: value-initialized, with its mod box marked empty. */
@@ -641,10 +1129,10 @@ namespace atl {
 				return nd;
 			}
 
-			persistent_arena<leaf> leaves{make_blank<leaf>()}; // id 0 = null sentinel
-			persistent_arena<branch> branches{make_blank<branch>()};
-			int32 latest_version = 0;
-			uint32 high_water = 0; // number of element slots ever written
+			persistent_arena<leaf> leaves{make_blank<leaf>()};		 ///< Leaf arena with null id zero.
+			persistent_arena<branch> branches{make_blank<branch>()}; ///< Branch arena with null id zero.
+			int32 latest_version = 0;								 ///< Most recent DSST timestamp.
+			uint32 high_water = 0;									 ///< Number of element slots ever written.
 
 			uint32 new_leaf() { return leaves.make(make_blank<leaf>()); }
 
@@ -674,7 +1162,7 @@ namespace atl {
 			 * @complexity O(log_Radix n)
 			 */
 			T const &at(handle v, uint32 i) const {
-				uint32 t = trie_count<Radix>(v.size);
+				uint32 t = atl::detail::trie_count<Radix>(v.size);
 				if (i >= t) return leaf_read(v.tail, uint32(i - t), v.version);
 				uint32 node = v.root;
 				for (std::size_t level = radix::height_for(atl::detail::trie_count<Radix>(v.size)); level >= 1; --level)
@@ -748,7 +1236,7 @@ namespace atl {
 			 *        (possibly copied) id.
 			 */
 			uint32 insert_leaf(uint32 node, std::size_t level, uint32 leaf_no, uint32 leafid, int32 t) {
-				uint32 d = uint32((uint64(leaf_no) >> (radix::bits * (level - 1))) & radix::mask);
+				uint32 d = uint32((uint64(leaf_no) >> atl::detail::vector_shift<Radix>(level - 1)) & radix::mask);
 				if (level == 1) return branch_set(node, d, leafid, t, false);
 				uint32 child = branch_read(node, d, t);
 				uint32 nc = child ? insert_leaf(child, level - 1, leaf_no, leafid, t) : build_path(level - 1, leafid);
@@ -763,7 +1251,7 @@ namespace atl {
 				atl_assert(height < (std::numeric_limits<uint32>::max)());
 				if (t == 0) return {leafid, 0};
 				uint32 leaf_no = t / uint32(Radix);
-				if (uint64(leaf_no) == (uint64(1) << (radix::bits * height))) {
+				if (uint64(leaf_no) == (uint64(1) << atl::detail::vector_shift<Radix>(height))) {
 					uint32 n = new_branch();
 					branches[n].child[0] = root;
 					branches[n].child[1] = build_path(height, leafid);
@@ -774,7 +1262,7 @@ namespace atl {
 
 			/**
 			 * @brief Append; fresh territory mutates in place, else version-stamps.
-			 * @complexity O(Radix) amortised
+			 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 			 */
 			handle push_back(handle v, T &&x) {
 				atl_assert(v.size < (std::numeric_limits<uint32>::max)());
@@ -801,7 +1289,7 @@ namespace atl {
 					leaves[id].value[0] = std::move(x);
 					return {0, id, 1, t};
 				}
-				uint32 tc = trie_count<Radix>(v.size), ts = v.size - tc;
+				uint32 tc = atl::detail::trie_count<Radix>(v.size), ts = v.size - tc;
 				if (ts < Radix) return {v.root, leaf_set(v.tail, ts, std::move(x), t, is_fresh), v.size + 1, t};
 				uint32 nr = push_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), tc, v.tail, v.version).first;
 				uint32 id = new_leaf();
@@ -812,7 +1300,7 @@ namespace atl {
 			/** @brief The id of leaf number @p leaf_no as of @p version. */
 			uint32 leaf_at(uint32 node, std::size_t height, uint32 leaf_no, int32 version) const {
 				for (std::size_t level = height; level >= 1; --level)
-					node = branch_read(node, uint32((uint64(leaf_no) >> (radix::bits * (level - 1))) & radix::mask),
+					node = branch_read(node, uint32((uint64(leaf_no) >> atl::detail::vector_shift<Radix>(level - 1)) & radix::mask),
 									   version);
 				return node;
 			}
@@ -822,7 +1310,7 @@ namespace atl {
 			 *        touched branch with @p t; returns the node's (possibly copied) id.
 			 */
 			uint32 remove_leaf(uint32 node, std::size_t level, uint32 last, int32 t, int32 version) {
-				uint32 d = uint32((uint64(last) >> (radix::bits * (level - 1))) & radix::mask);
+				uint32 d = uint32((uint64(last) >> atl::detail::vector_shift<Radix>(level - 1)) & radix::mask);
 				if (level == 1) return branch_set(node, d, 0, t, false);
 				uint32 nc = remove_leaf(branch_read(node, d, version), level - 1, last, t, version);
 				return branch_set(node, d, nc, t, false);
@@ -835,7 +1323,7 @@ namespace atl {
 			handle pop_back(handle v) {
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
 				int32 t = ++latest_version;
-				uint32 tc = trie_count<Radix>(v.size), ts = v.size - tc;
+				uint32 tc = atl::detail::trie_count<Radix>(v.size), ts = v.size - tc;
 				if (ts > 1) return {v.root, v.tail, v.size - 1, t};
 				if (tc == 0) return {0, 0, 0, t};
 				uint32 num_leaves = tc / uint32(Radix);
@@ -861,12 +1349,12 @@ namespace atl {
 
 			/**
 			 * @brief Point update returning a new version.
-			 * @complexity O(log_Radix n)
+			 * @complexity O(log_Radix n), with arena growth amortised over allocations.
 			 */
 			handle set(handle v, uint32 i, T &&x) {
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
 				int32 t = ++latest_version;
-				uint32 tc = trie_count<Radix>(v.size);
+				uint32 tc = atl::detail::trie_count<Radix>(v.size);
 				if (i >= tc)
 					return {v.root, leaf_set(v.tail, uint32(i - tc), std::move(x), t, false), v.size, t};
 				return {update_trie(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), i, std::move(x), t, v.version), v.tail, v.size, t};
@@ -885,11 +1373,11 @@ namespace atl {
 				for (uint32 done = 0; done < trie_n;) {
 					uint32 id = new_leaf();
 					for (std::size_t j = 0; j < Radix; ++j, ++it, ++done)
-						leaves[id].value[j] = static_cast<T>(detail::forward_element<Range>(*it));
+						leaves[id].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
 					below.push_back(id);
 				}
 				uint32 tail = new_leaf();
-				for (uint32 j = 0; j < ts; ++j, ++it) leaves[tail].value[j] = static_cast<T>(detail::forward_element<Range>(*it));
+				for (uint32 j = 0; j < ts; ++j, ++it) leaves[tail].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
 				while (below.size() > 1) {
 					std::vector<uint32> parents;
 					for (std::size_t i = 0; i < below.size(); i += Radix) {
@@ -918,23 +1406,23 @@ namespace atl {
 	 * a compact handle, and the arena is freed once the last version dies.
 	 *
 	 * @tparam T     The element type.
-	 * @tparam Radix Branching factor, a power of two (default 16 = one cache-line
-	 *               internal node and the measured balance of push/index/memory for
-	 *               persistent use; 32 favours indexing, smaller favours push).
+	 * @tparam Radix Branching factor, a power of two from 2 to 65536 (default 16).
 	 *
 	 * @note Not constexpr (versions own a std::shared_ptr pool); this applies to all members. `operator[]`/`back` return a reference
 	 *       into the arena, invalidated by a later mutation on any shared version.
 	 * @note Constructing from a range builds in O(n) without per-element copies.
 	 *
-	 * @complexity push_back/pop_back O(Radix) amortised; operator[]/set O(log n);
-	 *             concat/slice/insert O(log n) when the operands share an arena (as
-	 *             they do after slicing one vector), else concat imports the other
-	 *             in O(its size).
+	 * @complexity For fixed Radix, push_back/pop_back, operator[]/set and
+	 *             concat/slice/insert take O(log n), with arena growth amortised over
+	 *             allocations. An allocation can relocate the entire shared arena. Cross-arena
+	 *             concat additionally imports the other vector in O(its size).
+	 *             Monotone strict growth costs O(Radix + log_Radix n) amortised.
 	 *
 	 */
 	template<std::semiregular T, std::size_t Radix = 16>
 		requires detail::valid_radix<Radix>
 	class persistent_vector {
+		friend struct atl::detail::persistent_vector_test_access;
 		using pool = detail::rrb_tree_pool<T, Radix>;
 		std::shared_ptr<pool> pool_;
 		detail::version_handle handle_;
@@ -1057,8 +1545,8 @@ namespace atl {
 
 		/**
 		 * @brief Leaf-caching forward iterator: one descent per leaf (relaxed
-		 *        leaves may be partial), so a full scan is O(n) instead of the
-		 *        O(n log n) of an index loop.
+		 *        leaves may be partial). A full scan takes
+		 *        O(n + ceil(n/Radix) log_Radix n).
 		 * @note Points into the arena like `operator[]`, so it is invalidated by
 		 *       a later mutation on any version sharing the arena.
 		 */
@@ -1144,25 +1632,29 @@ namespace atl {
 			requires std::equality_comparable<T>
 		{
 			if (a.size() != b.size()) return false;
-			if (a.pool_ == b.pool_ && a.handle_.root == b.handle_.root && a.handle_.tail == b.handle_.tail) return true;
+			// Height zero indexes the leaf arena, positive heights the branch arena.
+			if (a.pool_ == b.pool_ && a.handle_.height == b.handle_.height && a.handle_.root == b.handle_.root && a.handle_.tail == b.handle_.tail) return true;
 			return std::ranges::equal(a, b);
 		}
 
 		/**
 		 * @brief Reserve arena room for @p pushes further `push_back`s onto this
-		 *        version, so a growth loop does not reallocate mid-run.
+		 *        version, so a growth loop does not reallocate either arena mid-run.
+		 * @pre Chain the returned versions without other mutations of the shared pool.
+		 * @complexity O(shared pool entries) if an arena is relocated.
 		 */
 		void reserve(std::size_t pushes) {
 			if (!pool_) {
 				atl::detail::ensure_persistent_pool(pool_);
 				handle_ = {};
 			}
-			pool_->reserve(handle_.size, pushes);
+			pool_->reserve(handle_, pushes);
 		}
 
 		/**
 		 * @brief The vector with `value` appended.
-		 * @complexity O(Radix) amortised
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations;
+		 *             O(Radix + log_Radix n) amortised for monotone strict growth.
 		 */
 		[[nodiscard]] persistent_vector push_back(T value) const & {
 			return push_back_in(pool_, handle_, std::move(value));
@@ -1181,7 +1673,7 @@ namespace atl {
 		/**
 		 * @brief The vector with its last element removed.
 		 * @pre Non-empty.
-		 * @complexity O(Radix) amortised
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector pop_back() const & { return pop_back_in(pool_, handle_); }
 
@@ -1197,7 +1689,7 @@ namespace atl {
 
 		/**
 		 * @brief The vector with element `i` replaced by `value`.
-		 * @complexity O(log_Radix n)
+		 * @complexity O(log_Radix n), with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, handle_, i, std::move(value)); }
 
@@ -1213,7 +1705,8 @@ namespace atl {
 
 		/**
 		 * @brief The concatenation `*this ++ other`.
-		 * @complexity O(log n) if the two share an arena, else O(other.size()).
+		 * @complexity O(log n) plus O(other.size()) when importing from a different arena,
+		 *             with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector concat(persistent_vector const &other) const & { return concat_in(pool_, handle_, other); }
 
@@ -1221,7 +1714,8 @@ namespace atl {
 		 * @brief `concat` consuming this version: the pool is moved, not copied. The moved-from
 		 *        vector is valid, empty and reusable. `std::move(v).concat(v)` is
 		 *        handled and also leaves `v` empty.
-		 * @complexity O(log n) if the two share an arena, else O(other.size()).
+		 * @complexity O(log n) plus O(other.size()) when importing from a different arena,
+		 *             with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector concat(persistent_vector const &other) && {
 			if (std::addressof(other) == this) {
@@ -1236,7 +1730,7 @@ namespace atl {
 
 		/**
 		 * @brief The subrange `[from, to)`.
-		 * @complexity O(log n)
+		 * @complexity O(log n), with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector slice(std::size_t from, std::size_t to) const & { return slice_in(pool_, handle_, from, to); }
 
@@ -1252,7 +1746,7 @@ namespace atl {
 
 		/**
 		 * @brief A copy with `value` inserted before index `i`.
-		 * @complexity O(log n)
+		 * @complexity O(log n), with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] persistent_vector insert(std::size_t i, T value) const & { return insert_in(pool_, handle_, i, std::move(value)); }
 
@@ -1268,7 +1762,7 @@ namespace atl {
 
 		/**
 		 * @brief `push_back` of an element constructed in place from `args`.
-		 * @complexity O(Radix) amortised
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
@@ -1287,7 +1781,7 @@ namespace atl {
 
 		/**
 		 * @brief `insert` before index `i` of an element constructed from `args`.
-		 * @complexity O(log n)
+		 * @complexity O(log n), with arena growth amortised over allocations.
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
@@ -1313,19 +1807,21 @@ namespace atl {
 	 * @brief Semi-persistent growable vector (trie + tail, DSST node-copying).
 	 *
 	 * Same interface as @ref atl::persistent_vector, but tuned for a linear history:
-	 * appends into fresh territory mutate in place (no allocation), and only
-	 * revisits (a `set`, or a `push_back` after `pop_back`) are version-stamped.
+	 * appends into fresh tail slots mutate in place. Revisits (a `set`, or
+	 * a `push_back` after `pop_back`) are version-stamped.
 	 * This makes incremental `push_back` close to an ephemeral vector's cost while
 	 * keeping every past version readable.
 	 *
 	 * @tparam T     The element type.
-	 * @tparam Radix Branching factor, a power of two (default 16).
+	 * @tparam Radix Branching factor, a power of two from 2 to 65536 (default 16).
 	 *
 	 * @pre Partial persistence: you may read any past version but may only mutate
 	 *      the newest one (`push_back`/`pop_back`/`set` on an older version is a
 	 *      precondition violation). Chain mutations on the value each returns.
 	 * @note Not constexpr (versions own a std::shared_ptr pool); this applies to all members; `operator[]`/`back` references are invalidated by a
 	 *       later mutation.
+	 * @note Mutation complexity bounds charge arena growth amortised over allocations;
+	 *       an individual allocation can relocate the entire shared arena.
 	 */
 	template<std::semiregular T, std::size_t Radix = 16>
 		requires detail::valid_radix<Radix>
@@ -1425,7 +1921,7 @@ namespace atl {
 		/**
 		 * @brief The vector with `value` appended.
 		 * @pre This must be the newest version (partial persistence).
-		 * @complexity O(Radix) amortised, O(1) amortised space
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations. Fresh growth allocates O(1) amortised nodes.
 		 */
 		[[nodiscard]] semi_persistent_vector push_back(T value) const & {
 			return push_back_in(pool_, handle_, std::move(value));
@@ -1444,7 +1940,7 @@ namespace atl {
 		/**
 		 * @brief The vector with its last element removed.
 		 * @pre Non-empty and the newest version (partial persistence).
-		 * @complexity O(Radix) amortised
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] semi_persistent_vector pop_back() const & { return pop_back_in(pool_, handle_); }
 
@@ -1461,7 +1957,7 @@ namespace atl {
 		/**
 		 * @brief The vector with element `i` replaced by `value`.
 		 * @pre This must be the newest version (partial persistence).
-		 * @complexity O(log_Radix n)
+		 * @complexity O(log_Radix n), with arena growth amortised over allocations.
 		 */
 		[[nodiscard]] semi_persistent_vector set(std::size_t i, T value) const & { return set_in(pool_, handle_, i, std::move(value)); }
 
@@ -1478,7 +1974,7 @@ namespace atl {
 		/**
 		 * @brief `push_back` of an element constructed in place from `args`.
 		 * @pre This must be the newest version (partial persistence).
-		 * @complexity O(Radix) amortised
+		 * @complexity O(log n) for fixed Radix, with arena growth amortised over allocations.
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
