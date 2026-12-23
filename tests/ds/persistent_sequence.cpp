@@ -1,4 +1,4 @@
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 #include <atl/types/alias.hpp>
 #include <algorithm>
 #include <bit>
@@ -22,7 +22,7 @@ using atl::uint64;
 using ll = long long;
 
 namespace atl::detail {
-	struct persistent_treap_sequence_test_access {
+	struct persistent_sequence_test_access {
 		template<typename Tree>
 		static int height(Tree const &tree) {
 			return tree.pool_->height(tree.root_);
@@ -78,7 +78,7 @@ namespace atl::detail {
 }
 
 namespace {
-	using avl = atl::detail::persistent_treap_sequence_test_access;
+	using avl = atl::detail::persistent_sequence_test_access;
 
 	template<typename Tree>
 	bool bounded_height(Tree const &tree, uint64 logical_size) {
@@ -91,7 +91,7 @@ namespace {
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: version DAG vs brute force", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: version DAG vs brute force", "[persistent_sequence]") {
 	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	constexpr ll mod = 1'000'003;
@@ -117,8 +117,8 @@ TEST_CASE("persistent_treap_sequence: version DAG vs brute force", "[persistent_
 		base.push_back(v);
 		init.push_back({v, 1});
 	}
-	using tree = decltype(atl::persistent_treap_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp));
-	std::vector<tree> vs{atl::persistent_treap_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp)};
+	using tree = decltype(atl::persistent_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp));
+	std::vector<tree> vs{atl::persistent_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp)};
 	std::vector<std::vector<ll>> refs{base};
 
 	for (int step = 0; step < 300; ++step) {
@@ -200,8 +200,8 @@ TEST_CASE("persistent_treap_sequence: version DAG vs brute force", "[persistent_
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: plain and fold tiers, handle semantics", "[persistent_treap_sequence]") {
-	atl::persistent_treap_sequence a(std::vector<int>{1, 2, 3});
+TEST_CASE("persistent_sequence: plain and fold tiers, handle semantics", "[persistent_sequence]") {
+	atl::persistent_sequence a(std::vector<int>{1, 2, 3});
 	auto b = a.insert(1, 9); // 1 9 2 3
 	REQUIRE(a.size() == 3);	 // old version untouched
 	REQUIRE(b.at(1) == 9);
@@ -209,7 +209,7 @@ TEST_CASE("persistent_treap_sequence: plain and fold tiers, handle semantics", "
 	auto c = b; // O(1) handle copy: same version
 	REQUIRE(c.at(1) == 9);
 
-	atl::persistent_treap_sequence s(std::vector<ll>{1, 2, 3, 4}, ll(0), std::plus<>{});
+	atl::persistent_sequence s(std::vector<ll>{1, 2, 3, 4}, ll(0), std::plus<>{});
 	REQUIRE(s.fold(1, 3) == 5);
 	REQUIRE(s.fold() == 10);
 	auto s2 = s.push_back(5).push_front(0);
@@ -221,14 +221,14 @@ TEST_CASE("persistent_treap_sequence: plain and fold tiers, handle semantics", "
 	REQUIRE(l.concat(r).fold() == s2.fold());
 }
 
-TEST_CASE("persistent_treap_sequence: structural end-splits under self-concat", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: structural end-splits under self-concat", "[persistent_sequence]") {
 	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	// end-splits use no size arithmetic, so they stay exact when logical sizes
 	// saturate; here we verify them against a reference at verifiable sizes,
 	// with heavy self-concat aliasing.
 	std::vector<ll> ref{ll(rng() % 100)};
-	atl::persistent_treap_sequence cur(std::vector<ll>(ref), ll(0), std::plus<>{});
+	atl::persistent_sequence cur(std::vector<ll>(ref), ll(0), std::plus<>{});
 	for (int step = 0; step < 200; ++step) {
 		auto const before = cur.arena_size();
 		switch (rng() % 3) {
@@ -265,11 +265,11 @@ TEST_CASE("persistent_treap_sequence: structural end-splits under self-concat", 
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: saturated joins and end splits cost O(height)", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: saturated joins and end splits cost O(height)", "[persistent_sequence]") {
 	// All ones keep the logical size observable modulo 2^64, even when
 	// the true length exceeds the range of the stored size and the fold.
 	auto const add = [](uint64 a, uint64 b) { return a + b; };
-	atl::persistent_treap_sequence base(std::vector<uint64>(8, 1), uint64(0), add);
+	atl::persistent_sequence base(std::vector<uint64>(8, 1), uint64(0), add);
 
 	auto a = base;
 	uint64 sa = 8;
@@ -322,7 +322,7 @@ TEST_CASE("persistent_treap_sequence: saturated joins and end splits cost O(heig
 	REQUIRE(avl::height(a) > 255);
 }
 
-TEST_CASE("persistent_treap_sequence: tags tier with equality-comparable F", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: tags tier with equality-comparable F", "[persistent_sequence]") {
 	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	constexpr ll mod = 1'000'003;
@@ -351,7 +351,7 @@ TEST_CASE("persistent_treap_sequence: tags tier with equality-comparable F", "[p
 		base.push_back(v);
 		init.push_back({v, 1});
 	}
-	std::vector vs{atl::persistent_treap_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp)};
+	std::vector vs{atl::persistent_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp)};
 	std::vector<std::vector<ll>> refs{base};
 
 	for (int step = 0; step < 300; ++step) {
@@ -417,8 +417,8 @@ TEST_CASE("persistent_treap_sequence: tags tier with equality-comparable F", "[p
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: for_each and compacted on the plain tier", "[persistent_treap_sequence]") {
-	atl::persistent_treap_sequence<int> v(std::vector{1, 2, 3});
+TEST_CASE("persistent_sequence: for_each and compacted on the plain tier", "[persistent_sequence]") {
+	atl::persistent_sequence<int> v(std::vector{1, 2, 3});
 	for (int i = 0; i < 200; ++i) v = v.push_back(i + 4).erase(0).push_front(1); // a long linear history
 	std::vector<int> seen;
 	v.for_each([&](int x) { seen.push_back(x); });
@@ -432,14 +432,14 @@ TEST_CASE("persistent_treap_sequence: for_each and compacted on the plain tier",
 	c.for_each([&](int x) { after.push_back(x); });
 	REQUIRE(after == seen);
 	REQUIRE(c.push_back(9).at(c.size()) == 9); // the compacted version is a normal version
-	atl::persistent_treap_sequence<int> empty;
+	atl::persistent_sequence<int> empty;
 	REQUIRE(empty.compacted().empty());
 }
 
-TEST_CASE("persistent_treap_sequence: joins preserve ordered folds and newer assignments", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: joins preserve ordered folds and newer assignments", "[persistent_sequence]") {
 	auto const assign = [](char f, std::string const &s) { return f == 0 ? s : std::string(s.size(), f); };
 	auto const compose = [](char newer, char older) { return newer == 0 ? older : newer; };
-	atl::persistent_treap_sequence const original(std::vector<std::string>{"a", "b", "c", "d", "e"}, std::string{}, char{}, std::plus<>{}, assign, compose);
+	atl::persistent_sequence const original(std::vector<std::string>{"a", "b", "c", "d", "e"}, std::string{}, char{}, std::plus<>{}, assign, compose);
 	auto const marked = original.apply(1, 4, 'x');
 	auto const covered = marked.apply(0, marked.size(), 'y');
 	auto const joined = covered.concat(marked).concat(covered);
@@ -453,8 +453,8 @@ TEST_CASE("persistent_treap_sequence: joins preserve ordered folds and newer ass
 	REQUIRE(original.fold() == "abcde");
 }
 
-TEST_CASE("persistent_treap_sequence: positional ops assert on a saturated size", "[persistent_treap_sequence]") {
-	atl::persistent_treap_sequence<int> v(std::vector{0, 1, 2, 3, 4, 5, 6, 7});
+TEST_CASE("persistent_sequence: positional ops assert on a saturated size", "[persistent_sequence]") {
+	atl::persistent_sequence<int> v(std::vector{0, 1, 2, 3, 4, 5, 6, 7});
 	for (int i = 0; i < 40; ++i) v = v.concat(v);
 	REQUIRE(v.size() == (std::numeric_limits<atl::uint32>::max)());
 	CHECK(atl_test::aborts([&] { (void)v.insert(1, 9); }));
@@ -466,7 +466,7 @@ TEST_CASE("persistent_treap_sequence: positional ops assert on a saturated size"
 	REQUIRE(v.split_first().first.at(0) == 0); // structural end-splits stay valid
 }
 
-TEST_CASE("persistent_treap_sequence: rvalue overloads match the lvalue ones and leave other versions intact", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: rvalue overloads match the lvalue ones and leave other versions intact", "[persistent_sequence]") {
 	auto seed = GENERATE(take(4, random(uint64(0), (std::numeric_limits<uint64>::max)())));
 	std::mt19937_64 rng(seed);
 	constexpr ll mod = 1'000'003;
@@ -492,7 +492,7 @@ TEST_CASE("persistent_treap_sequence: rvalue overloads match the lvalue ones and
 		ref.push_back(v);
 		init.push_back({v, 1});
 	}
-	using tree = decltype(atl::persistent_treap_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp));
+	using tree = decltype(atl::persistent_sequence(init, node{0, 0}, aff{1, 0}, op, mp, cp));
 	static_assert(requires { static_cast<tree (tree::*)(std::size_t, node) const &>(&tree::insert); });
 	static_assert(requires { static_cast<tree (tree::*)(std::size_t, node) &&>(&tree::insert); });
 	static_assert(requires { static_cast<tree (tree::*)(std::size_t, std::size_t) const &>(&tree::erase); });
@@ -611,17 +611,17 @@ TEST_CASE("persistent_treap_sequence: rvalue overloads match the lvalue ones and
 	REQUIRE(c.size() == ref.size());
 }
 
-TEST_CASE("persistent_treap_sequence: sized input ranges can have move-only iterators", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: sized input ranges can have move-only iterators", "[persistent_sequence]") {
 	std::istringstream source("1 2 3 4 5");
 	auto input = std::views::istream<int>(source);
 	static_assert(!std::copy_constructible<decltype(input.begin())>);
 	auto values = std::ranges::subrange(input.begin(), std::default_sentinel, std::size_t(5));
-	atl::persistent_treap_sequence<int> tree(std::move(values));
+	atl::persistent_sequence<int> tree(std::move(values));
 	REQUIRE(tree.size() == 5);
 	for (std::size_t i = 0; i < tree.size(); ++i) REQUIRE(tree.at(i) == int(i + 1));
 }
 
-TEST_CASE("persistent_treap_sequence: sized stream ranges count before begin consumes input", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: sized stream ranges count before begin consumes input", "[persistent_sequence]") {
 	struct source {
 		std::istringstream in{"abc"};
 
@@ -644,16 +644,16 @@ TEST_CASE("persistent_treap_sequence: sized stream ranges count before begin con
 		REQUIRE(avl::valid(s));
 	};
 	source plain, folded, tagged;
-	check(atl::persistent_treap_sequence(plain));
-	check(atl::persistent_treap_sequence(folded, 0, std::plus<>{}));
-	check(atl::persistent_treap_sequence(tagged, 0, 1, std::plus<>{}, std::multiplies<>{}, std::multiplies<>{}));
+	check(atl::persistent_sequence(plain));
+	check(atl::persistent_sequence(folded, 0, std::plus<>{}));
+	check(atl::persistent_sequence(tagged, 0, 1, std::plus<>{}, std::multiplies<>{}, std::multiplies<>{}));
 }
 
 namespace {
 	constexpr std::size_t rounds = 100'000;
 
 	auto zero_tree(std::size_t count = 1) {
-		return atl::persistent_treap_sequence(std::vector<int>(count), 0, 1, std::plus<int>{}, std::multiplies<int>{}, std::multiplies<int>{});
+		return atl::persistent_sequence(std::vector<int>(count), 0, 1, std::plus<int>{}, std::multiplies<int>{}, std::multiplies<int>{});
 	}
 
 	std::size_t end_cost(auto const &tree, bool back) {
@@ -665,11 +665,11 @@ namespace {
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: splitting before or after appending a shared block", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: splitting before or after appending a shared block", "[persistent_sequence]") {
 	bool const prepend = GENERATE(false, true);
 	bool const split_front = GENERATE(false, true);
 	bool const split_before = GENERATE(false, true);
-	atl::persistent_treap_sequence block(std::vector{1, 2});
+	atl::persistent_sequence block(std::vector{1, 2});
 	auto s = block;
 	auto const remove_end = [&](auto const &t) {
 		auto const [a, b] = split_front ? t.split_first() : t.split_last();
@@ -688,7 +688,7 @@ TEST_CASE("persistent_treap_sequence: splitting before or after appending a shar
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: adaptive branch selection cannot grow a chain", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: adaptive branch selection cannot grow a chain", "[persistent_sequence]") {
 	auto right = zero_tree();
 	auto left = right;
 	for (std::size_t i = 0; i < rounds; ++i) {
@@ -717,7 +717,7 @@ TEST_CASE("persistent_treap_sequence: adaptive branch selection cannot grow a ch
 	REQUIRE(end_cost(longer, back) <= 4u * std::bit_width(longer.size()) + 20);
 }
 
-TEST_CASE("persistent_treap_sequence: keeping both overlapping split results", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: keeping both overlapping split results", "[persistent_sequence]") {
 	auto right = zero_tree();
 	auto left = right;
 	for (std::size_t n = 1; n <= rounds; ++n) {
@@ -735,7 +735,7 @@ TEST_CASE("persistent_treap_sequence: keeping both overlapping split results", "
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: end splits restore exact positions below the cap", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: end splits restore exact positions below the cap", "[persistent_sequence]") {
 	auto const x = zero_tree();
 	auto const block = x.concat(x);
 	auto s = x;
@@ -791,7 +791,7 @@ TEST_CASE("persistent_treap_sequence: end splits restore exact positions below t
 	REQUIRE(avl::valid(edited, before));
 }
 
-TEST_CASE("persistent_treap_sequence: midpoint build minimizes total point update paths", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: midpoint build minimizes total point update paths", "[persistent_sequence]") {
 	constexpr std::size_t n = 16'383;
 	auto const s = zero_tree(n);
 	REQUIRE(avl::height(s) == 14);
@@ -801,7 +801,7 @@ TEST_CASE("persistent_treap_sequence: midpoint build minimizes total point updat
 	REQUIRE(s.arena_size() - before <= 13 * n + 14);
 }
 
-TEST_CASE("persistent_treap_sequence: mixed AVL edits match a vector on every tier", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: mixed AVL edits match a vector on every tier", "[persistent_sequence]") {
 	auto const run = [](auto s) {
 		std::mt19937 rng(42);
 		std::vector<int> model, seen;
@@ -887,12 +887,12 @@ TEST_CASE("persistent_treap_sequence: mixed AVL edits match a vector on every ti
 		}
 	};
 
-	SECTION("plain") { run(atl::persistent_treap_sequence<int>{}); }
-	SECTION("fold") { run(atl::persistent_treap_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
+	SECTION("plain") { run(atl::persistent_sequence<int>{}); }
+	SECTION("fold") { run(atl::persistent_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
 	SECTION("tagged") { run(zero_tree(0)); }
 }
 
-TEST_CASE("persistent_treap_sequence: every retained random version stays correct and every new node is live", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: every retained random version stays correct and every new node is live", "[persistent_sequence]") {
 	auto const seed = GENERATE(19u, 127u, 9841u);
 	auto const run = [seed](auto initial) {
 		using tree = decltype(initial);
@@ -1004,12 +1004,12 @@ TEST_CASE("persistent_treap_sequence: every retained random version stays correc
 			REQUIRE(s.arena_size() == before_reads);
 		}
 	};
-	SECTION("plain") { run(atl::persistent_treap_sequence<int>{}); }
-	SECTION("fold") { run(atl::persistent_treap_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
+	SECTION("plain") { run(atl::persistent_sequence<int>{}); }
+	SECTION("fold") { run(atl::persistent_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
 	SECTION("tagged") { run(zero_tree(0)); }
 }
 
-TEST_CASE("persistent_treap_sequence: point edits allocate at most a small multiple of log size", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence: point edits allocate at most a small multiple of log size", "[persistent_sequence]") {
 	auto const run = [](auto initial) {
 		std::mt19937 rng(567);
 		auto s = initial;
@@ -1045,7 +1045,7 @@ TEST_CASE("persistent_treap_sequence: point edits allocate at most a small multi
 			}
 		}
 	};
-	SECTION("plain") { run(atl::persistent_treap_sequence<int>{}); }
-	SECTION("fold") { run(atl::persistent_treap_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
+	SECTION("plain") { run(atl::persistent_sequence<int>{}); }
+	SECTION("fold") { run(atl::persistent_sequence(std::vector<int>{}, 0, std::plus<int>{})); }
 	SECTION("tagged") { run(zero_tree(0)); }
 }

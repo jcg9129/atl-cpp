@@ -35,7 +35,7 @@ Fixed-size arrays, DSUs and zero-capacity deques can be rebuilt by assigning a
 constructed version.
 
 Configured persistent containers (`persistent_segment_tree`,
-`persistent_lazy_segment_tree`, `persistent_treap_sequence` in every tier and
+`persistent_lazy_segment_tree`, `persistent_sequence` in every tier and
 `persistent_heap`) copy one shared reference to their pool on move construction
 or assignment, keeping all identities and callables in the empty source without
 copying the configuration itself. Self-move empties the version and keeps its

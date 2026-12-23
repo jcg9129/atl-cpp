@@ -244,7 +244,7 @@ absent directory and `ATL_BENCH_EXTERNAL_PREFIX` to that prefix.
 
 Persistent [vector](persistent-vector.md#external-benchmark-comparisons),
 [array](persistent-array.md#external-benchmark-comparisons) and
-[treap sequence](persistent-treap-sequence.md#external-benchmark-comparisons)
+[treap sequence](persistent-sequence.md#external-benchmark-comparisons)
 benchmarks also compare retained versions with immer 0.8.1
 (Boost Software License 1.0), found as private headers under the external
 prefix or the system include directories.

@@ -1,4 +1,4 @@
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 #include <atl/ds/splay_map.hpp>
 #include <atl/ds/splay_sequence.hpp>
 #include <atl/ds/treap_map.hpp>
@@ -396,7 +396,7 @@ namespace {
 	};
 }
 
-TEST_CASE("related trees: copying follows each tree's balance design", "[treap_map][splay_sequence][persistent_treap_sequence]") {
+TEST_CASE("related trees: copying follows each tree's balance design", "[treap_map][splay_sequence][persistent_sequence]") {
 	atl::set_hash_seed(1);
 	std::vector<int> keys(2048);
 	std::iota(keys.begin(), keys.end(), 0);
@@ -415,7 +415,7 @@ TEST_CASE("related trees: copying follows each tree's balance design", "[treap_m
 	REQUIRE(atom.size() == 1024);
 	REQUIRE(atom.fold() == 1024);
 
-	using persistent = atl::persistent_treap_sequence<int, std::plus<>, int, throwing_mapping, related_depth_compose>;
+	using persistent = atl::persistent_sequence<int, std::plus<>, int, throwing_mapping, related_depth_compose>;
 	persistent version(std::vector{1}, 0, 1, std::plus<>{}, throwing_mapping{}, related_depth_compose{});
 	auto original = version;
 	for (int i = 0; i < 16; ++i) version = version.concat(version);
@@ -471,8 +471,8 @@ TEMPLATE_LIST_TEST_CASE("sequence: failed slot construction leaves shared arrays
 	REQUIRE(result == model);
 }
 
-TEST_CASE("persistent sequence: failed edits preserve existing versions", "[persistent_treap_sequence][exceptions]") {
-	using sequence_type = atl::persistent_treap_sequence<int, throwing_sum, int, throwing_mapping, throwing_compose>;
+TEST_CASE("persistent sequence: failed edits preserve existing versions", "[persistent_sequence][exceptions]") {
+	using sequence_type = atl::persistent_sequence<int, throwing_sum, int, throwing_mapping, throwing_compose>;
 	std::vector<int> model{1, 2, 3, 4, 5, 6, 7, 8};
 	for (int callable = 0; callable < 3; ++callable) {
 		for (int budget = 0; budget < 40; ++budget) {
@@ -1102,14 +1102,14 @@ TEST_CASE("splay_sequence: throwing payload and tag operations retain all nodes"
 	}
 }
 
-TEST_CASE("persistent_treap_sequence: failed edits preserve published versions", "[persistent_treap_sequence][exceptions]") {
+TEST_CASE("persistent_sequence: failed edits preserve published versions", "[persistent_sequence][exceptions]") {
 	for (int const n : {1, 3, 9, 32}) {
 		for (int position = 0; position < n; ++position) {
 			for (int operation = 0; operation < 4; ++operation) {
 				for (int budget = 0;; ++budget) {
 					throwing_sum::remaining = -1;
 					std::vector<int> model(std::size_t(n), 1);
-					atl::persistent_treap_sequence<int, throwing_sum> sequence(model, 0, throwing_sum{});
+					atl::persistent_sequence<int, throwing_sum> sequence(model, 0, throwing_sum{});
 					auto version = sequence;
 					throwing_sum::remaining = budget;
 					bool threw = false;

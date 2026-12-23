@@ -812,7 +812,7 @@ namespace dynamic_forest_accepted_calls {
 #include <atl/ds/persistent_lazy_segment_tree.hpp>
 #include <atl/ds/persistent_list.hpp>
 #include <atl/ds/persistent_segment_tree.hpp>
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 #include <atl/ds/persistent_vector.hpp>
 #include <span>
 #include "move_probe.hpp"
@@ -838,17 +838,17 @@ TEST_CASE("publication persistent callables accept captures and reference wrappe
 	REQUIRE(decltype(tree)::descend(tree, tree, std::ref(choose)) == 0);
 	atl::persistent_lazy_segment_tree lazy(values, 0, 0, std::ref(plus), std::ref(mapping), std::ref(plus));
 	REQUIRE(lazy.update(0, update).at(0) == 2);
-	atl::persistent_treap_sequence sequence(values, 0, plus);
+	atl::persistent_sequence sequence(values, 0, plus);
 	REQUIRE(sequence.compacted().fold() == 6);
-	atl::persistent_treap_sequence tagged(values, 0, 0, plus, mapping, plus);
+	atl::persistent_sequence tagged(values, 0, 0, plus, mapping, plus);
 	REQUIRE(tagged.compacted().at(2) == 3);
 }
 
-TEST_CASE("persistent treap range forwarding preserves views and moves owned values", "[accepted_calls][persistent_treap_sequence]") {
+TEST_CASE("persistent treap range forwarding preserves views and moves owned values", "[accepted_calls][persistent_sequence]") {
 	using probe = atl_test::move_probe;
 	std::vector<probe> values{probe(probe::sentinel), probe(2)};
 	probe::reset();
-	atl::persistent_treap_sequence copied{std::span(values)};
+	atl::persistent_sequence copied{std::span(values)};
 	REQUIRE(values[0].v == probe::sentinel);
 	REQUIRE(probe::sentinel_copies == 1);
 	REQUIRE(copied.at(0).v == probe::sentinel);
@@ -856,12 +856,12 @@ TEST_CASE("persistent treap range forwarding preserves views and moves owned val
 	auto view = values | std::views::filter([](probe const &) { return true; });
 	// A sized view over caller storage remains a copy source even as an rvalue.
 	auto sized_view = std::views::all(values);
-	atl::persistent_treap_sequence copied_view(std::move(sized_view));
+	atl::persistent_sequence copied_view(std::move(sized_view));
 	REQUIRE(values[0].v == probe::sentinel);
 	REQUIRE(probe::sentinel_copies == 1);
 	REQUIRE(copied_view.at(0).v == probe::sentinel);
 	probe::reset();
-	atl::persistent_treap_sequence moved(std::move(values));
+	atl::persistent_sequence moved(std::move(values));
 	REQUIRE(probe::sentinel_copies == 0);
 	REQUIRE(moved.at(0).v == probe::sentinel);
 	(void)view;
@@ -880,7 +880,7 @@ TEST_CASE("persistent sized constructors accept enum values and yielded prvalues
 	auto plus = std::plus<>{};
 	auto identity_map = [](int, int x) { return x; };
 	atl::persistent_lazy_segment_tree lazy(prvalues, 0, 0, plus, identity_map, plus);
-	atl::persistent_treap_sequence<int> sequence(prvalues);
+	atl::persistent_sequence<int> sequence(prvalues);
 	REQUIRE(list[1] == 2);
 	REQUIRE(vector[0] == 1);
 	REQUIRE(partial[1] == 2);
@@ -979,7 +979,7 @@ TEST_CASE("sequence builders accept move-only prvalues and rvalue-only proxies",
 	auto pointers = std::views::iota(1, 4) | std::views::transform([](int x) { return std::make_unique<int>(x); });
 	atl::treap_sequence<std::shared_ptr<int>> treap(pointers);
 	atl::splay_sequence<std::shared_ptr<int>> splay(pointers);
-	atl::persistent_treap_sequence<std::shared_ptr<int>> persistent(pointers);
+	atl::persistent_sequence<std::shared_ptr<int>> persistent(pointers);
 	atl::persistent_vector<std::shared_ptr<int>> vector(pointers);
 	atl::persistent_list<std::shared_ptr<int>> list(pointers);
 	REQUIRE(*treap.at(1) == 2);
@@ -990,7 +990,7 @@ TEST_CASE("sequence builders accept move-only prvalues and rvalue-only proxies",
 	auto proxies = std::views::iota(1, 4) | std::views::transform([](int x) { return rvalue_proxy{x}; });
 	atl::treap_sequence<int> proxy_treap(proxies);
 	atl::splay_sequence<int> proxy_splay(proxies);
-	atl::persistent_treap_sequence<int> proxy_persistent(proxies);
+	atl::persistent_sequence<int> proxy_persistent(proxies);
 	atl::persistent_vector<int> proxy_vector(proxies);
 	atl::persistent_list<int> proxy_list(proxies);
 	atl::link_cut_tree<int, std::plus<>> path(proxies, 0);
@@ -1015,8 +1015,8 @@ TEST_CASE("algebra pools accept copy construction with deleted moves", "[accepte
 	atl::treap_sequence<int, copy_sum> treap(values, 0, combine);
 	atl::treap_map<int, int, std::ranges::less, copy_sum> map(0, combine);
 	map.insert(1, 6);
-	atl::persistent_treap_sequence<int, copy_sum> persistent(values, 0, combine);
-	atl::persistent_treap_sequence<int, copy_sum, int, copy_sum, copy_sum> tagged(values, 0, 0, combine, combine, combine);
+	atl::persistent_sequence<int, copy_sum> persistent(values, 0, combine);
+	atl::persistent_sequence<int, copy_sum, int, copy_sum, copy_sum> tagged(values, 0, 0, combine, combine, combine);
 	atl::persistent_segment_tree<int, copy_sum> segment(values, 0, combine);
 	atl::persistent_lazy_segment_tree<int, int, copy_sum, copy_sum, copy_sum> lazy(values, 0, 0, combine, combine, combine);
 	atl::euler_tour_tree<int, copy_sum> tour(values, 0, combine);
@@ -1029,9 +1029,9 @@ TEST_CASE("algebra pools accept copy construction with deleted moves", "[accepte
 	REQUIRE(lazy.fold() == 6);
 	REQUIRE(tour.at(1) == 2);
 	REQUIRE(splay_tour.at(1) == 2);
-	atl::persistent_treap_sequence<int, assign_sum> assignable(values, 0, assign_sum{});
+	atl::persistent_sequence<int, assign_sum> assignable(values, 0, assign_sum{});
 	REQUIRE(assignable.fold() == 6);
-	atl::persistent_treap_sequence<int, assign_sum, int, assign_sum, assign_sum> assignable_tags(values, 0, 0, assign_sum{}, assign_sum{}, assign_sum{});
+	atl::persistent_sequence<int, assign_sum, int, assign_sum, assign_sum> assignable_tags(values, 0, 0, assign_sum{}, assign_sum{}, assign_sum{});
 	REQUIRE(assignable_tags.fold() == 6);
 }
 
@@ -1101,8 +1101,8 @@ TEST_CASE("sequence constructors accept const operation types", "[accepted_calls
 	atl::treap_sequence<int, op, int, op, op> treap_tag_range(values, 0, 0, std::plus<int>{}, std::plus<int>{}, std::plus<int>{});
 	atl::splay_sequence<int, op, int, op, op> splay_tag_count(3, 0, 0, std::plus<int>{}, std::plus<int>{}, std::plus<int>{});
 	atl::splay_sequence<int, op, int, op, op> splay_tag_range(values, 0, 0, std::plus<int>{}, std::plus<int>{}, std::plus<int>{});
-	atl::persistent_treap_sequence<int, op> persistent(values, 0, std::plus<int>{});
-	atl::persistent_treap_sequence<int, op, int, op, op> persistent_tags(values, 0, 0, std::plus<int>{}, std::plus<int>{}, std::plus<int>{});
+	atl::persistent_sequence<int, op> persistent(values, 0, std::plus<int>{});
+	atl::persistent_sequence<int, op, int, op, op> persistent_tags(values, 0, 0, std::plus<int>{}, std::plus<int>{}, std::plus<int>{});
 	REQUIRE(treap_count.fold() == 0);
 	REQUIRE(treap_range.fold() == 6);
 	REQUIRE(splay_count.fold() == 0);
@@ -1220,8 +1220,8 @@ TEST_CASE("aggregate queue and deque accept const-only callables, wrappers, capt
 template class atl::treap_sequence<int>;
 template class atl::treap_sequence<int, std::plus<>>;
 template class atl::treap_sequence<int, std::plus<>, void, void, void, true>;
-template class atl::persistent_treap_sequence<int>;
-template class atl::persistent_treap_sequence<int, std::plus<>>;
+template class atl::persistent_sequence<int>;
+template class atl::persistent_sequence<int, std::plus<>>;
 template class atl::treap_map<int>;
 template class atl::treap_map<int, int>;
 template class atl::treap_map<int, int, std::less<>, std::plus<>>;
@@ -1271,7 +1271,7 @@ TEST_CASE("treap_sequence: convertible fold result and non deduced tag", "[accep
 
 template class atl::treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>>;
 template class atl::treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>, true>;
-template class atl::persistent_treap_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>>;
+template class atl::persistent_sequence<long long, std::plus<>, long long, treap_accepted_calls::multiply_mapping, std::multiplies<>>;
 template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_interleaved, int, void, void, void, void, false>;
 template struct atl::detail::splay_sequence_pool<atl::detail::splay_layout_split, int, std::plus<>, void, void, void, true>;
 template class atl::detail::splay_sequence_impl<atl::splay_sequence<int>, atl::splay_engine, atl::detail::splay_layout_interleaved, int, void, void, void, void, false>;

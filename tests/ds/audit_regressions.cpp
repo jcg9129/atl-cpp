@@ -26,7 +26,7 @@
 #include <atl/ds/persistent_lazy_segment_tree.hpp>
 #include <atl/ds/persistent_list.hpp>
 #include <atl/ds/persistent_segment_tree.hpp>
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 #include <atl/ds/persistent_vector.hpp>
 #include <atl/ds/radix_heap.hpp>
 #include <atl/ds/rollback_dsu.hpp>
@@ -1618,8 +1618,8 @@ namespace {
 		static void refill(type &value) { value = make(); }
 	};
 
-	struct move_persistent_treap_sequence_case {
-		using type = atl::persistent_treap_sequence<int, std::plus<int>>;
+	struct move_persistent_sequence_case {
+		using type = atl::persistent_sequence<int, std::plus<int>>;
 
 		static type make() { return type(std::array{2, 3}, 0, std::plus<int>{}); }
 
@@ -1843,7 +1843,7 @@ namespace {
 		static void refill(type &value) { value = make(); }
 	};
 
-	using moved_container_cases = std::tuple<move_weighted_dsu_int_case, move_rollback_weighted_dsu_int_case, move_edge_top_tree_case, move_persistent_heap_forest_case, move_integer_table_case, move_dsu_case, move_rollback_dsu_case, move_weighted_dsu_case, move_rollback_weighted_dsu_case, move_persistent_dsu_case, move_fenwick_case, move_fenwick_box_case, move_difference_fenwick_case, move_sparse_table_case, move_disjoint_sparse_table_case, move_direct_rmq_case, move_hierarchical_bitset_case, move_wavelet_matrix_case, move_bit_vector_case, move_radix_heap_case, move_segment_tree_case, move_lazy_segment_tree_case, move_segment_tree_beats_case, move_beats_segment_tree_case, move_dual_segment_tree_case, move_dynamic_segment_tree_case, move_dynamic_lazy_segment_tree_case, move_li_chao_tree_case, move_dynamic_li_chao_tree_case, move_flat_hash_set_case, move_flat_hash_map_case, move_splay_links_case, move_sized_splay_links_case, move_meldable_heap_forest_case, move_shift_heap_forest_case, move_link_cut_tree_case, move_subtree_link_cut_tree_case, move_euler_tour_tree_case, move_sum_top_tree_case, move_edge_link_cut_tree_case, move_aggregate_queue_case, move_aggregate_deque_case, move_treap_sequence_case, move_splay_sequence_case, move_treap_map_case, move_splay_map_case, move_coordinate_compression_case, move_indexed_heap_case, move_persistent_array_case, move_semi_persistent_array_case, move_persistent_vector_case, move_semi_persistent_vector_case, move_persistent_segment_tree_case, move_persistent_treap_sequence_case, move_persistent_lazy_segment_tree_case, move_persistent_list_case, move_persistent_heap_case, move_persistent_queue_case, move_persistent_deque_case>;
+	using moved_container_cases = std::tuple<move_weighted_dsu_int_case, move_rollback_weighted_dsu_int_case, move_edge_top_tree_case, move_persistent_heap_forest_case, move_integer_table_case, move_dsu_case, move_rollback_dsu_case, move_weighted_dsu_case, move_rollback_weighted_dsu_case, move_persistent_dsu_case, move_fenwick_case, move_fenwick_box_case, move_difference_fenwick_case, move_sparse_table_case, move_disjoint_sparse_table_case, move_direct_rmq_case, move_hierarchical_bitset_case, move_wavelet_matrix_case, move_bit_vector_case, move_radix_heap_case, move_segment_tree_case, move_lazy_segment_tree_case, move_segment_tree_beats_case, move_beats_segment_tree_case, move_dual_segment_tree_case, move_dynamic_segment_tree_case, move_dynamic_lazy_segment_tree_case, move_li_chao_tree_case, move_dynamic_li_chao_tree_case, move_flat_hash_set_case, move_flat_hash_map_case, move_splay_links_case, move_sized_splay_links_case, move_meldable_heap_forest_case, move_shift_heap_forest_case, move_link_cut_tree_case, move_subtree_link_cut_tree_case, move_euler_tour_tree_case, move_sum_top_tree_case, move_edge_link_cut_tree_case, move_aggregate_queue_case, move_aggregate_deque_case, move_treap_sequence_case, move_splay_sequence_case, move_treap_map_case, move_splay_map_case, move_coordinate_compression_case, move_indexed_heap_case, move_persistent_array_case, move_semi_persistent_array_case, move_persistent_vector_case, move_semi_persistent_vector_case, move_persistent_segment_tree_case, move_persistent_sequence_case, move_persistent_lazy_segment_tree_case, move_persistent_list_case, move_persistent_heap_case, move_persistent_queue_case, move_persistent_deque_case>;
 }
 
 TEMPLATE_LIST_TEST_CASE("audit: moved containers are empty and reusable, including self-move", "[audit][move]", moved_container_cases) {
@@ -2232,7 +2232,7 @@ namespace {
 	}
 
 	struct move_plain_persistent_treap_case {
-		using type = atl::persistent_treap_sequence<int>;
+		using type = atl::persistent_sequence<int>;
 
 		static type make() { return type(std::array{2, 3}); }
 
@@ -2246,7 +2246,7 @@ namespace {
 	};
 
 	struct move_tagged_persistent_treap_case {
-		using type = atl::persistent_treap_sequence<int, std::bit_or<int>, int, std::bit_or<int>, std::bit_or<int>>;
+		using type = atl::persistent_sequence<int, std::bit_or<int>, int, std::bit_or<int>, std::bit_or<int>>;
 
 		static type make() { return type(std::array{2, 3}, 0, 0, {}, {}, {}); }
 
@@ -2607,7 +2607,7 @@ TEST_CASE("audit: consuming lazy segment tree apply allows source reassignment",
 	check_consuming_persistent_edit<move_persistent_lazy_segment_tree_case>([](auto &v) { return std::move(v).apply(1, 2, 4); }, [](auto const &v) { CHECK(v.at(1) == 7); });
 }
 
-TEMPLATE_TEST_CASE("audit: consuming treap edits allow source reassignment", "[audit][persistent_null]", move_plain_persistent_treap_case, move_persistent_treap_sequence_case, move_tagged_persistent_treap_case) {
+TEMPLATE_TEST_CASE("audit: consuming treap edits allow source reassignment", "[audit][persistent_null]", move_plain_persistent_treap_case, move_persistent_sequence_case, move_tagged_persistent_treap_case) {
 	check_consuming_persistent_edit<TestType>([](auto &v) { return std::move(v).push_back(7); }, [](auto const &v) { CHECK(v.size() == 3); CHECK(v.at(2) == 7); });
 	check_consuming_persistent_edit<TestType>([](auto &v) { return std::move(v).push_front(7); }, [](auto const &v) { CHECK(v.size() == 3); CHECK(v.at(0) == 7); });
 	check_consuming_persistent_edit<TestType>([](auto &v) { return std::move(v).insert(1, 7); }, [](auto const &v) { CHECK(v.size() == 3); CHECK(v.at(1) == 7); });
@@ -2651,7 +2651,7 @@ TEST_CASE("audit: persistent moves keep non-default-constructible configuration"
 	// A captured callable has no default constructor; non-empty updates must still instantiate.
 	int offset = 0; // Not a constant, so the lambdas below must capture it.
 	auto operation = [offset](int a, int b) { return a + b + offset; };
-	atl::persistent_treap_sequence<int, decltype(operation)> source(std::array{2, 3}, 0, operation);
+	atl::persistent_sequence<int, decltype(operation)> source(std::array{2, 3}, 0, operation);
 	auto destination = std::move(source);
 	CHECK(source.empty());
 	CHECK(source.fold() == 0);
@@ -2785,8 +2785,8 @@ namespace {
 	};
 
 	struct configured_persistent_treap_case {
-		using type = atl::persistent_treap_sequence<int, persistent_direction, persistent_affine_tag,
-													persistent_affine_mapping, persistent_affine_compose>;
+		using type = atl::persistent_sequence<int, persistent_direction, persistent_affine_tag,
+											  persistent_affine_mapping, persistent_affine_compose>;
 
 		static type make() { return type(std::array{8, 3, 6}, (std::numeric_limits<int>::max)(), {1, 0}, {true}, {}, {}); }
 
@@ -2930,7 +2930,7 @@ TEST_CASE("audit: empty meld and concat keep the receiver's pool in both overloa
 	CHECK(by_copy.top() == receiver_top);
 	CHECK(by_move.top() == receiver_top);
 
-	using sequence = atl::persistent_treap_sequence<int>;
+	using sequence = atl::persistent_sequence<int>;
 	sequence s, t;
 	auto const sibling = s.push_back(42);
 	auto joined_copy = s.concat(t).push_back(7);

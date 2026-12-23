@@ -56,7 +56,7 @@ where to put guide prose, executable examples and API comments.
 - [Persistent vectors](persistent-vector.md): full and partial persistence with indexed growth.
 - [Persistent segment tree](persistent-segment-tree.md): point updates, folds and prefix-version descent.
 - [Persistent lazy segment tree](persistent-lazy-segment-tree.md): range actions and cross-version range copies.
-- [Persistent treap sequence](persistent-treap-sequence.md): branching sequence surgery and folds.
+- [Persistent sequence](persistent-sequence.md): branching sequence surgery and folds.
 - [Extended gcd](gcd.md): gcds with signed Bézout coefficients.
 - [Power](power.md): binary exponentiation and explicit monoid identities.
 - [Modular arithmetic](modular-arithmetic.md): modular values, reducers and engines.
