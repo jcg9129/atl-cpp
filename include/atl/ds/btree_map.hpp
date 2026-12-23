@@ -1019,13 +1019,13 @@ namespace atl {
 			using item = std::conditional_t<has_value, std::pair<Key, mapped>, Key>;
 			std::vector<item> input;
 			if constexpr (std::ranges::sized_range<R>) input.reserve(std::ranges::size(entries));
-			for (auto &&e : entries) {
+			atl::detail::for_each_range(entries, [&](auto &&e) {
 				auto &&element = detail::forward_element<R>(std::forward<decltype(e)>(e));
 				if constexpr (has_value)
 					input.emplace_back(std::get<0>(std::forward<decltype(element)>(element)), std::get<1>(std::forward<decltype(element)>(element)));
 				else
 					input.emplace_back(std::forward<decltype(element)>(element));
-			}
+			});
 			auto key_at = [&](std::size_t i) -> Key & { if constexpr (has_value) return input[i].first; else return input[i]; };
 			for (std::size_t i = 1; i < input.size(); ++i) atl_assert(less(key_at(i - 1), key_at(i)));
 			if (input.empty()) return;

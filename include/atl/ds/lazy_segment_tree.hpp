@@ -165,7 +165,7 @@ namespace atl {
 			reset(std::ranges::size(values), element_identity_);
 			pending_tags_.assign(size_, tag_identity_);
 			std::size_t i = 0;
-			for (auto &&v : values) nodes_[leaf(i++)] = static_cast<Value>(detail::forward_element<R>(v));
+			atl::detail::for_each_range(values, [&](auto &&v) { nodes_[leaf(i++)] = static_cast<Value>(detail::forward_element<R>(v)); });
 			build(op_);
 		}
 

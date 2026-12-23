@@ -788,7 +788,7 @@ namespace atl {
 				atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
 				std::vector<T> buf;
 				buf.reserve(std::ranges::size(values));
-				for (auto &&v : values) buf.push_back(static_cast<T>(atl::detail::forward_element<Range>(std::forward<decltype(v)>(v))));
+				atl::detail::for_each_range(values, [&](auto &&v) { buf.push_back(static_cast<T>(atl::detail::forward_element<Range>(std::forward<decltype(v)>(v)))); });
 				if (buf.empty()) return {};
 				std::vector<uint32> level = chunk_leaves(buf);
 				std::size_t height = 0;

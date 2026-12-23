@@ -741,7 +741,7 @@ namespace atl {
 					p.reserve(std::ranges::size(entries));
 					ids.reserve(std::ranges::size(entries));
 				}
-				for (auto &&e : entries) {
+				atl::detail::for_each_range(entries, [&](auto &&e) {
 					auto &&element = atl::detail::forward_element<R>(std::forward<decltype(e)>(e));
 					uint32 id;
 					if constexpr (has_value)
@@ -751,7 +751,7 @@ namespace atl {
 						id = p.make(Key(std::forward<decltype(element)>(element)));
 					atl_assert(ids.empty() || p.compare_keys(p.key(ids.back()), p.key(id)));
 					ids.push_back(id);
-				}
+				});
 				root_ = Engine::build_balanced(p, ids);
 			}
 

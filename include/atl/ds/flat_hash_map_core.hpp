@@ -200,13 +200,13 @@ namespace atl {
 				atl_assert(std::ranges::size(entries) <= (std::numeric_limits<std::size_t>::max)() - table_.size());
 				table_.reserve(table_.size() + std::ranges::size(entries));
 			}
-			for (auto &&e : entries) {
+			atl::detail::for_each_range(entries, [&](auto &&e) {
 				auto &&element = detail::forward_element<R>(std::forward<decltype(e)>(e));
 				using element_type = decltype(element);
 				// the key is converted first so a duplicate never touches the value
 				auto [i, was_inserted] = table_.find_or_prepare(Key(std::get<0>(std::forward<element_type>(element))));
 				if (was_inserted) table_.slot(i).second = T(std::get<1>(std::forward<element_type>(element)));
-			}
+			});
 		}
 
 		/**

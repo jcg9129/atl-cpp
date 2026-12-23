@@ -167,10 +167,10 @@ namespace atl {
 					atl_assert(std::ranges::size(values) < (std::numeric_limits<uint32>::max)() - base);
 					nodes.reserve_extra(std::ranges::size(values));
 				}
-				for (auto &&v : values) {
+				atl::detail::for_each_range(values, [&](auto &&v) {
 					atl_assert(nodes.size() + 1 < (std::numeric_limits<uint32>::max)());
 					nodes.make(node{static_cast<T>(atl::detail::forward_element<R>(std::forward<decltype(v)>(v))), {0, 0}});
-				}
+				});
 				uint32 const count = node_count() - base;
 				if (count == 0) return 0;
 				for (uint32 i = count; i > 0; --i) {

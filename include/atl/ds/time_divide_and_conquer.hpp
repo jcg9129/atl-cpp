@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/ds/detail/algebra.hpp>
+#include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/flat_hash_map.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -387,14 +388,14 @@ namespace atl {
 			auto const cover_end = [&](std::size_t end) { return end == time_count ? leaves : uint32(end); };
 			std::vector<uint32> offsets(2 * std::size_t(leaves) + 1, 0);
 			uint64 entries = 0;
-			for (auto const &lifetime : lifetimes) {
+			atl::detail::for_each_range(lifetimes, [&](auto const &lifetime) {
 				auto const [begin, end] = atl::detail::lifetime_bounds(lifetime);
 				atl_assert(begin <= end && end <= time_count);
-				if (begin == end) continue;
+				if (begin == end) return;
 				atl::detail::for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
 					if (is_live[v]) ++offsets[v], ++entries;
 				});
-			}
+			});
 			atl_assert(entries < uint64((std::numeric_limits<uint32>::max)()));
 			uint32 running = 0; // offsets[v] becomes the end of row v, then the fill decrements it to the start
 			for (auto &o : offsets) o = running += o;
@@ -403,7 +404,7 @@ namespace atl {
 			std::vector<uint32> items(static_cast<std::size_t>(entries), uint32(0));
 			{
 				uint32 i = 0;
-				for (auto const &lifetime : lifetimes) {
+				atl::detail::for_each_range(lifetimes, [&](auto const &lifetime) {
 					auto const [begin, end] = atl::detail::lifetime_bounds(lifetime);
 					if (begin != end) {
 						atl::detail::for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
@@ -411,7 +412,7 @@ namespace atl {
 						});
 					}
 					++i;
-				}
+				});
 			}
 			// filled backwards, so each row lists its items in decreasing index order; insertion order is free
 
@@ -621,7 +622,7 @@ namespace atl {
 			next_live.reserve(std::ranges::size(events));
 		}
 		uint32 t = 0;
-		for (auto const &event : events) {
+		atl::detail::for_each_range(events, [&](auto const &event) {
 			atl_assert(t < none - 1);
 			if (event.kind == event_kind::add) {
 				auto const item = uint32(lifetimes.size());
@@ -650,7 +651,7 @@ namespace atl {
 				oldest[k] = next_live[item];
 			}
 			++t;
-		}
+		});
 		for (auto &lifetime : lifetimes)
 			if (lifetime.end == none) lifetime.end = t;
 		return lifetimes;

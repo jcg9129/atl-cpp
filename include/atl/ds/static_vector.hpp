@@ -86,7 +86,7 @@ namespace atl {
 			requires(!std::same_as<std::remove_cvref_t<R>, static_vector>
 					 && std::convertible_to<detail::forwarded_element_t<R>, T>)
 		constexpr explicit static_vector(R &&values) {
-			for (auto &&value : values) push_back(static_cast<T>(detail::forward_element<R>(std::forward<decltype(value)>(value))));
+			atl::detail::for_each_range(values, [&](auto &&value) { push_back(static_cast<T>(detail::forward_element<R>(std::forward<decltype(value)>(value)))); });
 		}
 
 		/**

@@ -170,15 +170,14 @@ namespace atl {
 		constexpr void flatten_into(R &&r) {
 			atl_assert(std::ranges::size(r) == sizes_[D]);
 			if constexpr (D + 1 == Dim)
-				for (auto &&e : r) {
+				atl::detail::for_each_range(r, [&](auto &&e) {
 					if constexpr (ShouldMove || !std::is_reference_v<std::ranges::range_reference_t<R>>)
 						data_.emplace_back(std::move(e));
 					else
 						data_.emplace_back(std::as_const(e));
-				}
+				});
 			else
-				for (auto &&e : r)
-					flatten_into<(ShouldMove || !std::is_reference_v<std::ranges::range_reference_t<R>>) && detail::moves_range_elements<std::remove_cvref_t<decltype(e)>>, D + 1>(e);
+				atl::detail::for_each_range(r, [&](auto &&e) { flatten_into<(ShouldMove || !std::is_reference_v<std::ranges::range_reference_t<R>>) && detail::moves_range_elements<std::remove_cvref_t<decltype(e)>>, D + 1>(e); });
 		}
 
 		template<std::size_t D>
@@ -288,7 +287,7 @@ namespace atl {
 			std::size_t total = init_strides();
 			atl_assert(std::ranges::size(values) == total);
 			data_.reserve(total);
-			for (auto &&e : values) data_.emplace_back(detail::forward_element<Range>(e));
+			atl::detail::for_each_range(values, [&](auto &&e) { data_.emplace_back(detail::forward_element<Range>(e)); });
 			build_tree_layout();
 		}
 

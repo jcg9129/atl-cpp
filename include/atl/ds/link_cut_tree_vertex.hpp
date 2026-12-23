@@ -779,7 +779,8 @@ namespace atl {
 			template<typename Parents>
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const>
 			[[nodiscard]] constexpr bool is_forest(Parents const &parents) const {
-				return is_parent_forest(std::vector<uint32>(std::ranges::begin(parents), std::ranges::end(parents)), n_);
+				auto common = std::views::common(std::ranges::ref_view{parents});
+				return is_parent_forest(std::vector<uint32>(std::ranges::begin(common), std::ranges::end(common)), n_);
 			}
 
 			/** @brief No vertex has an edge (assert-only, O(n)). */
@@ -822,7 +823,7 @@ namespace atl {
 			constexpr void init_values(R &&values, value_type const &identity, tag_type const &tag_identity) {
 				init(std::ranges::size(values), identity, tag_identity);
 				uint32 x = 1;
-				for (auto &&v : values) s_.assign_value(x++, static_cast<Value>(atl::detail::forward_element<R>(v)));
+				atl::detail::for_each_range(values, [&](auto &&v) { s_.assign_value(x++, static_cast<Value>(atl::detail::forward_element<R>(v))); });
 			}
 
 			/**
@@ -848,7 +849,8 @@ namespace atl {
 			template<typename Parents>
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && has_subtree
 			constexpr void fold_virtual_children(Parents const &parents) {
-				std::vector<uint32> p(std::ranges::begin(parents), std::ranges::end(parents));
+				auto common = std::views::common(std::ranges::ref_view{parents});
+				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
 				std::vector<uint32> pending(n_, 0), ready;
 				ready.reserve(n_);
 				for (uint32 v = 0; v < n_; ++v)
@@ -1406,11 +1408,11 @@ namespace atl {
 				atl_assert(is_all_isolated());
 				atl_assert(is_forest(parents));
 				uint32 v = 0;
-				for (auto const p : parents) {
+				atl::detail::for_each_range(parents, [&](auto const p) {
 					atl_assert(v < n_);
 					if (uint32(p) != none && uint32(p) != v) s_.set_parent(node_of(v), node_of(uint32(p)));
 					++v;
-				}
+				});
 				atl_assert(v == n_);
 				if constexpr (has_subtree) fold_virtual_children(parents);
 			}
@@ -1433,7 +1435,7 @@ namespace atl {
 				if (n_ == 0) return;
 				auto weight = std::ranges::begin(weights);
 				uint32 v = 0;
-				for (auto const p : parents) {
+				atl::detail::for_each_range(parents, [&](auto const p) {
 					if (v != 0) ++weight;
 					atl_assert(v < n_ && weight != std::ranges::end(weights));
 					if (uint32(p) != none && uint32(p) != v) {
@@ -1447,7 +1449,7 @@ namespace atl {
 						edges_.endpoints[e] = {v, uint32(p)};
 					}
 					++v;
-				}
+				});
 				atl_assert(v == n_);
 			}
 

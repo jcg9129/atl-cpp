@@ -108,7 +108,7 @@ namespace atl {
 			: op_(std::move(op)), identity_(std::move(identity)) {
 			reset(std::ranges::size(values), identity_);
 			std::size_t i = 0;
-			for (auto &&v : values) nodes_[leaf(i++)] = static_cast<T>(detail::forward_element<R>(v));
+			atl::detail::for_each_range(values, [&](auto &&v) { nodes_[leaf(i++)] = static_cast<T>(detail::forward_element<R>(v)); });
 			build(op_);
 		}
 
