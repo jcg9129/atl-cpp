@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/segment_tree_base.hpp>
 #include <atl/types/algebraic.hpp>
@@ -683,6 +684,7 @@ namespace atl {
 	 */
 	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op = beats::merge, fallible_action<Tag, Value> Mapping = beats::mapping,
 			 binary_operation<Tag> Compose = beats::compose>
+		requires atl::detail::not_bool_storage<Value>
 	class segment_tree_beats : detail::segment_tree_base<Value> {
 		using base = detail::segment_tree_base<Value>;
 		using base::ascend_boundaries;

@@ -13,6 +13,8 @@ composition. Use a mutable tree when values change.
 
 ## API
 
+`bool` is not supported for `T` in either sparse table; use `uint8` or a small struct instead.
+
 Both templates have parameters `std::copyable T, binary_operation<T> Op`.
 The operation must be const-invocable on two const T references with a
 result convertible to T. The concepts check signatures, not algebraic laws.

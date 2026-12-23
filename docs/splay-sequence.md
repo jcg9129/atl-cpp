@@ -16,6 +16,8 @@ Expected stdout:
 
 ## API
 
+`bool` is not supported for `T` in `splay_sequence`, its reversible alias or its internal `detail::splay_sequence_impl`; use `uint8` or a small struct instead.
+
 ```cpp
 template<std::semiregular T, typename Op = void, typename F = void,
          typename Mapping = void, typename Compose = void,
@@ -32,6 +34,8 @@ void or all present. Algebra callables accept const operands through a const
 callable; reference wrappers can refer to non-const callables.
 
 `Layout` selects `atl::splay_layout_interleaved` or `atl::splay_layout_split`; the split record holds two child ids, a parent id and size (16 bytes) separately from the payload.
+
+The internal `detail::splay_sequence_pool` and `detail::splay_sequence_impl` with columnar storage do not support `bool` elements or tags; use `uint8` or a small struct instead.
 
 | signature | behavior |
 |---|---|

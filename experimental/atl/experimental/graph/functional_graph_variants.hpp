@@ -327,7 +327,7 @@ namespace atl::experimental {
 		detail::functional_graph_batch const batch(std::forward<Queries>(queries), n);
 		std::vector<graph::functional_graph_walk_result<Value>> result(batch.queries.size(), {graph::none, identity});
 		graph::detail::functional_graph_cycle_folds<Value, Operation> const cycles(decomposition, owned_values, identity, operation);
-		segment_tree<Value, graph::detail::functional_graph_operation<Value, Operation>> active_values(n, identity, {operation});
+		segment_tree<atl::detail::bool_storage_t<Value>, graph::detail::functional_graph_operation<Value, Operation>> active_values(n, identity, {operation});
 		detail::functional_graph_reverse_dfs(owned, decomposition, [&](std::vector<graph::vertex_id> const &active) {
 			auto const v = active.back();
 			auto const depth = active.size() - 1;

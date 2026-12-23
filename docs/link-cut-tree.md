@@ -27,6 +27,8 @@ and hash table. The two headers can be included together.
 
 ## API
 
+The internal `detail::link_cut_store` and `detail::link_cut_tree_impl` with columnar storage do not support `bool` values or tags; use `uint8` or a small struct instead.
+
 ```cpp
 template<typename Value = void, typename Op = void, typename Tag = void, typename Mapping = void,
          typename Compose = void, typename FoldOrder = void, typename ValuePlacement = void>

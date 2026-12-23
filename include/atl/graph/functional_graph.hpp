@@ -7,6 +7,7 @@
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
+#include <atl/utils/detail/bool_storage.hpp>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -295,8 +296,8 @@ namespace atl::graph {
 			Operation operation; ///< Owned operation; semantic state is stable/pure.
 
 			/** @brief Invoke ordered composition; monoid laws and representability are documented preconditions. */
-			[[nodiscard]] constexpr Value operator()(Value const &left, Value const &right) const {
-				return detail::functional_graph_compose<Value>(operation, left, right);
+			[[nodiscard]] constexpr atl::detail::bool_storage_t<Value> operator()(atl::detail::bool_storage_t<Value> const &left, atl::detail::bool_storage_t<Value> const &right) const {
+				return atl::graph::detail::functional_graph_compose<Value>(operation, left, right);
 			}
 		};
 
@@ -308,8 +309,8 @@ namespace atl::graph {
 		class functional_graph_cycle_folds {
 			Value identity_;
 			Operation operation_;
-			std::vector<Value> prefix_, suffix_;														 ///< Per-cycle folds before/at each flat position.
-			std::optional<segment_tree<Value, functional_graph_operation<Value, Operation>>> intervals_; ///< Successor-order cycle intervals.
+			std::vector<Value> prefix_, suffix_;																					  ///< Per-cycle folds before/at each flat position.
+			std::optional<segment_tree<atl::detail::bool_storage_t<Value>, functional_graph_operation<Value, Operation>>> intervals_; ///< Successor-order cycle intervals.
 
 		public:
 			/** @brief Build O(n) cycle storage and folds from validated metadata and values. */
@@ -320,7 +321,7 @@ namespace atl::graph {
 				detail::functional_graph_check_fold_size(n);
 				prefix_.assign(n, identity_);
 				suffix_.assign(n, identity_);
-				std::vector<Value> cycle_values;
+				std::vector<atl::detail::bool_storage_t<Value>> cycle_values;
 				cycle_values.reserve(n);
 				for (vertex_id v : decomposition.cycles.members) cycle_values.push_back(values[v]);
 				for (std::size_t id = 0; id < decomposition.cycles.count(); ++id) {
@@ -378,9 +379,9 @@ namespace atl::graph {
 			Value identity_;
 			Operation operation_;
 			functional_graph_cycle_folds<Value, Operation> cycles_;
-			std::optional<segment_tree<Value, functional_graph_operation<Value, Operation>>> upward_; ///< Mirrored heavy-first preorder.
-			std::vector<vertex_id> head_;															  ///< Derived heavy-chain heads in prefix mode.
-			std::vector<Value> prefix_;																  ///< Upward fold including the chain head in prefix mode.
+			std::optional<segment_tree<atl::detail::bool_storage_t<Value>, functional_graph_operation<Value, Operation>>> upward_; ///< Mirrored heavy-first preorder.
+			std::vector<vertex_id> head_;																						   ///< Derived heavy-chain heads in prefix mode.
+			std::vector<Value> prefix_;																							   ///< Upward fold including the chain head in prefix mode.
 
 			static constexpr bool nothrow_move_assignment =
 				std::is_nothrow_move_assignable_v<decltype(topology_)>
@@ -400,7 +401,7 @@ namespace atl::graph {
 				: topology_(successors), identity_(std::move(identity)), operation_(std::move(operation)),
 				  cycles_(topology_.decomposition, values, identity_, operation_) {
 				auto const n = values.size();
-				std::vector<Value> upward_values(n, identity_);
+				std::vector<atl::detail::bool_storage_t<Value>> upward_values(n, identity_);
 				if (n) {
 					auto const &forest = *topology_.forest;
 					if constexpr (IsPrefix) {

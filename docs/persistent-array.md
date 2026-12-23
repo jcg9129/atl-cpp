@@ -27,6 +27,10 @@ class semi_persistent_array;
 `[2, 65536]`. Below, replace the class name with `semi_persistent_array` for the
 partial variant, except for iterators. These APIs use runtime shared ownership.
 
+The internal `detail::persistent_arena<Node>` does not support `bool` as the entire node type; use `uint8` or a small struct instead.
+
+The internal `detail::trie_node_pool` does not support `bool` for `Leaf` or `Branch`; use `uint8` or a small struct instead.
+
 | Signature | Effect |
 |---|---|
 | `persistent_array()` | Empty array |

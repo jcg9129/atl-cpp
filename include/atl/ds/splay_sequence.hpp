@@ -45,6 +45,7 @@ namespace atl {
 		template<splay_sequence_layout Layout, std::semiregular T, typename Op, typename F, typename Mapping, typename Compose,
 				 bool IsReversible>
 			requires splay_sequence_algebra<T, Op, F, Mapping, Compose>
+				  && (!std::same_as<Layout, splay_layout_columnar> || (atl::detail::not_bool_storage<T> && atl::detail::not_bool_storage<F>))
 		struct splay_sequence_pool {
 			static constexpr bool has_op = !std::is_void_v<Op>;
 			static constexpr bool has_tags = !std::is_void_v<F>;
@@ -519,7 +520,8 @@ namespace atl {
 		 */
 		template<typename Derived, typename Engine, splay_sequence_layout Layout, std::semiregular T, typename Op, typename F,
 				 typename Mapping, typename Compose, bool IsReversible>
-			requires splay_sequence_algebra<T, Op, F, Mapping, Compose>
+			requires atl::detail::not_bool_storage<T> && splay_sequence_algebra<T, Op, F, Mapping, Compose>
+				  && (!std::same_as<Layout, splay_layout_columnar> || atl::detail::not_bool_storage<F>)
 				  && splay_sequence_engine<Engine, splay_sequence_pool<Layout, T, Op, F, Mapping, Compose, IsReversible>>
 		class splay_sequence_impl {
 			using pool = splay_sequence_pool<Layout, T, Op, F, Mapping, Compose, IsReversible>;
@@ -1141,7 +1143,7 @@ namespace atl {
 	 */
 	template<std::semiregular T, typename Op = void, typename F = void, typename Mapping = void, typename Compose = void,
 			 bool IsReversible = false, typename Layout = detail::splay_sequence_default_layout<T, Op, F, IsReversible>>
-		requires detail::splay_sequence_algebra<T, Op, F, Mapping, Compose> && detail::splay_selectable_layout<Layout>
+		requires atl::detail::not_bool_storage<T> && detail::splay_sequence_algebra<T, Op, F, Mapping, Compose> && detail::splay_selectable_layout<Layout>
 	class splay_sequence : public detail::splay_sequence_impl<splay_sequence<T, Op, F, Mapping, Compose, IsReversible, Layout>,
 															  splay_engine, Layout, T, Op, F, Mapping, Compose, IsReversible> {
 		using base = detail::splay_sequence_impl<splay_sequence, splay_engine, Layout, T, Op, F, Mapping, Compose, IsReversible>;

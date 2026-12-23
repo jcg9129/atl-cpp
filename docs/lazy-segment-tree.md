@@ -14,6 +14,8 @@ are plain constructor arguments; `Value` and `Tag` must be copyable:
   applied first, then `f`" (the order matters for non-commutative tags like assign);
 - `mapping(f, s)` — the **action** applying a tag to an element aggregate.
 
+`bool` is not supported for `Value`; use `uint8` or a small struct instead.
+
 The algebra must satisfy `mapping(f, op(a, b)) == op(mapping(f, a), mapping(f, b))` —
 a tag acts on a fold the same as on its parts. When a tag's effect depends on how many
 elements an aggregate covers (add-on-**sum**, but not add-on-**min**), carry the width

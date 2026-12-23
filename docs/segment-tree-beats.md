@@ -105,6 +105,8 @@ t.apply(0, 5, {2, 0, 9});     // add 2, then clamp to [0, 9]
 
 ## API: the engine `segment_tree_beats`
 
+`bool` is not supported for `Value` in `segment_tree_beats`; use `uint8` or a small struct instead.
+
 ```cpp
 template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op = beats::merge,
          fallible_action<Tag, Value> Mapping = beats::mapping, binary_operation<Tag> Compose = beats::compose>

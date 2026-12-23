@@ -27,6 +27,8 @@ class btree_map;
 ```
 
 `btree_set<Key, Compare, Op>` aliases `btree_map<Key, void, Compare, Op>`.
+
+`bool` is not supported for `Key` in `btree_set` (`btree_map` with `Value = void`); use `uint8` or a small struct instead.
 Keys and mapped values must be nothrow move constructible and nothrow move
 assignable (checked with `static_assert`). Unused slots do not construct keys
 or values. Plain maps support move-only mapped values and keys without
