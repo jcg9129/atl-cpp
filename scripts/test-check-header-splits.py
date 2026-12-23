@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixtures for the include/name guard; also run with python -O."""
 import importlib.util
+import tempfile
 import unittest
 from unittest.mock import patch
 import sys
@@ -86,6 +87,15 @@ class SplitCheckerTests(unittest.TestCase):
         spec.loader.exec_module(compat)
         before = {'atl/a.hpp': '#include "atl/b.hpp"', 'atl/b.hpp': ''}
         self.assertEqual(compat.compare(before, dict(before)), {})
+        removed_before = {'atl/a.hpp': '#include "atl/removed.hpp"', 'atl/removed.hpp': ''}
+        self.assertEqual(compat.compare(removed_before, {'atl/a.hpp': ''}, {'atl/removed.hpp'}), {})
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / 'scripts').mkdir()
+            (root / 'scripts/header-compat-removed.txt').write_text(
+                '# reason\natl/removed.hpp # old path\n\n', encoding='utf-8')
+            with patch.object(compat, 'ROOT', root):
+                self.assertEqual(compat.removed_headers(), {'atl/removed.hpp'})
         quoted = {'atl/a.hpp': '#include \"b.hpp\"', 'atl/b.hpp': ''}
         self.assertEqual(compat.compare(quoted, {'atl/a.hpp': '', 'atl/b.hpp': ''}), {'atl/a.hpp': ['atl/b.hpp']})
         self.assertEqual(compat.compare(before, {'atl/a.hpp': '', 'atl/b.hpp': ''}), {'atl/a.hpp': ['atl/b.hpp']})

@@ -93,4 +93,4 @@ are copied out so later shared-arena reallocations cannot dangle them.
 
 - [Wavelet matrix](wavelet-matrix.md)
 - [Persistent lazy segment tree](persistent-lazy-segment-tree.md)
-- [Persistent treap sequence](persistent-treap-sequence.md)
+- [Persistent sequence](persistent-sequence.md)

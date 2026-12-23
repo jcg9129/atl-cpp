@@ -1,12 +1,12 @@
 /**
  * @file
  * @brief Races path-copying persistent and in-place mutable treap sequences on the same
- * linear stream of 2e5 insert/fold steps, starting with 1e5 elements. Measures
+ * linear stream of insert/fold steps. Measures
  * complete-script throughput including construction and allocation, with fresh pools
- * per sample. Not measured yet; docs/persistent-treap-sequence.md.
+ * per sample. See docs/persistent-sequence.md.
  */
 
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 #include <atl/ds/treap_sequence.hpp>
 #include <catch2/catch.hpp>
 #include <concepts>
@@ -29,7 +29,7 @@ namespace {
 
 using ll = long long;
 
-TEST_CASE("persistent_treap_sequence benchmarks", "[persistent_treap_sequence]") {
+TEST_CASE("persistent_sequence benchmarks", "[persistent_sequence]") {
 	constexpr int n = 100'000, m = 200'000;
 	std::mt19937 rng(1);
 	std::vector<std::size_t> pos(m);
@@ -45,7 +45,7 @@ TEST_CASE("persistent_treap_sequence benchmarks", "[persistent_treap_sequence]")
 	}
 
 	auto const run_library = [&] {
-		atl::persistent_treap_sequence cur(std::vector<ll>(n, 1), ll(0), std::plus<>{});
+		atl::persistent_sequence cur(std::vector<ll>(n, 1), ll(0), std::plus<>{});
 		cur.reserve(m / 2);
 		ll acc = 0;
 		for (int i = 0; i < m; ++i)
@@ -70,6 +70,6 @@ TEST_CASE("persistent_treap_sequence benchmarks", "[persistent_treap_sequence]")
 	measure("by mutable treap -- 2e5 mixed ops", sequence_by_mutable_treap);
 }
 
-TEST_CASE("persistent_treap_sequence external common operations", "[persistent_treap_sequence][external]") {
-	ds_bench::persistent_sequence_rows<atl::persistent_treap_sequence<ds_bench::value>>();
+TEST_CASE("persistent_sequence external common operations", "[persistent_sequence][external]") {
+	ds_bench::persistent_sequence_rows<atl::persistent_sequence<ds_bench::value>>();
 }

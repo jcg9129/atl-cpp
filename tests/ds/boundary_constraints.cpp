@@ -867,7 +867,7 @@ namespace dynamic_forest_boundary_constraints {
 #include <atl/ds/persistent_heap.hpp>
 #include <atl/ds/persistent_lazy_segment_tree.hpp>
 #include <atl/ds/persistent_segment_tree.hpp>
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 
 namespace publication_persistent_constraints {
 	struct invalid_callable {};
@@ -879,7 +879,7 @@ namespace publication_persistent_constraints {
 	template<typename Op>
 	concept segment_fold = requires { typename atl::persistent_segment_tree<int, Op>; };
 	template<typename Op>
-	concept sequence_fold = requires { typename atl::persistent_treap_sequence<int, Op>; };
+	concept sequence_fold = requires { typename atl::persistent_sequence<int, Op>; };
 	static_assert(!heap_order<invalid_callable>);
 	static_assert(!meldable_order<invalid_callable>);
 	static_assert(!segment_fold<invalid_callable>);
@@ -898,7 +898,7 @@ namespace publication_forwarding_constraints {
 
 	using range = std::vector<invalid_element>;
 	static_assert(!std::constructible_from<atl::persistent_segment_tree<int, std::plus<>>, range &, int, std::plus<>>);
-	static_assert(!std::constructible_from<atl::persistent_treap_sequence<int>, range &>);
+	static_assert(!std::constructible_from<atl::persistent_sequence<int>, range &>);
 }
 
 #include <atl/experimental/ds/link_cut_tree_variants.hpp>
@@ -1024,15 +1024,15 @@ namespace owner_interface_constraints {
 	concept can_compact = requires(Sequence const &sequence) { sequence.compacted(); };
 	static_assert(std::is_copy_assignable_v<assign_sum> && !std::copy_constructible<assign_sum>);
 	static_assert(std::is_copy_constructible_v<copy_sum> && !std::copy_constructible<copy_sum>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, move_sum>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, assign_sum>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, assign_sum, int, assign_sum, assign_sum>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, copy_sum>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, copy_sum, int, copy_sum, copy_sum>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, std::plus<>, int, move_sum, std::plus<>>>);
-	static_assert(!can_compact<atl::persistent_treap_sequence<int, std::plus<>, int, std::plus<>, move_sum>>);
-	static_assert(can_compact<atl::persistent_treap_sequence<int>>);
-	static_assert(can_compact<atl::persistent_treap_sequence<int, std::plus<>>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, move_sum>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, assign_sum>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, assign_sum, int, assign_sum, assign_sum>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, copy_sum>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, copy_sum, int, copy_sum, copy_sum>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, std::plus<>, int, move_sum, std::plus<>>>);
+	static_assert(!can_compact<atl::persistent_sequence<int, std::plus<>, int, std::plus<>, move_sum>>);
+	static_assert(can_compact<atl::persistent_sequence<int>>);
+	static_assert(can_compact<atl::persistent_sequence<int, std::plus<>>>);
 }
 
 #include <atl/ds/aggregate_deque.hpp>

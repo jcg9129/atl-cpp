@@ -186,7 +186,7 @@ forward/reverse aggregates immediately and postpones child swapping. Lazy tags
 update a node's value and aggregates immediately and compose for its children.
 Bulk construction uses a right-spine Cartesian build, pulling each node once.
 
-The [persistent variant](persistent-treap-sequence.md) shares the same structural
+The [persistent variant](persistent-sequence.md) shares the same structural
 engine through a path-copying store. Version copies cost O(1); edits return a
 new version, and untouched subtrees remain shared. Equality-comparable tags
 allow identity updates to skip otherwise necessary child copies.
@@ -197,7 +197,7 @@ allow identity updates to skip otherwise necessary child copies.
 [Splay sequence](splay-sequence.md),
 [Lazy segment tree](lazy-segment-tree.md).
 
-- [Persistent treap sequence](persistent-treap-sequence.md) — branching versions and cross-version surgery.
+- [Persistent sequence](persistent-sequence.md) — branching versions and cross-version surgery.
 
 Optional external benchmark rows, common-operation fairness notes and dependency
 setup are described in [external benchmark comparisons](treap-map.md#external-benchmark-comparisons).

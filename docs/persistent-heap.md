@@ -389,6 +389,6 @@ this implementation uses a binary queue and returns walk lengths with multiplici
 - [Graphs](graph.md): directed edge vocabulary.
 - [`meldable_heap_forest`](meldable-heap-forest.md): many ephemeral heaps on
   one pool, O(1) meld, lazy add-to-all.
-- [`persistent_list`](persistent-list.md), [`persistent_treap_sequence`](persistent-treap-sequence.md):
+- [`persistent_list`](persistent-list.md), [`persistent_sequence`](persistent-sequence.md):
   the other members of the persistent family (shared pool, `const &` / `&&`
   pairs).

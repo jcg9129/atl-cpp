@@ -1,26 +1,26 @@
-# `atl::persistent_treap_sequence`
+# `atl::persistent_sequence`
 
 A fully persistent sequence with insertion, erasure, split, concat and optional
-folds and lazy tags. The class retains its original name and uses deterministic
-AVL balancing. Any version can be the starting point for another edit.
+folds and lazy tags. It uses deterministic AVL balancing. Any version can be
+the starting point for another edit.
 
 ```cpp
-#include <atl/ds/persistent_treap_sequence.hpp>
+#include <atl/ds/persistent_sequence.hpp>
 ```
 
-\include persistent-treap-sequence/basic.cpp
+\include persistent-sequence/basic.cpp
 
 ## API
 
 `template<std::semiregular T, typename Op = void, typename F = void,
-typename Mapping = void, typename Compose = void> class persistent_treap_sequence`.
+typename Mapping = void, typename Compose = void> class persistent_sequence`.
 `Op` is void or `binary_operation<Op,T>`; tags require a semiregular F,
 `action<Mapping,F,T>` and `binary_operation<Compose,F>`. Folds require an
 associative Op and identity; tags form a monoid, compose(newer,older) applies
 older first, and mapping respects composition and distributes over Op.
 Aliases: value_type=T, tag_type=F, size_type=std::size_t.
 
-Construction is `persistent_treap_sequence()` for the plain tier, or from a
+Construction is `persistent_sequence()` for the plain tier, or from a
 sized range: `(R&& values)`, `(R&& values, T s_identity, OpArg op)`, and
 `(R&& values, T s_identity, FArg f_identity, OpArg op, MapArg mapping, CompArg compose)`.
 Explicit class arguments put T in a non-deduced context; deduction rejects
@@ -35,7 +35,7 @@ iteration, so a sized single-pass input range works too.
 | `apply(std::size_t l, std::size_t r, FArg f)` | new tagged version in O(log n) |
 | `split(std::size_t i)` | prefix and suffix versions in O(log n) |
 | `split_first()`, `split_last()` | singleton and rest, in sequence order, in O(log n) even at saturated sizes |
-| `concat(persistent_treap_sequence const& other)` | new version in the same arena in O(log n) |
+| `concat(persistent_sequence const& other)` | new version in the same arena in O(log n) |
 | `T at(std::size_t i) const`, `T fold(std::size_t l, std::size_t r) const` | allocation-free O(log n), with `fold` available on the fold and tagged tiers |
 | `T fold() const` | whole fold in O(1) |
 | `for_each(Visit visit) const` | visit every logical value in O(n), invocable on T const& |
@@ -115,9 +115,9 @@ Callbacks must not mutate the shared pool while traversal holds node references.
 
 ## Measured performance
 
-`benchmarks/ds/persistent_treap_sequence.cpp` compares a chain of persistent
-versions with an in-place treap on the same insert/fold stream, including
-construction. The mutable contender does not retain versions.
+The sequence benchmark compares a chain of persistent versions with an
+in-place treap on the same insert/fold stream, including construction. The
+mutable contender does not retain versions.
 
 ## External benchmark comparisons
 

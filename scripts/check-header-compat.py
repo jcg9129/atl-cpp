@@ -27,9 +27,16 @@ def closure(name, contents, seen=None):
     return seen
 
 
-def compare(before, after):
-    return {name: sorted(closure(name, before) - closure(name, after))
-            for name in before if closure(name, before) - closure(name, after)}
+def compare(before, after, removed=()):
+    removed = set(removed)
+    failures = {}
+    for name in before:
+        if name in removed:
+            continue
+        lost = closure(name, before) - closure(name, after) - removed
+        if lost:
+            failures[name] = sorted(lost)
+    return failures
 
 
 def baseline(ref):
@@ -41,6 +48,12 @@ def baseline(ref):
 
 def current():
     return {p.relative_to(ROOT / 'include').as_posix(): p.read_text(encoding="utf-8") for p in (ROOT / 'include/atl').rglob('*.hpp')}
+
+
+def removed_headers():
+    path = ROOT / 'scripts/header-compat-removed.txt'
+    return {line.split('#', 1)[0].strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if line.split('#', 1)[0].strip()}
 
 
 def main():
@@ -57,10 +70,11 @@ def main():
         if ref is None:
             parser.exit(1, 'Header compatibility requires main or origin/main; fetch the baseline or pass --baseline.\n')
     before, after = baseline(ref), current()
-    missing = sorted(set(before) - set(after))
+    removed = removed_headers()
+    missing = sorted(set(before) - set(after) - removed)
     if missing:
         parser.exit(1, 'Missing existing headers: ' + ', '.join(missing) + '\n')
-    failures = compare(before, after)
+    failures = compare(before, after, removed)
     for header, lost in failures.items():
         print(f'{header} lost: {", ".join(lost)}')
     if failures:
