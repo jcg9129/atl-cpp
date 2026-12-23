@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace atl::detail {
+	struct persistent_arena_test_access;
+
 	/**
 	 * @brief Append-only node store backing the persistent structures: nodes are
 	 *        addressed by stable `uint32` ids and retained until the arena dies.
@@ -27,6 +29,7 @@ namespace atl::detail {
 	 */
 	template<std::move_constructible Node>
 	class persistent_arena {
+		friend struct atl::detail::persistent_arena_test_access;
 		std::vector<Node> nodes_;
 
 	public:
