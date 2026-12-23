@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <memory>
 
@@ -47,7 +48,7 @@ namespace atl {
 		 * @param identity The neutral element; fold() returns it while the queue is empty.
 		 * @param operation The monoid operation, stored by value (a capturing lambda needs no default constructor).
 		 */
-		constexpr explicit aggregate_queue(Value identity, Operation operation = Operation{}) : identity_(std::move(identity)), operation_(std::move(operation)) {}
+		constexpr explicit aggregate_queue(Value identity, Operation operation = Operation{}) : identity_(std::move(identity)), operation_(atl::detail::move_or_copy(operation)) {}
 
 		/** @brief Deep copy, O(n). */
 		constexpr aggregate_queue(aggregate_queue const &) = default;

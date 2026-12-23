@@ -65,8 +65,8 @@ key order, so the operation can be noncommutative.
 | `std::size_t rank(Lookup const& k) const` | number of keys strictly before k |
 | `entry kth(std::size_t i) const` | zero-based ordered entry |
 | `std::optional<entry> next(Lookup const& k) const` / `prev(Lookup const& k) const` | inclusive successor / predecessor under `Compare` |
-| `fold_type fold(Lo const& lo, Hi const& hi) const` | ordered fold over `[lo, hi)`, identity for empty or inverted ranges |
-| `fold_type fold() const` | ordered fold over the whole tree, identity if empty |
+| `fold_type fold(Lo const& lo, Hi const& hi) const` | ordered fold over `[lo, hi)`, identity for empty or inverted ranges; requires `std::copy_constructible<fold_type>` |
+| `fold_type fold() const` | ordered fold over the whole tree, identity if empty; requires `std::copy_constructible<fold_type>` |
 | `void for_each(Visit visit) const` | in-order `visit(key)` or `visit(key, value)` |
 | `void for_each(Lo const& lo, Hi const& hi, Visit visit) const` | visit just `[lo, hi)` |
 | `void reserve(std::size_t n)` | preallocate nodes for n additional keys, counting recycled slots |
@@ -76,7 +76,7 @@ key order, so the operation can be noncommutative.
 Map-tier `V` defaults to `Value` and must equal it. `update` requires a
 default-initializable mapped type and invokes its callable with a const value.
 Lookup templates use `ordered_lookup_key`, as in `treap_map`: transparent
-comparators permit direct heterogeneous ordering; other convertible arguments
+comparators permit direct heterogeneous ordering. Exact `Key` arguments are used by reference, including move-only keys with nontransparent comparators; other convertible arguments
 are converted to `Key` once. Mixed arithmetic types always convert. Bounds
 need only compare with `Key`, not with each other. Empty and inverted ranges
 select no entries. Sorted constructors accept input ranges and follow the

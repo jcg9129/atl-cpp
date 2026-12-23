@@ -33,7 +33,7 @@ namespace atl::detail {
 	 *        @ref heterogeneous_key_for holds, otherwise converted to `Key` once.
 	 */
 	template<typename Lookup, typename Key, typename Compare>
-	concept ordered_lookup_key = heterogeneous_key_for<Lookup, Key, Compare> || std::convertible_to<Lookup const &, Key>;
+	concept ordered_lookup_key = std::same_as<Lookup, Key> || heterogeneous_key_for<Lookup, Key, Compare> || std::convertible_to<Lookup const &, Key>;
 
 	/**
 	 * @brief A lookup argument a hash table probes with directly, without building a `Key`:

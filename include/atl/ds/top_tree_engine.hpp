@@ -132,7 +132,7 @@ namespace atl {
 				Value value;
 				Path path;											///< the splay subtree's cluster, top to bottom
 				[[no_unique_address]] reversed_field reversed_path; ///< the same, bottom to top
-				[[no_unique_address]] own_field own;				///< cached `add_vertex(point(mid), value)` (IsOwnCached)
+				[[no_unique_address]] own_field own;				///< cached `atl::detail::invoke_algebra<Path>(add_vertex, point(mid), value)` (IsOwnCached)
 				[[no_unique_address]] tag_field spine_tag;			///< owed to the children's spines
 				[[no_unique_address]] light_tag_field light_tag;	///< owed to everything hanging off them
 				bool is_reversed = false;							///< the children are owed a swap
@@ -383,12 +383,12 @@ namespace atl {
 				if constexpr (IsOwnCached)
 					return cp(x).own;
 				else
-					return add_vertex(rp(cl(x).mid).point, cp(x).value);
+					return atl::detail::invoke_algebra<Path>(add_vertex, rp(cl(x).mid).point, cp(x).value);
 			}
 
 			/** @brief Recompute x's cached own cluster after its value or its rake root changed (no-op uncached). */
 			constexpr void refresh_own(uint32 x) {
-				if constexpr (IsOwnCached) cp(x).own = add_vertex(rp(cl(x).mid).point, cp(x).value);
+				if constexpr (IsOwnCached) cp(x).own = atl::detail::invoke_algebra<Path>(add_vertex, rp(cl(x).mid).point, cp(x).value);
 			}
 
 			/** @brief Size and clusters of compress node x from its children and its rake tree. */
@@ -398,20 +398,20 @@ namespace atl {
 				lx.size = cl(l).size + 1 + cl(r).size;
 				compress_payload &px = cp(x);
 				if constexpr (IsOwnCached) {
-					px.path = compress(compress(cp(l).path, px.own), cp(r).path);
+					px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, px.own), cp(r).path);
 					if constexpr (has_reversed_path)
-						px.reversed_path = compress(compress(cp(r).reversed_path, px.own), cp(l).reversed_path);
+						px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, px.own), cp(l).reversed_path);
 				} else {
 					Path const o = own(x);
-					px.path = compress(compress(cp(l).path, o), cp(r).path);
-					if constexpr (has_reversed_path) px.reversed_path = compress(compress(cp(r).reversed_path, o), cp(l).reversed_path);
+					px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, o), cp(r).path);
+					if constexpr (has_reversed_path) px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, o), cp(l).reversed_path);
 				}
 			}
 
 			/** @brief The hanging set of rake node y's subtree. */
 			constexpr void rpull(uint32 y) {
 				rake_link const &ly = rl(y);
-				rp(y).point = rake(rake(rp(ly.child[0]).point, add_edge(cp(ly.mid).path)), rp(ly.child[1]).point);
+				rp(y).point = atl::detail::invoke_algebra<Point>(rake, atl::detail::invoke_algebra<Point>(rake, rp(ly.child[0]).point, atl::detail::invoke_algebra<Point>(add_edge, cp(ly.mid).path)), rp(ly.child[1]).point);
 			}
 
 			/** @brief Mark compress subtree x reversed: its clusters swap ends now, the children's stay owed. */
@@ -421,7 +421,7 @@ namespace atl {
 				if constexpr (has_reversed_path)
 					std::ranges::swap(px.path, px.reversed_path);
 				else if constexpr (has_reverse_callable)
-					px.path = reverse(std::as_const(px.path));
+					px.path = atl::detail::invoke_algebra<Path>(reverse, px.path);
 			}
 
 			/** @brief Tag compress subtree x: @p spine on its spine, @p light on everything hanging off it. */
@@ -429,12 +429,12 @@ namespace atl {
 				requires has_tags
 			{
 				compress_payload &px = cp(x);
-				px.value = mapping(spine, px.value);
-				px.path = map_path(spine, light, px.path);
-				if constexpr (IsOwnCached) px.own = map_path(spine, light, px.own);
-				if constexpr (has_reversed_path) px.reversed_path = map_path(spine, light, px.reversed_path);
-				px.spine_tag = compose(spine, px.spine_tag);
-				px.light_tag = compose(light, px.light_tag);
+				px.value = atl::detail::invoke_algebra<Value>(mapping, spine, px.value);
+				px.path = atl::detail::invoke_algebra<Path>(map_path, spine, light, px.path);
+				if constexpr (IsOwnCached) px.own = atl::detail::invoke_algebra<Path>(map_path, spine, light, px.own);
+				if constexpr (has_reversed_path) px.reversed_path = atl::detail::invoke_algebra<Path>(map_path, spine, light, px.reversed_path);
+				px.spine_tag = atl::detail::invoke_algebra<Tag>(compose, spine, px.spine_tag);
+				px.light_tag = atl::detail::invoke_algebra<Tag>(compose, light, px.light_tag);
 			}
 
 			/** @brief Tag every vertex below rake subtree y. */
@@ -442,8 +442,8 @@ namespace atl {
 				requires has_tags
 			{
 				rake_payload &py = rp(y);
-				py.point = map_point(f, py.point);
-				py.tag = compose(f, py.tag);
+				py.point = atl::detail::invoke_algebra<Point>(map_point, f, py.point);
+				py.tag = atl::detail::invoke_algebra<Tag>(compose, f, py.tag);
 			}
 
 			/** @brief Settle compress node x's mark and tags one level down (children and rake tree). */
@@ -857,7 +857,7 @@ namespace atl {
 			{
 				pool_.cl(y).size = 0;
 				typename pool_type::compress_payload &py = pool_.cp(y);
-				py.path = pool_.add_vertex(pool_.rp(0).point, py.value);
+				py.path = atl::detail::invoke_algebra<Path>(pool_.add_vertex, pool_.rp(0).point, py.value);
 				if constexpr (pool_type::has_reversed_path) py.reversed_path = py.path;
 			}
 
@@ -1035,7 +1035,7 @@ namespace atl {
 				if constexpr (pool_type::has_reversed_path)
 					return pool_.cp(x).reversed_path;
 				else if constexpr (has_reverse_callable)
-					return pool_.reverse(pool_.cp(x).path);
+					return atl::detail::invoke_algebra<Path>(pool_.reverse, pool_.cp(x).path);
 				else
 					return pool_.cp(x).path;
 			}
@@ -1071,10 +1071,10 @@ namespace atl {
 				Point hanging = [&] {
 					if (y == 0) return Point(pool_.rp(pool_.cl(x).mid).point);
 					auto const &ly = pool_.rl(y);
-					return Point(pool_.rake(pool_.rp(ly.child[0]).point, pool_.rp(ly.child[1]).point));
+					return Point(atl::detail::invoke_algebra<Point>(pool_.rake, pool_.rp(ly.child[0]).point, pool_.rp(ly.child[1]).point));
 				}();
-				if (uint32 const above = pool_.cl(x).child[0]; above != 0) hanging = pool_.rake(hanging, pool_.add_edge(backward_path(above)));
-				return pool_.add_vertex(hanging, pool_.cp(x).value);
+				if (uint32 const above = pool_.cl(x).child[0]; above != 0) hanging = atl::detail::invoke_algebra<Point>(pool_.rake, hanging, atl::detail::invoke_algebra<Point>(pool_.add_edge, backward_path(above)));
+				return atl::detail::invoke_algebra<Path>(pool_.add_vertex, hanging, pool_.cp(x).value);
 			}
 
 			/**
@@ -1189,7 +1189,7 @@ namespace atl {
 				requires has_tags
 			{
 				typename pool_type::compress_payload &px = pool_.cp(x);
-				px.value = pool_.mapping(f, px.value);
+				px.value = atl::detail::invoke_algebra<Value>(pool_.mapping, f, px.value);
 				if (uint32 const m = pool_.cl(x).mid; m != 0) pool_.rapply(m, f);
 				pool_.refresh_own(x);
 			}
@@ -1226,7 +1226,7 @@ namespace atl {
 				typename pool_type::compress_link const lone{{0, 0}, 0, 0, 1};
 				for (std::size_t v = 0; v < n; ++v) {
 					Value value = v == 0 ? first : Value(std::invoke(next));
-					Path const path = pool_.add_vertex(point_identity, value);
+					Path const path = atl::detail::invoke_algebra<Path>(pool_.add_vertex, point_identity, value);
 					pool_.push_compress(lone, pool_.make_payload(std::move(value), path));
 				}
 				for (std::size_t e = 0; e < edge_slots; ++e) pool_.push_compress(lone, pool_.make_payload(first, path_identity));
@@ -1819,8 +1819,8 @@ namespace atl {
 					auto const [w, y] = expose_path(xu, xv);
 					// u's segment (read upwards), w with everything else hanging, then w's path down to v
 					Path result = own_with_root_side(w, y);
-					if (y != 0) result = pool_.compress(backward_path(pool_.rl(y).mid), result);
-					if (uint32 const below = pool_.cl(w).child[1]; below != 0) result = pool_.compress(result, pool_.cp(below).path);
+					if (y != 0) result = atl::detail::invoke_algebra<Path>(pool_.compress, backward_path(pool_.rl(y).mid), result);
+					if (uint32 const below = pool_.cl(w).child[1]; below != 0) result = atl::detail::invoke_algebra<Path>(pool_.compress, result, pool_.cp(below).path);
 					return result;
 				}
 			}
@@ -1883,7 +1883,7 @@ namespace atl {
 						pool_.capply(pool_.rl(y).mid, f, pool_.tag_identity);
 						pool_.rpull(y);
 					}
-					pool_.cp(w).value = pool_.mapping(f, pool_.cp(w).value);
+					pool_.cp(w).value = atl::detail::invoke_algebra<Value>(pool_.mapping, f, pool_.cp(w).value);
 					pool_.refresh_own(w);
 					if (uint32 const below = pool_.cl(w).child[1]; below != 0) pool_.capply(below, f, pool_.tag_identity);
 					pool_.cpull(w);
@@ -1912,7 +1912,7 @@ namespace atl {
 				if (y != 0) {
 					// everything but p's side: x, its other light children, the root side
 					typename pool_type::compress_payload &px = pool_.cp(x);
-					px.value = pool_.mapping(f, px.value);
+					px.value = atl::detail::invoke_algebra<Value>(pool_.mapping, f, px.value);
 					auto const &ly = pool_.rl(y);
 					if (ly.child[0] != 0) pool_.rapply(ly.child[0], f);
 					if (ly.child[1] != 0) pool_.rapply(ly.child[1], f);

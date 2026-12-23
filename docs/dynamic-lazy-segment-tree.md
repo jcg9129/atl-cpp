@@ -34,7 +34,7 @@ Costs assume constant-time algebra and fill calls.
 | `constexpr Value fold(std::size_t l, std::size_t r) const` | ordered fold, identity if empty | O(log n), no allocation |
 | `constexpr Value const& fold() const` | whole-domain fold | O(1) |
 | `constexpr Value at(std::size_t i) const` | value under all pending tags | O(log n), no allocation |
-| `template<std::predicate<Value const&> Pred> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n), no allocation |
+| `template<typename Pred> requires std::predicate<Pred&, Value const&> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n), no allocation |
 | `constexpr std::size_t size() const noexcept`, `constexpr bool empty() const noexcept` | domain size and emptiness | O(1) |
 | `constexpr std::size_t node_count() const noexcept` | pool entries including the null sentinel | O(1) |
 | `constexpr void reserve(std::size_t ops)` | conservative node-capacity hint for more mutations | O(current entries) if reallocated |

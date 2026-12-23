@@ -8,6 +8,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -19,13 +20,13 @@ namespace atl::detail {
 	/** @brief A hash functor usable on @p Key: callable, returning something size_t-like. */
 	template<typename H, typename Key>
 	concept hasher_for = requires(H const &h, Key const &k) {
-		{ h(k) } -> std::convertible_to<std::size_t>;
+		{ std::invoke(h, k) } -> std::convertible_to<std::size_t>;
 	};
 
 	/** @brief An equality functor usable on @p Key. */
 	template<typename E, typename Key>
 	concept key_eq_for = requires(E const &e, Key const &a, Key const &b) {
-		{ e(a, b) } -> std::convertible_to<bool>;
+		{ std::invoke(e, a, b) } -> std::convertible_to<bool>;
 	};
 
 	struct set_key_of {
@@ -71,13 +72,13 @@ namespace atl::detail {
 	/** @brief A hasher whose call and home-slot conversion/mixing cannot throw. */
 	template<typename Hash, typename Key>
 	concept nothrow_hasher_for = hasher_for<Hash, Key> && requires(Hash const &h, Key const &k) {
-		{ h(k) } noexcept;
+		{ std::invoke(h, k) } noexcept;
 	} && ((hash_low_bits_usable<Hash> && requires(Hash const &h, Key const &k, std::size_t m) {
-									 { h(k) & m } noexcept;
+									 { std::invoke(h, k) & m } noexcept;
 									 // home() returns this expression implicitly; an explicit cast may choose a different conversion.
-									 requires std::is_nothrow_convertible_v<decltype(h(k) & m), std::size_t>;
+									 requires std::is_nothrow_convertible_v<decltype(std::invoke(h, k) & m), std::size_t>;
 								 }) || (!hash_low_bits_usable<Hash> && requires(Hash const &h, Key const &k, std::size_t m) {
-									 { std::size_t((uint64(h(k)) * 0x9E3779B97F4A7C15ull) >> std::countl_zero(uint64(m))) } noexcept;
+									 { std::size_t((uint64(std::invoke(h, k)) * 0x9E3779B97F4A7C15ull) >> std::countl_zero(uint64(m))) } noexcept;
 								 }));
 
 	/** @brief A deleted slot keeps its probe chain reachable. */
@@ -164,19 +165,19 @@ namespace atl::detail {
 
 		/** @brief Locate @p key (a `Key`, or any @ref hashed_heterogeneous_key_for the caller has vetted); `npos` if absent. */
 		template<typename K>
-			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { eq(stored, key) } -> std::convertible_to<bool>; }
+			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { std::invoke(eq, stored, key) } -> std::convertible_to<bool>; }
 		constexpr std::size_t find(K const &key) const {
 			if (slots_.empty()) return npos;
 			std::size_t const m = mask();
 			for (std::size_t i = home(key, m);; i = (i + 1) & m) {
 				uint8 const st = control_[i];
 				if (st == slot_empty) return npos;
-				if (st == slot_full && static_cast<bool>(eq_(key_of_(slots_[i]), key))) return i;
+				if (st == slot_full && static_cast<bool>(std::invoke(std::as_const(eq_), std::invoke(std::as_const(key_of_), std::as_const(slots_[i])), std::as_const(key)))) return i;
 			}
 		}
 
 		template<typename K>
-			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { eq(stored, key) } -> std::convertible_to<bool>; }
+			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { std::invoke(eq, stored, key) } -> std::convertible_to<bool>; }
 		constexpr bool contains(K const &key) const { return find(key) != npos; }
 
 		/**
@@ -189,7 +190,7 @@ namespace atl::detail {
 		constexpr std::pair<std::size_t, bool> find_or_prepare(Key &&key) { return find_or_prepare_impl(std::move(key)); }
 
 		template<typename K>
-			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { eq(stored, key) } -> std::convertible_to<bool>; }
+			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { std::invoke(eq, stored, key) } -> std::convertible_to<bool>; }
 		constexpr bool erase(K const &key) {
 			std::size_t const i = find(key);
 			if (i == npos) return false;
@@ -290,7 +291,7 @@ namespace atl::detail {
 						break;
 					}
 					if (st == slot_full) {
-						if (eq_(key_of_(slots_[i]), key)) return {i, false};
+						if (std::invoke(std::as_const(eq_), std::invoke(std::as_const(key_of_), std::as_const(slots_[i])), std::as_const(key))) return {i, false};
 					} else if (reuse == npos) {
 						reuse = i;
 					}
@@ -304,7 +305,7 @@ namespace atl::detail {
 				grow();
 				at = empty_slot_for(key);
 			}
-			key_of_(slots_[at]) = std::forward<K>(key);
+			std::invoke(std::as_const(key_of_), slots_[at]) = std::forward<K>(key);
 			control_[at] = slot_full;
 			++size_;
 			return {at, true};
@@ -324,9 +325,9 @@ namespace atl::detail {
 			requires nothrow_hasher_for<Hash, K>
 		constexpr std::size_t home(K const &k, std::size_t m) const noexcept {
 			if constexpr (hash_low_bits_usable<Hash>)
-				return hash_(k) & m;
+				return std::invoke(std::as_const(hash_), k) & m;
 			else // the top log2(capacity) bits of a Fibonacci multiply; m + 1 >= 2
-				return std::size_t((uint64(hash_(k)) * 0x9E3779B97F4A7C15ull) >> std::countl_zero(uint64(m)));
+				return std::size_t((uint64(std::invoke(std::as_const(hash_), k)) * 0x9E3779B97F4A7C15ull) >> std::countl_zero(uint64(m)));
 		}
 
 		static constexpr std::size_t round_up(std::size_t n) {
@@ -363,7 +364,7 @@ namespace atl::detail {
 		 *        tombstones: first empty slot on its probe path, no comparisons.
 		 */
 		constexpr void reinsert(Slot &&s) {
-			std::size_t const i = empty_slot_for(key_of_(s));
+			std::size_t const i = empty_slot_for(std::invoke(std::as_const(key_of_), std::as_const(s)));
 			slots_[i] = std::move(s);
 			control_[i] = slot_full;
 			++size_;

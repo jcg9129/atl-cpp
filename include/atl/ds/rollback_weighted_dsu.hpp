@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/rollback_dsu.hpp>
 #include <atl/ds/weighted_dsu.hpp>
@@ -100,7 +101,7 @@ namespace atl {
 		}
 
 		/** @brief `op(a, b)` converted to `Potential`. */
-		constexpr Potential combine(Potential const &a, Potential const &b) const { return Potential(std::invoke(op_, a, b)); }
+		constexpr Potential combine(Potential const &a, Potential const &b) const { return Potential(atl::detail::invoke_algebra<Potential>(op_, a, b)); }
 
 		/** @brief The root of `x` and `pot(x)` relative to that root. */
 		constexpr std::pair<std::size_t, Potential> locate(std::size_t x) const {
@@ -119,7 +120,7 @@ namespace atl {
 		struct initialize_t {};
 
 		constexpr rollback_weighted_dsu(initialize_t, std::size_t n, Potential &&identity, Op &&op, Inverse &&inverse)
-			: count_(n), identity_(std::move(identity)), op_(std::move(op)), inverse_(std::move(inverse)) {
+			: count_(n), identity_(std::move(identity)), op_(atl::detail::move_or_copy(op)), inverse_(atl::detail::move_or_copy(inverse)) {
 			atl_assert(n <= std::size_t((std::numeric_limits<int32>::max)()));
 			if constexpr (is_interleaved)
 				nodes_.assign(n, node{int32(-1), identity_});
@@ -182,7 +183,7 @@ namespace atl {
 		 */
 		constexpr rollback_weighted_dsu(std::size_t n, Potential identity, Op op, Inverse inverse)
 			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
-			: rollback_weighted_dsu(initialize_t{}, n, std::move(identity), std::move(op), std::move(inverse)) {}
+			: rollback_weighted_dsu(initialize_t{}, n, std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
 
 		/**
 		 * @brief `n` singletons with a supplied identity and value-initialized operations.
@@ -207,7 +208,7 @@ namespace atl {
 		constexpr rollback_weighted_dsu(std::size_t n, Potential identity, Op op)
 			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
 				  && requires { Inverse{}; }
-			: rollback_weighted_dsu(initialize_t{}, n, std::move(identity), std::move(op), Inverse{}) {}
+			: rollback_weighted_dsu(initialize_t{}, n, std::move(identity), atl::detail::move_or_copy(op), Inverse{}) {}
 
 		/** @brief Number of elements. */
 		constexpr std::size_t elements() const noexcept { return storage_size(); }
@@ -261,11 +262,11 @@ namespace atl {
 			Potential through = combine(pa, w); // pot(b) relative to ra, as the constraint has it
 			if (ra == rb) return through == pb ? unite_outcome::consistent : unite_outcome::contradicts;
 			// rb's weight under ra is through · pb⁻¹; ra's under rb is its inverse
-			Potential lift = combine(through, Potential(std::invoke(inverse_, pb)));
+			Potential lift = combine(through, Potential(atl::detail::invoke_algebra<Potential>(inverse_, pb)));
 			int32 sa = -link(ra), sb = -link(rb);
 			if (sa < sb) {
 				std::swap(ra, rb), std::swap(sa, sb);
-				lift = Potential(std::invoke(inverse_, lift));
+				lift = Potential(atl::detail::invoke_algebra<Potential>(inverse_, lift));
 			}
 			history_.push_back({uint32(rb), uint32(ra), uint32(sb)});
 			assign(rb, int32(ra), std::move(lift));
@@ -287,7 +288,7 @@ namespace atl {
 			auto [ra, pa] = locate(a);
 			auto [rb, pb] = locate(b);
 			if (ra != rb) return std::nullopt;
-			return combine(Potential(std::invoke(inverse_, pa)), pb);
+			return combine(Potential(atl::detail::invoke_algebra<Potential>(inverse_, pa)), pb);
 		}
 
 		/**

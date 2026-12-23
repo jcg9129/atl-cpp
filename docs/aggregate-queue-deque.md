@@ -91,7 +91,7 @@ Documented only:
   `Value` do not throw during a mutation: a throw while a pop transfers or splits values would
   leave them out of order or stranded in the scratch buffer. A failed allocation throws
   `std::bad_alloc` and leaves the contents unchanged: pops allocate their transfer or split
-  storage before moving any value, and a copy assignment builds a temporary copy first.
+  storage before moving any value. Copy assignment builds a temporary copy first; failures while building that copy leave the destination unchanged. The subsequent commit has that guarantee when assignment of the identity and operation cannot throw.
 
 ## Measured performance
 

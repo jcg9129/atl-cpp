@@ -933,7 +933,7 @@ namespace atl {
 			V const &update(Key key, Update &&f) {
 				atl_assert(pool_ != nullptr);
 				if (uint32 const hit = splay_exact(key); hit != 0) {
-					pool_->value(hit) = std::invoke(f, std::as_const(pool_->value(hit)));
+					pool_->value(hit) = atl::detail::invoke_converted<V>(f, std::as_const(pool_->value(hit)));
 					if constexpr (has_op) pool_->pull(hit);
 					return pool_->value(hit);
 				}

@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
@@ -63,6 +64,25 @@ namespace atl {
 					return false;
 			} else
 				return false;
+		}();
+
+		/** @brief Check the exact leaf expression used by nested flattening, including proxy ownership. */
+		template<typename T, typename R, std::size_t Depth, bool ShouldMove>
+		inline constexpr bool nested_leaf_constructible = [] {
+			if constexpr (!std::ranges::input_range<R>)
+				return false;
+			else {
+				using reference = std::ranges::range_reference_t<R>;
+				using element = std::remove_reference_t<reference>;
+				constexpr bool move_element = ShouldMove || !std::is_reference_v<reference>;
+				if constexpr (Depth == 1) {
+					using leaf = std::conditional_t<move_element, element &&, element const &>;
+					return std::constructible_from<T, leaf>;
+				} else if constexpr (std::ranges::range<element>)
+					return nested_leaf_constructible < T, element &, Depth - 1, move_element && moves_range_elements < std::remove_cvref_t < element >>> ;
+				else
+					return false;
+			}
 		}();
 
 		/**
@@ -146,7 +166,7 @@ namespace atl {
 						std::size_t const parent = index | (index + 1);
 						if (parent >= extent) continue;
 						std::size_t const from = block + index * stride, to = block + parent * stride;
-						for (std::size_t j = 0; j < stride; ++j) data_[to + j] = op_(data_[to + j], data_[from + j]);
+						for (std::size_t j = 0; j < stride; ++j) data_[to + j] = atl::detail::invoke_algebra<T>(op_, data_[to + j], data_[from + j]);
 					}
 			}
 		}
@@ -184,7 +204,7 @@ namespace atl {
 			requires(D <= Dim)
 		constexpr void update_impl(T const &value, std::array<std::size_t, Dim> const &idx, std::size_t flat) {
 			if constexpr (D == Dim)
-				data_[flat] = op_(data_[flat], value);
+				data_[flat] = atl::detail::invoke_algebra<T>(op_, data_[flat], value);
 			else {
 				atl_assert(idx[D] < sizes_[D]);
 				for (std::size_t j = idx[D]; j < sizes_[D]; j = j | (j + 1))
@@ -196,7 +216,7 @@ namespace atl {
 			requires(D <= Dim)
 		constexpr void prefix_fold_impl(std::array<std::size_t, Dim> const &idx, std::size_t flat, T &result) const {
 			if constexpr (D == Dim)
-				result = op_(result, data_[flat]);
+				result = atl::detail::invoke_algebra<T>(op_, result, data_[flat]);
 			else {
 				atl_assert(idx[D] <= sizes_[D]);
 				for (std::size_t i = idx[D]; i > 0; i = i & (i - 1))
@@ -241,7 +261,7 @@ namespace atl {
 		 * @complexity O(product of extents) time and storage.
 		 */
 		constexpr explicit binary_indexed_tree(std::array<std::size_t, Dim> sizes, T identity = T{}, Op op = Op{})
-			: op_(std::move(op)), identity_(std::move(identity)) {
+			: op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			sizes_ = sizes;
 			data_.assign(init_strides(), identity_);
 		}
@@ -251,7 +271,7 @@ namespace atl {
 		 */
 		constexpr explicit binary_indexed_tree(std::size_t n, T identity = T{}, Op op = Op{})
 			requires(Dim == 1)
-			: binary_indexed_tree(std::array<std::size_t, 1>{n}, std::move(identity), std::move(op)) {}
+			: binary_indexed_tree(std::array<std::size_t, 1>{n}, std::move(identity), atl::detail::move_or_copy(op)) {}
 
 		/**
 		 * @brief Build from a nested range of initial cell values, e.g. a
@@ -262,10 +282,10 @@ namespace atl {
 		template<std::ranges::sized_range Range>
 			requires(detail::range_rank_v<Range> == Dim
 					 && detail::is_sized_nested_range<std::remove_reference_t<Range>, Dim>
-					 && std::convertible_to<detail::range_scalar_t<Range>, T>
+					 && detail::nested_leaf_constructible<T, std::remove_reference_t<Range> &, Dim, detail::moves_range_elements<Range>>
 					 && !std::same_as<std::remove_cvref_t<Range>, std::array<std::size_t, Dim>>)
 		constexpr explicit binary_indexed_tree(Range &&values, T identity = T{}, Op op = Op{})
-			: op_(std::move(op)), identity_(std::move(identity)) {
+			: op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			fill_shape<0>(values);
 			std::size_t total = init_strides();
 			data_.reserve(total);
@@ -282,7 +302,7 @@ namespace atl {
 		template<std::ranges::sized_range Range>
 			requires std::constructible_from<T, detail::forwarded_element_t<Range>>
 		constexpr binary_indexed_tree(std::array<std::size_t, Dim> sizes, Range &&values, T identity = T{}, Op op = Op{})
-			: op_(std::move(op)), identity_(std::move(identity)) {
+			: op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			sizes_ = sizes;
 			std::size_t total = init_strides();
 			atl_assert(std::ranges::size(values) == total);
@@ -332,10 +352,10 @@ namespace atl {
 		 *      `pred(identity)` holds.
 		 * @complexity O(log n) calls of `op` and `pred`
 		 */
-		template<std::predicate<T const &> Pred>
-			requires(Dim == 1)
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &> && (Dim == 1)
 		constexpr std::size_t max_right(Pred pred) const {
-			atl_assert(pred(identity_));
+			atl_assert(std::invoke(pred, std::as_const(identity_)));
 			std::size_t const n = sizes_[0];
 			std::size_t r = 0;
 			T acc = identity_;
@@ -343,7 +363,7 @@ namespace atl {
 			// power of two no larger than the lowest set bit of r.
 			for (std::size_t step = std::bit_floor(n); step > 0; step >>= 1) {
 				if (r + step > n) continue;
-				if (T t = op_(acc, data_[r + step - 1]); pred(t)) {
+				if (T t = atl::detail::invoke_algebra<T>(op_, acc, data_[r + step - 1]); std::invoke(pred, std::as_const(t))) {
 					acc = std::move(t);
 					r += step;
 				}

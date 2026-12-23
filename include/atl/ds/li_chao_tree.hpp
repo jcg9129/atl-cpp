@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <memory>
 #include <type_traits>
@@ -116,7 +117,7 @@ namespace atl {
 		 */
 		constexpr li_chao_tree(Coordinate lo, Coordinate hi, Compare comp = {})
 			requires integral<Coordinate>
-			: comp_(std::move(comp)), lo_(lo) {
+			: comp_(atl::detail::move_or_copy(comp)), lo_(lo) {
 			allocate(atl::detail::li_chao_width(lo, hi));
 		}
 
@@ -128,7 +129,7 @@ namespace atl {
 		 * @complexity O(n)
 		 */
 		constexpr explicit li_chao_tree(std::vector<Coordinate> coordinates, Compare comp = {})
-			: comp_(std::move(comp)), coordinates_(std::move(coordinates)), has_coordinates_(true) {
+			: comp_(atl::detail::move_or_copy(comp)), coordinates_(std::move(coordinates)), has_coordinates_(true) {
 			atl_assert(coordinates_.size() <= std::size_t((std::numeric_limits<int32>::max)()));
 			atl_assert(std::ranges::adjacent_find(coordinates_, std::ranges::greater_equal{}) == coordinates_.end());
 			allocate(coordinates_.size());
@@ -215,8 +216,8 @@ namespace atl {
 			std::optional<value_type> best;
 			for (uint32 node = position + leaves_; node > 0; node >>= 1) {
 				if (!is_used(node)) continue;
-				value_type value = functions_[node](x);
-				if (!best || static_cast<bool>(comp_(value, *best))) best = std::move(value);
+				value_type value = atl::detail::invoke_algebra<value_type>(functions_[node], x);
+				if (!best || static_cast<bool>(atl::detail::invoke_algebra<bool>(comp_, value, *best))) best = std::move(value);
 			}
 			return best;
 		}
@@ -289,14 +290,14 @@ namespace atl {
 				}
 				uint32 const middle = first + width / 2;
 				Coordinate const x_middle = coordinate(middle), x_first = coordinate(first);
-				bool const wins_middle = comp_(added(x_middle), here(x_middle));
-				bool const wins_first = comp_(added(x_first), here(x_first));
+				bool const wins_middle = atl::detail::invoke_algebra<bool>(comp_, atl::detail::invoke_algebra<value_type>(added, x_middle), atl::detail::invoke_algebra<value_type>(here, x_middle));
+				bool const wins_first = atl::detail::invoke_algebra<bool>(comp_, atl::detail::invoke_algebra<value_type>(added, x_first), atl::detail::invoke_algebra<value_type>(here, x_first));
 				// crossing at most once, a function that wins (or loses) at both
 				// ends of the node's range wins (or loses) on all of it: the
 				// loser is dropped instead of walked down the tree
 				if (wins_first == wins_middle && width > 1) {
 					Coordinate const x_last = coordinate(first + width - 1);
-					if (comp_(added(x_last), here(x_last)) == wins_middle) {
+					if (atl::detail::invoke_algebra<bool>(comp_, atl::detail::invoke_algebra<value_type>(added, x_last), atl::detail::invoke_algebra<value_type>(here, x_last)) == wins_middle) {
 						if (wins_middle) here = std::move(added);
 						return;
 					}

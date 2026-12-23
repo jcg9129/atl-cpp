@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -68,12 +69,12 @@ namespace atl {
 
 		/** @brief Empty queue over ids in [0, n). @pre n fits id_type (asserted). @complexity O(n). */
 		constexpr explicit indexed_d_ary_heap(std::size_t n = 0, Compare compare = Compare())
-			: compare_(std::move(compare)) {
+			: compare_(atl::detail::move_or_copy(compare)) {
 			reset(n);
 		}
 
 		/** @brief The key order. @complexity O(1). */
-		[[nodiscard]] constexpr Compare key_comp() const { return compare_; }
+		[[nodiscard]] constexpr Compare const &key_comp() const { return compare_; }
 
 		/** @brief Whether the queue is empty. @complexity O(1). */
 		constexpr bool empty() const { return heap_.empty(); }

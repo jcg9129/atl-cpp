@@ -54,7 +54,7 @@ class persistent_dsu;
 
 The backing concept checks copyability, default construction, a signed integral
 indexed value type, construction from `(std::size_t, value_type)`, a size convertible
-to `std::size_t`, and the actual chained update
+to `std::size_t`, const indexed reads using position values, and the actual chained update
 `std::move(b).set(i, value_type()).set(j, value_type())` implicitly convertible to
 `Backing`. Each element argument is a prvalue. A chainable proxy result is allowed;
 a merely convertible result without the second `set` is rejected. Persistence,

@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
@@ -76,7 +77,7 @@ namespace atl {
 		 */
 		constexpr Value filled(std::size_t lo, std::size_t hi) const {
 			if constexpr (detail::position_fill<Fill>)
-				return std::invoke(std::as_const(fill_), lo, hi);
+				return std::invoke(std::as_const(fill_), std::size_t(lo), std::size_t(hi));
 			else
 				return std::invoke(std::as_const(fill_), hi - lo);
 		}
@@ -112,9 +113,9 @@ namespace atl {
 			node &nd = nodes_[x];
 			for (uint32 const c : {nd.left, nd.right}) {
 				node &ch = nodes_[c];
-				ch.aggregate = std::invoke(std::as_const(mapping_), nd.tag, ch.aggregate);
+				ch.aggregate = atl::detail::invoke_algebra<Value>(mapping_, nd.tag, ch.aggregate);
 				std::size_t const width = c == nd.left ? mid - lo : hi - mid;
-				if (width > 1) ch.tag = std::invoke(std::as_const(compose_), nd.tag, ch.tag);
+				if (width > 1) ch.tag = atl::detail::invoke_algebra<Tag>(compose_, nd.tag, ch.tag);
 			}
 			nd.tag = tag_identity_;
 		}
@@ -137,8 +138,8 @@ namespace atl {
 		constexpr void apply_rec(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r, Tag const &f) {
 			if (l <= lo && hi <= r) {
 				node &nd = nodes_[x];
-				nd.aggregate = std::invoke(std::as_const(mapping_), f, nd.aggregate);
-				if (hi - lo > 1) nd.tag = std::invoke(std::as_const(compose_), f, nd.tag);
+				nd.aggregate = atl::detail::invoke_algebra<Value>(mapping_, f, nd.aggregate);
+				if (hi - lo > 1) nd.tag = atl::detail::invoke_algebra<Tag>(compose_, f, nd.tag);
 				return;
 			}
 			std::size_t const mid = lo + (hi - lo) / 2;
@@ -146,7 +147,7 @@ namespace atl {
 			if (l < mid) apply_rec(touch(x, true, lo, mid), lo, mid, l, r, f);
 			if (r > mid) apply_rec(touch(x, false, mid, hi), mid, hi, l, r, f);
 			node &nd = nodes_[x];
-			nd.aggregate = std::invoke(std::as_const(op_), child_aggregate(nd.left, lo, mid), child_aggregate(nd.right, mid, hi));
+			nd.aggregate = atl::detail::invoke_algebra<Value>(op_, child_aggregate(nd.left, lo, mid), child_aggregate(nd.right, mid, hi));
 		}
 
 		/**
@@ -159,12 +160,12 @@ namespace atl {
 		[[nodiscard]] constexpr Value fold(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r, Tag acc) const {
 			if (r <= lo || hi <= l) return element_identity_;
 			std::size_t const olo = lo < l ? l : lo, ohi = hi < r ? hi : r;
-			if (x == 0) return std::invoke(std::as_const(mapping_), acc, filled(olo, ohi));
+			if (x == 0) return atl::detail::invoke_algebra<Value>(mapping_, acc, filled(olo, ohi));
 			node const &nd = nodes_[x];
-			if (l <= lo && hi <= r) return std::invoke(std::as_const(mapping_), acc, nd.aggregate);
-			Tag const acc2 = std::invoke(std::as_const(compose_), acc, nd.tag);
+			if (l <= lo && hi <= r) return atl::detail::invoke_algebra<Value>(mapping_, acc, nd.aggregate);
+			Tag const acc2 = atl::detail::invoke_algebra<Tag>(compose_, acc, nd.tag);
 			std::size_t const mid = lo + (hi - lo) / 2;
-			return std::invoke(std::as_const(op_), fold(nd.left, lo, mid, l, r, acc2), fold(nd.right, mid, hi, l, r, acc2));
+			return atl::detail::invoke_algebra<Value>(op_, fold(nd.left, lo, mid, l, r, acc2), fold(nd.right, mid, hi, l, r, acc2));
 		}
 
 		/**
@@ -172,7 +173,7 @@ namespace atl {
 		 * aggregate (or its fill when unmaterialized), tag applied.
 		 */
 		constexpr Value aggregate_under(uint32 x, std::size_t lo, std::size_t hi, Tag const &acc) const {
-			return std::invoke(std::as_const(mapping_), acc, x == 0 ? filled(lo, hi) : nodes_[x].aggregate);
+			return atl::detail::invoke_algebra<Value>(mapping_, acc, x == 0 ? filled(lo, hi) : nodes_[x].aggregate);
 		}
 
 		/**
@@ -181,19 +182,20 @@ namespace atl {
 		 * Returns the first index that breaks it, or `hi` if the whole node
 		 * fits (then @p sm folds it in). @p acc carries ancestor tags.
 		 */
-		template<std::predicate<Value const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, Value const &>
 		constexpr std::size_t max_right_descend(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, Tag acc, Value &sm,
 												Pred &pred) const {
 			if (l <= lo) {
-				Value whole = std::invoke(std::as_const(op_), sm, aggregate_under(x, lo, hi, acc));
-				if (std::invoke(pred, whole)) {
+				Value whole = atl::detail::invoke_algebra<Value>(op_, sm, aggregate_under(x, lo, hi, acc));
+				if (std::invoke(pred, std::as_const(whole))) {
 					sm = std::move(whole);
 					return hi;
 				}
 				if (hi - lo == 1) return lo;
 			}
 			std::size_t const mid = lo + (hi - lo) / 2;
-			Tag const acc2 = x == 0 ? acc : Tag(std::invoke(std::as_const(compose_), acc, nodes_[x].tag));
+			Tag const acc2 = x == 0 ? acc : Tag(atl::detail::invoke_algebra<Tag>(compose_, acc, nodes_[x].tag));
 			uint32 const lc = x == 0 ? 0 : nodes_[x].left, rc = x == 0 ? 0 : nodes_[x].right;
 			if (l < mid) {
 				std::size_t const b = max_right_descend(lc, lo, mid, l, acc2, sm, pred);
@@ -256,8 +258,8 @@ namespace atl {
 		 */
 		constexpr dynamic_lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
 											Compose compose = Compose{}, Fill fill = Fill{})
-			: op_(std::move(op)), mapping_(std::move(mapping)), compose_(std::move(compose)),
-			  fill_(std::move(fill)), element_identity_(std::move(identity)), tag_identity_(std::move(tag_identity)), n_(n) {
+			: op_(atl::detail::move_or_copy(op)), mapping_(atl::detail::move_or_copy(mapping)), compose_(atl::detail::move_or_copy(compose)),
+			  fill_(atl::detail::move_or_copy(fill)), element_identity_(std::move(identity)), tag_identity_(std::move(tag_identity)), n_(n) {
 			nodes_.reserve(2);
 			nodes_.push_back({element_identity_, tag_identity_, 0, 0}); // null sentinel
 			if (n > 0) root_ = make(filled(0, n));
@@ -296,7 +298,7 @@ namespace atl {
 		constexpr void apply(std::size_t i, Tag const f) {
 			atl_assert(i < n_);
 			uint32 const leaf = settle_to_leaf(i);
-			nodes_[leaf].aggregate = std::invoke(std::as_const(mapping_), f, nodes_[leaf].aggregate);
+			nodes_[leaf].aggregate = atl::detail::invoke_algebra<Value>(mapping_, f, nodes_[leaf].aggregate);
 			pull_path(root_, 0, n_, i);
 		}
 
@@ -323,14 +325,14 @@ namespace atl {
 			std::size_t lo = 0, hi = n_;
 			while (x != 0 && hi - lo > 1) {
 				node const &nd = nodes_[x];
-				acc = std::invoke(std::as_const(compose_), acc, nd.tag);
+				acc = atl::detail::invoke_algebra<Tag>(compose_, acc, nd.tag);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				if (i < mid)
 					x = nd.left, hi = mid;
 				else
 					x = nd.right, lo = mid;
 			}
-			return std::invoke(std::as_const(mapping_), acc, x == 0 ? filled(i, i + 1) : nodes_[x].aggregate);
+			return atl::detail::invoke_algebra<Value>(mapping_, acc, x == 0 ? filled(i, i + 1) : nodes_[x].aggregate);
 		}
 
 		/**
@@ -340,9 +342,10 @@ namespace atl {
 		 * pending tags and answer untouched subtrees via `fill`, materializing
 		 * nothing. @pre `l <= size()` @complexity O(log n)
 		 */
-		template<std::predicate<Value const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, Value const &>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
-			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, std::as_const(element_identity_))));
 			if (l == n_) return n_;
 			Value sm = element_identity_;
 			return max_right_descend(root_, 0, n_, l, tag_identity_, sm, pred);
@@ -392,7 +395,7 @@ namespace atl {
 			std::size_t const mid = lo + (hi - lo) / 2;
 			node &nd = nodes_[x];
 			pull_path(i < mid ? nd.left : nd.right, i < mid ? lo : mid, i < mid ? mid : hi, i);
-			nd.aggregate = std::invoke(std::as_const(op_), child_aggregate(nd.left, lo, mid), child_aggregate(nd.right, mid, hi));
+			nd.aggregate = atl::detail::invoke_algebra<Value>(op_, child_aggregate(nd.left, lo, mid), child_aggregate(nd.right, mid, hi));
 		}
 	};
 

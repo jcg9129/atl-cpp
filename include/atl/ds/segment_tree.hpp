@@ -92,7 +92,7 @@ namespace atl {
 			: segment_tree(0, T{}) {}
 
 		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
-		constexpr segment_tree(std::size_t n, T identity, Op op = Op{}) : op_(std::move(op)), identity_(std::move(identity)) {
+		constexpr segment_tree(std::size_t n, T identity, Op op = Op{}) : op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			reset(n, identity_);
 		}
 
@@ -105,7 +105,7 @@ namespace atl {
 		template<std::ranges::sized_range R>
 			requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); }
 		constexpr segment_tree(R &&values, std::type_identity_t<T> identity, Op op = Op{})
-			: op_(std::move(op)), identity_(std::move(identity)) {
+			: op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			reset(std::ranges::size(values), identity_);
 			std::size_t i = 0;
 			atl::detail::for_each_range(values, [&](auto &&v) { nodes_[leaf(i++)] = static_cast<T>(detail::forward_element<R>(v)); });
@@ -148,9 +148,9 @@ namespace atl {
 			atl_assert(l <= r && r <= n_);
 			T sl = identity_, sr = identity_;
 			decompose(
-				l, r, [&](std::size_t k) { sl = std::invoke(std::as_const(op_), sl, nodes_[k]); },
-				[&](std::size_t k) { sr = std::invoke(std::as_const(op_), nodes_[k], sr); });
-			return std::invoke(std::as_const(op_), sl, sr);
+				l, r, [&](std::size_t k) { sl = atl::detail::invoke_algebra<T>(op_, sl, nodes_[k]); },
+				[&](std::size_t k) { sr = atl::detail::invoke_algebra<T>(op_, nodes_[k], sr); });
+			return atl::detail::invoke_algebra<T>(op_, sl, sr);
 		}
 
 		/** @brief Fold of the whole range `[0, size())`. @complexity O(1) */
@@ -161,7 +161,8 @@ namespace atl {
 		 * `[l, r)`, left to right — the decompose-then-aggregate building block.
 		 * @pre `l <= r <= size()` @complexity O(log n) calls
 		 */
-		template<std::invocable<T const &> F>
+		template<typename F>
+			requires std::invocable<F &, T const &>
 		constexpr void for_each_segment(std::size_t l, std::size_t r, F f) const {
 			atl_assert(l <= r && r <= n_);
 			std::array<std::size_t, std::numeric_limits<std::size_t>::digits> right;
@@ -175,7 +176,8 @@ namespace atl {
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires `pred`
 		 * monotone in `r` and `pred(identity)`. @pre `l <= size()` @complexity O(log n)
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
 			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, identity_)));
 			if (l == n_) return n_;
@@ -184,24 +186,24 @@ namespace atl {
 			do {
 				while (l % 2 == 0) l >>= 1;
 				if constexpr (reuse_ascent_fold) {
-					T t = std::invoke(std::as_const(op_), sm, nodes_[l]);
-					if (!static_cast<bool>(std::invoke(pred, t))) {
+					T t = atl::detail::invoke_algebra<T>(op_, sm, nodes_[l]);
+					if (!static_cast<bool>(std::invoke(pred, std::as_const(t)))) {
 						while (l < size_) {
 							l *= 2;
-							if (t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
+							if (t = atl::detail::invoke_algebra<T>(op_, sm, nodes_[l]); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), ++l;
 						}
 						return l - size_;
 					}
 					sm = std::move(t);
 				} else {
-					if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l])))) {
+					if (!static_cast<bool>(std::invoke(pred, static_cast<T const &>(atl::detail::invoke_algebra<T>(op_, sm, nodes_[l]))))) {
 						while (l < size_) {
 							l *= 2;
-							if (T t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
+							if (T t = atl::detail::invoke_algebra<T>(op_, sm, nodes_[l]); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), ++l;
 						}
 						return l - size_;
 					}
-					sm = std::invoke(std::as_const(op_), sm, nodes_[l]);
+					sm = atl::detail::invoke_algebra<T>(op_, sm, nodes_[l]);
 				}
 				++l;
 			} while (!std::has_single_bit(l));
@@ -212,7 +214,8 @@ namespace atl {
 		 * @brief Smallest `l` in `[0, r]` with `pred(fold(l, r))` true. Requires `pred`
 		 * monotone in `l` and `pred(identity)`. @pre `r <= size()` @complexity O(log n)
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) const {
 			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, identity_)));
 			if (r == 0) return 0;
@@ -222,24 +225,24 @@ namespace atl {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
 				if constexpr (reuse_ascent_fold) {
-					T t = std::invoke(std::as_const(op_), nodes_[r], sm);
-					if (!static_cast<bool>(std::invoke(pred, t))) {
+					T t = atl::detail::invoke_algebra<T>(op_, nodes_[r], sm);
+					if (!static_cast<bool>(std::invoke(pred, std::as_const(t)))) {
 						while (r < size_) {
 							r = 2 * r + 1;
-							if (t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
+							if (t = atl::detail::invoke_algebra<T>(op_, nodes_[r], sm); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), --r;
 						}
 						return r + 1 - size_;
 					}
 					sm = std::move(t);
 				} else {
-					if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm)))) {
+					if (!static_cast<bool>(std::invoke(pred, static_cast<T const &>(atl::detail::invoke_algebra<T>(op_, nodes_[r], sm))))) {
 						while (r < size_) {
 							r = 2 * r + 1;
-							if (T t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
+							if (T t = atl::detail::invoke_algebra<T>(op_, nodes_[r], sm); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), --r;
 						}
 						return r + 1 - size_;
 					}
-					sm = std::invoke(std::as_const(op_), nodes_[r], sm);
+					sm = atl::detail::invoke_algebra<T>(op_, nodes_[r], sm);
 				}
 			} while (!std::has_single_bit(r));
 			return 0;

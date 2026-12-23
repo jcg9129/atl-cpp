@@ -26,6 +26,7 @@ namespace atl {
 		concept persistent_signed_array =
 			std::copyable<Backing> && std::default_initializable<Backing> && requires(Backing const &b, Backing &mutable_backing, std::size_t i, std::size_t j) {
 				requires traits::is_signed_integral_v<persistent_dsu_value_t<Backing>>;
+				{ b[std::size_t(i)] };
 				{ b.size() } -> std::convertible_to<std::size_t>;
 				{ std::move(mutable_backing).set(i, persistent_dsu_value_t<Backing>()).set(j, persistent_dsu_value_t<Backing>()) } -> std::convertible_to<Backing>;
 			} && std::constructible_from<Backing, std::size_t, persistent_dsu_value_t<Backing>>;
@@ -78,14 +79,14 @@ namespace atl {
 		persistent_dsu(Backing data, std::size_t count) : parent_or_size_(std::move(data)), count_(count) {}
 
 		persistent_dsu unite_in(Backing data, std::size_t a, std::size_t b) const {
-			atl_assert(a < data.size() && b < data.size());
+			atl_assert(a < std::as_const(data).size() && b < std::as_const(data).size());
 			auto root_of = [&data](std::size_t x) {
-				while (data[x] >= 0) x = std::size_t(data[x]);
+				while (std::as_const(data)[std::size_t(x)] >= 0) x = std::size_t(std::as_const(data)[std::size_t(x)]);
 				return x;
 			};
 			std::size_t ra = root_of(a), rb = root_of(b);
 			if (ra == rb) return {std::move(data), count_};
-			value_type sa = -data[ra], sb = -data[rb];
+			value_type sa = value_type(-std::as_const(data)[std::size_t(ra)]), sb = value_type(-std::as_const(data)[std::size_t(rb)]);
 			if (sa < sb) std::swap(ra, rb), std::swap(sa, sb);
 
 			return {std::move(data).set(rb, value_type(ra)).set(ra, value_type(-(sa + sb))), count_ - 1};
@@ -154,7 +155,7 @@ namespace atl {
 		 */
 		[[nodiscard]] std::size_t find(std::size_t x) const {
 			atl_assert(x < parent_or_size_.size());
-			while (parent_or_size_[x] >= 0) x = std::size_t(parent_or_size_[x]);
+			while (parent_or_size_[std::size_t(x)] >= 0) x = std::size_t(parent_or_size_[std::size_t(x)]);
 			return x;
 		}
 

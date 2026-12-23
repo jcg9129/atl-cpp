@@ -31,8 +31,8 @@ elements and returns a result convertible to `T`. `value_type` is `T`;
 | `constexpr T fold(std::size_t l, std::size_t r) const` | ordered fold; identity when empty | O(log n), no allocation |
 | `constexpr T const& fold() const` | current whole-domain fold | O(1) |
 | `constexpr T const& at(std::size_t i) const` | stored value, or identity if untouched | O(log n), no allocation |
-| `template<std::predicate<T const&> Pred> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n) |
-| `template<std::predicate<T const&> Pred> constexpr std::size_t min_left(std::size_t r, Pred pred) const` | smallest accepted left endpoint | O(log n) |
+| `template<typename Pred> requires std::predicate<Pred&, T const&> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n) |
+| `template<typename Pred> requires std::predicate<Pred&, T const&> constexpr std::size_t min_left(std::size_t r, Pred pred) const` | smallest accepted left endpoint | O(log n) |
 | `constexpr std::size_t size() const noexcept`, `constexpr bool empty() const noexcept` | domain size and emptiness | O(1) |
 | `constexpr std::size_t node_count() const noexcept` | pool entries, including the null sentinel | O(1) |
 | `constexpr void reserve(std::size_t ops)` | capacity hint: current entries + `3*ops + 64` | O(current entries) if reallocated |

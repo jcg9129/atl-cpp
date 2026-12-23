@@ -152,7 +152,7 @@ state before attaching children, so its earlier tags or reversal do not affect
 the destination elements. If insertion's pull fails and the store provides
 `recover_pull`, recovery restores the destination and leaves the singleton's
 links zero. A callback should store its own search
-state; probes see each visited node once through the same lvalue.
+state; probes see each visited node once through the same lvalue. Node IDs passed to probes and visitors are fresh `uint32` values, so changing an argument cannot change the engine's traversal. Structural reads use the store's const accessors, and child sides are always `bool`.
 `ancestor_buffer` is scratch whose contents may be overwritten by engine calls.
 Every other engine operation supports constant evaluation when its store and
 callables do; constant-evaluated handle splays use a local vector.

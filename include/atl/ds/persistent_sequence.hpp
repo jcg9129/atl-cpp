@@ -7,6 +7,7 @@
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
+#include <functional>
 // treap_base.hpp and hash.hpp are unused since AVL balancing; kept so this header still provides what it did.
 #include <atl/utils/hash.hpp>
 #include <algorithm>
@@ -138,7 +139,7 @@ namespace atl {
 				nd.height = int32(h);
 				uint64 const total = 1 + uint64(l.size) + r.size;
 				nd.size = total > uint64(saturated) ? saturated : uint32(total);
-				if constexpr (has_op) nd.aggregate = op(op(l.aggregate, nd.value), r.aggregate);
+				if constexpr (has_op) nd.aggregate = atl::detail::invoke_algebra<T>(op, atl::detail::invoke_algebra<T>(op, l.aggregate, nd.value), r.aggregate);
 			}
 
 			void pull_into(node &nd) const { pull_into(nd, nodes[nd.left], nodes[nd.right]); }
@@ -156,9 +157,9 @@ namespace atl {
 				requires(has_tags && std::same_as<FArg, F>)
 			uint32 with_tag(uint32 t, FArg const &f) {
 				node nd = nodes[t];
-				nd.value = mapping(f, nd.value);
-				if constexpr (has_op) nd.aggregate = mapping(f, nd.aggregate);
-				nd.tag = compose(f, nd.tag);
+				nd.value = atl::detail::invoke_algebra<T>(mapping, f, nd.value);
+				if constexpr (has_op) nd.aggregate = atl::detail::invoke_algebra<T>(mapping, f, nd.aggregate);
+				nd.tag = atl::detail::invoke_algebra<F>(compose, f, nd.tag);
 				return nodes.make(std::move(nd));
 			}
 
@@ -202,14 +203,14 @@ namespace atl {
 			uint32 apply_range(uint32 t, uint32 l, uint32 r, FArg const &f, FArg const &acc, bool is_live) {
 				node nd = nodes[t];
 				if (is_live) {
-					nd.value = mapping(acc, nd.value);
-					if constexpr (has_op) nd.aggregate = mapping(acc, nd.aggregate);
-					nd.tag = compose(acc, nd.tag);
+					nd.value = atl::detail::invoke_algebra<T>(mapping, acc, nd.value);
+					if constexpr (has_op) nd.aggregate = atl::detail::invoke_algebra<T>(mapping, acc, nd.aggregate);
+					nd.tag = atl::detail::invoke_algebra<F>(compose, acc, nd.tag);
 				}
 				if (l == 0 && r == nd.size) {
-					nd.value = mapping(f, nd.value);
-					if constexpr (has_op) nd.aggregate = mapping(f, nd.aggregate);
-					nd.tag = compose(f, nd.tag);
+					nd.value = atl::detail::invoke_algebra<T>(mapping, f, nd.value);
+					if constexpr (has_op) nd.aggregate = atl::detail::invoke_algebra<T>(mapping, f, nd.aggregate);
+					nd.tag = atl::detail::invoke_algebra<F>(compose, f, nd.tag);
 					return nodes.make(std::move(nd));
 				}
 				F const down = nd.tag;
@@ -226,7 +227,7 @@ namespace atl {
 					nd.left = l < ls ? apply_range(nd.left, l, ls, f, down, is_down_live) : with_tag_if_live(nd.left, down, is_down_live);
 					nd.right = r > ls + 1 ? apply_range(nd.right, 0, r - ls - 1, f, down, is_down_live)
 										  : with_tag_if_live(nd.right, down, is_down_live);
-					nd.value = mapping(f, nd.value);
+					nd.value = atl::detail::invoke_algebra<T>(mapping, f, nd.value);
 				}
 				return store(std::move(nd));
 			}
@@ -292,9 +293,9 @@ namespace atl {
 					if (t == 0) return 0;
 					t = own(t);
 					node &nd = local(t).nd;
-					nd.value = owner.mapping(f, nd.value);
-					nd.aggregate = owner.mapping(f, nd.aggregate);
-					nd.tag = owner.compose(f, nd.tag);
+					nd.value = atl::detail::invoke_algebra<T>(owner.mapping, f, nd.value);
+					nd.aggregate = atl::detail::invoke_algebra<T>(owner.mapping, f, nd.aggregate);
+					nd.tag = atl::detail::invoke_algebra<F>(owner.compose, f, nd.tag);
 					return t;
 				}
 
@@ -627,14 +628,14 @@ namespace atl {
 			node const &nd = pool_->nodes[t];
 			if (l == 0 && r == nd.size) {
 				if constexpr (has_tags)
-					return pool_->mapping(acc..., nd.aggregate);
+					return atl::detail::invoke_algebra<T>(pool_->mapping, acc..., nd.aggregate);
 				else
 					return nd.aggregate;
 			}
 			uint32 const ls = pool_->nodes[nd.left].size;
 			auto const fold = [&](uint32 child, uint32 cl, uint32 cr) {
 				if constexpr (has_tags)
-					return fold_range(child, cl, cr, pool_->compose(acc..., nd.tag));
+					return fold_range(child, cl, cr, atl::detail::invoke_algebra<F>(pool_->compose, acc..., nd.tag));
 				else
 					return fold_range(child, cl, cr);
 			};
@@ -642,17 +643,17 @@ namespace atl {
 			if (l > ls) return fold(nd.right, l - ls - 1, r - ls - 1);
 			auto value_of = [&] {
 				if constexpr (has_tags)
-					return pool_->mapping(acc..., nd.value);
+					return atl::detail::invoke_algebra<T>(pool_->mapping, acc..., nd.value);
 				else
 					return nd.value;
 			};
 			if (l == ls) {
 				T v = value_of();
-				return r > ls + 1 ? pool_->op(std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
+				return r > ls + 1 ? atl::detail::invoke_algebra<T>(pool_->op, std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
 			}
 			T left_part = fold(nd.left, l, ls);
-			T v = pool_->op(std::move(left_part), value_of());
-			return r > ls + 1 ? pool_->op(std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
+			T v = atl::detail::invoke_algebra<T>(pool_->op, std::move(left_part), value_of());
+			return r > ls + 1 ? atl::detail::invoke_algebra<T>(pool_->op, std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
 		}
 
 	public:
@@ -829,11 +830,11 @@ namespace atl {
 				uint32 const ls = pool_->nodes[nd.left].size;
 				if (k == ls) {
 					if constexpr (has_tags)
-						return pool_->mapping(acc, nd.value);
+						return atl::detail::invoke_algebra<T>(pool_->mapping, acc, nd.value);
 					else
 						return nd.value;
 				}
-				if constexpr (has_tags) acc = pool_->compose(acc, nd.tag);
+				if constexpr (has_tags) acc = atl::detail::invoke_algebra<F>(pool_->compose, acc, nd.tag);
 				if (k < ls)
 					t = nd.left;
 				else
@@ -993,7 +994,7 @@ namespace atl {
 			for (;;) {
 				for (; t != 0; t = pool_->nodes[t].left) {
 					stack.push_back({t, acc});
-					if constexpr (has_tags) acc = pool_->compose(acc, pool_->nodes[t].tag);
+					if constexpr (has_tags) acc = atl::detail::invoke_algebra<F>(pool_->compose, acc, pool_->nodes[t].tag);
 				}
 				if (stack.empty()) return;
 				frame const top = stack.back();
@@ -1001,11 +1002,11 @@ namespace atl {
 				node const &nd = pool_->nodes[top.t];
 				t = nd.right;
 				if constexpr (has_tags) {
-					acc = pool_->compose(top.acc, nd.tag);
-					T const value = pool_->mapping(top.acc, nd.value);
-					visit(value);
+					acc = atl::detail::invoke_algebra<F>(pool_->compose, top.acc, nd.tag);
+					T const value = atl::detail::invoke_algebra<T>(pool_->mapping, top.acc, nd.value);
+					std::invoke(visit, value);
 				} else {
-					visit(nd.value);
+					std::invoke(visit, nd.value);
 				}
 			}
 		}
