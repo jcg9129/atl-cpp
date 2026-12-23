@@ -659,7 +659,7 @@ namespace atl {
 			uint32 build_tree(It it, Se last) {
 				std::vector<uint32> ids;
 				if constexpr (std::sized_sentinel_for<Se, It>) ids.reserve(std::size_t(last - it));
-				for (; it != last; ++it) ids.push_back(pool_->make(static_cast<T>(forward_element<Source>(*it))));
+				for (; it != last; ++it) ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(*it))));
 				return Engine::build_balanced(*pool_, ids);
 			}
 
@@ -999,7 +999,7 @@ namespace atl {
 			[[nodiscard]] std::size_t max_right(std::size_t l, Pred pred)
 				requires(has_op)
 			{
-				atl_assert(pool_ && l <= size() && std::invoke(pred, std::as_const(pool_->element_identity)));
+				atl_assert(pool_ && l <= size() && static_cast<bool>(std::invoke(pred, std::as_const(pool_->element_identity))));
 				if (l == size()) return l;
 				pool &p = *pool_;
 				uint32 lower = 0, rest = root_;

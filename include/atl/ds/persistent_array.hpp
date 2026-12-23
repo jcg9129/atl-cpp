@@ -81,7 +81,7 @@ namespace atl {
 				while (it != last) {
 					std::array<T, Radix> cell{};
 					std::size_t count = 0;
-					for (; count < Radix && it != last; ++count, ++it)
+					for (; count < Radix && static_cast<bool>(it != last); static_cast<void>(++count), ++it)
 						cell[count] = static_cast<T>(detail::forward_element<Range>(*it));
 					below.push_back(leaves.make(std::invoke(make_leaf, std::move(cell))));
 				}
@@ -323,7 +323,7 @@ namespace atl {
 
 			/** @brief Point to the current element. @pre This iterator is dereferenceable.
 			 * @note Not constexpr (iterator operations use runtime pool access). */
-			[[nodiscard]] pointer operator->() const { return &**this; }
+			[[nodiscard]] pointer operator->() const { return std::addressof(**this); }
 
 			/** @brief Advance one position. @pre This iterator precedes end().
 			 * @note Not constexpr (iterator operations use runtime pool access). */

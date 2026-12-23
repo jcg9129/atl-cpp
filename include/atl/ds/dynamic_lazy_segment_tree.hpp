@@ -342,7 +342,7 @@ namespace atl {
 		 */
 		template<std::predicate<Value const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
-			atl_assert(l <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			if (l == n_) return n_;
 			Value sm = element_identity_;
 			return max_right_descend(root_, 0, n_, l, tag_identity_, sm, pred);

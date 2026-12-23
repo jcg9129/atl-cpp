@@ -127,7 +127,7 @@ namespace atl {
 			if (nd.is_pending) {
 				if (nd.pos < l) return npos;
 				T t = std::invoke(std::as_const(op_), sm, nd.aggregate);
-				if (!std::invoke(pred, t)) return nd.pos;
+				if (!static_cast<bool>(std::invoke(pred, t))) return nd.pos;
 				sm = std::move(t);
 				return npos;
 			}
@@ -158,7 +158,7 @@ namespace atl {
 			if (nd.is_pending) {
 				if (nd.pos >= r) return 0;
 				T t = std::invoke(std::as_const(op_), nd.aggregate, sm);
-				if (!std::invoke(pred, t)) return nd.pos + 1;
+				if (!static_cast<bool>(std::invoke(pred, t))) return nd.pos + 1;
 				sm = std::move(t);
 				return 0;
 			}
@@ -291,7 +291,7 @@ namespace atl {
 		 */
 		template<std::predicate<T const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
-			atl_assert(l <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			T sm = element_identity_;
 			std::size_t const b = max_right_descend(root_, 0, n_, l, sm, pred);
 			return b == npos ? n_ : b;
@@ -304,7 +304,7 @@ namespace atl {
 		 */
 		template<std::predicate<T const &> Pred>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) const {
-			atl_assert(r <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			T sm = element_identity_;
 			return min_left_descend(root_, 0, n_, r, sm, pred);
 		}

@@ -458,7 +458,7 @@ namespace atl {
 				}
 				if constexpr (has_tags) {
 					if constexpr (std::equality_comparable<Tag>)
-						if (px.spine_tag == tag_identity && px.light_tag == tag_identity) return;
+						if (static_cast<bool>(px.spine_tag == tag_identity) && static_cast<bool>(px.light_tag == tag_identity)) return;
 					if (lx.child[0] != 0) capply(lx.child[0], px.spine_tag, px.light_tag);
 					if (lx.child[1] != 0) capply(lx.child[1], px.spine_tag, px.light_tag);
 					if (lx.mid != 0) rapply(lx.mid, px.light_tag);
@@ -672,9 +672,9 @@ namespace atl {
 			/** @brief The compress node of edge @p e (edge tier). */
 			[[nodiscard]] constexpr uint32 edge_node(uint32 e) const { return n_ + 1 + e; }
 
-			[[nodiscard]] constexpr compress_view cview() { return compress_view{&pool_}; }
+			[[nodiscard]] constexpr compress_view cview() { return compress_view{std::addressof(pool_)}; }
 
-			[[nodiscard]] constexpr rake_view rview() { return rake_view{&pool_}; }
+			[[nodiscard]] constexpr rake_view rview() { return rake_view{std::addressof(pool_)}; }
 
 			/** @brief After a splay made @p x its compress tree's root: the holding rake node points at it. */
 			constexpr void repoint_compress(uint32 x) {
@@ -1243,10 +1243,10 @@ namespace atl {
 
 			/** @brief A generator handing out the elements of @p values in order (forwarded per the library rule). */
 			template<std::ranges::input_range R>
-				requires std::constructible_from<Value, forwarded_element_t<R>>
+				requires std::constructible_from<Value, atl::detail::forwarded_element_t<R>>
 			static constexpr auto values_source(std::remove_reference_t<R> &values) {
 				return [it = std::ranges::begin(values)]() mutable -> Value {
-					Value value(forward_element<R>(*it));
+					Value value(atl::detail::forward_element<R>(*it));
 					++it;
 					return value;
 				};
@@ -1410,7 +1410,7 @@ namespace atl {
 			 * @complexity O(n)
 			 */
 			template<std::ranges::sized_range R>
-				requires(!has_tags && !has_reverse_callable && std::constructible_from<Value, forwarded_element_t<R>>)
+				requires(!has_tags && !has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress = {}, std::type_identity_t<Rake> rake = {},
 									std::type_identity_t<AddVertex> add_vertex = {}, std::type_identity_t<AddEdge> add_edge = {})
@@ -1421,7 +1421,7 @@ namespace atl {
 
 			/** @copydoc top_tree_impl(R &&, std::type_identity_t<Path>, std::type_identity_t<Point>, std::type_identity_t<Compress>, std::type_identity_t<Rake>, std::type_identity_t<AddVertex>, std::type_identity_t<AddEdge>) */
 			template<std::ranges::sized_range R>
-				requires(!has_tags && has_reverse_callable && std::constructible_from<Value, forwarded_element_t<R>>)
+				requires(!has_tags && has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
@@ -1433,7 +1433,7 @@ namespace atl {
 
 			/** @brief One vertex per element of @p values, with the lazy tier. @complexity O(n) */
 			template<std::ranges::sized_range R>
-				requires(has_tags && !has_reverse_callable && std::constructible_from<Value, forwarded_element_t<R>>)
+				requires(has_tags && !has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
@@ -1449,7 +1449,7 @@ namespace atl {
 
 			/** @brief One vertex per element of @p values, lazy tier with a callable `reverse`. @complexity O(n) */
 			template<std::ranges::sized_range R>
-				requires(has_tags && has_reverse_callable && std::constructible_from<Value, forwarded_element_t<R>>)
+				requires(has_tags && has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
@@ -1484,7 +1484,7 @@ namespace atl {
 			/** @brief A ready-made set over the vertex values @p values. @complexity O(n) */
 			template<std::ranges::sized_range R>
 				requires top_clusters::is_ready_made<Path> && (!has_edge_values)
-					  && std::constructible_from<Value, forwarded_element_t<R>> && std::default_initializable<Compress>
+					  && std::constructible_from<Value, atl::detail::forwarded_element_t<R>> && std::default_initializable<Compress>
 					  && std::default_initializable<Rake> && std::default_initializable<AddVertex>
 					  && std::default_initializable<AddEdge> && std::default_initializable<reverse_slot>
 					  && std::default_initializable<tag_type> && std::default_initializable<mapping_slot>

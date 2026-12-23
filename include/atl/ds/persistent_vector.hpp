@@ -740,8 +740,8 @@ namespace atl {
 				std::size_t height = (std::max)(a.height, b.height);
 				partial_node const left_partial{0, prefix ? (a.height ? branches[a.root].count : leaves[a.root].count) : 0};
 				partial_node const right_partial{0, suffix ? (b.height ? branches[b.root].count : leaves[b.root].count) : 0};
-				fringe const left{{&a.root, prefix ? 1u : 0u}, a.height, a.size - prefix, left_partial.width, true, a.size, {&left_partial, prefix && left_partial.width < Radix ? 1u : 0u}};
-				fringe const right{{&b.root, suffix ? 1u : 0u}, b.height, b.size - suffix, right_partial.width, true, b.size, {&right_partial, suffix && right_partial.width < Radix ? 1u : 0u}};
+				fringe const left{{&a.root, prefix ? 1u : 0u}, a.height, a.size - prefix, left_partial.width, true, a.size, {std::addressof(left_partial), prefix && left_partial.width < Radix ? 1u : 0u}};
+				fringe const right{{&b.root, suffix ? 1u : 0u}, b.height, b.size - suffix, right_partial.width, true, b.size, {std::addressof(right_partial), suffix && right_partial.width < Radix ? 1u : 0u}};
 				// Appending one full leaf cannot reduce any level's node
 				// count. Only the final spacing nodes can conflict with a
 				// new partial, and the leaf itself stays shared.
@@ -1372,12 +1372,12 @@ namespace atl {
 				std::vector<uint32> below;
 				for (uint32 done = 0; done < trie_n;) {
 					uint32 id = new_leaf();
-					for (std::size_t j = 0; j < Radix; ++j, ++it, ++done)
+					for (std::size_t j = 0; j < Radix; static_cast<void>(++j), static_cast<void>(++it), ++done)
 						leaves[id].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
 					below.push_back(id);
 				}
 				uint32 tail = new_leaf();
-				for (uint32 j = 0; j < ts; ++j, ++it) leaves[tail].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
+				for (uint32 j = 0; j < ts; static_cast<void>(++j), ++it) leaves[tail].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
 				while (below.size() > 1) {
 					std::vector<uint32> parents;
 					for (std::size_t i = 0; i < below.size(); i += Radix) {

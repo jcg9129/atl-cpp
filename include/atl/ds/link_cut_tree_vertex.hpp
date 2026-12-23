@@ -816,11 +816,11 @@ namespace atl {
 
 			/** @brief One isolated vertex per element of @p values. */
 			template<std::ranges::sized_range R>
-				requires std::constructible_from<Value, forwarded_element_t<R>>
+				requires std::constructible_from<Value, atl::detail::forwarded_element_t<R>>
 			constexpr void init_values(R &&values, value_type const &identity, tag_type const &tag_identity) {
 				init(std::ranges::size(values), identity, tag_identity);
 				uint32 x = 1;
-				for (auto &&v : values) s_.assign_value(x++, static_cast<Value>(forward_element<R>(v)));
+				for (auto &&v : values) s_.assign_value(x++, static_cast<Value>(atl::detail::forward_element<R>(v)));
 			}
 
 			/**

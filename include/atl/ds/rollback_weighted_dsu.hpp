@@ -89,7 +89,7 @@ namespace atl {
 			if constexpr (is_interleaved)
 				nodes_[x] = node{parent_or_size, std::move(w)};
 			else
-				nodes_.parent_or_size[x] = parent_or_size, nodes_.weight[x] = std::move(w);
+				static_cast<void>(nodes_.parent_or_size[x] = parent_or_size), nodes_.weight[x] = std::move(w);
 		}
 
 		constexpr std::size_t storage_size() const noexcept {

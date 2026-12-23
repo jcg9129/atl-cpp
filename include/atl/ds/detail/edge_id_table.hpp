@@ -1,5 +1,6 @@
 #pragma once
 #include <atl/ds/detail/move_reset.hpp>
+#include <memory>
 
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -142,14 +143,14 @@ namespace atl::detail {
 		[[nodiscard]] constexpr Value const *entry_value(uint64 key) const noexcept {
 			if (slots_.empty()) return nullptr;
 			std::size_t const i = locate(key);
-			return occupancy_.test(slots_[i], i) ? &slots_[i].value : nullptr;
+			return occupancy_.test(slots_[i], i) ? std::addressof(slots_[i].value) : nullptr;
 		}
 
 		/** @brief Mutable value, or null when absent. Invalidated by growth or erasure. */
 		[[nodiscard]] constexpr Value *entry_value(uint64 key) noexcept {
 			if (slots_.empty()) return nullptr;
 			std::size_t const i = locate(key);
-			return occupancy_.test(slots_[i], i) ? &slots_[i].value : nullptr;
+			return occupancy_.test(slots_[i], i) ? std::addressof(slots_[i].value) : nullptr;
 		}
 
 		/** @brief Insert a pair, retaining the value of an existing key. */

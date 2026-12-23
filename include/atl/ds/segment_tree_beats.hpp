@@ -35,7 +35,7 @@ namespace atl {
 		template<integral T>
 		[[nodiscard]] constexpr T beats_add(T a, T b) noexcept {
 			T result{};
-			atl_assert(!add_overflows(a, b, result));
+			atl_assert(!atl::detail::add_overflows(a, b, result));
 			return T(a + b);
 		}
 
@@ -43,7 +43,7 @@ namespace atl {
 		template<integral T>
 		[[nodiscard]] constexpr T beats_sub(T a, T b) noexcept {
 			T result{};
-			atl_assert(!sub_overflows(a, b, result));
+			atl_assert(!atl::detail::sub_overflows(a, b, result));
 			return T(a - b);
 		}
 
@@ -51,7 +51,7 @@ namespace atl {
 		template<integral T>
 		[[nodiscard]] constexpr T beats_mul(T a, T b) noexcept {
 			T result{};
-			atl_assert(!mul_overflows(a, b, result));
+			atl_assert(!atl::detail::mul_overflows(a, b, result));
 			return T(a * b);
 		}
 
@@ -62,7 +62,7 @@ namespace atl {
 		 */
 		template<signed_integral T>
 		[[nodiscard]] constexpr T beats_shift_value(T value, T delta) noexcept {
-			T const r = beats_add(value, delta);
+			T const r = atl::detail::beats_add(value, delta);
 			atl_assert((std::numeric_limits<T>::lowest)() < r && r < (std::numeric_limits<T>::max)());
 			return r;
 		}
@@ -78,7 +78,7 @@ namespace atl {
 			constexpr T lowest = (std::numeric_limits<T>::lowest)(), highest = (std::numeric_limits<T>::max)();
 			if (bound == lowest || bound == highest) return bound;
 			T result{};
-			if (add_overflows(bound, delta, result)) return delta > 0 ? highest : lowest;
+			if (atl::detail::add_overflows(bound, delta, result)) return delta > 0 ? highest : lowest;
 			return result;
 		}
 
@@ -390,18 +390,18 @@ namespace atl {
 			[[nodiscard]] constexpr extremes<Element, Sum> operator()(extremes<Element, Sum> const &a, extremes<Element, Sum> const &b) const noexcept {
 				extremes<Element, Sum> r;
 				if (a.max > b.max) {
-					r.max = a.max, r.max_count = a.max_count, r.second_max = (std::max)(a.second_max, b.max);
+					static_cast<void>(r.max = a.max), static_cast<void>(r.max_count = a.max_count), r.second_max = (std::max)(a.second_max, b.max);
 				} else if (a.max < b.max) {
-					r.max = b.max, r.max_count = b.max_count, r.second_max = (std::max)(a.max, b.second_max);
+					static_cast<void>(r.max = b.max), static_cast<void>(r.max_count = b.max_count), r.second_max = (std::max)(a.max, b.second_max);
 				} else {
-					r.max = a.max, r.max_count = a.max_count + b.max_count, r.second_max = (std::max)(a.second_max, b.second_max);
+					static_cast<void>(r.max = a.max), static_cast<void>(r.max_count = a.max_count + b.max_count), r.second_max = (std::max)(a.second_max, b.second_max);
 				}
 				if (a.min < b.min) {
-					r.min = a.min, r.min_count = a.min_count, r.second_min = (std::min)(a.second_min, b.min);
+					static_cast<void>(r.min = a.min), static_cast<void>(r.min_count = a.min_count), r.second_min = (std::min)(a.second_min, b.min);
 				} else if (a.min > b.min) {
-					r.min = b.min, r.min_count = b.min_count, r.second_min = (std::min)(a.min, b.second_min);
+					static_cast<void>(r.min = b.min), static_cast<void>(r.min_count = b.min_count), r.second_min = (std::min)(a.min, b.second_min);
 				} else {
-					r.min = a.min, r.min_count = a.min_count + b.min_count, r.second_min = (std::min)(a.second_min, b.second_min);
+					static_cast<void>(r.min = a.min), static_cast<void>(r.min_count = a.min_count + b.min_count), r.second_min = (std::min)(a.second_min, b.second_min);
 				}
 				r.sum = detail::beats_add(a.sum, b.sum);
 				r.width = a.width + b.width;
@@ -482,7 +482,7 @@ namespace atl {
 			/** @brief Assign on the modulo summary; never fails. */
 			template<integral Element, integral Sum>
 			constexpr bool operator()(assign<Element> const &f, mod_sum<Element, Sum> &s) const noexcept {
-				if (f.has_value && s.width != 0) s.sum = detail::beats_mul(Sum(f.value), Sum(s.width)), s.max = s.min = f.value;
+				if (f.has_value && s.width != 0) static_cast<void>(s.sum = detail::beats_mul(Sum(f.value), Sum(s.width))), s.max = s.min = f.value;
 				return true;
 			}
 
@@ -1005,18 +1005,18 @@ namespace atl {
 		 */
 		template<std::predicate<Value const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) {
-			atl_assert(l <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			if (l == n_) return n_;
 			l += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down(l >> i);
 			Value sm = element_identity_;
 			do {
 				while (l % 2 == 0) l >>= 1;
-				if (!std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l]))) {
+				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l])))) {
 					while (l < size_) {
 						push_down(l);
 						l *= 2;
-						if (Value t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) sm = std::move(t), ++l;
+						if (Value t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
 					}
 					return l - size_;
 				}
@@ -1033,7 +1033,7 @@ namespace atl {
 		 */
 		template<std::predicate<Value const &> Pred>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) {
-			atl_assert(r <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			if (r == 0) return 0;
 			r += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down((r - 1) >> i);
@@ -1041,11 +1041,11 @@ namespace atl {
 			do {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
-				if (!std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm))) {
+				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm)))) {
 					while (r < size_) {
 						push_down(r);
 						r = 2 * r + 1;
-						if (Value t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) sm = std::move(t), --r;
+						if (Value t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
 					}
 					return r + 1 - size_;
 				}
@@ -1317,18 +1317,18 @@ namespace atl {
 			node &s = nodes_[k];
 			node const &a = nodes_[2 * k], &b = nodes_[2 * k + 1];
 			if (a.max > b.max) {
-				s.max = a.max, s.max_count = a.max_count, s.second_max = (std::max)(a.second_max, b.max);
+				static_cast<void>(s.max = a.max), static_cast<void>(s.max_count = a.max_count), s.second_max = (std::max)(a.second_max, b.max);
 			} else if (a.max < b.max) {
-				s.max = b.max, s.max_count = b.max_count, s.second_max = (std::max)(a.max, b.second_max);
+				static_cast<void>(s.max = b.max), static_cast<void>(s.max_count = b.max_count), s.second_max = (std::max)(a.max, b.second_max);
 			} else {
-				s.max = a.max, s.max_count = a.max_count + b.max_count, s.second_max = (std::max)(a.second_max, b.second_max);
+				static_cast<void>(s.max = a.max), static_cast<void>(s.max_count = a.max_count + b.max_count), s.second_max = (std::max)(a.second_max, b.second_max);
 			}
 			if (a.min < b.min) {
-				s.min = a.min, s.min_count = a.min_count, s.second_min = (std::min)(a.second_min, b.min);
+				static_cast<void>(s.min = a.min), static_cast<void>(s.min_count = a.min_count), s.second_min = (std::min)(a.second_min, b.min);
 			} else if (a.min > b.min) {
-				s.min = b.min, s.min_count = b.min_count, s.second_min = (std::min)(a.min, b.second_min);
+				static_cast<void>(s.min = b.min), static_cast<void>(s.min_count = b.min_count), s.second_min = (std::min)(a.min, b.second_min);
 			} else {
-				s.min = a.min, s.min_count = a.min_count + b.min_count, s.second_min = (std::min)(a.second_min, b.second_min);
+				static_cast<void>(s.min = a.min), static_cast<void>(s.min_count = a.min_count + b.min_count), s.second_min = (std::min)(a.second_min, b.second_min);
 			}
 			s.sum = detail::beats_add(a.sum, b.sum);
 			s.width = a.width + b.width;
@@ -1338,7 +1338,7 @@ namespace atl {
 		constexpr void flatten(std::size_t k, Element x) {
 			node &s = nodes_[k];
 			s.max = s.min = x;
-			s.second_max = lowest, s.second_min = highest;
+			static_cast<void>(s.second_max = lowest), s.second_min = highest;
 			s.max_count = s.min_count = s.width;
 			s.sum = detail::beats_mul(Sum(x), Sum(s.width));
 			if (k < size_) adds_[k] = 0;
@@ -1555,7 +1555,7 @@ namespace atl {
 		 */
 		template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) {
-			atl_assert(l <= n_ && std::invoke(pred, node::identity()));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, node::identity())));
 			if (l == n_) return n_;
 			l += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down(l >> i);
@@ -1563,11 +1563,11 @@ namespace atl {
 			do {
 				while (l % 2 == 0) l >>= 1;
 				node const whole = beats::merge{}(sm, nodes_[l]);
-				if (!std::invoke(pred, whole)) {
+				if (!static_cast<bool>(std::invoke(pred, whole))) {
 					while (l < size_) {
 						push_down(l);
 						l *= 2;
-						if (node const t = beats::merge{}(sm, nodes_[l]); std::invoke(pred, t)) sm = t, ++l;
+						if (node const t = beats::merge{}(sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = t), ++l;
 					}
 					return l - size_;
 				}
@@ -1585,7 +1585,7 @@ namespace atl {
 		 */
 		template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) {
-			atl_assert(r <= n_ && std::invoke(pred, node::identity()));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, node::identity())));
 			if (r == 0) return 0;
 			r += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down((r - 1) >> i);
@@ -1594,11 +1594,11 @@ namespace atl {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
 				node const whole = beats::merge{}(nodes_[r], sm);
-				if (!std::invoke(pred, whole)) {
+				if (!static_cast<bool>(std::invoke(pred, whole))) {
 					while (r < size_) {
 						push_down(r);
 						r = 2 * r + 1;
-						if (node const t = beats::merge{}(nodes_[r], sm); std::invoke(pred, t)) sm = t, --r;
+						if (node const t = beats::merge{}(nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = t), --r;
 					}
 					return r + 1 - size_;
 				}

@@ -95,7 +95,7 @@ namespace atl {
 			 * @complexity O(n)
 			 */
 			template<std::ranges::sized_range R>
-				requires std::constructible_from<Value, forwarded_element_t<R>>
+				requires std::constructible_from<Value, atl::detail::forwarded_element_t<R>>
 			constexpr subtree_link_cut_tree_impl(R &&values, std::type_identity_t<Value> identity, Op op = Op{},
 												 Inverse inverse = Inverse{})
 				: base(std::forward<R>(values), std::move(identity), std::move(op), std::move(inverse)) {}

@@ -854,7 +854,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		[[nodiscard]] V const *find(Lookup const &k) const {
 			auto const at = locate(as_lookup(k));
-			return at.id != 0 ? &node(at.id).value(at.pos) : nullptr;
+			return at.id != 0 ? std::addressof(node(at.id).value(at.pos)) : nullptr;
 		}
 
 		/** @brief Mapped value. @pre contains(k). */

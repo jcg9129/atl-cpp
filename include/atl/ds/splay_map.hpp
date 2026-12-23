@@ -733,7 +733,7 @@ namespace atl {
 			 *        duplicates: the nodes in order, linked perfectly balanced.
 			 */
 			template<std::ranges::input_range R>
-				requires(has_value ? key_value_entry<forwarded_element_t<R>, Key, slot<Value>> : std::convertible_to<forwarded_element_t<R>, Key>)
+				requires(has_value ? key_value_entry<atl::detail::forwarded_element_t<R>, Key, slot<Value>> : std::convertible_to<atl::detail::forwarded_element_t<R>, Key>)
 			void build_sorted(R &&entries) {
 				pool &p = *pool_;
 				std::vector<uint32> ids;
@@ -742,7 +742,7 @@ namespace atl {
 					ids.reserve(std::ranges::size(entries));
 				}
 				for (auto &&e : entries) {
-					auto &&element = forward_element<R>(std::forward<decltype(e)>(e));
+					auto &&element = atl::detail::forward_element<R>(std::forward<decltype(e)>(e));
 					uint32 id;
 					if constexpr (has_value)
 						id = p.make(Key(std::get<0>(std::forward<decltype(element)>(element))),
@@ -796,8 +796,8 @@ namespace atl {
 			 */
 			template<std::ranges::input_range R>
 				requires(!has_op
-						 && (has_value ? key_value_entry<forwarded_element_t<R>, Key, slot<Value>>
-									   : std::convertible_to<forwarded_element_t<R>, Key>))
+						 && (has_value ? key_value_entry<atl::detail::forwarded_element_t<R>, Key, slot<Value>>
+									   : std::convertible_to<atl::detail::forwarded_element_t<R>, Key>))
 			splay_map_impl(sorted_unique_t, R &&entries, Compare comp = {}) : splay_map_impl(detail::move_or_copy(comp)) {
 				build_sorted(std::forward<R>(entries));
 			}
@@ -809,8 +809,8 @@ namespace atl {
 			 */
 			template<std::ranges::input_range R, typename OpArg = Op>
 				requires(has_op && std::same_as<OpArg, Op>
-						 && (has_value ? key_value_entry<forwarded_element_t<R>, Key, slot<Value>>
-									   : std::convertible_to<forwarded_element_t<R>, Key>))
+						 && (has_value ? key_value_entry<atl::detail::forwarded_element_t<R>, Key, slot<Value>>
+									   : std::convertible_to<atl::detail::forwarded_element_t<R>, Key>))
 			splay_map_impl(sorted_unique_t, R &&entries, fold_type identity, std::type_identity_t<OpArg> op, Compare comp = {})
 				: splay_map_impl(std::move(identity), detail::move_or_copy(op), detail::move_or_copy(comp)) {
 				build_sorted(std::forward<R>(entries));
@@ -966,7 +966,7 @@ namespace atl {
 			[[nodiscard]] V const *find(Lookup const &k) {
 				if (!pool_) return nullptr;
 				uint32 const hit = splay_exact(as_lookup(k));
-				return hit != 0 ? &pool_->value(hit) : nullptr;
+				return hit != 0 ? std::addressof(pool_->value(hit)) : nullptr;
 			}
 
 			/** @brief Remove @p k; returns true if it was present. @complexity amortized O(log n) @note Not constexpr (uses a shared_ptr node pool). */

@@ -79,9 +79,9 @@ namespace atl::detail {
 			Value aggregate = [&]() -> Value {
 				if (entries_.empty()) return value;
 				if constexpr (IsFront)
-					return aggregate_combine(operation, value, entries_.back().aggregate);
+					return atl::detail::aggregate_combine(operation, value, entries_.back().aggregate);
 				else
-					return aggregate_combine(operation, entries_.back().aggregate, value);
+					return atl::detail::aggregate_combine(operation, entries_.back().aggregate, value);
 			}();
 			entries_.push_back({std::move(value), std::move(aggregate)});
 		}

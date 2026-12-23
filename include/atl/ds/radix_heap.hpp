@@ -178,7 +178,7 @@ namespace atl {
 					auto i = first_bucket();
 					last_ = minimum_[i];
 					for (auto &e : buckets_[i]) {
-						if (!std::invoke(accepts, std::as_const(e))) {
+						if (!static_cast<bool>(std::invoke(accepts, std::as_const(e)))) {
 							--size_;
 							continue;
 						}

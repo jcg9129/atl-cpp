@@ -144,7 +144,7 @@ namespace atl {
 				for (std::size_t k = std::countr_zero(mask); k != block_size; k = std::countr_zero(mask)) {
 					// pop only STRICTLY greater elements: equal ones stay, so the
 					// leftmost of a run of minima is the one every query reports
-					if (!comp_(data_[i], data_[i - k])) break;
+					if (!static_cast<bool>(comp_(data_[i], data_[i - k]))) break;
 					atl_assert((mask >> k) & 1);
 					mask ^= uint64(1) << k;
 					atl_assert(((mask >> k) & 1) == 0);

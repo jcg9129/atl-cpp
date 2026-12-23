@@ -56,5 +56,5 @@ namespace atl::detail {
 	 *        as `R &&` — what a constraint on a range constructor should check.
 	 */
 	template<std::ranges::range R>
-	using forwarded_element_t = decltype(forward_element<R>(std::declval<std::ranges::range_reference_t<R>>()));
+	using forwarded_element_t = decltype(atl::detail::forward_element<R>(std::declval<std::ranges::range_reference_t<R>>()));
 }

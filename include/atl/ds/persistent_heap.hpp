@@ -159,7 +159,7 @@ namespace atl {
 			 *        binary tree and sift values down by holes, in O(n); 0 if empty.
 			 */
 			template<std::ranges::input_range R>
-				requires std::convertible_to<forwarded_element_t<R>, T>
+				requires std::convertible_to<atl::detail::forwarded_element_t<R>, T>
 			constexpr uint32 heapify(R &&values) {
 				ensure_sentinel();
 				uint32 const base = node_count();
@@ -169,7 +169,7 @@ namespace atl {
 				}
 				for (auto &&v : values) {
 					atl_assert(nodes.size() + 1 < (std::numeric_limits<uint32>::max)());
-					nodes.make(node{static_cast<T>(forward_element<R>(std::forward<decltype(v)>(v))), {0, 0}});
+					nodes.make(node{static_cast<T>(atl::detail::forward_element<R>(std::forward<decltype(v)>(v))), {0, 0}});
 				}
 				uint32 const count = node_count() - base;
 				if (count == 0) return 0;
@@ -186,8 +186,8 @@ namespace atl {
 						uint32 child = nodes[hole].child[0];
 						if (child == 0) break;
 						uint32 const other = nodes[hole].child[1];
-						if (other != 0 && comp(nodes[child].value, nodes[other].value)) child = other;
-						if (!comp(held, nodes[child].value)) break;
+						if (other != 0 && static_cast<bool>(comp(nodes[child].value, nodes[other].value))) child = other;
+						if (!static_cast<bool>(comp(held, nodes[child].value))) break;
 						nodes[hole].value = std::move(nodes[child].value);
 						hole = child;
 					}
@@ -198,7 +198,7 @@ namespace atl {
 
 			/** @brief `heapify(values)` melded into the heap rooted at `root`. */
 			template<std::ranges::input_range R>
-				requires std::convertible_to<forwarded_element_t<R>, T>
+				requires std::convertible_to<atl::detail::forwarded_element_t<R>, T>
 			constexpr uint32 meld_values(uint32 root, R &&values) {
 				uint32 const fresh = node_count();
 				uint32 const built = heapify(std::forward<R>(values));
