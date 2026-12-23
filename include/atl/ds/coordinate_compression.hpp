@@ -49,7 +49,7 @@ namespace atl {
 			std::size_t const m = universe.size();
 			for (auto const &x : queries) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
-				while (j < m && comp(universe[j], x)) ++j;
+				while (j < m && static_cast<bool>(comp(universe[j], x))) ++j;
 				out.push_back(uint32(j));
 			}
 		}
@@ -94,7 +94,7 @@ namespace atl {
 			std::size_t j = 0;
 			std::size_t const m = universe.size();
 			for (auto const &[x, position] : keyed) {
-				while (j < m && comp(universe[j], x)) ++j;
+				while (j < m && static_cast<bool>(comp(universe[j], x))) ++j;
 				out[offset + position] = uint32(j);
 			}
 		}
@@ -115,7 +115,7 @@ namespace atl {
 		constexpr void ranks_by_sorted_merge(std::vector<Value> const &universe, Compare &comp, R &&queries,
 											 std::vector<uint32> &out) {
 			atl_assert(out.empty());
-			ranks_by_sorted_merge_suffix(universe, comp, std::forward<R>(queries), out);
+			atl::detail::ranks_by_sorted_merge_suffix(universe, comp, std::forward<R>(queries), out);
 		}
 
 		/**
@@ -126,10 +126,10 @@ namespace atl {
 		 * not assignable) would otherwise become the stored type and fail `std::movable`.
 		 */
 		template<std::ranges::input_range R, typename Proj>
-			requires std::invocable<Proj &, forwarded_element_t<R>>
+			requires std::invocable<Proj &, atl::detail::forwarded_element_t<R>>
 		using projected_value_t =
 			std::conditional_t<std::same_as<Proj, std::identity>, std::ranges::range_value_t<R>,
-							   std::remove_cvref_t<std::invoke_result_t<Proj &, forwarded_element_t<R>>>>;
+							   std::remove_cvref_t<std::invoke_result_t<Proj &, atl::detail::forwarded_element_t<R>>>>;
 	}
 
 	/**
@@ -217,7 +217,7 @@ namespace atl {
 			for (auto &&e : values) values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e)))));
 			std::ranges::sort(values_, std::reference_wrapper<Compare const>{comp_});
 			auto const dup =
-				std::ranges::unique(values_, [&](T const &a, T const &b) { return !comp_(a, b) && !comp_(b, a); });
+				std::ranges::unique(values_, [&](T const &a, T const &b) { return !static_cast<bool>(comp_(a, b)) && !static_cast<bool>(comp_(b, a)); });
 			values_.erase(dup.begin(), dup.end());
 		}
 
@@ -232,7 +232,7 @@ namespace atl {
 		constexpr coordinate_compression(sorted_unique_t, std::vector<T> universe, Compare comp = {})
 			requires std::is_constructible_v<Compare, Compare &&>
 			: values_(std::move(universe)), comp_(std::move(comp)) {
-			atl_assert(std::ranges::adjacent_find(values_, [&](T const &a, T const &b) { return !comp_(a, b); })
+			atl_assert(std::ranges::adjacent_find(values_, [&](T const &a, T const &b) { return !static_cast<bool>(comp_(a, b)); })
 					   == values_.end());
 		}
 
@@ -312,7 +312,7 @@ namespace atl {
 				for (; it != last; previous = it++) {
 					auto const &x = *it;
 					if (comp_(x, *previous)) break;
-					while (j < values_.size() && comp_(values_[j], x)) ++j;
+					while (j < values_.size() && static_cast<bool>(comp_(values_[j], x))) ++j;
 					out.push_back(uint32(j));
 				}
 				if (it == last) return out;
@@ -332,7 +332,7 @@ namespace atl {
 		/** @brief Whether @p x is in the universe. @complexity O(log n) */
 		[[nodiscard]] constexpr bool contains(T const &x) const {
 			auto const it = std::ranges::lower_bound(values_, x, std::reference_wrapper<Compare const>{comp_});
-			return it != values_.end() && !comp_(x, *it);
+			return it != values_.end() && !static_cast<bool>(comp_(x, *it));
 		}
 
 		/** @brief The @p i-th distinct value (inverse of @ref rank), as a const reference except for the vector Boolean const-reference type. @pre `i < size()` */
@@ -439,7 +439,7 @@ namespace atl {
 			std::vector<uint32> ranks(keyed.size());
 			std::vector<value_type> universe;
 			for (std::size_t i = 0; i < keyed.size(); ++i) {
-				if (universe.empty() || comp(universe.back(), keyed[i].first)) universe.push_back(std::move(keyed[i].first));
+				if (universe.empty() || static_cast<bool>(comp(universe.back(), keyed[i].first))) universe.push_back(std::move(keyed[i].first));
 				atl_assert(!universe.empty() && universe.size() <= (std::numeric_limits<uint32>::max)());
 				ranks[keyed[i].second] = uint32(universe.size() - 1);
 			}

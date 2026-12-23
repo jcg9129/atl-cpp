@@ -514,7 +514,7 @@ namespace atl {
 					else
 						return pool_->fold_values(acc, nd.value);
 				}();
-				if (!std::invoke(pred, std::as_const(candidate))) return false;
+				if (!static_cast<bool>(std::invoke(pred, std::as_const(candidate)))) return false;
 				acc = std::move(candidate);
 				boundary = position + 1;
 			}
@@ -885,7 +885,7 @@ namespace atl {
 		[[nodiscard]] std::size_t max_right(std::size_t l, Pred pred)
 			requires(has_op)
 		{
-			atl_assert(pool_ && l <= size() && std::invoke(pred, std::as_const(pool_->element_identity)));
+			atl_assert(pool_ && l <= size() && static_cast<bool>(std::invoke(pred, std::as_const(pool_->element_identity))));
 			T acc = pool_->element_identity;
 			std::size_t boundary = l;
 			search_prefix(root_, 0, l, false, pool_->tag_identity, acc, boundary, pred);

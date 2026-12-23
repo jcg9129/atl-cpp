@@ -578,7 +578,7 @@ namespace atl {
 		{
 			detail::heap_record &h = record(heap);
 			atl_assert(is_live(x));
-			atl_assert(!comp_(value, at(x).value));
+			atl_assert(!static_cast<bool>(comp_(value, at(x).value)));
 			at(x).value = std::move(value);
 			if (x == h.root) return;
 			cut(x);

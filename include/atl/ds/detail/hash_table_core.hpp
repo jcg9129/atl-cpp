@@ -170,7 +170,7 @@ namespace atl::detail {
 			for (std::size_t i = home(key, m);; i = (i + 1) & m) {
 				uint8 const st = control_[i];
 				if (st == slot_empty) return npos;
-				if (st == slot_full && eq_(key_of_(slots_[i]), key)) return i;
+				if (st == slot_full && static_cast<bool>(eq_(key_of_(slots_[i]), key))) return i;
 			}
 		}
 
@@ -225,7 +225,7 @@ namespace atl::detail {
 
 			constexpr reference operator*() const { return t_->slots_[i_]; }
 
-			constexpr pointer operator->() const { return &t_->slots_[i_]; }
+			constexpr pointer operator->() const { return std::addressof(t_->slots_[i_]); }
 
 			constexpr basic_iterator &operator++() {
 				++i_;

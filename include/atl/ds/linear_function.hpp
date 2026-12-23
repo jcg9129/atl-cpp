@@ -88,7 +88,7 @@ namespace atl {
 			if constexpr (integral<Value>) {
 				for (Value const &x : {first, last}) {
 					Value product{}, sum{};
-					if (mul_overflows(f.slope, x, product) || add_overflows(product, f.intercept, sum)) return false;
+					if (atl::detail::mul_overflows(f.slope, x, product) || atl::detail::add_overflows(product, f.intercept, sum)) return false;
 				}
 			}
 			return true;
@@ -100,7 +100,7 @@ namespace atl {
 			atl_assert(lo <= hi);
 			using Unsigned = traits::make_unsigned_t<Coordinate>;
 			Coordinate difference{};
-			atl_assert(!sub_overflows(hi, lo, difference));
+			atl_assert(!atl::detail::sub_overflows(hi, lo, difference));
 			Unsigned const width = Unsigned(Unsigned(hi) - Unsigned(lo));
 			if constexpr (std::numeric_limits<Unsigned>::digits >= 31)
 				atl_assert(width <= Unsigned(2147483647));
@@ -125,7 +125,7 @@ namespace atl {
 			requires std::regular_invocable<Function const &, Coordinate const &>
 		constexpr bool evaluates_on(Function const &f, Coordinate const &first, Coordinate const &last) {
 			if constexpr (is_linear_function_of<Function, Coordinate>)
-				return fits_on(f, first, last);
+				return atl::detail::fits_on(f, first, last);
 			else {
 				(void)f, (void)first, (void)last;
 				return true;

@@ -242,18 +242,18 @@ namespace atl {
 		 */
 		template<std::predicate<Value const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) {
-			atl_assert(l <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			if (l == n_) return n_;
 			l += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down(l >> i);
 			Value sm = element_identity_;
 			do {
 				while (l % 2 == 0) l >>= 1;
-				if (!std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l]))) {
+				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l])))) {
 					while (l < size_) {
 						push_down(l);
 						l *= 2;
-						if (Value t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) sm = std::move(t), ++l;
+						if (Value t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
 					}
 					return l - size_;
 				}
@@ -270,7 +270,7 @@ namespace atl {
 		 */
 		template<std::predicate<Value const &> Pred>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) {
-			atl_assert(r <= n_ && std::invoke(pred, element_identity_));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
 			if (r == 0) return 0;
 			r += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down((r - 1) >> i);
@@ -278,11 +278,11 @@ namespace atl {
 			do {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
-				if (!std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm))) {
+				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm)))) {
 					while (r < size_) {
 						push_down(r);
 						r = 2 * r + 1;
-						if (Value t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) sm = std::move(t), --r;
+						if (Value t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
 					}
 					return r + 1 - size_;
 				}

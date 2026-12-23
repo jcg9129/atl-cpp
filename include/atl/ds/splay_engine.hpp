@@ -117,13 +117,13 @@ namespace atl {
 			bool const side = s.child(p, 1) == x;
 			uint32 const inner = s.child(x, !side);
 			// tested before any relink: a link-cut root test reads p's parent's children
-			if (!splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, x);
+			if (!atl::detail::splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, x);
 			s.set_parent(x, g); // past a splay root this keeps the path-parent pointer
 			s.set_child(p, side, inner);
 			if (inner != 0) s.set_parent(inner, p);
 			s.set_child(x, !side, p);
 			s.set_parent(p, x);
-			splay_pull(s, p);
+			atl::detail::splay_pull(s, p);
 		}
 
 		// Recovery hooks are supplied only by owning containers. They never invoke
@@ -151,13 +151,13 @@ namespace atl {
 		template<splay_store Store>
 		constexpr void splay_recover_root(Store &s, uint32 original) noexcept {
 			uint32 top = original;
-			while (!splay_is_root(s, top)) top = s.parent(top);
-			splay_recover_tree(s, top);
-			while (!splay_is_root(s, original)) {
+			while (!atl::detail::splay_is_root(s, top)) top = s.parent(top);
+			atl::detail::splay_recover_tree(s, top);
+			while (!atl::detail::splay_is_root(s, original)) {
 				uint32 const p = s.parent(original), g = s.parent(p);
 				bool const side = s.child(p, 1) == original;
 				uint32 const inner = s.child(original, !side);
-				if (!splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, original);
+				if (!atl::detail::splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, original);
 				s.set_parent(original, g);
 				s.set_child(p, side, inner);
 				if (inner != 0) s.set_parent(inner, p);
@@ -173,27 +173,27 @@ namespace atl {
 		constexpr void splay_pushed(Store &s, uint32 x) {
 			uint32 original = 0;
 			try {
-				while (!splay_is_root(s, x)) {
+				while (!atl::detail::splay_is_root(s, x)) {
 					uint32 const p = s.parent(x);
-					if (!splay_is_root(s, p)) {
+					if (!atl::detail::splay_is_root(s, p)) {
 						uint32 const g = s.parent(p);
 						if constexpr (requires { s.recover_pull(x); })
-							if (splay_is_root(s, g)) original = g;
+							if (atl::detail::splay_is_root(s, g)) original = g;
 						bool const is_zig_zig = (s.child(g, 1) == p) == (s.child(p, 1) == x);
-						splay_rotate_up(s, is_zig_zig ? p : x);
+						atl::detail::splay_rotate_up(s, is_zig_zig ? p : x);
 					} else {
 						if constexpr (requires { s.recover_pull(x); }) original = p;
 					}
-					splay_rotate_up(s, x);
+					atl::detail::splay_rotate_up(s, x);
 				}
-				splay_pull(s, x);
+				atl::detail::splay_pull(s, x);
 			} catch (...) {
 				if constexpr (requires { s.recover_pull(x); }) {
 					if (original == 0) {
 						original = x;
-						while (!splay_is_root(s, original)) original = s.parent(original);
+						while (!atl::detail::splay_is_root(s, original)) original = s.parent(original);
 					}
-					splay_recover_root(s, original);
+					atl::detail::splay_recover_root(s, original);
 				}
 				throw;
 			}
@@ -215,7 +215,7 @@ namespace atl {
 			path.clear();
 			for (uint32 y = x;; y = s.parent(y)) {
 				path.push_back(y);
-				if (splay_is_root(s, y)) break;
+				if (atl::detail::splay_is_root(s, y)) break;
 			}
 			for (std::size_t i = path.size(); i-- > 0;) s.push(path[i]);
 		}
@@ -224,15 +224,15 @@ namespace atl {
 		template<splay_store Store>
 		constexpr void splay_push_path(Store &s, uint32 x) {
 			if constexpr (splay_has_push<Store>) {
-				if (splay_is_root(s, x)) {
+				if (atl::detail::splay_is_root(s, x)) {
 					s.push(x);
 					return;
 				}
 				if consteval {
 					std::vector<uint32> path;
-					splay_push_path_with(s, x, path);
+					atl::detail::splay_push_path_with(s, x, path);
 				} else {
-					splay_push_path_with(s, x, splay_ancestor_buffer());
+					atl::detail::splay_push_path_with(s, x, splay_ancestor_buffer());
 				}
 			}
 		}
@@ -281,12 +281,12 @@ namespace atl {
 				s.set_child(last, 1, b);
 				s.set_parent(b, last);
 				try {
-					splay_pull(s, last);
+					atl::detail::splay_pull(s, last);
 				} catch (...) {
 					if constexpr (requires { s.recover_pull(a); }) {
 						s.set_child(last, 1, 0);
 						s.set_parent(b, 0);
-						splay_recover_root(s, a);
+						atl::detail::splay_recover_root(s, a);
 					}
 					throw;
 				}
@@ -307,7 +307,7 @@ namespace atl {
 				try {
 					return {detach(s, first, 0), first};
 				} catch (...) {
-					if constexpr (requires { s.recover_pull(root); }) splay_recover_root(s, root);
+					if constexpr (requires { s.recover_pull(root); }) atl::detail::splay_recover_root(s, root);
 					throw;
 				}
 			}
@@ -357,7 +357,7 @@ namespace atl {
 				s.set_child(x, 1, after);
 				if (after != 0) s.set_parent(after, x);
 				try {
-					splay_pull(s, x);
+					atl::detail::splay_pull(s, x);
 				} catch (...) {
 					if constexpr (requires { s.recover_pull(x); }) {
 						// x leaves detached; the halves rejoin without algebra (after's
@@ -373,7 +373,7 @@ namespace atl {
 						}
 						if (uint32 const top = after != 0 ? after : before; top != 0) {
 							s.set_parent(top, above);
-							splay_recover_root(s, root);
+							atl::detail::splay_recover_root(s, root);
 						}
 					}
 					throw;
@@ -440,12 +440,12 @@ namespace atl {
 				uint32 const top = Engine::descend(s, root, [&](uint32 x) {
 					if (uint32 const left = s.child(x, 0); left != 0) {
 						Value candidate = std::invoke(op, std::as_const(acc), static_cast<Value const &>(s.aggregate(left)));
-						if (!std::invoke(pred, std::as_const(candidate))) return splay_step::left;
+						if (!static_cast<bool>(std::invoke(pred, std::as_const(candidate)))) return splay_step::left;
 						acc = std::move(candidate);
 						length += s.size(left);
 					}
 					Value candidate = std::invoke(op, std::as_const(acc), static_cast<Value const &>(s.value(x)));
-					if (!std::invoke(pred, std::as_const(candidate))) return splay_step::stop;
+					if (!static_cast<bool>(std::invoke(pred, std::as_const(candidate)))) return splay_step::stop;
 					acc = std::move(candidate);
 					++length;
 					return splay_step::right;
@@ -500,7 +500,7 @@ namespace atl {
 					if (lo < mid) pending.push_back({lo, mid, x, false});
 					if (mid + 1 < hi) pending.push_back({mid + 1, hi, x, true});
 				}
-				for (std::size_t i = order.size(); i-- > 0;) splay_pull(s, order[i]);
+				for (std::size_t i = order.size(); i-- > 0;) atl::detail::splay_pull(s, order[i]);
 				return root;
 			}
 
@@ -513,7 +513,7 @@ namespace atl {
 				s.set_child(x, side, 0);
 				s.set_parent(c, 0);
 				try {
-					splay_pull(s, x);
+					atl::detail::splay_pull(s, x);
 				} catch (...) {
 					if constexpr (requires { s.recover_pull(x); }) {
 						s.set_child(x, side, c);

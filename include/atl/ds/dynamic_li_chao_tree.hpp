@@ -196,12 +196,12 @@ namespace atl {
 				node_type const &here = nodes_[node];
 				if (here.kind == held_kind::whole) {
 					value_type value = here.held(x);
-					if (!best || comp_(value, *best)) best = std::move(value);
+					if (!best || static_cast<bool>(comp_(value, *best))) best = std::move(value);
 				} else if (here.kind != held_kind::none) {
 					// a clipped leaf, the last node on the path
 					if (here.kind == held_kind::from_bound ? !(x < bound_of(here)) : !(bound_of(here) < x)) {
 						value_type value = here.held(x);
-						if (!best || comp_(value, *best)) best = std::move(value);
+						if (!best || static_cast<bool>(comp_(value, *best))) best = std::move(value);
 					}
 					break;
 				}
@@ -290,8 +290,8 @@ namespace atl {
 		[[nodiscard]] constexpr bool wins_nowhere(Function const &challenger, Function const &incumbent,
 												  Coordinate const &from, Coordinate const &to) const {
 			Coordinate const middle = detail::floor_midpoint(from, to);
-			return !comp_(challenger(from), incumbent(from)) && !comp_(challenger(middle), incumbent(middle))
-				&& !comp_(challenger(to), incumbent(to));
+			return !static_cast<bool>(comp_(challenger(from), incumbent(from))) && !static_cast<bool>(comp_(challenger(middle), incumbent(middle)))
+				&& !static_cast<bool>(comp_(challenger(to), incumbent(to)));
 		}
 
 		/**
@@ -346,7 +346,7 @@ namespace atl {
 				// crossing at most once, a function that wins (or loses) at both
 				// ends of the node's range wins (or loses) on all of it: the
 				// loser is dropped instead of walked down the tree
-				if (wins_first == wins_middle && comp_(added(last), here.held(last)) == wins_middle) {
+				if (wins_first == wins_middle && static_cast<bool>(comp_(added(last), here.held(last))) == wins_middle) {
 					if (wins_middle) here.held = std::move(added);
 					return;
 				}

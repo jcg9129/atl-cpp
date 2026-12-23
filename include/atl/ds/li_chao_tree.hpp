@@ -216,7 +216,7 @@ namespace atl {
 			for (uint32 node = position + leaves_; node > 0; node >>= 1) {
 				if (!is_used(node)) continue;
 				value_type value = functions_[node](x);
-				if (!best || comp_(value, *best)) best = std::move(value);
+				if (!best || static_cast<bool>(comp_(value, *best))) best = std::move(value);
 			}
 			return best;
 		}
@@ -256,7 +256,7 @@ namespace atl {
 				}
 			}
 			auto const it = std::ranges::lower_bound(coordinates_, x);
-			atl_assert(it != coordinates_.end() && !(x < *it));
+			atl_assert(it != coordinates_.end() && !static_cast<bool>(x < *it));
 			return uint32(it - coordinates_.begin());
 		}
 

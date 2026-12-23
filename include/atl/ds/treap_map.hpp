@@ -208,8 +208,8 @@ namespace atl {
 			// Request both children before resolving the direction of descent.
 			// Index zero is a valid sentinel.
 			void prefetch_children(node const &nd) const {
-				atl::prefetch(&nodes[nd.left]);
-				atl::prefetch(&nodes[nd.right]);
+				atl::prefetch(std::addressof(nodes[nd.left]));
+				atl::prefetch(std::addressof(nodes[nd.right]));
 			}
 
 			/** @brief Room for @p extra more nodes beyond the live ones and the recycled ids. */
@@ -634,7 +634,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		[[nodiscard]] V const *find(Lookup const &k) const {
 			uint32 const t = find_node(as_lookup(k));
-			return t != 0 ? &pool_->nodes[t].value : nullptr;
+			return t != 0 ? std::addressof(pool_->nodes[t].value) : nullptr;
 		}
 
 		/** @brief Remove @p k; returns true if it was present. @complexity expected O(log n) @note Not constexpr (uses a shared_ptr node pool). */

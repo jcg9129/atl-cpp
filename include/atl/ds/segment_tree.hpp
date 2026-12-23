@@ -175,7 +175,7 @@ namespace atl {
 		 */
 		template<std::predicate<T const &> Pred>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
-			atl_assert(l <= n_ && std::invoke(pred, identity_));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, identity_)));
 			if (l == n_) return n_;
 			l += size_;
 			T sm = identity_;
@@ -183,19 +183,19 @@ namespace atl {
 				while (l % 2 == 0) l >>= 1;
 				if constexpr (reuse_ascent_fold) {
 					T t = std::invoke(std::as_const(op_), sm, nodes_[l]);
-					if (!std::invoke(pred, t)) {
+					if (!static_cast<bool>(std::invoke(pred, t))) {
 						while (l < size_) {
 							l *= 2;
-							if (t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) sm = std::move(t), ++l;
+							if (t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
 						}
 						return l - size_;
 					}
 					sm = std::move(t);
 				} else {
-					if (!std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l]))) {
+					if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l])))) {
 						while (l < size_) {
 							l *= 2;
-							if (T t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) sm = std::move(t), ++l;
+							if (T t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
 						}
 						return l - size_;
 					}
@@ -212,7 +212,7 @@ namespace atl {
 		 */
 		template<std::predicate<T const &> Pred>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) const {
-			atl_assert(r <= n_ && std::invoke(pred, identity_));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, identity_)));
 			if (r == 0) return 0;
 			r += size_;
 			T sm = identity_;
@@ -221,19 +221,19 @@ namespace atl {
 				while (r > 1 && (r & 1)) r >>= 1;
 				if constexpr (reuse_ascent_fold) {
 					T t = std::invoke(std::as_const(op_), nodes_[r], sm);
-					if (!std::invoke(pred, t)) {
+					if (!static_cast<bool>(std::invoke(pred, t))) {
 						while (r < size_) {
 							r = 2 * r + 1;
-							if (t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) sm = std::move(t), --r;
+							if (t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
 						}
 						return r + 1 - size_;
 					}
 					sm = std::move(t);
 				} else {
-					if (!std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm))) {
+					if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm)))) {
 						while (r < size_) {
 							r = 2 * r + 1;
-							if (T t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) sm = std::move(t), --r;
+							if (T t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
 						}
 						return r + 1 - size_;
 					}

@@ -386,10 +386,10 @@ namespace atl {
 			std::vector<uint32> offsets(2 * std::size_t(leaves) + 1, 0);
 			uint64 entries = 0;
 			for (auto const &lifetime : lifetimes) {
-				auto const [begin, end] = lifetime_bounds(lifetime);
+				auto const [begin, end] = atl::detail::lifetime_bounds(lifetime);
 				atl_assert(begin <= end && end <= time_count);
 				if (begin == end) continue;
-				for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
+				atl::detail::for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
 					if (is_live[v]) ++offsets[v], ++entries;
 				});
 			}
@@ -402,9 +402,9 @@ namespace atl {
 			{
 				uint32 i = 0;
 				for (auto const &lifetime : lifetimes) {
-					auto const [begin, end] = lifetime_bounds(lifetime);
+					auto const [begin, end] = atl::detail::lifetime_bounds(lifetime);
 					if (begin != end) {
-						for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
+						atl::detail::for_each_cover_node(uint32(begin), cover_end(end), leaves, [&](uint32 v) {
 							if (is_live[v]) items[--offsets[v]] = i;
 						});
 					}
@@ -415,10 +415,10 @@ namespace atl {
 
 			if constexpr (std::same_as<Mode, by_copy_t>) {
 				copy_frames<Structure> frames(structure, height + 1);
-				walk_time_tree(frames, leaves, offsets, items, is_live, insert, visit);
+				atl::detail::walk_time_tree(frames, leaves, offsets, items, is_live, insert, visit);
 			} else {
 				rollback_frames frames(structure, mode, height + 1);
-				walk_time_tree(frames, leaves, offsets, items, is_live, insert, visit);
+				atl::detail::walk_time_tree(frames, leaves, offsets, items, is_live, insert, visit);
 			}
 		}
 
@@ -549,8 +549,8 @@ namespace atl {
 			 time_visit<Structure> Visit, restore_mode<Structure> Mode>
 	constexpr void time_divide_and_conquer(Structure &structure, std::size_t time_count, Lifetimes const &lifetimes,
 										   Insert insert, Visit visit, Mode mode) {
-		time_divide_and_conquer(structure, time_count, lifetimes, std::move(insert), std::move(visit), every_time{},
-								std::move(mode));
+		atl::time_divide_and_conquer(structure, time_count, lifetimes, std::move(insert), std::move(visit), every_time{},
+									 std::move(mode));
 	}
 
 	namespace detail {
