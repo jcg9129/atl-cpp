@@ -799,3 +799,75 @@ TEST_CASE("Position fills receive the value categories checked by their concept"
 	CHECK(tree.fold() == 4u);
 	CHECK(tree.fold(1, 3) == 2u);
 }
+
+namespace review_regressions {
+	/** @brief A max returning a reference into operands converted from the stored `int`. */
+	struct long_max {
+		constexpr long const &operator()(long const &a, long const &b) const { return (std::max)(a, b); }
+	};
+
+	constexpr bool converted_reference_build() {
+		std::array values{3, 7, 5};
+		atl::sparse_table<int, long_max> table(values, long_max{});
+		return table.fold(0, 3) == 7;
+	}
+
+	static_assert(converted_reference_build());
+
+	/** @brief An element that counts copies, for a by-value heap shift. */
+	struct counted {
+		int n = 0;					  ///< Payload.
+		static inline int copies = 0; ///< Copy constructions and assignments.
+
+		constexpr counted(int x = 0) : n(x) {}
+
+		counted(counted const &o) : n(o.n) { ++copies; }
+
+		counted(counted &&o) noexcept : n(o.n) {}
+
+		counted &operator=(counted const &o) {
+			n = o.n;
+			++copies;
+			return *this;
+		}
+
+		counted &operator=(counted &&o) noexcept {
+			n = o.n;
+			return *this;
+		}
+	};
+}
+
+TEST_CASE("Queries are not moved from between comparisons") {
+	using key = std::shared_ptr<int>;
+	auto make_key = [](int n) { return std::make_shared<int>(n); };
+	auto less = [](key a, key b) { return (a ? *a : -1) < (b ? *b : -1); };
+	std::vector<key> universe{make_key(1), make_key(2), make_key(3)};
+	std::array input{4};
+	auto queries = input | std::views::transform(make_key);
+	std::vector<atl::uint32> search, merge;
+	atl::detail::ranks_by_search(universe, less, queries, search);
+	atl::detail::ranks_by_merge(universe, less, queries, merge);
+	CHECK(search == std::vector<atl::uint32>{3});
+	CHECK(merge == std::vector<atl::uint32>{3});
+}
+
+TEST_CASE("A by-value heap shift moves the stored element") {
+	using review_regressions::counted;
+	auto order = [](counted const &a, counted const &b) { return a.n < b.n; };
+	auto shift_by = [](int s, counted v) { return counted(v.n + s); };
+	atl::meldable_heap_forest<counted, decltype(order), int, decltype(shift_by), std::plus<int>> heaps(1, order, 0, shift_by, std::plus<int>{});
+	heaps.push(0, counted(5));
+	heaps.push(0, counted(9));
+	counted::copies = 0;
+	heaps.add_to_all(0, 7);
+	CHECK(heaps.pop(0).n == 16);
+	CHECK(heaps.top(0).n == 12);
+	CHECK(counted::copies == 0);
+}
+
+TEST_CASE("An expiring heap hands its comparator out by value") {
+	using heap = atl::indexed_d_ary_heap<int>;
+	static_assert(std::is_reference_v<decltype(std::declval<heap const &>().key_comp())>);
+	static_assert(!std::is_reference_v<decltype(heap{}.key_comp())>);
+}

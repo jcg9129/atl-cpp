@@ -13,14 +13,23 @@ namespace atl::detail {
 	template<typename Result, typename Callable, typename... Args>
 	concept algebra_invocation = std::invocable<Callable const &, Args...> && std::convertible_to<std::invoke_result_t<Callable const &, Args...>, Result>;
 
-	/** @brief Convert a callable result to storage only when its type differs, preserving exact-type references. */
+	/** @brief Convert a callable result to storage only when its type differs, preserving exact-type references.
+	 * Ordinary callables are called directly rather than through `std::invoke`: argument-conversion
+	 * temporaries then live until the conversion here completes, so a reference result into one of
+	 * them is still valid when it is read. Member pointers go through `std::invoke`. */
 	template<typename Result, typename Callable, typename... Args>
 		requires std::invocable<Callable, Args...> && std::convertible_to<std::invoke_result_t<Callable, Args...>, Result>
 	constexpr decltype(auto) invoke_converted(Callable &&callable, Args &&...args) {
-		if constexpr (std::same_as<std::remove_cvref_t<std::invoke_result_t<Callable, Args...>>, Result>)
-			return std::invoke(std::forward<Callable>(callable), std::forward<Args>(args)...);
+		constexpr bool exact = std::same_as<std::remove_cvref_t<std::invoke_result_t<Callable, Args...>>, Result>;
+		if constexpr (std::is_member_pointer_v<std::remove_cvref_t<Callable>>) {
+			if constexpr (exact)
+				return std::invoke(std::forward<Callable>(callable), std::forward<Args>(args)...);
+			else
+				return static_cast<Result>(std::invoke(std::forward<Callable>(callable), std::forward<Args>(args)...));
+		} else if constexpr (exact)
+			return std::forward<Callable>(callable)(std::forward<Args>(args)...);
 		else
-			return static_cast<Result>(std::invoke(std::forward<Callable>(callable), std::forward<Args>(args)...));
+			return static_cast<Result>(std::forward<Callable>(callable)(std::forward<Args>(args)...));
 	}
 
 	/** @brief The category an algebra operand is passed with: a named operand as a const lvalue,

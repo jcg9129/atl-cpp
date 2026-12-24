@@ -29,7 +29,7 @@ key operations permit. Equal-priority extraction order is unspecified.
 | `constexpr void push(Key key, id_type id)` | insert an absent id or move its key toward the top; a key that does not compare before the current one is ignored; O(log_Arity(n + 1)), amortized for allocation |
 | `constexpr entry_type pop()` | remove and return the top key and id; O(Arity log_Arity(n + 1)) |
 | `constexpr entry_type const &top() const` | top key and id; O(1) |
-| `constexpr Compare const& key_comp() const` | the stored key order, borrowed until the heap is destroyed or assigned; O(1) |
+| `constexpr Compare const& key_comp() const &` | the stored key order, borrowed until the heap is destroyed or assigned; on an rvalue heap it returns the comparator by value instead; O(1) |
 | `constexpr bool contains(id_type id) const` | membership; O(1) |
 | `constexpr Key const &key(id_type id) const` | priority of a present id; O(1) |
 | `constexpr bool empty() const`, `constexpr std::size_t size() const` | emptiness / present id count; O(1) |

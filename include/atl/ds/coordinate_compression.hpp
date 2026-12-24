@@ -34,7 +34,7 @@ namespace atl {
 				std::size_t lo = 0, hi = universe.size();
 				while (lo < hi) {
 					std::size_t const mid = lo + (hi - lo) / 2;
-					if (std::invoke(comp, universe[mid], std::forward<decltype(x)>(x)))
+					if (std::invoke(comp, universe[mid], x))
 						lo = mid + 1;
 					else
 						hi = mid;
@@ -57,7 +57,7 @@ namespace atl {
 			std::size_t const m = universe.size();
 			atl::detail::for_each_range(queries, [&](auto &&x) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
-				while (j < m && static_cast<bool>(std::invoke(std::as_const(comp), universe[j], std::forward<decltype(x)>(x)))) ++j;
+				while (j < m && static_cast<bool>(std::invoke(std::as_const(comp), universe[j], x))) ++j;
 				out.push_back(uint32(j));
 			});
 		}
@@ -319,8 +319,8 @@ namespace atl {
 				auto previous = it; // strict ordering makes the first query's self-comparison false
 				for (; it != last; previous = it++) {
 					auto &&x = *it;
-					if (std::invoke(std::as_const(comp_), std::forward<decltype(x)>(x), *previous)) break;
-					while (j < values_.size() && static_cast<bool>(std::invoke(std::as_const(comp_), values_[j], std::forward<decltype(x)>(x)))) ++j;
+					if (std::invoke(std::as_const(comp_), x, *previous)) break;
+					while (j < values_.size() && static_cast<bool>(std::invoke(std::as_const(comp_), values_[j], x))) ++j;
 					out.push_back(uint32(j));
 				}
 				if (it == last) return out;

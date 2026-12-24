@@ -38,7 +38,7 @@ namespace atl {
 	 * @note Not constexpr (versions own a std::shared_ptr pool). This applies to all members.
 	 * @pre The fold and identity form a monoid; user arithmetic must be representable.
 	 * @tparam T  The element type.
-	 * @tparam Op Element fold: any `atl::detail::invoke_algebra<T>(op, T, T)` convertible to `T`.
+	 * @tparam Op Element fold: any `op(T, T)` convertible to `T`.
 	 */
 	template<std::copyable T, binary_operation<T> Op>
 	class persistent_segment_tree {

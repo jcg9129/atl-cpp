@@ -132,7 +132,7 @@ namespace atl {
 				Value value;
 				Path path;											///< the splay subtree's cluster, top to bottom
 				[[no_unique_address]] reversed_field reversed_path; ///< the same, bottom to top
-				[[no_unique_address]] own_field own;				///< cached `atl::detail::invoke_algebra<Path>(add_vertex, point(mid), value)` (IsOwnCached)
+				[[no_unique_address]] own_field own;				///< cached `add_vertex(point(mid), value)` (IsOwnCached)
 				[[no_unique_address]] tag_field spine_tag;			///< owed to the children's spines
 				[[no_unique_address]] light_tag_field light_tag;	///< owed to everything hanging off them
 				bool is_reversed = false;							///< the children are owed a swap

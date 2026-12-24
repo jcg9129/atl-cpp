@@ -30,8 +30,8 @@ namespace atl {
 	 *
 	 * The algebra is the @ref atl::lazy_segment_tree contract, verbatim: element monoid
 	 * `(Value, op, identity)`, tag monoid `(Tag, compose, tag_identity)` with
-	 * `atl::detail::invoke_algebra<Tag>(compose, f, g)` = "`g` first, then `f`", and an action `atl::detail::invoke_algebra<Value>(mapping, f, s)`
-	 * satisfying `atl::detail::invoke_algebra<Value>(mapping, f, atl::detail::invoke_algebra<Value>(op, a, b)) == atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(mapping, f, a), atl::detail::invoke_algebra<Value>(mapping, f, b))` (carry
+	 * `compose(f, g)` = "`g` first, then `f`", and an action `mapping(f, s)`
+	 * satisfying `mapping(f, op(a, b)) == op(mapping(f, a), mapping(f, b))` (carry
 	 * the width inside `Value` when a tag's effect depends on it).
 	 *
 	 * Reads never write: @ref fold / @ref at descend accumulating the pending
@@ -51,9 +51,9 @@ namespace atl {
 	 * @pre User arithmetic must be representable; at most 2^31 initial elements.
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
-	 * @tparam Op      Element fold: any `atl::detail::invoke_algebra<Value>(op, Value, Value)` convertible to `Value`.
-	 * @tparam Mapping Tag application: any `atl::detail::invoke_algebra<Value>(mapping, Tag, Value)` convertible to `Value`.
-	 * @tparam Compose Tag composition: any `atl::detail::invoke_algebra<Tag>(compose, Tag, Tag)` convertible to `Tag`.
+	 * @tparam Op      Element fold: any `op(Value, Value)` convertible to `Value`.
+	 * @tparam Mapping Tag application: any `mapping(Tag, Value)` convertible to `Value`.
+	 * @tparam Compose Tag composition: any `compose(Tag, Tag)` convertible to `Tag`.
 	 * @tparam TagOrder `void`, or @ref atl::commutative_tags_t for the commutative mode.
 	 */
 	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose,

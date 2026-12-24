@@ -74,7 +74,13 @@ namespace atl {
 		}
 
 		/** @brief The key order. @complexity O(1). */
-		[[nodiscard]] constexpr Compare const &key_comp() const { return compare_; }
+		[[nodiscard]] constexpr Compare const &key_comp() const & { return compare_; }
+
+		/** @brief The comparator of an expiring queue, moved (or copied) out so it outlives the queue. */
+		[[nodiscard]] constexpr Compare key_comp() && { return atl::detail::move_or_copy(compare_); }
+
+		/** @brief A const expiring queue would hand out a dangling reference. */
+		Compare const &key_comp() const && = delete;
 
 		/** @brief Whether the queue is empty. @complexity O(1). */
 		constexpr bool empty() const { return heap_.empty(); }

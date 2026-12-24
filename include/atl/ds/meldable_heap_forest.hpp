@@ -288,7 +288,7 @@ namespace atl {
 		/** @brief Shift `x`'s own value and add the shift to what it owes its descendants. */
 		constexpr void apply(uint32 x, tag_type const &shift) {
 			node &n = at(x);
-			n.value = atl::detail::invoke_algebra<T>(mapping_, shift, n.value);
+			n.value = atl::detail::invoke_algebra<T>(mapping_, shift, std::move(n.value));
 			n.tag = atl::detail::invoke_algebra<Shift>(compose_, shift, n.tag);
 		}
 
