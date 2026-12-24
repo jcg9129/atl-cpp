@@ -373,7 +373,7 @@ namespace atl {
 			constexpr void exchange_virtual(uint32 x, uint32 out, uint32 in)
 				requires has_subtree
 			{
-				virtual_aggregate(x) = op(op(virtual_aggregate(x), total_aggregate(out)), inverse(total_aggregate(in)));
+				virtual_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, virtual_aggregate(x), total_aggregate(out)), atl::detail::invoke_algebra<Value>(inverse, total_aggregate(in)));
 				virtual_size(x) = virtual_size(x) - total_size(in) + total_size(out); // in is counted: no wraparound
 			}
 
@@ -381,7 +381,7 @@ namespace atl {
 			[[nodiscard]] constexpr Value own_subtree_aggregate(uint32 x)
 				requires has_subtree
 			{
-				return op(value(x), virtual_aggregate(x));
+				return atl::detail::invoke_algebra<Value>(op, value(x), virtual_aggregate(x));
 			}
 
 			/** @brief Whether x's children are owed a swap. */
@@ -467,12 +467,12 @@ namespace atl {
 				uint32 const l = child(x, 0), r = child(x, 1);
 				if constexpr (IsSized) set_size(x, size(l) + 1 + size(r));
 				if constexpr (has_value) {
-					aggregate(x) = op(op(aggregate(l), value(x)), aggregate(r));
+					aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, aggregate(l), value(x)), aggregate(r));
 					if constexpr (has_reversed_aggregate)
-						reversed_aggregate(x) = op(op(reversed_aggregate(r), value(x)), reversed_aggregate(l));
+						reversed_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, reversed_aggregate(r), value(x)), reversed_aggregate(l));
 				}
 				if constexpr (has_subtree) {
-					total_aggregate(x) = op(op(total_aggregate(l), own_subtree_aggregate(x)), total_aggregate(r));
+					total_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, total_aggregate(l), own_subtree_aggregate(x)), total_aggregate(r));
 					total_size(x) = total_size(l) + 1 + virtual_size(x) + total_size(r);
 				}
 			}
@@ -500,10 +500,10 @@ namespace atl {
 			constexpr void apply_tag(uint32 x, tag_field const &f)
 				requires has_tags
 			{
-				value(x) = mapping(f, value(x));
-				aggregate(x) = mapping(f, aggregate(x));
-				if constexpr (has_reversed_aggregate) reversed_aggregate(x) = mapping(f, reversed_aggregate(x));
-				tag(x) = compose(f, tag(x));
+				value(x) = atl::detail::invoke_algebra<Value>(mapping, f, value(x));
+				aggregate(x) = atl::detail::invoke_algebra<Value>(mapping, f, aggregate(x));
+				if constexpr (has_reversed_aggregate) reversed_aggregate(x) = atl::detail::invoke_algebra<Value>(mapping, f, reversed_aggregate(x));
+				tag(x) = atl::detail::invoke_algebra<Tag>(compose, f, tag(x));
 			}
 
 			/**
@@ -1337,7 +1337,7 @@ namespace atl {
 					expose(xu);
 					auto const [w, below] = expose(xv);
 					// below runs top-down from w's child to u: read backwards; node 0 folds as the identity
-					return s_.op(s_.op(s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
+					return atl::detail::invoke_algebra<Value>(s_.op, atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
 				}
 			}
 
@@ -1362,7 +1362,7 @@ namespace atl {
 					if (!is_exposure_connected(xu, w)) return std::nullopt;
 					// after the check's splay, xu roots the path strictly below w down to u (empty when u is w)
 					uint32 const below = w == xu ? 0 : xu;
-					return s_.op(s_.op(s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
+					return atl::detail::invoke_algebra<Value>(s_.op, atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
 				}
 			}
 
@@ -1388,7 +1388,7 @@ namespace atl {
 					expose(xu);
 					auto const [w, below] = expose(xv);
 					if (below != 0) s_.apply_tag(below, f);
-					s_.value(w) = s_.mapping(f, s_.value(w));
+					s_.value(w) = atl::detail::invoke_algebra<Value>(s_.mapping, f, s_.value(w));
 					if (uint32 const r = s_.child(w, 1); r != 0) s_.apply_tag(r, f);
 					s_.pull(w);
 				}

@@ -9,6 +9,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -95,25 +96,25 @@ namespace atl {
 			 */
 			uint32 with_tag(uint32 x, Tag const &f) {
 				node nd = nodes[x]; // copied out per the arena's reallocation contract
-				return make(mapping(f, nd.aggregate), compose(f, nd.tag), nd.left, nd.right);
+				return make(atl::detail::invoke_algebra<Value>(mapping, f, nd.aggregate), atl::detail::invoke_algebra<Tag>(compose, f, nd.tag), nd.left, nd.right);
 			}
 
 			uint32 build(std::vector<Value> &buf, std::size_t lo, std::size_t hi) {
 				if (hi - lo == 1) return make(std::move(buf[lo]), tag_identity, 0, 0);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const l = build(buf, lo, mid), r = build(buf, mid, hi);
-				return make(op(nodes[l].aggregate, nodes[r].aggregate), tag_identity, l, r);
+				return make(atl::detail::invoke_algebra<Value>(op, nodes[l].aggregate, nodes[r].aggregate), tag_identity, l, r);
 			}
 
 			uint32 apply(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r, Tag const &f) {
 				if (r <= lo || hi <= l) return x; // untouched: shared as-is
 				node const nd = nodes[x];
-				if (l <= lo && hi <= r) return make(mapping(f, nd.aggregate), compose(f, nd.tag), nd.left, nd.right);
+				if (l <= lo && hi <= r) return make(atl::detail::invoke_algebra<Value>(mapping, f, nd.aggregate), atl::detail::invoke_algebra<Tag>(compose, f, nd.tag), nd.left, nd.right);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 lc = with_tag(nd.left, nd.tag), rc = with_tag(nd.right, nd.tag);
 				lc = apply(lc, lo, mid, l, r, f);
 				rc = apply(rc, mid, hi, l, r, f);
-				return make(op(nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
+				return make(atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
 			}
 
 			/**
@@ -123,11 +124,11 @@ namespace atl {
 			 */
 			uint32 apply_permanent(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r, Tag const &f) {
 				node const nd = nodes[x];
-				if (l <= lo && hi <= r) return make(mapping(f, nd.aggregate), compose(f, nd.tag), nd.left, nd.right);
+				if (l <= lo && hi <= r) return make(atl::detail::invoke_algebra<Value>(mapping, f, nd.aggregate), atl::detail::invoke_algebra<Tag>(compose, f, nd.tag), nd.left, nd.right);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const lc = l < mid ? apply_permanent(nd.left, lo, mid, l, r, f) : nd.left;
 				uint32 const rc = mid < r ? apply_permanent(nd.right, mid, hi, l, r, f) : nd.right;
-				return make(mapping(nd.tag, op(nodes[lc].aggregate, nodes[rc].aggregate)), nd.tag, lc, rc);
+				return make(atl::detail::invoke_algebra<Value>(mapping, nd.tag, atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate)), nd.tag, lc, rc);
 			}
 
 			/**
@@ -144,7 +145,7 @@ namespace atl {
 					lc = rebuild(lc, lo, mid, i, leaf);
 				else
 					rc = rebuild(rc, mid, hi, i, leaf);
-				return make(op(nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
+				return make(atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
 			}
 
 			/**
@@ -154,10 +155,10 @@ namespace atl {
 			Value fold(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r, Tag const &acc) const {
 				if (r <= lo || hi <= l) return element_identity;
 				node const &nd = nodes[x];
-				if (l <= lo && hi <= r) return mapping(acc, nd.aggregate);
-				Tag const acc2 = compose(acc, nd.tag);
+				if (l <= lo && hi <= r) return atl::detail::invoke_algebra<Value>(mapping, acc, nd.aggregate);
+				Tag const acc2 = atl::detail::invoke_algebra<Tag>(compose, acc, nd.tag);
 				std::size_t const mid = lo + (hi - lo) / 2;
-				return op(fold(nd.left, lo, mid, l, r, acc2), fold(nd.right, mid, hi, l, r, acc2));
+				return atl::detail::invoke_algebra<Value>(op, fold(nd.left, lo, mid, l, r, acc2), fold(nd.right, mid, hi, l, r, acc2));
 			}
 
 			/**
@@ -169,13 +170,13 @@ namespace atl {
 							  std::size_t l, std::size_t r) {
 				if (r <= lo || hi <= l) return with_tag(x, accx);
 				if (l <= lo && hi <= r) return with_tag(y, accy);
-				Tag const accx2 = compose(accx, nodes[x].tag), accy2 = compose(accy, nodes[y].tag);
+				Tag const accx2 = atl::detail::invoke_algebra<Tag>(compose, accx, nodes[x].tag), accy2 = atl::detail::invoke_algebra<Tag>(compose, accy, nodes[y].tag);
 				uint32 const xl = nodes[x].left, xr = nodes[x].right;
 				uint32 const yl = nodes[y].left, yr = nodes[y].right;
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const lc = copy_range(xl, accx2, yl, accy2, lo, mid, l, r);
 				uint32 const rc = copy_range(xr, accx2, yr, accy2, mid, hi, l, r);
-				return make(op(nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
+				return make(atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate), tag_identity, lc, rc);
 			}
 		};
 
@@ -392,14 +393,14 @@ namespace atl {
 			uint32 x = root_;
 			for (std::size_t lo = 0, hi = size(); hi - lo > 1;) {
 				node const &nd = nodes[x];
-				acc = pool_->compose(acc, nd.tag);
+				acc = atl::detail::invoke_algebra<Tag>(pool_->compose, acc, nd.tag);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				if (i < mid)
 					x = nd.left, hi = mid;
 				else
 					x = nd.right, lo = mid;
 			}
-			return pool_->mapping(acc, nodes[x].aggregate);
+			return atl::detail::invoke_algebra<Value>(pool_->mapping, acc, nodes[x].aggregate);
 		}
 
 		/**

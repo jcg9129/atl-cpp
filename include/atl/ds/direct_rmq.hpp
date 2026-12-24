@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <memory>
 #include <type_traits>
@@ -62,7 +63,7 @@ namespace atl {
 			return n;
 		}
 
-		constexpr std::size_t argmin(std::size_t x, std::size_t y) const { return comp_(data_[y], data_[x]) ? y : x; }
+		constexpr std::size_t argmin(std::size_t x, std::size_t y) const { return atl::detail::invoke_algebra<bool>(comp_, data_[y], data_[x]) ? y : x; }
 
 		constexpr std::size_t in_block_query(std::size_t l, std::size_t r) const {
 			atl_assert(r - l < block_size);
@@ -118,7 +119,7 @@ namespace atl {
 					  && std::convertible_to<std::ranges::range_reference_t<Range>, T const &>
 		constexpr explicit direct_rmq(Range &&a, Compare comp = {})
 			: data_(std::ranges::data(a), checked_size(std::ranges::size(a))),
-			  comp_(std::move(comp)),
+			  comp_(atl::detail::move_or_copy(comp)),
 			  total_blocks_(data_.size() / block_size + (data_.size() % block_size != 0)),
 			  blocks_rmq_(std::bit_width(static_cast<uint64>(total_blocks_)) * total_blocks_),
 			  masks_(data_.size()) {
@@ -128,7 +129,7 @@ namespace atl {
 				std::size_t end = i + (std::min)(n - i, std::size_t(block_size));
 				uint32 &min_pos = (blocks_rmq_[block++] = uint32(i));
 				while (++i < end)
-					if (comp_(data_[i], data_[min_pos])) min_pos = uint32(i);
+					if (atl::detail::invoke_algebra<bool>(comp_, data_[i], data_[min_pos])) min_pos = uint32(i);
 			}
 			auto cur_lvl = blocks_rmq_.begin();
 			for (std::size_t m, mh = 1; (m = mh << 1) <= total_blocks_; mh = m) {
@@ -144,7 +145,7 @@ namespace atl {
 				for (std::size_t k = std::countr_zero(mask); k != block_size; k = std::countr_zero(mask)) {
 					// pop only STRICTLY greater elements: equal ones stay, so the
 					// leftmost of a run of minima is the one every query reports
-					if (!static_cast<bool>(comp_(data_[i], data_[i - k]))) break;
+					if (!static_cast<bool>(atl::detail::invoke_algebra<bool>(comp_, data_[i], data_[i - k]))) break;
 					atl_assert((mask >> k) & 1);
 					mask ^= uint64(1) << k;
 					atl_assert(((mask >> k) & 1) == 0);

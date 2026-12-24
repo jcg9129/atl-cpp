@@ -605,9 +605,9 @@ namespace atl {
 			auto const result = upsert<true>(key, [&](V &stored, bool inserted) {
 				if (inserted) {
 					V const fresh{};
-					stored = std::invoke(f, fresh);
+					stored = atl::detail::invoke_converted<V>(f, std::as_const(fresh));
 				} else {
-					stored = std::invoke(f, std::as_const(stored));
+					stored = atl::detail::invoke_converted<V>(f, std::as_const(stored));
 				}
 			});
 			return pool_->nodes[result.first].value;
@@ -1028,7 +1028,7 @@ namespace atl {
 				std::swap(a, b);
 				a_wins = !a_wins;
 			}
-			Key const k = pool_->nodes[a].key; // copied out: splits may reallocate
+			Key const k = std::as_const(pool_->nodes[a]).key;
 			auto [bl, rest] = split_key(b, k);
 			auto [dup, br] = split_key_inclusive(rest, k);
 			if (dup != 0) {
@@ -1055,7 +1055,7 @@ namespace atl {
 			}
 			uint32 bl = 0, dup = 0, br = 0;
 			try {
-				Key const k = pool_->nodes[a].key;
+				Key const k = std::as_const(pool_->nodes[a]).key;
 				auto const first = split_key(b, k);
 				bl = first.first;
 				b = first.second;

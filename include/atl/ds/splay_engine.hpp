@@ -104,7 +104,7 @@ namespace atl {
 			if constexpr (splay_has_root_test<Store>)
 				return s.is_splay_root(x);
 			else
-				return s.parent(x) == 0;
+				return std::as_const(s).parent(x) == 0;
 		}
 
 		/**
@@ -113,11 +113,11 @@ namespace atl {
 		 */
 		template<splay_store Store>
 		constexpr void splay_rotate_up(Store &s, uint32 x) {
-			uint32 const p = s.parent(x), g = s.parent(p);
-			bool const side = s.child(p, 1) == x;
-			uint32 const inner = s.child(x, !side);
+			uint32 const p = std::as_const(s).parent(x), g = std::as_const(s).parent(p);
+			bool const side = std::as_const(s).child(p, true) == x;
+			uint32 const inner = std::as_const(s).child(x, !side);
 			// tested before any relink: a link-cut root test reads p's parent's children
-			if (!atl::detail::splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, x);
+			if (!atl::detail::splay_is_root(s, p)) s.set_child(g, std::as_const(s).child(g, true) == p, x);
 			s.set_parent(x, g); // past a splay root this keeps the path-parent pointer
 			s.set_child(p, side, inner);
 			if (inner != 0) s.set_parent(inner, p);
@@ -131,9 +131,9 @@ namespace atl {
 		template<splay_store Store>
 		constexpr void splay_recover_tree(Store &s, uint32 root) noexcept {
 			if (root == 0) return;
-			uint32 x = root, previous = s.parent(root);
+			uint32 x = root, previous = std::as_const(s).parent(root);
 			for (;;) {
-				uint32 const above = s.parent(x), left = s.child(x, 0), right = s.child(x, 1);
+				uint32 const above = std::as_const(s).parent(x), left = std::as_const(s).child(x, false), right = std::as_const(s).child(x, true);
 				uint32 next = above;
 				if (previous == above && left != 0)
 					next = left;
@@ -151,13 +151,13 @@ namespace atl {
 		template<splay_store Store>
 		constexpr void splay_recover_root(Store &s, uint32 original) noexcept {
 			uint32 top = original;
-			while (!atl::detail::splay_is_root(s, top)) top = s.parent(top);
+			while (!atl::detail::splay_is_root(s, top)) top = std::as_const(s).parent(top);
 			atl::detail::splay_recover_tree(s, top);
 			while (!atl::detail::splay_is_root(s, original)) {
-				uint32 const p = s.parent(original), g = s.parent(p);
-				bool const side = s.child(p, 1) == original;
-				uint32 const inner = s.child(original, !side);
-				if (!atl::detail::splay_is_root(s, p)) s.set_child(g, s.child(g, 1) == p, original);
+				uint32 const p = std::as_const(s).parent(original), g = std::as_const(s).parent(p);
+				bool const side = std::as_const(s).child(p, true) == original;
+				uint32 const inner = std::as_const(s).child(original, !side);
+				if (!atl::detail::splay_is_root(s, p)) s.set_child(g, std::as_const(s).child(g, true) == p, original);
 				s.set_parent(original, g);
 				s.set_child(p, side, inner);
 				if (inner != 0) s.set_parent(inner, p);
@@ -174,12 +174,12 @@ namespace atl {
 			uint32 original = 0;
 			try {
 				while (!atl::detail::splay_is_root(s, x)) {
-					uint32 const p = s.parent(x);
+					uint32 const p = std::as_const(s).parent(x);
 					if (!atl::detail::splay_is_root(s, p)) {
-						uint32 const g = s.parent(p);
+						uint32 const g = std::as_const(s).parent(p);
 						if constexpr (requires { s.recover_pull(x); })
 							if (atl::detail::splay_is_root(s, g)) original = g;
-						bool const is_zig_zig = (s.child(g, 1) == p) == (s.child(p, 1) == x);
+						bool const is_zig_zig = (std::as_const(s).child(g, true) == p) == (std::as_const(s).child(p, true) == x);
 						atl::detail::splay_rotate_up(s, is_zig_zig ? p : x);
 					} else {
 						if constexpr (requires { s.recover_pull(x); }) original = p;
@@ -191,7 +191,7 @@ namespace atl {
 				if constexpr (requires { s.recover_pull(x); }) {
 					if (original == 0) {
 						original = x;
-						while (!atl::detail::splay_is_root(s, original)) original = s.parent(original);
+						while (!atl::detail::splay_is_root(s, original)) original = std::as_const(s).parent(original);
 					}
 					atl::detail::splay_recover_root(s, original);
 				}
@@ -213,7 +213,7 @@ namespace atl {
 			requires splay_has_push<Store>
 		constexpr void splay_push_path_with(Store &s, uint32 x, std::vector<uint32> &path) {
 			path.clear();
-			for (uint32 y = x;; y = s.parent(y)) {
+			for (uint32 y = x;; y = std::as_const(s).parent(y)) {
 				path.push_back(y);
 				if (atl::detail::splay_is_root(s, y)) break;
 			}
@@ -256,9 +256,9 @@ namespace atl {
 			 */
 			template<sized_splay_store Store>
 			static constexpr uint32 splay_at(Store &s, uint32 root, uint32 k) {
-				atl_assert(root != 0 && k < s.size(root));
+				atl_assert(root != 0 && k < std::as_const(s).size(root));
 				return Engine::descend(s, root, [&s, k](uint32 x) mutable {
-					uint32 const left_size = s.size(s.child(x, 0));
+					uint32 const left_size = std::as_const(s).size(std::as_const(s).child(x, false));
 					if (k < left_size) return splay_step::left;
 					if (k == left_size) return splay_step::stop;
 					k -= left_size + 1;
@@ -278,13 +278,13 @@ namespace atl {
 				if (a == 0) return b;
 				if (b == 0) return a;
 				uint32 const last = Engine::descend(s, a, [](uint32) { return splay_step::right; });
-				s.set_child(last, 1, b);
+				s.set_child(last, true, b);
 				s.set_parent(b, last);
 				try {
 					atl::detail::splay_pull(s, last);
 				} catch (...) {
 					if constexpr (requires { s.recover_pull(a); }) {
-						s.set_child(last, 1, 0);
+						s.set_child(last, true, 0);
 						s.set_parent(b, 0);
 						atl::detail::splay_recover_root(s, a);
 					}
@@ -300,9 +300,9 @@ namespace atl {
 			 */
 			template<sized_splay_store Store>
 			static constexpr std::pair<uint32, uint32> split_at(Store &s, uint32 root, uint32 k) {
-				atl_assert(root == 0 ? k == 0 : k <= s.size(root));
+				atl_assert(root == 0 ? k == 0 : k <= std::as_const(s).size(root));
 				if (k == 0) return {0, root};
-				if (k == s.size(root)) return {root, 0};
+				if (k == std::as_const(s).size(root)) return {root, 0};
 				uint32 const first = Engine::splay_at(s, root, k);
 				try {
 					return {detach(s, first, 0), first};
@@ -346,15 +346,15 @@ namespace atl {
 			 */
 			template<sized_splay_store Store>
 			static constexpr uint32 insert_at(Store &s, uint32 root, uint32 k, uint32 x) {
-				atl_assert(x != 0 && s.child(x, 0) == 0 && s.child(x, 1) == 0 && s.parent(x) == 0);
+				atl_assert(x != 0 && std::as_const(s).child(x, false) == 0 && std::as_const(s).child(x, true) == 0 && std::as_const(s).parent(x) == 0);
 				atl::detail::splay_push(s, x);
-				uint32 const above = root != 0 ? s.parent(root) : 0;
+				uint32 const above = root != 0 ? std::as_const(s).parent(root) : 0;
 				atl_assert(above != x); // x must not already hang the destination tree
 				auto const [before, after] = split_at(s, root, k);
 				s.set_parent(x, above);
-				s.set_child(x, 0, before);
+				s.set_child(x, false, before);
 				if (before != 0) s.set_parent(before, x);
-				s.set_child(x, 1, after);
+				s.set_child(x, true, after);
 				if (after != 0) s.set_parent(after, x);
 				try {
 					atl::detail::splay_pull(s, x);
@@ -363,12 +363,12 @@ namespace atl {
 						// x leaves detached; the halves rejoin without algebra (after's
 						// first node is its root, with an empty left side) and root
 						// rotates back to the top
-						s.set_child(x, 0, 0);
-						s.set_child(x, 1, 0);
+						s.set_child(x, false, 0);
+						s.set_child(x, true, 0);
 						s.set_parent(x, 0);
 						s.recover_pull(x);
 						if (before != 0 && after != 0) {
-							s.set_child(after, 0, before);
+							s.set_child(after, false, before);
 							s.set_parent(before, after);
 						}
 						if (uint32 const top = after != 0 ? after : before; top != 0) {
@@ -390,7 +390,7 @@ namespace atl {
 			template<splay_store Store>
 			static constexpr uint32 erase(Store &s, uint32 x) {
 				Engine::splay(s, x);
-				uint32 const above = s.parent(x), before = s.child(x, 0), after = s.child(x, 1);
+				uint32 const above = std::as_const(s).parent(x), before = std::as_const(s).child(x, false), after = std::as_const(s).child(x, true);
 				// each detach pulls x, and splay pulled it too: x ends as a pulled leaf
 				uint32 rest = 0;
 				try {
@@ -401,9 +401,9 @@ namespace atl {
 					if constexpr (requires { s.recover_pull(x); }) {
 						// a failed detach or join restores its own links, and join
 						// returns `before` to the top of its tree: hang both back on x
-						s.set_child(x, 0, before);
+						s.set_child(x, false, before);
 						if (before != 0) s.set_parent(before, x);
-						s.set_child(x, 1, after);
+						s.set_child(x, true, after);
 						if (after != 0) s.set_parent(after, x);
 						s.recover_pull(x);
 					}
@@ -438,11 +438,11 @@ namespace atl {
 				if (root == 0) return {0, 0};
 				uint32 length = 0;
 				uint32 const top = Engine::descend(s, root, [&](uint32 x) {
-					if (uint32 const left = s.child(x, 0); left != 0) {
+					if (uint32 const left = std::as_const(s).child(x, false); left != 0) {
 						Value candidate = std::invoke(op, std::as_const(acc), static_cast<Value const &>(s.aggregate(left)));
 						if (!static_cast<bool>(std::invoke(pred, std::as_const(candidate)))) return splay_step::left;
 						acc = std::move(candidate);
-						length += s.size(left);
+						length += std::as_const(s).size(left);
 					}
 					Value candidate = std::invoke(op, std::as_const(acc), static_cast<Value const &>(s.value(x)));
 					if (!static_cast<bool>(std::invoke(pred, std::as_const(candidate)))) return splay_step::stop;
@@ -468,7 +468,7 @@ namespace atl {
 			 */
 			template<splay_store Store, typename R>
 				requires std::ranges::random_access_range<R const> && std::ranges::sized_range<R const>
-					  && requires(std::ranges::range_reference_t<R const> id) { static_cast<uint32>(id); }
+					  && requires { static_cast<uint32>(std::declval<std::ranges::range_reference_t<R const>>()); }
 			static constexpr uint32 build_balanced(Store &s, R const &ids) {
 				std::size_t const count = std::ranges::size(ids);
 				if (count == 0) return 0;
@@ -490,8 +490,8 @@ namespace atl {
 					pending.pop_back();
 					uint32 const mid = lo + (hi - lo) / 2, x = uint32(first[mid]);
 					s.set_parent(x, above);
-					s.set_child(x, 0, 0);
-					s.set_child(x, 1, 0);
+					s.set_child(x, false, 0);
+					s.set_child(x, true, 0);
 					if (above != 0)
 						s.set_child(above, side, x);
 					else
@@ -508,7 +508,7 @@ namespace atl {
 			/** @brief Cut x's child on @p side loose (x must be pushed) and return it. */
 			template<splay_store Store>
 			static constexpr uint32 detach(Store &s, uint32 x, bool side) {
-				uint32 const c = s.child(x, side);
+				uint32 const c = std::as_const(s).child(x, side);
 				if (c == 0) return 0;
 				s.set_child(x, side, 0);
 				s.set_parent(c, 0);
@@ -687,7 +687,7 @@ namespace atl {
 		template<splay_store Store>
 		static constexpr void rotate(Store &s, uint32 x) {
 			atl_assert(x != 0 && !detail::splay_is_root(s, x));
-			detail::splay_push(s, s.parent(x));
+			detail::splay_push(s, std::as_const(s).parent(x));
 			detail::splay_push(s, x);
 			detail::splay_rotate_up(s, x);
 			detail::splay_pull(s, x);
@@ -738,16 +738,16 @@ namespace atl {
 				uint32 x = root;
 				for (;;) {
 					detail::splay_push(s, x);
-					splay_step const step = probe(x);
+					splay_step const step = std::invoke(probe, uint32(x));
 					if (step == splay_step::stop) break;
-					uint32 const next = s.child(x, step == splay_step::right);
+					uint32 const next = std::as_const(s).child(x, step == splay_step::right);
 					if (next == 0) break;
 					x = next;
 				}
 				detail::splay_pushed(s, x);
 				return x;
 			}
-			uint32 const above = s.parent(root);
+			uint32 const above = std::as_const(s).parent(root);
 			// tree[0] collects nodes before the target (linked by right
 			// children), tree[1] nodes after it (linked by left children)
 			uint32 tree_root[2]{}, tree_tail[2]{};
@@ -763,7 +763,7 @@ namespace atl {
 			uint32 t = root;
 			auto const assemble = [&](bool after) {
 				if (tree_root[after] == 0) return;
-				uint32 const inner = s.child(t, after);
+				uint32 const inner = std::as_const(s).child(t, after);
 				s.set_child(tree_tail[after], !after, inner);
 				if (inner != 0) s.set_parent(inner, tree_tail[after]);
 				s.set_child(t, after, tree_root[after]);
@@ -772,17 +772,17 @@ namespace atl {
 			};
 			try {
 				detail::splay_push(s, t);
-				splay_step step = probe(t);
+				splay_step step = std::invoke(probe, uint32(t));
 				while (step != splay_step::stop) {
 					bool const side = step == splay_step::right;
-					uint32 const c = s.child(t, side);
+					uint32 const c = std::as_const(s).child(t, side);
 					if (c == 0) break;
 					detail::splay_push(s, c);
-					splay_step const next = probe(c);
+					splay_step const next = std::invoke(probe, uint32(c));
 					if (next == step) {
-						if (uint32 const grandchild = s.child(c, side); grandchild != 0) {
+						if (uint32 const grandchild = std::as_const(s).child(c, side); grandchild != 0) {
 							// zig-zig: rotate c over t, hang c, continue below it
-							uint32 const inner = s.child(c, !side);
+							uint32 const inner = std::as_const(s).child(c, !side);
 							s.set_child(t, side, inner);
 							if (inner != 0) s.set_parent(inner, t);
 							s.set_child(c, !side, t);
@@ -792,7 +792,7 @@ namespace atl {
 							t = grandchild;
 							detail::splay_pull(s, rotated);
 							detail::splay_push(s, t);
-							step = probe(t);
+							step = std::invoke(probe, uint32(t));
 							continue;
 						}
 					}
@@ -804,7 +804,7 @@ namespace atl {
 					if (tree_root[after] == 0) continue;
 					uint32 const head = tree_root[after];
 					assemble(after);
-					for (uint32 y = tree_tail[after];; y = s.parent(y)) {
+					for (uint32 y = tree_tail[after];; y = std::as_const(s).parent(y)) {
 						detail::splay_pull(s, y);
 						if (y == head) break;
 					}
@@ -835,20 +835,20 @@ namespace atl {
 			if (root == 0) return;
 			auto const leftmost = [&s](uint32 x) {
 				detail::splay_push(s, x);
-				for (uint32 c; (c = s.child(x, 0)) != 0; x = c) detail::splay_push(s, c);
+				for (uint32 c; (c = std::as_const(s).child(x, false)) != 0; x = c) detail::splay_push(s, c);
 				return x;
 			};
 			uint32 x = leftmost(root);
 			for (;;) {
-				std::invoke(visit, x);
-				if (uint32 const right = s.child(x, 1); right != 0) {
+				std::invoke(visit, uint32(x));
+				if (uint32 const right = std::as_const(s).child(x, true); right != 0) {
 					x = leftmost(right);
 					continue;
 				}
 				for (;;) { // climb to the first ancestor entered from its left
 					if (x == root) return;
-					uint32 const p = s.parent(x);
-					bool const is_left = s.child(p, 0) == x;
+					uint32 const p = std::as_const(s).parent(x);
+					bool const is_left = std::as_const(s).child(p, false) == x;
 					x = p;
 					if (is_left) break;
 				}

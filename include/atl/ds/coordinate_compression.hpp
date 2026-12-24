@@ -25,13 +25,21 @@ namespace atl {
 		 * @complexity O(q log m)
 		 */
 		template<typename Value, typename Compare, std::ranges::input_range R>
-			requires std::indirect_strict_weak_order<Compare &, Value const *, std::ranges::iterator_t<R>>
-		constexpr void ranks_by_search(std::vector<Value> const &universe, Compare &comp, R &&queries,
+			requires std::indirect_strict_weak_order<Compare const &, Value const *, std::ranges::iterator_t<R>>
+		constexpr void ranks_by_search(std::vector<Value> const &universe, Compare const &comp, R &&queries,
 									   std::vector<uint32> &out) {
 			atl_assert(universe.size() <= (std::numeric_limits<uint32>::max)());
-			atl::detail::for_each_range(queries, [&](auto const &x) {
+			atl::detail::for_each_range(queries, [&](auto &&x) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
-				out.push_back(uint32(std::ranges::lower_bound(universe, x, std::reference_wrapper<Compare>{comp}) - universe.begin()));
+				std::size_t lo = 0, hi = universe.size();
+				while (lo < hi) {
+					std::size_t const mid = lo + (hi - lo) / 2;
+					if (std::invoke(comp, universe[mid], x))
+						lo = mid + 1;
+					else
+						hi = mid;
+				}
+				out.push_back(uint32(lo));
 			});
 		}
 
@@ -41,15 +49,15 @@ namespace atl {
 		 * @complexity O(q + m)
 		 */
 		template<typename Value, typename Compare, std::ranges::input_range R>
-			requires std::indirect_strict_weak_order<Compare &, Value const *, std::ranges::iterator_t<R>>
-		constexpr void ranks_by_merge(std::vector<Value> const &universe, Compare &comp, R &&queries,
+			requires std::indirect_strict_weak_order<Compare const &, Value const *, std::ranges::iterator_t<R>>
+		constexpr void ranks_by_merge(std::vector<Value> const &universe, Compare const &comp, R &&queries,
 									  std::vector<uint32> &out) {
 			atl_assert(universe.size() <= (std::numeric_limits<uint32>::max)());
 			std::size_t j = 0;
 			std::size_t const m = universe.size();
-			atl::detail::for_each_range(queries, [&](auto const &x) {
+			atl::detail::for_each_range(queries, [&](auto &&x) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
-				while (j < m && static_cast<bool>(comp(universe[j], x))) ++j;
+				while (j < m && static_cast<bool>(std::invoke(std::as_const(comp), universe[j], x))) ++j;
 				out.push_back(uint32(j));
 			});
 		}
@@ -74,10 +82,10 @@ namespace atl {
 		 * @complexity O(q log q + m)
 		 */
 		template<typename Value, typename Compare, std::ranges::forward_range R>
-			requires std::indirect_strict_weak_order<Compare &, Value const *, std::ranges::iterator_t<R>>
+			requires std::indirect_strict_weak_order<Compare const &, Value const *, std::ranges::iterator_t<R>>
 				  && std::copyable<std::ranges::range_value_t<R>>
-				  && std::constructible_from<std::ranges::range_value_t<R>, std::ranges::range_reference_t<R>>
-		constexpr void ranks_by_sorted_merge_suffix(std::vector<Value> const &universe, Compare &comp, R &&queries,
+				  && std::constructible_from<std::ranges::range_value_t<R>, std::add_lvalue_reference_t<std::ranges::range_reference_t<R>>>
+		constexpr void ranks_by_sorted_merge_suffix(std::vector<Value> const &universe, Compare const &comp, R &&queries,
 													std::vector<uint32> &out) {
 			using query_type = std::ranges::range_value_t<R>;
 			atl_assert(universe.size() <= (std::numeric_limits<uint32>::max)());
@@ -85,16 +93,16 @@ namespace atl {
 			atl_assert(offset <= (std::numeric_limits<uint32>::max)());
 			std::vector<std::pair<query_type, uint32>> keyed;
 			if constexpr (std::ranges::sized_range<R>) keyed.reserve(std::ranges::size(queries));
-			atl::detail::for_each_range(queries, [&](auto const &x) {
+			atl::detail::for_each_range(queries, [&](auto &&x) {
 				atl_assert(keyed.size() < (std::numeric_limits<uint32>::max)() - offset);
 				keyed.emplace_back(x, uint32(keyed.size()));
 			});
-			std::ranges::sort(keyed, std::reference_wrapper<Compare>{comp}, &std::pair<query_type, uint32>::first);
+			std::ranges::sort(keyed, std::reference_wrapper<Compare const>{comp}, &std::pair<query_type, uint32>::first);
 			out.resize(offset + keyed.size());
 			std::size_t j = 0;
 			std::size_t const m = universe.size();
-			for (auto const &[x, position] : keyed) {
-				while (j < m && static_cast<bool>(comp(universe[j], x))) ++j;
+			for (auto &[x, position] : keyed) {
+				while (j < m && static_cast<bool>(std::invoke(std::as_const(comp), universe[j], x))) ++j;
 				out[offset + position] = uint32(j);
 			}
 		}
@@ -109,10 +117,10 @@ namespace atl {
 		 * @complexity O(q log q + m)
 		 */
 		template<typename Value, typename Compare, std::ranges::forward_range R>
-			requires std::indirect_strict_weak_order<Compare &, Value const *, std::ranges::iterator_t<R>>
+			requires std::indirect_strict_weak_order<Compare const &, Value const *, std::ranges::iterator_t<R>>
 				  && std::copyable<std::ranges::range_value_t<R>>
-				  && std::constructible_from<std::ranges::range_value_t<R>, std::ranges::range_reference_t<R>>
-		constexpr void ranks_by_sorted_merge(std::vector<Value> const &universe, Compare &comp, R &&queries,
+				  && std::constructible_from<std::ranges::range_value_t<R>, std::add_lvalue_reference_t<std::ranges::range_reference_t<R>>>
+		constexpr void ranks_by_sorted_merge(std::vector<Value> const &universe, Compare const &comp, R &&queries,
 											 std::vector<uint32> &out) {
 			atl_assert(out.empty());
 			atl::detail::ranks_by_sorted_merge_suffix(universe, comp, std::forward<R>(queries), out);
@@ -215,9 +223,9 @@ namespace atl {
 		constexpr explicit coordinate_compression(R &&values, Proj proj, Compare comp = {}) : comp_(std::move(comp)) {
 			if constexpr (std::ranges::sized_range<R>) values_.reserve(std::ranges::size(values));
 			atl::detail::for_each_range(values, [&](auto &&e) { values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e))))); });
-			std::ranges::sort(values_, std::reference_wrapper<Compare const>{comp_});
+			std::ranges::sort(values_, [&](T const &a, T const &b) { return std::invoke(std::as_const(comp_), a, b); });
 			auto const dup =
-				std::ranges::unique(values_, [&](T const &a, T const &b) { return !static_cast<bool>(comp_(a, b)) && !static_cast<bool>(comp_(b, a)); });
+				std::ranges::unique(values_, [&](T const &a, T const &b) { return !static_cast<bool>(std::invoke(std::as_const(comp_), a, b)) && !static_cast<bool>(std::invoke(std::as_const(comp_), b, a)); });
 			values_.erase(dup.begin(), dup.end());
 		}
 
@@ -232,7 +240,7 @@ namespace atl {
 		constexpr coordinate_compression(sorted_unique_t, std::vector<T> universe, Compare comp = {})
 			requires std::is_constructible_v<Compare, Compare &&>
 			: values_(std::move(universe)), comp_(std::move(comp)) {
-			atl_assert(std::ranges::adjacent_find(values_, [&](T const &a, T const &b) { return !static_cast<bool>(comp_(a, b)); })
+			atl_assert(std::ranges::adjacent_find(values_, [&](T const &a, T const &b) { return !static_cast<bool>(std::invoke(std::as_const(comp_), a, b)); })
 					   == values_.end());
 		}
 
@@ -310,16 +318,16 @@ namespace atl {
 				auto const last = std::ranges::end(queries);
 				auto previous = it; // strict ordering makes the first query's self-comparison false
 				for (; it != last; previous = it++) {
-					auto const &x = *it;
-					if (comp_(x, *previous)) break;
-					while (j < values_.size() && static_cast<bool>(comp_(values_[j], x))) ++j;
+					auto &&x = *it;
+					if (std::invoke(std::as_const(comp_), x, *previous)) break;
+					while (j < values_.size() && static_cast<bool>(std::invoke(std::as_const(comp_), values_[j], x))) ++j;
 					out.push_back(uint32(j));
 				}
 				if (it == last) return out;
 				std::ranges::subrange const rest(it, last);
 				if constexpr (std::is_trivially_copyable_v<std::ranges::range_value_t<R>>
 							  && std::copyable<std::ranges::range_value_t<R>>
-							  && std::constructible_from<std::ranges::range_value_t<R>, std::ranges::range_reference_t<R>>)
+							  && std::constructible_from<std::ranges::range_value_t<R>, std::add_lvalue_reference_t<std::ranges::range_reference_t<R>>>)
 					detail::ranks_by_sorted_merge_suffix(values_, comp_, rest, out);
 				else
 					detail::ranks_by_search(values_, comp_, rest, out);
@@ -332,7 +340,7 @@ namespace atl {
 		/** @brief Whether @p x is in the universe. @complexity O(log n) */
 		[[nodiscard]] constexpr bool contains(T const &x) const {
 			auto const it = std::ranges::lower_bound(values_, x, std::reference_wrapper<Compare const>{comp_});
-			return it != values_.end() && !static_cast<bool>(comp_(x, *it));
+			return it != values_.end() && !static_cast<bool>(std::invoke(std::as_const(comp_), x, *it));
 		}
 
 		/** @brief The @p i-th distinct value (inverse of @ref rank), as a const reference except for the vector Boolean const-reference type. @pre `i < size()` */
@@ -435,11 +443,12 @@ namespace atl {
 				atl_assert(position < (std::numeric_limits<uint32>::max)()); // non-sized ranges are not covered above
 				keyed.emplace_back(static_cast<value_type>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e)))), position++);
 			});
-			std::ranges::sort(keyed, std::reference_wrapper<Compare const>{comp}, &std::pair<value_type, uint32>::first);
+			auto const before = [&](value_type const &a, value_type const &b) { return std::invoke(std::as_const(comp), a, b); };
+			std::ranges::sort(keyed, before, &std::pair<value_type, uint32>::first);
 			std::vector<uint32> ranks(keyed.size());
 			std::vector<value_type> universe;
 			for (std::size_t i = 0; i < keyed.size(); ++i) {
-				if (universe.empty() || static_cast<bool>(comp(universe.back(), keyed[i].first))) universe.push_back(std::move(keyed[i].first));
+				if (universe.empty() || static_cast<bool>(before(std::as_const(universe).back(), std::as_const(keyed[i].first)))) universe.push_back(std::move(keyed[i].first));
 				atl_assert(!universe.empty() && universe.size() <= (std::numeric_limits<uint32>::max)());
 				ranks[keyed[i].second] = uint32(universe.size() - 1);
 			}

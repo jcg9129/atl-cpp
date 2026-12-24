@@ -9,6 +9,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -60,7 +61,7 @@ namespace atl {
 				if (hi - lo == 1) return make(std::move(buf[lo]), 0, 0);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const l = build(buf, lo, mid), r = build(buf, mid, hi);
-				return make(op(nodes[l].aggregate, nodes[r].aggregate), l, r);
+				return make(atl::detail::invoke_algebra<T>(op, nodes[l].aggregate, nodes[r].aggregate), l, r);
 			}
 
 			/**
@@ -72,14 +73,14 @@ namespace atl {
 				// the leaf's value is consumed before make runs (arguments are sequenced
 				// before the call), and internal levels need only the child ids, so no
 				// level copies an aggregate out (the arena's reallocation contract)
-				if (hi - lo == 1) return make(leaf(std::as_const(nodes[x].aggregate)), 0, 0);
+				if (hi - lo == 1) return make(std::invoke(leaf, std::as_const(nodes[x].aggregate)), 0, 0);
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 lc = nodes[x].left, rc = nodes[x].right;
 				if (i < mid)
 					lc = rebuild(lc, lo, mid, i, leaf);
 				else
 					rc = rebuild(rc, mid, hi, i, leaf);
-				return make(op(nodes[lc].aggregate, nodes[rc].aggregate), lc, rc);
+				return make(atl::detail::invoke_algebra<T>(op, nodes[lc].aggregate, nodes[rc].aggregate), lc, rc);
 			}
 
 			/**
@@ -95,7 +96,7 @@ namespace atl {
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const lc = copy_range(xl, yl, lo, mid, l, r);
 				uint32 const rc = copy_range(xr, yr, mid, hi, l, r);
-				return make(op(nodes[lc].aggregate, nodes[rc].aggregate), lc, rc);
+				return make(atl::detail::invoke_algebra<T>(op, nodes[lc].aggregate, nodes[rc].aggregate), lc, rc);
 			}
 
 			T fold(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, std::size_t r) const {
@@ -103,7 +104,7 @@ namespace atl {
 				node const &nd = nodes[x];
 				if (l <= lo && hi <= r) return nd.aggregate;
 				std::size_t const mid = lo + (hi - lo) / 2;
-				return op(fold(nd.left, lo, mid, l, r), fold(nd.right, mid, hi, l, r));
+				return atl::detail::invoke_algebra<T>(op, fold(nd.left, lo, mid, l, r), fold(nd.right, mid, hi, l, r));
 			}
 		};
 
@@ -313,7 +314,7 @@ namespace atl {
 				node const &nx = p.nodes[x];
 				node const &ny = p.nodes[y];
 				std::size_t const mid = lo + (hi - lo) / 2;
-				if (choose(p.nodes[nx.left].aggregate, p.nodes[ny.left].aggregate)) {
+				if (std::invoke(choose, p.nodes[nx.left].aggregate, p.nodes[ny.left].aggregate)) {
 					x = nx.left;
 					y = ny.left;
 					hi = mid;

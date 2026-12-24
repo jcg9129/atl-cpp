@@ -156,7 +156,7 @@ namespace atl {
 				node &n = nodes[t];
 				node const &l = nodes[n.child[0]], &r = nodes[n.child[1]];
 				n.size = l.size + 1 + r.size;
-				if constexpr (has_value) n.aggregate = op(op(l.aggregate, n.value), r.aggregate);
+				if constexpr (has_value) n.aggregate = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, l.aggregate, n.value), r.aggregate);
 			}
 
 			/** @brief Install both children of t (and t as their parent), pull t; in place, so t is returned. */
@@ -193,9 +193,9 @@ namespace atl {
 				requires has_tags
 			{
 				node &n = nodes[t];
-				n.value = mapping(f, n.value);
-				n.aggregate = mapping(f, n.aggregate);
-				n.tag = compose(f, n.tag);
+				n.value = atl::detail::invoke_algebra<Value>(mapping, f, n.value);
+				n.aggregate = atl::detail::invoke_algebra<Value>(mapping, f, n.aggregate);
+				n.tag = atl::detail::invoke_algebra<Tag>(compose, f, n.tag);
 			}
 
 			/** @brief Settle t's pending tag one level down (a no-op below the lazy tier). */
@@ -416,19 +416,19 @@ namespace atl {
 			}
 			// the later side of in (dir 1) or the earlier side of out (dir 0), walked through path[0, stop)
 			auto const walk = [&](std::vector<uint32> const &path, std::size_t stop, bool dir) {
-				side_visit(s_.nodes[path[0]].child[dir]);
+				std::invoke(side_visit, uint32(s_.nodes[path[0]].child[dir]));
 				for (std::size_t k = 1; k < stop; ++k) {
 					uint32 const z = path[k];
 					if (s_.nodes[z].child[!dir] == path[k - 1]) {
-						node_visit(z);
-						side_visit(s_.nodes[z].child[dir]);
+						std::invoke(node_visit, uint32(z));
+						std::invoke(side_visit, uint32(s_.nodes[z].child[dir]));
 					}
 				}
 			};
 			if (is_in_first) {
 				if (i > 0) walk(pa, i, true);
 				if (j > 0) walk(pb, j, false);
-				if (i > 0 && j > 0) node_visit(lca);
+				if (i > 0 && j > 0) std::invoke(node_visit, uint32(lca));
 			} else {
 				walk(pb, pb.size(), false);
 				walk(pa, pa.size(), true);
@@ -745,8 +745,8 @@ namespace atl {
 			uint32 const e = edge_id(v, parent);
 			value_type acc = s_.nodes[0].aggregate; // the identity
 			visit_segment(
-				arc(e, parent, v), arc(e, v, parent), [&](uint32 t) { acc = s_.op(acc, s_.nodes[t].aggregate); },
-				[&](uint32 z) { acc = s_.op(acc, s_.nodes[z].value); });
+				arc(e, parent, v), arc(e, v, parent), [&](uint32 t) { acc = atl::detail::invoke_algebra<Value>(s_.op, acc, s_.nodes[t].aggregate); },
+				[&](uint32 z) { acc = atl::detail::invoke_algebra<Value>(s_.op, acc, s_.nodes[z].value); });
 			return acc;
 		}
 
@@ -767,7 +767,7 @@ namespace atl {
 				[&](uint32 t) {
 					if (t != 0) s_.apply_tag(t, f);
 				},
-				[&](uint32 z) { s_.nodes[z].value = s_.mapping(f, s_.nodes[z].value); });
+				[&](uint32 z) { s_.nodes[z].value = atl::detail::invoke_algebra<Value>(s_.mapping, f, s_.nodes[z].value); });
 			// both branches below the lca, then the shared path above it
 			for (std::size_t k = 0; k < i; ++k) s_.pull(path_[k]);
 			for (std::size_t k = 0; k < j; ++k) s_.pull(other_path_[k]);
@@ -819,7 +819,7 @@ namespace atl {
 			check_vertex(v);
 			uint32 const x = node_of(v);
 			settle_above(x);
-			s_.nodes[x].value = std::invoke(f, std::as_const(s_.nodes[x].value));
+			s_.nodes[x].value = atl::detail::invoke_converted<value_type>(f, std::as_const(s_.nodes[x].value));
 			pull_up(x);
 		}
 	};

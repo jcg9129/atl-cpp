@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/ds/detail/segment_tree_base.hpp>
@@ -68,8 +69,8 @@ namespace atl {
 
 		/** @brief Settle node @p k's tag onto its two children (tag-onto-tag only). */
 		constexpr void push_down(std::size_t k) {
-			nodes_[2 * k] = std::invoke(std::as_const(compose_), nodes_[k], nodes_[2 * k]);
-			nodes_[2 * k + 1] = std::invoke(std::as_const(compose_), nodes_[k], nodes_[2 * k + 1]);
+			nodes_[2 * k] = atl::detail::invoke_algebra<Tag>(compose_, nodes_[k], nodes_[2 * k]);
+			nodes_[2 * k + 1] = atl::detail::invoke_algebra<Tag>(compose_, nodes_[k], nodes_[2 * k + 1]);
 			nodes_[k] = tag_identity_;
 		}
 
@@ -123,9 +124,9 @@ namespace atl {
 		/** @brief @p n elements, all equal to @p fill. @complexity O(n) */
 		constexpr dual_segment_tree(std::size_t n, Value fill, Tag tag_identity, Mapping mapping = Mapping{},
 									Compose compose = Compose{})
-			: mapping_(std::move(mapping)), compose_(std::move(compose)), tag_identity_(std::move(tag_identity)) {
+			: mapping_(atl::detail::move_or_copy(mapping)), compose_(atl::detail::move_or_copy(compose)), tag_identity_(std::move(tag_identity)) {
 			reset(n, tag_identity_);
-			values_.assign(n, std::move(fill));
+			values_.assign(n, atl::detail::move_or_copy(fill));
 		}
 
 		/**
@@ -136,7 +137,7 @@ namespace atl {
 		template<std::ranges::sized_range R>
 			requires requires { static_cast<Value>(std::declval<detail::forwarded_element_t<R>>()); }
 		constexpr dual_segment_tree(R &&values, Tag tag_identity, Mapping mapping = Mapping{}, Compose compose = Compose{})
-			: mapping_(std::move(mapping)), compose_(std::move(compose)), tag_identity_(std::move(tag_identity)) {
+			: mapping_(atl::detail::move_or_copy(mapping)), compose_(atl::detail::move_or_copy(compose)), tag_identity_(std::move(tag_identity)) {
 			reset(std::ranges::size(values), tag_identity_);
 			values_.reserve(n_);
 			atl::detail::for_each_range(values, [&](auto &&v) { values_.push_back(static_cast<Value>(detail::forward_element<R>(v))); });
@@ -146,14 +147,14 @@ namespace atl {
 		constexpr dual_segment_tree(commutative_tags_t, std::size_t n, Value fill, Tag tag_identity,
 									Mapping mapping = Mapping{}, Compose compose = Compose{})
 			requires is_commutative
-			: dual_segment_tree(n, std::move(fill), std::move(tag_identity), std::move(mapping), std::move(compose)) {}
+			: dual_segment_tree(n, atl::detail::move_or_copy(fill), std::move(tag_identity), atl::detail::move_or_copy(mapping), atl::detail::move_or_copy(compose)) {}
 
 		/** @brief From initial values, in the commutative mode. @complexity O(n) */
 		template<std::ranges::sized_range R>
 			requires is_commutative && requires { static_cast<Value>(std::declval<detail::forwarded_element_t<R>>()); }
 		constexpr dual_segment_tree(commutative_tags_t, R &&values, Tag tag_identity, Mapping mapping = Mapping{},
 									Compose compose = Compose{})
-			: dual_segment_tree(std::forward<R>(values), std::move(tag_identity), std::move(mapping), std::move(compose)) {}
+			: dual_segment_tree(std::forward<R>(values), std::move(tag_identity), atl::detail::move_or_copy(mapping), atl::detail::move_or_copy(compose)) {}
 
 		/**
 		 * @brief Apply tag @p f to every element of `[l, r)`.
@@ -165,8 +166,8 @@ namespace atl {
 			if (l == r) return;
 			if constexpr (!is_commutative) descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
 			decompose(
-				l, r, [&](std::size_t k) { nodes_[k] = std::invoke(std::as_const(compose_), f, nodes_[k]); },
-				[&](std::size_t k) { nodes_[k] = std::invoke(std::as_const(compose_), f, nodes_[k]); });
+				l, r, [&](std::size_t k) { nodes_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, nodes_[k]); },
+				[&](std::size_t k) { nodes_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, nodes_[k]); });
 		}
 
 		/**
@@ -178,7 +179,7 @@ namespace atl {
 			atl_assert(i < n_);
 			std::size_t const k = leaf(i);
 			if constexpr (!is_commutative) push_to_leaf(k);
-			nodes_[k] = std::invoke(std::as_const(compose_), f, nodes_[k]);
+			nodes_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, nodes_[k]);
 		}
 
 		/**
@@ -190,7 +191,7 @@ namespace atl {
 		[[nodiscard]] constexpr Value at(std::size_t i) const {
 			atl_assert(i < n_);
 			Value v = values_[i];
-			for (std::size_t k = leaf(i); k >= 1; k >>= 1) v = std::invoke(std::as_const(mapping_), nodes_[k], v); // deepest first: oldest first in the default mode, any order when commutative
+			for (std::size_t k = leaf(i); k >= 1; k >>= 1) v = atl::detail::invoke_algebra<Value>(mapping_, nodes_[k], v); // deepest first: oldest first in the default mode, any order when commutative
 			return v;
 		}
 
@@ -218,8 +219,8 @@ namespace atl {
 			if (n_ == 0) return out;
 			// acc[k] = composition of the tags on the path root..k (deeper applied first)
 			std::vector<Tag> acc(nodes_);
-			for (std::size_t k = 2; k < 2 * size_; ++k) acc[k] = std::invoke(std::as_const(compose_), acc[k >> 1], acc[k]);
-			for (std::size_t i = 0; i < n_; ++i) out[i] = std::invoke(std::as_const(mapping_), acc[leaf(i)], std::move(out[i]));
+			for (std::size_t k = 2; k < 2 * size_; ++k) acc[k] = atl::detail::invoke_algebra<Tag>(compose_, acc[k >> 1], acc[k]);
+			for (std::size_t i = 0; i < n_; ++i) out[i] = atl::detail::invoke_algebra<Value>(mapping_, acc[leaf(i)], std::move(out[i]));
 			return out;
 		}
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/types/alias.hpp>
@@ -72,7 +73,7 @@ namespace atl {
 			if (nodes_[x].is_pending) {
 				if (nodes_[x].pos == i) {
 					node &nd = nodes_[x];
-					nd.aggregate = std::invoke(leaf, std::as_const(nd.aggregate));
+					nd.aggregate = atl::detail::invoke_converted<T>(leaf, std::as_const(nd.aggregate));
 					return x;
 				}
 				// a second position arrived: push the pending element one level
@@ -92,7 +93,7 @@ namespace atl {
 				nodes_[x].right = c;
 			}
 			node &nd = nodes_[x];
-			nd.aggregate = std::invoke(std::as_const(op_), nodes_[nd.left].aggregate, nodes_[nd.right].aggregate);
+			nd.aggregate = atl::detail::invoke_algebra<T>(op_, nodes_[nd.left].aggregate, nodes_[nd.right].aggregate);
 			return x;
 		}
 
@@ -107,7 +108,7 @@ namespace atl {
 			bool const goes_left = l < mid && nd.left != 0, goes_right = mid < r && nd.right != 0;
 			if (!goes_right) return goes_left ? fold(nd.left, lo, mid, l, r) : element_identity_;
 			if (!goes_left) return fold(nd.right, mid, hi, l, r);
-			return std::invoke(std::as_const(op_), fold(nd.left, lo, mid, l, r), fold(nd.right, mid, hi, l, r));
+			return atl::detail::invoke_algebra<T>(op_, fold(nd.left, lo, mid, l, r), fold(nd.right, mid, hi, l, r));
 		}
 
 		/** @brief Sentinel for "the whole subtree satisfied the predicate". */
@@ -120,20 +121,21 @@ namespace atl {
 		 * whole overlap fits. Untouched positions are the identity and never
 		 * break a predicate that already holds.
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		constexpr std::size_t max_right_descend(uint32 x, std::size_t lo, std::size_t hi, std::size_t l, T &sm, Pred &pred) const {
 			if (x == 0 || hi <= l) return npos;
 			node const &nd = nodes_[x];
 			if (nd.is_pending) {
 				if (nd.pos < l) return npos;
-				T t = std::invoke(std::as_const(op_), sm, nd.aggregate);
-				if (!static_cast<bool>(std::invoke(pred, t))) return nd.pos;
+				T t = atl::detail::invoke_algebra<T>(op_, sm, nd.aggregate);
+				if (!static_cast<bool>(std::invoke(pred, std::as_const(t)))) return nd.pos;
 				sm = std::move(t);
 				return npos;
 			}
 			if (l <= lo) {
-				T t = std::invoke(std::as_const(op_), sm, nd.aggregate);
-				if (std::invoke(pred, t)) {
+				T t = atl::detail::invoke_algebra<T>(op_, sm, nd.aggregate);
+				if (std::invoke(pred, std::as_const(t))) {
 					sm = std::move(t);
 					return npos;
 				}
@@ -151,20 +153,21 @@ namespace atl {
 		 * zero if the whole overlap fits. A failing endpoint is at least one,
 		 * so zero stays unambiguous even when the domain reaches `size_t` max.
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		constexpr std::size_t min_left_descend(uint32 x, std::size_t lo, std::size_t hi, std::size_t r, T &sm, Pred &pred) const {
 			if (x == 0 || r <= lo) return 0;
 			node const &nd = nodes_[x];
 			if (nd.is_pending) {
 				if (nd.pos >= r) return 0;
-				T t = std::invoke(std::as_const(op_), nd.aggregate, sm);
-				if (!static_cast<bool>(std::invoke(pred, t))) return nd.pos + 1;
+				T t = atl::detail::invoke_algebra<T>(op_, nd.aggregate, sm);
+				if (!static_cast<bool>(std::invoke(pred, std::as_const(t)))) return nd.pos + 1;
 				sm = std::move(t);
 				return 0;
 			}
 			if (hi <= r) {
-				T t = std::invoke(std::as_const(op_), nd.aggregate, sm);
-				if (std::invoke(pred, t)) {
+				T t = atl::detail::invoke_algebra<T>(op_, nd.aggregate, sm);
+				if (std::invoke(pred, std::as_const(t))) {
 					sm = std::move(t);
 					return 0;
 				}
@@ -219,7 +222,7 @@ namespace atl {
 		 * @complexity O(1)
 		 */
 		constexpr dynamic_segment_tree(std::size_t n, T identity, Op op = Op{})
-			: op_(std::move(op)), element_identity_(std::move(identity)), n_(n), nodes_(1, node{element_identity_, 0, 0, 0, false}) {}
+			: op_(atl::detail::move_or_copy(op)), element_identity_(std::move(identity)), n_(n), nodes_(1, node{element_identity_, 0, 0, 0, false}) {}
 
 		/** @brief Number of elements. @complexity O(1) */
 		constexpr std::size_t size() const noexcept { return n_; }
@@ -289,9 +292,10 @@ namespace atl {
 		 * skipped without being visited. Const and allocation-free.
 		 * @pre `l <= size()` @complexity O(log n)
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) const {
-			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, std::as_const(element_identity_))));
 			T sm = element_identity_;
 			std::size_t const b = max_right_descend(root_, 0, n_, l, sm, pred);
 			return b == npos ? n_ : b;
@@ -302,9 +306,10 @@ namespace atl {
 		 * monotone in `l` and `pred(identity)`. Const and allocation-free.
 		 * @pre `r <= size()` @complexity O(log n)
 		 */
-		template<std::predicate<T const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, T const &>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) const {
-			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, std::as_const(element_identity_))));
 			T sm = element_identity_;
 			return min_left_descend(root_, 0, n_, r, sm, pred);
 		}

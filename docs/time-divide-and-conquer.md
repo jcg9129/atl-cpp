@@ -73,11 +73,11 @@ policy or `by_copy`. `by_copy_t` has `explicit by_copy_t() = default;`.
 
 | restore mode | how a tree node is left | requirement |
 |---|---|---|
-| `by_rollback{save, restore}` | `token = save(s)` before the node's inserts, `restore(s, std::move(token))` after its subtree | `save` invocable on `Structure &`, `restore` on `Structure &` and `save`'s result; both through `std::invoke`, so lambdas, free functions and member pointers work |
+| `by_rollback{save, restore}` | `token = save(s)` before the node's inserts, `restore(s, std::move(token))` after its subtree | `save` invocable on `Structure &`, `restore` on `Structure &` and an rvalue of the decayed stored-token type; both through `std::invoke`, so lambdas, free functions and member pointers work |
 | `by_copy` | the node's inserts go into a copy of the parent's state, dropped after its subtree | `std::copyable<Structure>` |
 | omitted (`default_restore_t<Structure>`) | `by_rollback{&Structure::time, &Structure::rollback}` if both members exist and are not overloaded, else `by_copy` | as above |
 
-The stored token must be move-constructible and destructible; assignment is
+The stored token must be constructible from `save(s)`, move-constructible and destructible; assignment is
 not required. Examples include `rollback_dsu::time()`'s `std::size_t`, or a pair
 that also saves a counter, to restore extra state. In copy mode, `insert` is
 written as for a persistent structure, `s = std::move(s).unite(u, v)` (see
@@ -169,6 +169,8 @@ helper preprocesses a complete log to determine deletion times, then invokes
 `std::invoke`. Reference wrappers and capturing, mutable or const callables work.
 The callback may query the structure but must preserve its represented graph; its
 structure reference is borrowed only for the duration of the call.
+
+Callback IDs and times are fresh `uint32` values in both dense and sparse execution; callbacks cannot change traversal variables through their arguments.
 
 ## Complexity
 

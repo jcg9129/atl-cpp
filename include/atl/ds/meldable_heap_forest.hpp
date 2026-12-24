@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <memory>
 
@@ -271,9 +272,13 @@ namespace atl {
 
 		std::vector<node> nodes_; // node x (1-based; 0 means none) is nodes_[x - 1]
 		uint32 free_ = 0;		  // the free list, linked through `child`
+
+		/** @brief Compare const elements through the checked mutable callable. */
+		constexpr bool before(T const &a, T const &b) { return std::invoke(comp_, a, b); }
+
 		[[no_unique_address]] Compare comp_;
-		[[no_unique_address]] Mapping mapping_;
-		[[no_unique_address]] Compose compose_;
+		[[no_unique_address]] std::conditional_t<std::is_void_v<Shift>, detail::no_heap_shift, Mapping> mapping_;
+		[[no_unique_address]] std::conditional_t<std::is_void_v<Shift>, detail::no_heap_link, Compose> compose_;
 		[[no_unique_address]] tag_type shift_identity_{};
 
 		constexpr node &at(uint32 x) { return nodes_[x - 1]; }
@@ -283,8 +288,8 @@ namespace atl {
 		/** @brief Shift `x`'s own value and add the shift to what it owes its descendants. */
 		constexpr void apply(uint32 x, tag_type const &shift) {
 			node &n = at(x);
-			n.value = mapping_(shift, std::move(n.value));
-			n.tag = compose_(shift, n.tag);
+			n.value = atl::detail::invoke_algebra<T>(mapping_, shift, std::move(n.value));
+			n.tag = atl::detail::invoke_algebra<Shift>(compose_, shift, n.tag);
 		}
 
 		/**
@@ -324,7 +329,7 @@ namespace atl {
 		/** @brief Link two roots with no pending shift and no sibling; returns the new root. */
 		constexpr uint32 link(uint32 a, uint32 b) {
 			// raced against a conditional select: a tie (docs/meldable-heap-forest.md, tuning)
-			if (comp_(at(a).value, at(b).value)) std::swap(a, b);
+			if (before(at(a).value, at(b).value)) std::swap(a, b);
 			uint32 const first_child = at(a).child;
 			at(b).sibling = first_child;
 			at(a).child = b;
@@ -456,7 +461,7 @@ namespace atl {
 			requires(!has_shift
 					 || (std::default_initializable<Shift> && std::default_initializable<Mapping>
 						 && std::default_initializable<Compose>))
-			: heap_directory(heap_count), comp_(std::move(comp)) {}
+			: heap_directory(heap_count), comp_(atl::detail::move_or_copy(comp)) {}
 
 		/**
 		 * @brief `heap_count` empty heaps with the lazy add given by its
@@ -465,12 +470,12 @@ namespace atl {
 		 * @complexity O(heap_count)
 		 */
 		constexpr meldable_heap_forest(std::size_t heap_count, Compare comp, tag_type shift_identity,
-									   Mapping mapping = {}, Compose compose = {})
+									   std::type_identity_t<decltype(mapping_)> mapping = {}, std::type_identity_t<decltype(compose_)> compose = {})
 			requires has_shift
 			: heap_directory(heap_count),
-			  comp_(std::move(comp)),
-			  mapping_(std::move(mapping)),
-			  compose_(std::move(compose)),
+			  comp_(atl::detail::move_or_copy(comp)),
+			  mapping_(atl::detail::move_or_copy(mapping)),
+			  compose_(atl::detail::move_or_copy(compose)),
 			  shift_identity_(std::move(shift_identity)) {}
 
 		/** @brief Room for `node_count` live elements without reallocating the pool. */
@@ -578,7 +583,7 @@ namespace atl {
 		{
 			detail::heap_record &h = record(heap);
 			atl_assert(is_live(x));
-			atl_assert(!static_cast<bool>(comp_(value, at(x).value)));
+			atl_assert(!static_cast<bool>(before(value, at(x).value)));
 			at(x).value = std::move(value);
 			if (x == h.root) return;
 			cut(x);

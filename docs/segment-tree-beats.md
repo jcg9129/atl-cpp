@@ -67,9 +67,11 @@ public:
     [[nodiscard]] constexpr Sum sum(std::size_t l, std::size_t r);
     [[nodiscard]] constexpr Element min(std::size_t l, std::size_t r);
     [[nodiscard]] constexpr Element max(std::size_t l, std::size_t r);
-    template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
+    template<typename Pred>
+        requires std::predicate<Pred &, beats::extremes<Element, Sum> const &>
     [[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred);
-    template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
+    template<typename Pred>
+        requires std::predicate<Pred &, beats::extremes<Element, Sum> const &>
     [[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred);
     [[nodiscard]] constexpr value_type const &at(std::size_t i);
     [[nodiscard]] constexpr value_type fold(std::size_t l, std::size_t r);
@@ -151,8 +153,8 @@ constexpr void apply(std::size_t l, std::size_t r, Tag f);
 template<beats_tag_rule<Value, Tag> Rule> constexpr void apply_derived(std::size_t l, std::size_t r, Rule const &rule);
 [[nodiscard]] constexpr Value fold(std::size_t l, std::size_t r);
 [[nodiscard]] constexpr Value const &fold() const;
-template<std::predicate<Value const &> Pred> [[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred);
-template<std::predicate<Value const &> Pred> [[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred);
+template<typename Pred> requires std::predicate<Pred &, Value const &> [[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred);
+template<typename Pred> requires std::predicate<Pred &, Value const &> [[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred);
 constexpr std::size_t size() const noexcept;
 constexpr bool empty() const noexcept;
 
@@ -446,3 +448,5 @@ Reference: the segment tree beats potential argument.
 
 [`lazy_segment_tree`](lazy-segment-tree.md), [`dual_segment_tree`](dual-segment-tree.md),
 [`segment_tree`](segment-tree.md), [`dynamic_lazy_segment_tree`](dynamic-lazy-segment-tree.md).
+
+Search predicates run as lvalues on const `Value` summaries after conversion from the operation result. Derived tag rules also read const summaries.

@@ -982,7 +982,7 @@ namespace atl {
 
 		/** @brief Fold mapped values (set keys) in key order over [lo, hi) in O(log n) node visits. */
 		template<detail::ordered_lookup_key<Key, Compare> Lo = Key, detail::ordered_lookup_key<Key, Compare> Hi = Key>
-			requires(has_op)
+			requires(has_op && std::copy_constructible<fold_type>)
 		[[nodiscard]] fold_type fold(Lo const &lo, Hi const &hi) const {
 			atl_assert(state_ && (empty() || state_->whole));
 			auto const &low = as_lookup(lo);
@@ -994,7 +994,7 @@ namespace atl {
 
 		/** @brief Whole-tree ordered fold in O(1), or the identity for an empty tree. */
 		[[nodiscard]] fold_type fold() const
-			requires(has_op)
+			requires(has_op && std::copy_constructible<fold_type>)
 		{
 			atl_assert(state_ && (empty() || state_->whole));
 			return empty() ? state_->identity : *state_->whole;

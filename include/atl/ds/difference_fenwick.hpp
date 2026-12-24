@@ -69,7 +69,7 @@ namespace atl {
 			out.push_back(prev);
 			for (++it; it != last; ++it) {
 				Value cur = checked_value(*it);
-				out.push_back(checked_value(op(cur, checked_value(inverse(prev)))));
+				out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
 				prev = std::move(cur);
 			}
 			return out;
@@ -124,7 +124,7 @@ namespace atl {
 			atl_assert(l <= r && r <= size());
 			if (l == r) return;
 			diff_.update(f, l);
-			if (r < size()) diff_.update(checked_value(inverse_(f)), r);
+			if (r < size()) diff_.update(checked_value(atl::detail::invoke_algebra<Value>(inverse_, f)), r);
 		}
 
 		/**

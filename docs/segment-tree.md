@@ -8,6 +8,8 @@ static use [`direct_rmq`](rmq.md) or a sparse table, if the operation is inverti
 you only need prefix-style folds a Fenwick tree is lighter, and if you need range
 *assignment* use `lazy_segment_tree`.
 
+Callbacks and search predicates are invoked as named lvalues on const summaries. Rvalue-only call operators are rejected by their constraints.
+
 The fold operation is any callable `op(a, b)` with a neutral `identity` —
 `(T, op, identity)` must be associative with that neutral element; `T` is copyable, and `op` **need not be commutative** (matrix product, string
 concatenation, min/max, ordered monoid operations all work). There is no algebra *struct* to
@@ -64,8 +66,8 @@ class segment_tree;
 | `T const& at(std::size_t i) const` | the value at `i`, by reference (reflects subsequent updates at `i`) | O(1) |
 | `T fold(std::size_t l, std::size_t r) const` | fold of `[l, r)`, or `identity` if empty | O(log n) |
 | `T const& fold() const` | fold of the whole range `[0, size())`, by reference | O(1) |
-| `void for_each_segment(std::size_t l, std::size_t r, F f) const` | call `f(T const&)` on each of the O(log n) canonical nodes tiling `[l, r)`, strictly left to right; `F` models `std::invocable<T const&>` | O(log n) calls |
-| `std::size_t max_right(std::size_t l, Pred pred) const` | largest `r` in `[l, size()]` with `pred(fold(l, r))` true; `Pred` models `std::predicate<T const&>` | O(log n) |
+| `void for_each_segment(std::size_t l, std::size_t r, F f) const` | call `f(T const&)` on each of the O(log n) canonical nodes tiling `[l, r)`, strictly left to right; requires `std::invocable<F&, T const&>` | O(log n) calls |
+| `std::size_t max_right(std::size_t l, Pred pred) const` | largest `r` in `[l, size()]` with `pred(fold(l, r))` true; requires `std::predicate<Pred&, T const&>` | O(log n) |
 | `std::size_t min_left(std::size_t r, Pred pred) const` | smallest `l` in `[0, r]` with `pred(fold(l, r))` true | O(log n) |
 | `std::size_t size() const noexcept` / `bool empty() const noexcept` | element count / emptiness | O(1) |
 

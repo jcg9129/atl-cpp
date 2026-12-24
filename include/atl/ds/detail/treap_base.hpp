@@ -81,7 +81,7 @@ namespace atl::detail {
 			if constexpr (requires { { s.rebind_left(t, l) } -> std::convertible_to<uint32>; })
 				return s.rebind_left(t, l);
 			else
-				return s.rebind(t, l, s.right(t));
+				return s.rebind(t, l, std::as_const(s).right(t));
 		}
 
 		/** @brief Mirror of `rebind_left`. */
@@ -90,7 +90,7 @@ namespace atl::detail {
 			if constexpr (requires { { s.rebind_right(t, r) } -> std::convertible_to<uint32>; })
 				return s.rebind_right(t, r);
 			else
-				return s.rebind(t, s.left(t), r);
+				return s.rebind(t, std::as_const(s).left(t), r);
 		}
 
 		/**
@@ -100,10 +100,10 @@ namespace atl::detail {
 		template<treap_store S>
 		static constexpr uint32 merge(S &s, uint32 a, uint32 b) {
 			if (a == 0 || b == 0) return a | b;
-			if (s.priority(a) < s.priority(b)) {
+			if (std::as_const(s).priority(a) < std::as_const(s).priority(b)) {
 				b = s.push(b);
-				uint32 const old_size = s.size(a);
-				uint32 const joined = merge(s, a, s.left(b));
+				uint32 const old_size = std::as_const(s).size(a);
+				uint32 const joined = merge(s, a, std::as_const(s).left(b));
 				try {
 					return rebind_left(s, b, joined);
 				} catch (...) {
@@ -115,8 +115,8 @@ namespace atl::detail {
 				}
 			}
 			a = s.push(a);
-			uint32 const old_size = s.size(s.right(a));
-			uint32 const joined = merge(s, s.right(a), b);
+			uint32 const old_size = std::as_const(s).size(std::as_const(s).right(a));
+			uint32 const joined = merge(s, std::as_const(s).right(a), b);
 			try {
 				return rebind_right(s, a, joined);
 			} catch (...) {
@@ -140,7 +140,7 @@ namespace atl::detail {
 		 * @complexity expected O(log n)
 		 */
 		template<treap_store S, typename GoesLeft>
-			requires std::predicate<GoesLeft &, S &, uint32>
+			requires requires(GoesLeft &f, S &store) { { std::invoke(f, store, uint32{}) } -> std::convertible_to<bool>; }
 		static constexpr std::pair<uint32, uint32> split(S &s, uint32 t, GoesLeft &&goes_left) {
 			uint64 const parts = split_packed(s, t, goes_left);
 			return {first_of(parts), second_of(parts)};
@@ -178,13 +178,13 @@ namespace atl::detail {
 			requires std::invocable<Rand &> && std::convertible_to<std::invoke_result_t<Rand &>, uint64>
 		static constexpr uint32 merge_weighted(S &s, uint32 a, uint32 b, Rand &&rand) {
 			if (a == 0 || b == 0) return a | b;
-			uint64 const sa = s.size(a), total = sa + s.size(b);
+			uint64 const sa = std::as_const(s).size(a), total = sa + std::as_const(s).size(b);
 			if (bounded_draw(std::invoke(rand), total) < sa) {
 				a = s.push(a);
-				return rebind_right(s, a, merge_weighted(s, s.right(a), b, rand));
+				return rebind_right(s, a, merge_weighted(s, std::as_const(s).right(a), b, rand));
 			}
 			b = s.push(b);
-			return rebind_left(s, b, merge_weighted(s, a, s.left(b), rand));
+			return rebind_left(s, b, merge_weighted(s, a, std::as_const(s).left(b), rand));
 		}
 
 		/**
@@ -211,15 +211,15 @@ namespace atl::detail {
 			if (a == 0 || b == 0) return a | b;
 			uint32 x = a, y = b;
 			while (x != 0 && y != 0) {
-				x = s.right(x);
-				y = s.left(y);
+				x = std::as_const(s).right(x);
+				y = std::as_const(s).left(y);
 			}
 			if (x == 0) { // a's right spine is the cheaper to consume
 				b = s.push(b);
-				return rebind_left(s, b, splice_right(s, a, s.left(b)));
+				return rebind_left(s, b, splice_right(s, a, std::as_const(s).left(b)));
 			}
 			a = s.push(a);
-			return rebind_right(s, a, splice_left(s, s.right(a), b));
+			return rebind_right(s, a, splice_left(s, std::as_const(s).right(a), b));
 		}
 
 		/**
@@ -231,7 +231,7 @@ namespace atl::detail {
 			if (a == 0) return b;
 			if (b == 0) return a;
 			a = s.push(a);
-			return rebind_right(s, a, splice_right(s, s.right(a), b));
+			return rebind_right(s, a, splice_right(s, std::as_const(s).right(a), b));
 		}
 
 		/**
@@ -243,7 +243,7 @@ namespace atl::detail {
 			if (b == 0) return a;
 			if (a == 0) return b;
 			b = s.push(b);
-			return rebind_left(s, b, splice_left(s, a, s.left(b)));
+			return rebind_left(s, b, splice_left(s, a, std::as_const(s).left(b)));
 		}
 
 		/**
@@ -252,7 +252,7 @@ namespace atl::detail {
 		 */
 		template<treap_parent_store S>
 		static constexpr uint32 root_of(S const &s, uint32 x) {
-			for (uint32 p = s.parent(x); p != 0; p = s.parent(p)) x = p;
+			for (uint32 p = std::as_const(s).parent(x); p != 0; p = std::as_const(s).parent(p)) x = p;
 			return x;
 		}
 
@@ -277,23 +277,23 @@ namespace atl::detail {
 		template<treap_parent_store S>
 		static constexpr std::pair<uint32, uint32> split_at_node(S &s, uint32 x, treap_split_place place,
 																 uint32 stop = 0) {
-			uint32 const up = s.parent(x);
+			uint32 const up = std::as_const(s).parent(x);
 			uint32 l = 0, r = 0;
 			if (place == treap_split_place::left) {
-				r = s.right(x);
+				r = std::as_const(s).right(x);
 				l = rebind_right(s, x, 0);
 			} else if (place == treap_split_place::right) {
-				l = s.left(x);
+				l = std::as_const(s).left(x);
 				r = rebind_left(s, x, 0);
 			} else {
-				l = s.left(x);
-				r = s.right(x);
+				l = std::as_const(s).left(x);
+				r = std::as_const(s).right(x);
 				s.rebind(x, 0, 0);
 				s.set_parent(x, 0);
 			}
 			for (uint32 c = x, p = up; c != stop && p != 0;) {
-				uint32 const next = s.parent(p);
-				if (s.right(p) == c)
+				uint32 const next = std::as_const(s).parent(p);
+				if (std::as_const(s).right(p) == c)
 					l = rebind_right(s, p, l);
 				else
 					r = rebind_left(s, p, r);
@@ -326,24 +326,24 @@ namespace atl::detail {
 			requires requires(S &store, uint32 id) { store.pull(id); }
 		static constexpr void insert_before_node(S &s, uint32 v, uint32 m) {
 			if (m == 0) return;
-			uint32 const pm = s.priority(m);
+			uint32 const pm = std::as_const(s).priority(m);
 			uint32 above = 0, sub = 0;
 			bool side = false;
-			if (s.priority(v) >= pm) {
+			if (std::as_const(s).priority(v) >= pm) {
 				above = v;
 				side = false;
-				uint32 y = s.left(v);
-				while (y != 0 && s.priority(y) >= pm) {
+				uint32 y = std::as_const(s).left(v);
+				while (y != 0 && std::as_const(s).priority(y) >= pm) {
 					above = s.push(y);
 					side = true;
-					y = s.right(y);
+					y = std::as_const(s).right(y);
 				}
 				sub = merge(s, y, m); // merge reads no parents: y's stale one is overwritten below
 			} else {
 				uint32 y = v;
-				for (uint32 p = s.parent(y); p != 0 && s.priority(p) < pm; p = s.parent(p)) y = p;
-				above = s.parent(y);
-				side = above != 0 && s.right(above) == y;
+				for (uint32 p = std::as_const(s).parent(y); p != 0 && std::as_const(s).priority(p) < pm; p = std::as_const(s).parent(p)) y = p;
+				above = std::as_const(s).parent(y);
+				side = above != 0 && std::as_const(s).right(above) == y;
 				auto const [l, r] = split_at_node(s, v, treap_split_place::right, y);
 				sub = merge(s, merge(s, l, m), r);
 				if (above == 0) return; // y was the root: sub is the new one (parent 0)
@@ -352,7 +352,7 @@ namespace atl::detail {
 				rebind_right(s, above, sub);
 			else
 				rebind_left(s, above, sub);
-			for (uint32 x = s.parent(above); x != 0; x = s.parent(x)) s.pull(x);
+			for (uint32 x = std::as_const(s).parent(above); x != 0; x = std::as_const(s).parent(x)) s.pull(x);
 		}
 
 		/**
@@ -376,11 +376,12 @@ namespace atl::detail {
 		static constexpr uint32 second_of(uint64 parts) { return uint32(parts); }
 
 		template<treap_store S, typename GoesLeft>
+			requires requires(GoesLeft &f, S &store) { { std::invoke(f, store, uint32{}) } -> std::convertible_to<bool>; }
 		static constexpr uint64 split_packed(S &s, uint32 t, GoesLeft &goes_left) {
 			if (t == 0) return 0;
 			t = s.push(t);
-			if (std::invoke(goes_left, s, t)) {
-				uint64 const parts = split_packed(s, s.right(t), goes_left);
+			if (std::invoke(goes_left, s, uint32(t))) {
+				uint64 const parts = split_packed(s, std::as_const(s).right(t), goes_left);
 				try {
 					return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
 				} catch (...) {
@@ -389,7 +390,7 @@ namespace atl::detail {
 					throw;
 				}
 			}
-			uint64 const parts = split_packed(s, s.left(t), goes_left);
+			uint64 const parts = split_packed(s, std::as_const(s).left(t), goes_left);
 			try {
 				return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
 			} catch (...) {
@@ -403,9 +404,9 @@ namespace atl::detail {
 		static constexpr uint64 split_at_packed(S &s, uint32 t, uint32 k) {
 			if (t == 0) return 0;
 			t = s.push(t);
-			uint32 const left_size = s.size(s.left(t));
+			uint32 const left_size = std::as_const(s).size(std::as_const(s).left(t));
 			if (left_size < k) {
-				uint64 const parts = split_at_packed(s, s.right(t), k - left_size - 1);
+				uint64 const parts = split_at_packed(s, std::as_const(s).right(t), k - left_size - 1);
 				try {
 					return pack(rebind_right(s, t, first_of(parts)), second_of(parts));
 				} catch (...) {
@@ -414,7 +415,7 @@ namespace atl::detail {
 					throw;
 				}
 			}
-			uint64 const parts = split_at_packed(s, s.left(t), k);
+			uint64 const parts = split_at_packed(s, std::as_const(s).left(t), k);
 			try {
 				return pack(first_of(parts), rebind_left(s, t, second_of(parts)));
 			} catch (...) {

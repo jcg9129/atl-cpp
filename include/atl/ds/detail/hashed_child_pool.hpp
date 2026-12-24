@@ -168,7 +168,7 @@ namespace atl::detail {
 		 * the pool or change sibling links during traversal.
 		 */
 		template<typename Visit>
-			requires std::invocable<Visit &, uint32>
+			requires std::invocable<Visit &, uint32 const &>
 		void for_each(uint32 root, Visit visit) const {
 			if (root == nil) return;
 			std::vector<uint32> stack{root};

@@ -131,6 +131,13 @@ namespace atl {
 				return {std::size_t(std::get<0>(e)), std::size_t(std::get<1>(e))};
 		}
 
+		/** @brief Saving constructs an owned token that restoration consumes as an rvalue. */
+		template<typename Save, typename Restore, typename Structure>
+		concept stored_rollback = std::invocable<Save &, Structure &>
+							   && std::move_constructible<std::remove_cvref_t<std::invoke_result_t<Save &, Structure &>>>
+							   && std::constructible_from<std::remove_cvref_t<std::invoke_result_t<Save &, Structure &>>, std::invoke_result_t<Save &, Structure &>>
+							   && std::invocable<Restore &, Structure &, std::remove_cvref_t<std::invoke_result_t<Save &, Structure &>>>;
+
 		/**
 		 * @brief Whether `Structure` has unambiguous `time()` and `rollback(token)`
 		 *        members (@ref rollback_dsu, @ref rollback_weighted_dsu): taking their
@@ -141,7 +148,7 @@ namespace atl {
 		concept time_rollback_members = requires {
 			&Structure::time;
 			&Structure::rollback;
-		} && std::invocable<decltype(&Structure::time), Structure &> && std::invocable<decltype(&Structure::rollback), Structure &, std::invoke_result_t<decltype(&Structure::time), Structure &>>;
+		} && stored_rollback<decltype(&Structure::time), decltype(&Structure::rollback), Structure>;
 
 		template<typename Mode>
 		inline constexpr bool is_by_rollback = false;
@@ -201,9 +208,8 @@ namespace atl {
 	 * @tparam Mode Restoration policy. @tparam Structure State restored by the policy.
 	 */
 	template<typename Mode, typename Structure>
-	concept restore_mode = (std::same_as<Mode, by_copy_t> && atl::detail::not_bool_storage<Structure> && std::copyable<Structure>) || (detail::is_by_rollback<Mode> && requires(Mode &m, Structure &s) {
-							   requires std::move_constructible<detail::rollback_token_t<decltype(m.save), Structure>>;
-							   std::invoke(m.restore, s, std::invoke(m.save, s));
+	concept restore_mode = (std::same_as<Mode, by_copy_t> && atl::detail::not_bool_storage<Structure> && std::copyable<Structure>) || (detail::is_by_rollback<Mode> && requires(Mode &m) {
+							   requires detail::stored_rollback<decltype(m.save), decltype(m.restore), Structure>;
 						   });
 
 	/**
@@ -232,9 +238,7 @@ namespace atl {
 		 *        node that has items; the structure itself is mutated in place.
 		 */
 		template<typename Structure, typename Save, typename Restore>
-			requires std::invocable<Save &, Structure &> && std::move_constructible<Save> && std::move_constructible<Restore>
-				  && std::move_constructible<rollback_token_t<Save, Structure>>
-				  && std::invocable<Restore &, Structure &, rollback_token_t<Save, Structure>>
+			requires stored_rollback<Save, Restore, Structure> && std::move_constructible<Save> && std::move_constructible<Restore>
 		class rollback_frames {
 			using token = rollback_token_t<Save, Structure>;
 			Structure &structure_;
@@ -348,7 +352,7 @@ namespace atl {
 				if (offsets[v] != offsets[v + 1]) {
 					frames.push();
 					auto &s = frames.top();
-					for (uint32 k = offsets[v]; k < offsets[v + 1]; ++k) std::invoke(insert, s, items[k]);
+					for (uint32 k = offsets[v]; k < offsets[v + 1]; ++k) std::invoke(insert, s, uint32(items[k]));
 				}
 				if (v < leaves) {
 					v = is_live[2 * std::size_t(v)] ? 2 * v : 2 * v + 1; // a live node has a live child
@@ -505,7 +509,7 @@ namespace atl {
 		std::vector<uint8> is_live(2 * std::size_t(leaves), 0);
 		uint32 query_count = 0;
 		for (uint32 t = 0; t < uint32(time_count); ++t) {
-			auto const is_visited = uint8(bool(std::invoke(should_visit, t)));
+			auto const is_visited = uint8(bool(std::invoke(should_visit, uint32(t))));
 			is_live[leaves + t] = is_visited;
 			query_count += is_visited;
 		}
@@ -529,7 +533,7 @@ namespace atl {
 			uint32 const ranked_leaves = std::bit_ceil(query_count);
 			is_live.assign(2 * std::size_t(ranked_leaves), 0);
 			for (uint32 k = 0; k < query_count; ++k) is_live[ranked_leaves + k] = 1;
-			auto original_visit = [&](Structure &s, uint32 k) { std::invoke(visit, s, times[k]); };
+			auto original_visit = [&](Structure &s, uint32 k) { std::invoke(visit, s, uint32(times[k])); };
 			detail::run_time_tree(structure, query_count, ranked, ranked_leaves, is_live, insert, original_visit, mode);
 		} else {
 			detail::run_time_tree(structure, time_count, lifetimes, leaves, is_live, insert, visit, mode);

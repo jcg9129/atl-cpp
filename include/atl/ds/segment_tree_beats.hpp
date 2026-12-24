@@ -732,7 +732,7 @@ namespace atl {
 		}
 
 		/** @brief Recompute node @p k from its children. */
-		constexpr void pull(std::size_t k) { nodes_[k] = std::invoke(std::as_const(op_), nodes_[2 * k], nodes_[2 * k + 1]); }
+		constexpr void pull(std::size_t k) { nodes_[k] = atl::detail::invoke_algebra<Value>(op_, nodes_[2 * k], nodes_[2 * k + 1]); }
 
 		/**
 		 * @brief Settle node @p k's pending tag onto its two children; an identity tag
@@ -751,7 +751,7 @@ namespace atl {
 		constexpr void settle(std::size_t c, Tag const &f) {
 			bool const absorbed = std::invoke(std::as_const(mapping_), f, nodes_[c]);
 			atl_assert(absorbed);
-			if (c < size_) pending_tags_[c] = std::invoke(std::as_const(compose_), f, pending_tags_[c]);
+			if (c < size_) pending_tags_[c] = atl::detail::invoke_algebra<Tag>(compose_, f, pending_tags_[c]);
 		}
 
 		/** @brief Settle every pending tag above leaf node @p k. */
@@ -762,7 +762,7 @@ namespace atl {
 		/** @brief Apply @p f to the subtree of node @p k, descending wherever the mapping fails. */
 		constexpr void beat(std::size_t k, Tag const &f) {
 			if (std::invoke(std::as_const(mapping_), f, nodes_[k])) {
-				if (k < size_) pending_tags_[k] = std::invoke(std::as_const(compose_), f, pending_tags_[k]);
+				if (k < size_) pending_tags_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, pending_tags_[k]);
 				return;
 			}
 			atl_assert(k < size_); // a single element never fails
@@ -775,10 +775,10 @@ namespace atl {
 		/** @brief Apply the tag @p rule derives to the subtree of node @p k, descending on `nullopt`. */
 		template<beats_tag_rule<Value, Tag> Rule>
 		constexpr void beat_derived(std::size_t k, Rule const &rule) {
-			if (std::optional<Tag> const f = std::invoke(rule, nodes_[k])) {
+			if (std::optional<Tag> const f = std::invoke(rule, std::as_const(nodes_[k]))) {
 				bool const absorbed = std::invoke(std::as_const(mapping_), *f, nodes_[k]);
 				atl_assert(absorbed);
-				if (k < size_) pending_tags_[k] = std::invoke(std::as_const(compose_), *f, pending_tags_[k]);
+				if (k < size_) pending_tags_[k] = atl::detail::invoke_algebra<Tag>(compose_, *f, pending_tags_[k]);
 				return;
 			}
 			atl_assert(k < size_); // the rule must accept a single element
@@ -792,7 +792,8 @@ namespace atl {
 		 * @brief Push the boundary paths of `[l, r)`, then visit its canonical nodes
 		 *        with @p visit (any order: every caller folds commutatively or writes).
 		 */
-		template<std::invocable<std::size_t> Visit>
+		template<typename Visit>
+			requires std::invocable<Visit &, std::size_t>
 		constexpr void visit_canonical(std::size_t l, std::size_t r, Visit visit) {
 			descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
 			decompose(l, r, visit, visit);
@@ -845,9 +846,9 @@ namespace atl {
 		/** @brief @p n elements, all equal to @p identity. @pre `n < 2^32 - 1` @complexity O(n) */
 		constexpr segment_tree_beats(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
 									 Compose compose = Compose{})
-			: op_(std::move(op)),
-			  mapping_(std::move(mapping)),
-			  compose_(std::move(compose)),
+			: op_(atl::detail::move_or_copy(op)),
+			  mapping_(atl::detail::move_or_copy(mapping)),
+			  compose_(atl::detail::move_or_copy(compose)),
 			  element_identity_(std::move(identity)),
 			  tag_identity_(std::move(tag_identity)) {
 			reset(n);
@@ -863,9 +864,9 @@ namespace atl {
 			requires requires { static_cast<Value>(std::declval<detail::forwarded_element_t<R>>()); }
 		constexpr segment_tree_beats(R &&values, std::type_identity_t<Value> identity, Tag tag_identity, Op op = Op{},
 									 Mapping mapping = Mapping{}, Compose compose = Compose{})
-			: op_(std::move(op)),
-			  mapping_(std::move(mapping)),
-			  compose_(std::move(compose)),
+			: op_(atl::detail::move_or_copy(op)),
+			  mapping_(atl::detail::move_or_copy(mapping)),
+			  compose_(atl::detail::move_or_copy(compose)),
 			  element_identity_(std::move(identity)),
 			  tag_identity_(std::move(tag_identity)) {
 			reset(std::ranges::size(values));
@@ -993,8 +994,8 @@ namespace atl {
 			if (l == r) return element_identity_;
 			descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
 			Value sl = element_identity_, sr = element_identity_;
-			decompose(l, r, [&](std::size_t k) { sl = std::invoke(std::as_const(op_), sl, nodes_[k]); }, [&](std::size_t k) { sr = std::invoke(std::as_const(op_), nodes_[k], sr); });
-			return std::invoke(std::as_const(op_), sl, sr);
+			decompose(l, r, [&](std::size_t k) { sl = atl::detail::invoke_algebra<Value>(op_, sl, nodes_[k]); }, [&](std::size_t k) { sr = atl::detail::invoke_algebra<Value>(op_, nodes_[k], sr); });
+			return atl::detail::invoke_algebra<Value>(op_, sl, sr);
 		}
 
 		/** @brief Fold of the whole range; the root is always current. @complexity O(1) */
@@ -1005,24 +1006,25 @@ namespace atl {
 		 * `pred` monotone in `r` and `pred(identity)`. @pre `l <= size()`
 		 * @complexity O(log n)
 		 */
-		template<std::predicate<Value const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, Value const &>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) {
-			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, std::as_const(element_identity_))));
 			if (l == n_) return n_;
 			l += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down(l >> i);
 			Value sm = element_identity_;
 			do {
 				while (l % 2 == 0) l >>= 1;
-				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), sm, nodes_[l])))) {
+				if (!static_cast<bool>(std::invoke(pred, static_cast<Value const &>(atl::detail::invoke_algebra<Value>(op_, sm, nodes_[l]))))) {
 					while (l < size_) {
 						push_down(l);
 						l *= 2;
-						if (Value t = std::invoke(std::as_const(op_), sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), ++l;
+						if (Value t = atl::detail::invoke_algebra<Value>(op_, sm, nodes_[l]); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), ++l;
 					}
 					return l - size_;
 				}
-				sm = std::invoke(std::as_const(op_), sm, nodes_[l]);
+				sm = atl::detail::invoke_algebra<Value>(op_, sm, nodes_[l]);
 				++l;
 			} while (!std::has_single_bit(l));
 			return n_;
@@ -1033,9 +1035,10 @@ namespace atl {
 		 * monotone in `l` and `pred(identity)`. @pre `r <= size()`
 		 * @complexity O(log n)
 		 */
-		template<std::predicate<Value const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, Value const &>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) {
-			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, element_identity_)));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, std::as_const(element_identity_))));
 			if (r == 0) return 0;
 			r += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down((r - 1) >> i);
@@ -1043,15 +1046,15 @@ namespace atl {
 			do {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
-				if (!static_cast<bool>(std::invoke(pred, std::invoke(std::as_const(op_), nodes_[r], sm)))) {
+				if (!static_cast<bool>(std::invoke(pred, static_cast<Value const &>(atl::detail::invoke_algebra<Value>(op_, nodes_[r], sm))))) {
 					while (r < size_) {
 						push_down(r);
 						r = 2 * r + 1;
-						if (Value t = std::invoke(std::as_const(op_), nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = std::move(t)), --r;
+						if (Value t = atl::detail::invoke_algebra<Value>(op_, nodes_[r], sm); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = std::move(t)), --r;
 					}
 					return r + 1 - size_;
 				}
-				sm = std::invoke(std::as_const(op_), nodes_[r], sm);
+				sm = atl::detail::invoke_algebra<Value>(op_, nodes_[r], sm);
 			} while (!std::has_single_bit(r));
 			return 0;
 		}
@@ -1425,7 +1428,8 @@ namespace atl {
 		}
 
 		/** @brief An update of `[l, r)` running @p on_node on the canonical nodes. */
-		template<std::invocable<std::size_t> OnNode>
+		template<typename OnNode>
+			requires std::invocable<OnNode &, std::size_t>
 		constexpr void update(std::size_t l, std::size_t r, OnNode on_node) {
 			atl_assert(l <= r && r <= n_);
 			if (l == r) return;
@@ -1435,7 +1439,8 @@ namespace atl {
 		}
 
 		/** @brief Push the boundary paths of `[l, r)`, then visit its canonical nodes. */
-		template<std::invocable<std::size_t> Visit>
+		template<typename Visit>
+			requires std::invocable<Visit &, std::size_t>
 		constexpr void visit_canonical(std::size_t l, std::size_t r, Visit visit) {
 			descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
 			decompose(l, r, visit, visit);
@@ -1555,9 +1560,10 @@ namespace atl {
 		 * and `pred(identity)`. @pre `l <= size()`
 		 * @complexity O(log n)
 		 */
-		template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, beats::extremes<Element, Sum> const &>
 		[[nodiscard]] constexpr std::size_t max_right(std::size_t l, Pred pred) {
-			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, node::identity())));
+			atl_assert(l <= n_ && static_cast<bool>(std::invoke(pred, static_cast<node const &>(node::identity()))));
 			if (l == n_) return n_;
 			l += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down(l >> i);
@@ -1565,11 +1571,11 @@ namespace atl {
 			do {
 				while (l % 2 == 0) l >>= 1;
 				node const whole = beats::merge{}(sm, nodes_[l]);
-				if (!static_cast<bool>(std::invoke(pred, whole))) {
+				if (!static_cast<bool>(std::invoke(pred, std::as_const(whole)))) {
 					while (l < size_) {
 						push_down(l);
 						l *= 2;
-						if (node const t = beats::merge{}(sm, nodes_[l]); std::invoke(pred, t)) static_cast<void>(sm = t), ++l;
+						if (node const t = beats::merge{}(sm, nodes_[l]); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = t), ++l;
 					}
 					return l - size_;
 				}
@@ -1585,9 +1591,10 @@ namespace atl {
 		 * `pred(identity)`. @pre `r <= size()`
 		 * @complexity O(log n)
 		 */
-		template<std::predicate<beats::extremes<Element, Sum> const &> Pred>
+		template<typename Pred>
+			requires std::predicate<Pred &, beats::extremes<Element, Sum> const &>
 		[[nodiscard]] constexpr std::size_t min_left(std::size_t r, Pred pred) {
-			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, node::identity())));
+			atl_assert(r <= n_ && static_cast<bool>(std::invoke(pred, static_cast<node const &>(node::identity()))));
 			if (r == 0) return 0;
 			r += size_;
 			for (std::size_t i = log_; i >= 1; --i) push_down((r - 1) >> i);
@@ -1596,11 +1603,11 @@ namespace atl {
 				--r;
 				while (r > 1 && (r & 1)) r >>= 1;
 				node const whole = beats::merge{}(nodes_[r], sm);
-				if (!static_cast<bool>(std::invoke(pred, whole))) {
+				if (!static_cast<bool>(std::invoke(pred, std::as_const(whole)))) {
 					while (r < size_) {
 						push_down(r);
 						r = 2 * r + 1;
-						if (node const t = beats::merge{}(nodes_[r], sm); std::invoke(pred, t)) static_cast<void>(sm = t), --r;
+						if (node const t = beats::merge{}(nodes_[r], sm); std::invoke(pred, std::as_const(t))) static_cast<void>(sm = t), --r;
 					}
 					return r + 1 - size_;
 				}

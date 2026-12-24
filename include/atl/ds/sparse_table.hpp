@@ -77,7 +77,7 @@ namespace atl {
 		 */
 		template<std::ranges::sized_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
-		constexpr explicit sparse_table(R &&values, Op op = {}) : op_(std::move(op)) {
+		constexpr explicit sparse_table(R &&values, Op op = {}) : op_(atl::detail::move_or_copy(op)) {
 			atl_assert(std::ranges::size(values) <= table_.max_size());
 			n_ = std::size_t(std::ranges::size(values));
 			if (n_ == 0) return;
@@ -90,7 +90,7 @@ namespace atl {
 				std::size_t const half = std::size_t(1) << (k - 1);
 				T const *prev = table_.data() + (k - 1) * n_;
 				T *row = table_.data() + k * n_;
-				for (std::size_t i = 0; i + 2 * half <= n_; ++i) row[i] = op_(prev[i], prev[i + half]);
+				for (std::size_t i = 0; i + 2 * half <= n_; ++i) row[i] = atl::detail::invoke_algebra<T>(op_, prev[i], prev[i + half]);
 			}
 		}
 
@@ -99,7 +99,7 @@ namespace atl {
 			atl_assert(l < r && r <= n_);
 			std::size_t const k = std::size_t(std::bit_width(r - l)) - 1;
 			T const *row = table_.data() + k * n_;
-			return op_(row[l], row[r - (std::size_t(1) << k)]);
+			return atl::detail::invoke_algebra<T>(op_, row[l], row[r - (std::size_t(1) << k)]);
 		}
 
 		/** @brief Number of input elements. */
@@ -173,7 +173,7 @@ namespace atl {
 		 */
 		template<std::ranges::sized_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
-		constexpr explicit disjoint_sparse_table(R &&values, Op op = {}) : op_(std::move(op)) {
+		constexpr explicit disjoint_sparse_table(R &&values, Op op = {}) : op_(atl::detail::move_or_copy(op)) {
 			atl_assert(std::ranges::size(values) <= table_.max_size());
 			n_ = std::size_t(std::ranges::size(values));
 			if (n_ == 0) return;
@@ -190,12 +190,12 @@ namespace atl {
 					std::size_t const mid = (std::min)(block + half, n_);
 					// Suffixes preserve left-to-right operand order.
 					row[mid - 1] = base[mid - 1];
-					for (std::size_t i = mid - 1; i-- > block;) row[i] = op_(base[i], row[i + 1]);
+					for (std::size_t i = mid - 1; i-- > block;) row[i] = atl::detail::invoke_algebra<T>(op_, base[i], row[i + 1]);
 					// Prefixes preserve left-to-right operand order.
 					if (mid == n_) continue;
 					row[mid] = base[mid];
 					std::size_t const end = (std::min)(block + 2 * half, n_);
-					for (std::size_t i = mid + 1; i < end; ++i) row[i] = op_(row[i - 1], base[i]);
+					for (std::size_t i = mid + 1; i < end; ++i) row[i] = atl::detail::invoke_algebra<T>(op_, row[i - 1], base[i]);
 				}
 			}
 		}
@@ -210,7 +210,7 @@ namespace atl {
 			if (l == last) return table_[l];
 			std::size_t const k = std::size_t(std::bit_width(l ^ last)) - 1;
 			T const *row = table_.data() + k * n_;
-			return op_(row[l], row[last]);
+			return atl::detail::invoke_algebra<T>(op_, row[l], row[last]);
 		}
 
 		/** @brief Number of input elements. */

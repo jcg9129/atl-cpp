@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/algebraic.hpp>
 #include <atl/utils/assert.hpp>
@@ -74,11 +75,12 @@ namespace atl::detail {
 		 * nodes (descending). Splitting the two keeps folds correct even when the
 		 * operation is not commutative.
 		 */
-		template<std::invocable<std::size_t> OnLeft, std::invocable<std::size_t> OnRight>
+		template<typename OnLeft, typename OnRight>
+			requires std::invocable<OnLeft &, std::size_t> && std::invocable<OnRight &, std::size_t>
 		constexpr void decompose(std::size_t l, std::size_t r, OnLeft on_left, OnRight on_right) const {
 			for (l += size_, r += size_; l < r; l >>= 1, r >>= 1) {
 				if (l & 1) std::invoke(on_left, l++);
-				if (r & 1) std::invoke(on_right, --r);
+				if (r & 1) std::invoke(on_right, std::size_t(--r));
 			}
 		}
 
@@ -88,7 +90,8 @@ namespace atl::detail {
 		 * tree must push before touching the range's canonical nodes (a fully
 		 * covered ancestor just composes the new tag instead).
 		 */
-		template<std::invocable<std::size_t> Visit>
+		template<typename Visit>
+			requires std::invocable<Visit &, std::size_t>
 		constexpr void descend_boundaries(std::size_t l, std::size_t r, Visit visit) const {
 			l += size_;
 			r += size_;
@@ -102,7 +105,8 @@ namespace atl::detail {
 		 * @brief Mirror of `descend_boundaries`, leaf-first — the recompute pass after
 		 * a range mutation.
 		 */
-		template<std::invocable<std::size_t> Visit>
+		template<typename Visit>
+			requires std::invocable<Visit &, std::size_t>
 		constexpr void ascend_boundaries(std::size_t l, std::size_t r, Visit visit) const {
 			l += size_;
 			r += size_;
@@ -114,7 +118,7 @@ namespace atl::detail {
 
 		template<binary_operation<T> Combine>
 		constexpr void recompute_up(std::size_t k, Combine const &combine) {
-			while (k >>= 1) nodes_[k] = std::invoke(combine, nodes_[2 * k], nodes_[2 * k + 1]);
+			while (k >>= 1) nodes_[k] = atl::detail::invoke_algebra<T>(combine, nodes_[2 * k], nodes_[2 * k + 1]);
 		}
 
 		/**
@@ -128,7 +132,7 @@ namespace atl::detail {
 		constexpr void build(Combine const &combine) {
 			if (n_ == 0) return;
 			for (std::size_t lo = size_ >> 1, hi = (size_ + n_ - 1) >> 1; lo >= 1; lo >>= 1, hi >>= 1)
-				for (std::size_t k = lo; k <= hi; ++k) nodes_[k] = std::invoke(combine, nodes_[2 * k], nodes_[2 * k + 1]);
+				for (std::size_t k = lo; k <= hi; ++k) nodes_[k] = atl::detail::invoke_algebra<T>(combine, nodes_[2 * k], nodes_[2 * k + 1]);
 		}
 	};
 }

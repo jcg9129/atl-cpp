@@ -89,7 +89,7 @@ namespace atl {
 			 * @pre `n < 2^32 - 1` (asserted) @complexity O(n)
 			 */
 			constexpr subtree_link_cut_tree_impl(std::size_t n, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
-				: base(n, std::move(identity), std::move(op), std::move(inverse)) {}
+				: base(n, std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
 
 			/**
 			 * @brief One isolated vertex per element of @p values. Elements are
@@ -100,7 +100,7 @@ namespace atl {
 				requires std::constructible_from<Value, atl::detail::forwarded_element_t<R>>
 			constexpr subtree_link_cut_tree_impl(R &&values, std::type_identity_t<Value> identity, Op op = Op{},
 												 Inverse inverse = Inverse{})
-				: base(std::forward<R>(values), std::move(identity), std::move(op), std::move(inverse)) {}
+				: base(std::forward<R>(values), std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
 
 			using base::ancestor;
 			using base::assign_parents;
@@ -142,7 +142,7 @@ namespace atl {
 			[[nodiscard]] constexpr value_type subtree_fold(uint32 v, uint32 p) {
 				auto const [x, is_complement] = side_of_edge(v, p);
 				if (!is_complement) return s_.own_subtree_aggregate(x);
-				return s_.op(s_.total_aggregate(x), s_.inverse(s_.own_subtree_aggregate(x)));
+				return atl::detail::invoke_algebra<Value>(s_.op, s_.total_aggregate(x), atl::detail::invoke_algebra<Value>(s_.inverse, s_.own_subtree_aggregate(x)));
 			}
 
 			/**

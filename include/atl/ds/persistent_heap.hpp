@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 
 /**
@@ -85,11 +86,14 @@ namespace atl {
 				if (nodes.size() == 0) nodes.make(node{T{}, {0, 0}});
 			}
 
+			/** @brief Compare const elements through the checked mutable callable. */
+			constexpr bool before(T const &a, T const &b) { return std::invoke(comp, a, b); }
+
 			/**
 			 * @brief An empty pool; the coins are seeded per process (as @ref
 			 *        treap_map's priorities), by a fixed seed during constant evaluation.
 			 */
-			constexpr explicit persistent_heap_pool(Compare order) : comp(std::move(order)), random_state(0) {
+			constexpr explicit persistent_heap_pool(Compare order) : comp(atl::detail::move_or_copy(order)), random_state(0) {
 				if consteval {
 					random_state = 0x2545f4914f6cdd1dULL;
 				} else {
@@ -128,7 +132,7 @@ namespace atl {
 				if (b == 0) return a;
 				uint32 root = 0, parent = 0, side = 0;
 				while (a != 0 && b != 0) {
-					if (comp(nodes[a].value, nodes[b].value)) std::swap(a, b);
+					if (before(nodes[a].value, nodes[b].value)) std::swap(a, b);
 					uint32 const c = a < fresh ? nodes.make(nodes[a]) : a;
 					if (parent == 0)
 						root = c;
@@ -186,8 +190,8 @@ namespace atl {
 						uint32 child = nodes[hole].child[0];
 						if (child == 0) break;
 						uint32 const other = nodes[hole].child[1];
-						if (other != 0 && static_cast<bool>(comp(nodes[child].value, nodes[other].value))) child = other;
-						if (!static_cast<bool>(comp(held, nodes[child].value))) break;
+						if (other != 0 && static_cast<bool>(before(nodes[child].value, nodes[other].value))) child = other;
+						if (!static_cast<bool>(before(held, nodes[child].value))) break;
 						nodes[hole].value = std::move(nodes[child].value);
 						hole = child;
 					}
@@ -350,10 +354,10 @@ namespace atl {
 		/** @brief An empty heap with a new pool. @pre Compare is default-initializable (constrained). */
 		persistent_heap()
 			requires std::default_initializable<Compare>
-			: pool_(std::make_shared<pool>(Compare{})) {}
+			: persistent_heap(Compare{}) {}
 
 		/** @brief An empty heap ordered by `comp`, with a new pool. */
-		explicit persistent_heap(Compare comp) : pool_(std::make_shared<pool>(std::move(comp))) {}
+		explicit persistent_heap(Compare comp) : pool_(std::make_shared<pool>(atl::detail::move_or_copy(comp))) {}
 
 		/**
 		 * @brief A heap of `values`, with a new pool (elements moved out of an
@@ -362,7 +366,7 @@ namespace atl {
 		 */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
-		explicit persistent_heap(R &&values, Compare comp = {}) : pool_(std::make_shared<pool>(std::move(comp))) {
+		explicit persistent_heap(R &&values, Compare comp = {}) : pool_(std::make_shared<pool>(atl::detail::move_or_copy(comp))) {
 			root_ = pool_->heapify(std::forward<R>(values));
 			size_ = pool_->node_count() - 1;
 		}
@@ -566,7 +570,7 @@ namespace atl {
 		static constexpr heap_id empty_heap = 0;
 
 		/** @brief An empty forest ordered by `comp`. */
-		constexpr explicit persistent_heap_forest(Compare comp = {}) : pool_(std::move(comp)) {}
+		constexpr explicit persistent_heap_forest(Compare comp = {}) : pool_(atl::detail::move_or_copy(comp)) {}
 
 		/** @brief Whether version `heap` holds no element. */
 		constexpr bool empty(heap_id heap) const noexcept { return heap == empty_heap; }

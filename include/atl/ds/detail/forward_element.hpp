@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -20,7 +21,12 @@ namespace atl::detail {
 	constexpr void for_each_range(R &&range, Visit &&visit) {
 		auto it = std::ranges::begin(range);
 		auto last = std::ranges::end(range);
-		for (; it != last; ++it) visit(*it);
+		for (; it != last; ++it) {
+			if constexpr (std::is_member_pointer_v<std::remove_cvref_t<Visit>>)
+				std::invoke(visit, *it);
+			else
+				visit(*it); // Preserve mandatory elision for immovable yielded prvalues.
+		}
 	}
 
 	/**
