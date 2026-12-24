@@ -251,8 +251,7 @@ namespace atl {
 			std::vector<T> buffer;
 			buffer.reserve(std::ranges::size(values));
 			pool_->reserve(buffer.capacity());
-			for (auto &&v : values)
-				buffer.push_back(static_cast<T>(detail::forward_element<Range>(std::forward<decltype(v)>(v))));
+			atl::detail::for_each_range(values, [&](auto &&v) { buffer.push_back(static_cast<T>(detail::forward_element<Range>(std::forward<decltype(v)>(v)))); });
 			for (std::size_t i = buffer.size(); i-- > 0;) head_ = pool_->push_front(head_, std::move(buffer[i]));
 			size_ = uint32(buffer.size());
 		}

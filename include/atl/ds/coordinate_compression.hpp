@@ -29,10 +29,10 @@ namespace atl {
 		constexpr void ranks_by_search(std::vector<Value> const &universe, Compare &comp, R &&queries,
 									   std::vector<uint32> &out) {
 			atl_assert(universe.size() <= (std::numeric_limits<uint32>::max)());
-			for (auto const &x : queries) {
+			atl::detail::for_each_range(queries, [&](auto const &x) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
 				out.push_back(uint32(std::ranges::lower_bound(universe, x, std::reference_wrapper<Compare>{comp}) - universe.begin()));
-			}
+			});
 		}
 
 		/**
@@ -47,11 +47,11 @@ namespace atl {
 			atl_assert(universe.size() <= (std::numeric_limits<uint32>::max)());
 			std::size_t j = 0;
 			std::size_t const m = universe.size();
-			for (auto const &x : queries) {
+			atl::detail::for_each_range(queries, [&](auto const &x) {
 				atl_assert(out.size() < (std::numeric_limits<uint32>::max)()); // central check: queries may be non-sized
 				while (j < m && static_cast<bool>(comp(universe[j], x))) ++j;
 				out.push_back(uint32(j));
-			}
+			});
 		}
 
 		/**
@@ -85,10 +85,10 @@ namespace atl {
 			atl_assert(offset <= (std::numeric_limits<uint32>::max)());
 			std::vector<std::pair<query_type, uint32>> keyed;
 			if constexpr (std::ranges::sized_range<R>) keyed.reserve(std::ranges::size(queries));
-			for (auto const &x : queries) {
+			atl::detail::for_each_range(queries, [&](auto const &x) {
 				atl_assert(keyed.size() < (std::numeric_limits<uint32>::max)() - offset);
 				keyed.emplace_back(x, uint32(keyed.size()));
-			}
+			});
 			std::ranges::sort(keyed, std::reference_wrapper<Compare>{comp}, &std::pair<query_type, uint32>::first);
 			out.resize(offset + keyed.size());
 			std::size_t j = 0;
@@ -214,7 +214,7 @@ namespace atl {
 				  && std::is_constructible_v<Compare, Compare &&>
 		constexpr explicit coordinate_compression(R &&values, Proj proj, Compare comp = {}) : comp_(std::move(comp)) {
 			if constexpr (std::ranges::sized_range<R>) values_.reserve(std::ranges::size(values));
-			for (auto &&e : values) values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e)))));
+			atl::detail::for_each_range(values, [&](auto &&e) { values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e))))); });
 			std::ranges::sort(values_, std::reference_wrapper<Compare const>{comp_});
 			auto const dup =
 				std::ranges::unique(values_, [&](T const &a, T const &b) { return !static_cast<bool>(comp_(a, b)) && !static_cast<bool>(comp_(b, a)); });
@@ -407,11 +407,11 @@ namespace atl {
 				keyed.reserve(std::ranges::size(values));
 			}
 			uint32 position = 0;
-			for (auto &&e : values) {
+			atl::detail::for_each_range(values, [&](auto &&e) {
 				atl_assert(position < (std::numeric_limits<uint32>::max)()); // non-sized ranges are not covered above
 				auto const x = static_cast<value_type>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e))));
 				keyed.push_back({key_type(key_type(unsigned_type(x)) ^ sign_flip), position++});
-			}
+			});
 			if (keyed.size() >= detail::radix_compress_min_size)
 				detail::radix_sort<11>(keyed);
 			else
@@ -431,10 +431,10 @@ namespace atl {
 				keyed.reserve(std::ranges::size(values));
 			}
 			uint32 position = 0;
-			for (auto &&e : values) {
+			atl::detail::for_each_range(values, [&](auto &&e) {
 				atl_assert(position < (std::numeric_limits<uint32>::max)()); // non-sized ranges are not covered above
 				keyed.emplace_back(static_cast<value_type>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e)))), position++);
-			}
+			});
 			std::ranges::sort(keyed, std::reference_wrapper<Compare const>{comp}, &std::pair<value_type, uint32>::first);
 			std::vector<uint32> ranks(keyed.size());
 			std::vector<value_type> universe;

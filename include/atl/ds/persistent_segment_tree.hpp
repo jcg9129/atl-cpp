@@ -195,7 +195,7 @@ namespace atl {
 			if (pool_->n > 0) {
 				std::vector<T> buf;
 				buf.reserve(pool_->n);
-				for (auto &&v : values) buf.push_back(static_cast<T>(detail::forward_element<R>(v)));
+				atl::detail::for_each_range(values, [&](auto &&v) { buf.push_back(static_cast<T>(detail::forward_element<R>(v))); });
 				root_ = pool_->build(buf, 0, pool_->n);
 			}
 		}

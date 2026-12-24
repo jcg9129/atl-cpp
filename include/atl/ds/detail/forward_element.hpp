@@ -5,6 +5,25 @@
 
 namespace atl::detail {
 	/**
+	 * @brief Visit a named range through the ranges begin/end CPOs.
+	 *
+	 * The range and callable are never copied. Iterator and sentinel may have
+	 * different types; dereferenced elements retain their reference category.
+	 * Calling directly also preserves copy elision for yielded prvalues.
+	 * Callers keep responsibility for the range's element-forwarding policy.
+	 * @tparam R The source range type (iteration always uses its named lvalue).
+	 * @tparam Visit An inlineable callable invoked once per element.
+	 * @param range The source range, whose lifetime covers the traversal.
+	 * @param visit The operation applied to each dereferenced iterator.
+	 */
+	template<std::ranges::range R, typename Visit>
+	constexpr void for_each_range(R &&range, Visit &&visit) {
+		auto it = std::ranges::begin(range);
+		auto last = std::ranges::end(range);
+		for (; it != last; ++it) visit(*it);
+	}
+
+	/**
 	 * @brief Whether a range constructor taking `R &&` may move elements out of
 	 *        the range: only when `R` is an rvalue that owns its elements.
 	 *

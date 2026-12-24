@@ -870,11 +870,11 @@ namespace atl {
 			  tag_identity_(std::move(tag_identity)) {
 			reset(std::ranges::size(values));
 			std::size_t i = 0;
-			for (auto &&v : values) {
+			atl::detail::for_each_range(values, [&](auto &&v) {
 				nodes_[leaf(i)] = static_cast<Value>(detail::forward_element<R>(v));
 				atl_assert(is_leaf_summary(nodes_[leaf(i)]));
 				++i;
-			}
+			});
 			build(op_);
 		}
 
@@ -903,7 +903,7 @@ namespace atl {
 		constexpr explicit segment_tree_beats(R &&elements) : element_identity_(Value::identity()), tag_identity_(Tag::identity()) {
 			reset(std::ranges::size(elements));
 			std::size_t i = 0;
-			for (auto &&x : elements) nodes_[leaf(i++)] = Value::of(static_cast<value_element>(detail::forward_element<R>(x)));
+			atl::detail::for_each_range(elements, [&](auto &&x) { nodes_[leaf(i++)] = Value::of(static_cast<value_element>(detail::forward_element<R>(x))); });
 			build(op_);
 		}
 
@@ -1497,7 +1497,7 @@ namespace atl {
 		constexpr explicit beats_segment_tree(R &&elements) {
 			reset(std::ranges::size(elements));
 			std::size_t i = 0;
-			for (auto &&x : elements) nodes_[leaf(i++)] = node::of(static_cast<Element>(detail::forward_element<R>(x)));
+			atl::detail::for_each_range(elements, [&](auto &&x) { nodes_[leaf(i++)] = node::of(static_cast<Element>(detail::forward_element<R>(x))); });
 			build(beats::merge{});
 		}
 

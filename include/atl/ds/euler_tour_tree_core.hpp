@@ -460,11 +460,11 @@ namespace atl {
 		constexpr void init_values(R &&values, value_type const &identity, tag_type const &tag_identity) {
 			init(std::ranges::size(values), identity, tag_identity);
 			uint32 x = 1;
-			for (auto &&v : values) {
+			atl::detail::for_each_range(values, [&](auto &&v) {
 				auto &n = s_.nodes[x++];
 				n.value = static_cast<Value>(detail::forward_element<R>(v));
 				n.aggregate = n.value;
-			}
+			});
 		}
 
 		/**
@@ -587,12 +587,12 @@ namespace atl {
 			atl_assert(edges_.entry_count() == 0);
 			std::vector<uint32> p;
 			p.reserve(n_);
-			for (auto const v : parents) {
+			atl::detail::for_each_range(parents, [&](auto const v) {
 				atl_assert(p.size() < n_);
 				uint32 const parent = uint32(v);
 				atl_assert(parent == none || std::cmp_equal(parent, v)); // no truncation into a valid id
 				p.push_back(parent);
-			}
+			});
 			atl_assert(detail::is_parent_forest(p, n_));
 			// children in CSR form (counting sort by parent)
 			std::vector<uint32> start(std::size_t(n_) + 1, 0), children(n_), up_edge(n_, none);

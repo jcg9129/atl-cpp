@@ -139,7 +139,7 @@ namespace atl {
 			: mapping_(std::move(mapping)), compose_(std::move(compose)), tag_identity_(std::move(tag_identity)) {
 			reset(std::ranges::size(values), tag_identity_);
 			values_.reserve(n_);
-			for (auto &&v : values) values_.push_back(static_cast<Value>(detail::forward_element<R>(v)));
+			atl::detail::for_each_range(values, [&](auto &&v) { values_.push_back(static_cast<Value>(detail::forward_element<R>(v))); });
 		}
 
 		/** @brief @p n elements, all equal to @p fill, in the commutative mode. @complexity O(n) */

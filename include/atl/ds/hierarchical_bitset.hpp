@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/ds/detail/forward_element.hpp>
 #include <atl/ds/detail/move_reset.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -81,11 +82,11 @@ namespace atl {
 			requires std::convertible_to<std::ranges::range_value_t<Range>, std::size_t>
 				  && requires(std::remove_reference_t<std::ranges::range_reference_t<Range>> &e) { std::size_t(e); }
 		constexpr hierarchical_bitset(std::size_t universe, Range &&elements) : hierarchical_bitset(universe) {
-			for (auto &&e : elements) {
+			atl::detail::for_each_range(elements, [&](auto &&e) {
 				std::size_t const x = std::size_t(e);
 				atl_assert(x < universe_);
 				words_[x >> 6] |= uint64(1) << (x & 63);
-			}
+			});
 			build_levels();
 		}
 

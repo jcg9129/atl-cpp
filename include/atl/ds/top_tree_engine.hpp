@@ -1950,7 +1950,8 @@ namespace atl {
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && (!has_edge_values)
 			constexpr void assign_parents(Parents const &parents) {
 				atl_assert(is_all_isolated());
-				std::vector<uint32> p(std::ranges::begin(parents), std::ranges::end(parents));
+				auto common = std::views::common(std::ranges::ref_view{parents});
+				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
 				atl_assert(is_parent_forest(p, n_));
 				link_parent_array(p, std::vector<uint32>(n_, 0));
 			}
@@ -1968,7 +1969,8 @@ namespace atl {
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && has_edge_values && std::constructible_from<Value, std::ranges::range_reference_t<Weights>>
 			constexpr void assign_parents(Parents const &parents, Weights &&weights) {
 				atl_assert(is_all_isolated());
-				std::vector<uint32> p(std::ranges::begin(parents), std::ranges::end(parents));
+				auto common = std::views::common(std::ranges::ref_view{parents});
+				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
 				atl_assert(is_parent_forest(p, n_));
 				edges_.reset(edges_.endpoints.size());
 				if (n_ == 0) return;

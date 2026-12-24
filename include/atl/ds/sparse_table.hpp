@@ -84,7 +84,7 @@ namespace atl {
 			std::size_t const levels = std::bit_width(n_);
 			atl_assert(n_ <= table_.max_size() / levels);
 			table_.reserve(levels * n_);
-			for (auto &&v : values) table_.emplace_back(detail::forward_element<R>(v));
+			atl::detail::for_each_range(values, [&](auto &&v) { table_.emplace_back(detail::forward_element<R>(v)); });
 			table_.resize(levels * n_, table_[0]); // padding slots, never read
 			for (std::size_t k = 1; k < levels; ++k) {
 				std::size_t const half = std::size_t(1) << (k - 1);
@@ -180,7 +180,7 @@ namespace atl {
 			std::size_t const levels = (std::max<std::size_t>)(1, std::bit_width(n_ - 1));
 			atl_assert(n_ <= table_.max_size() / levels);
 			table_.reserve(levels * n_);
-			for (auto &&v : values) table_.emplace_back(detail::forward_element<R>(v));
+			atl::detail::for_each_range(values, [&](auto &&v) { table_.emplace_back(detail::forward_element<R>(v)); });
 			table_.resize(levels * n_, table_[0]); // padding slots, never read
 			T const *base = table_.data();
 			for (std::size_t k = 1; k < levels; ++k) {

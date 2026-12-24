@@ -411,7 +411,7 @@ namespace atl {
 			if constexpr (std::ranges::sized_range<R>) pool_->reserve(std::ranges::size(entries));
 			std::vector<uint32> spine;
 			uint32 last_id = 0;
-			for (auto &&e : entries) {
+			atl::detail::for_each_range(entries, [&](auto &&e) {
 				auto &&element = detail::forward_element<R>(std::forward<decltype(e)>(e));
 				uint32 nid;
 				if constexpr (has_value) {
@@ -431,7 +431,7 @@ namespace atl {
 				pool_->nodes[nid].left = last;
 				if (!spine.empty()) pool_->nodes[spine.back()].right = nid;
 				spine.push_back(nid);
-			}
+			});
 			for (uint32 const id : std::views::reverse(spine)) pool_->pull(id);
 			root_ = spine.empty() ? 0 : spine.front();
 		}

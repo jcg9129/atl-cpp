@@ -94,7 +94,7 @@ namespace atl {
 				atl_assert(std::ranges::size(keys) <= (std::numeric_limits<std::size_t>::max)() - table_.size());
 				table_.reserve(table_.size() + std::ranges::size(keys));
 			}
-			for (auto &&e : keys) table_.find_or_prepare(Key(detail::forward_element<R>(std::forward<decltype(e)>(e))));
+			atl::detail::for_each_range(keys, [&](auto &&e) { table_.find_or_prepare(Key(detail::forward_element<R>(std::forward<decltype(e)>(e)))); });
 		}
 
 		/**

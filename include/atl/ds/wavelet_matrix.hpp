@@ -112,10 +112,10 @@ namespace atl {
 			atl_assert(n_ <= (std::numeric_limits<uint32>::max)());
 			std::vector<T> cur;
 			cur.reserve(n_);
-			for (auto &&v : values) {
+			atl::detail::for_each_range(values, [&](auto &&v) {
 				if constexpr (integral<std::remove_cvref_t<decltype(v)>> || std::integral<std::remove_cvref_t<decltype(v)>>) atl_assert(fits(v));
 				cur.push_back(static_cast<T>(detail::forward_element<R>(v)));
-			}
+			});
 			T mx = 0;
 			for (T const v : cur) mx = mx < v ? v : mx;
 			int const width = mx == 0 ? 1 : value_width(mx);
