@@ -953,11 +953,11 @@ namespace atl {
 	template<std::ranges::sized_range R>
 	treap_sequence(R &&) -> treap_sequence<std::ranges::range_value_t<R>>;
 	/** @brief Deduce the plain element type from the fill value. */
-	template<detail::size_argument N, typename T>
-	treap_sequence(N, T) -> treap_sequence<T>;
+	template<typename T>
+	treap_sequence(std::size_t, T) -> treap_sequence<T>;
 	/** @brief Deduce the element and fold types from a count and identity. */
-	template<detail::size_argument N, typename T, binary_operation<T> Op>
-	treap_sequence(N, T, Op) -> treap_sequence<T, Op>;
+	template<typename T, binary_operation<T> Op>
+	treap_sequence(std::size_t, T, Op) -> treap_sequence<T, Op>;
 	/**
 	 * @brief Deduces `T` from the identity; rejected if that would narrow the range's
 	 * values (spell the class arguments explicitly if intended).
@@ -966,8 +966,8 @@ namespace atl {
 		requires requires(std::ranges::range_value_t<R> v) { T{std::move(v)}; }
 	treap_sequence(R &&, T, Op) -> treap_sequence<T, Op>;
 	/** @brief Deduce a tagged sequence from a count and both identities. */
-	template<detail::size_argument N, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
-	treap_sequence(N, T, F, Op, Mapping, Compose) -> treap_sequence<T, Op, F, Mapping, Compose>;
+	template<typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
+	treap_sequence(std::size_t, T, F, Op, Mapping, Compose) -> treap_sequence<T, Op, F, Mapping, Compose>;
 	/** @brief Deduce a tagged sequence from a range, rejecting narrowing to the identity type. */
 	template<std::ranges::sized_range R, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping,
 			 binary_operation<F> Compose>

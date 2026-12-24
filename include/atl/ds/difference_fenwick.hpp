@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -75,15 +74,18 @@ namespace atl {
 					prev = std::move(cur);
 				}
 			} else {
-				std::optional<Value> prev;
-				atl::detail::for_each_range(values, [&](auto &&element) {
-					Value cur = checked_value(element);
-					if (prev)
-						out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, *prev)))));
-					else
-						out.push_back(cur);
+				// Single pass: read exactly size() elements, never stepping past the last one used.
+				auto const count = std::ranges::size(values);
+				if (count == 0) return out;
+				auto it = std::ranges::begin(values);
+				Value prev = checked_value(*it);
+				out.push_back(prev);
+				for (decltype(std::ranges::size(values)) i = 1; i < count; ++i) {
+					++it;
+					Value cur = checked_value(*it);
+					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
 					prev = std::move(cur);
-				});
+				}
 			}
 			return out;
 		}

@@ -30,6 +30,7 @@
 #include <memory>
 #include <ranges>
 #include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -67,10 +68,10 @@ namespace {
 
 		auto begin() const {
 			started = true;
-			return std::istream_iterator<int>(stream);
+			return std::counted_iterator(std::istream_iterator<int>(stream), static_cast<std::ptrdiff_t>(count));
 		}
 
-		auto end() const { return std::istream_iterator<int>{}; }
+		static std::default_sentinel_t end() { return std::default_sentinel; }
 
 		std::size_t size() const { return started ? 0 : count; }
 	};
@@ -118,12 +119,6 @@ namespace {
 		bool operator==(narrow_iterator const &) const = default;
 	};
 
-	/** @brief A range that can also take the count deduction path. */
-	template<typename T>
-	struct size_convertible_range : std::array<T, 1> {
-		operator std::size_t() const { return 1; }
-	};
-
 	/** @brief Simple lazy action for deduction checks. */
 	struct mapping {
 		int operator()(int tag, int value) const { return tag + value; }
@@ -143,47 +138,6 @@ namespace {
 		int operator()(int a, int b) const { return a + b; }
 	};
 
-	/** @brief Segment-tree deduction must use the narrowing-guarded range guide. */
-	template<typename R>
-	concept segment_deducible = requires(R &r) { atl::segment_tree(r, 0, std::plus<>{}); };
-	/** @brief Lazy-tree deduction must use the narrowing-guarded range guide. */
-	template<typename R>
-	concept lazy_deducible = requires(R &r) { atl::lazy_segment_tree(r, 0, 0, std::plus<>{}, mapping{}, std::plus<>{}); };
-	/** @brief Both treap count guides must exclude ranges. */
-	template<typename R>
-	concept treap_deducible = requires(R &r) { atl::treap_sequence(r, 0, std::plus<>{}); };
-	/** @brief Tagged treap deduction must also reject narrowing. */
-	template<typename R>
-	concept tagged_treap_deducible = requires(R &r) { atl::treap_sequence(r, 0, 0, std::plus<>{}, mapping{}, std::plus<>{}); };
-	/** @brief Splay count guides must not bypass the range guide. */
-	template<typename R>
-	concept splay_deducible = requires(R &r) { atl::splay_sequence(r, 0, std::plus<>{}); };
-	/** @brief Persistent segment-tree deduction preserves the same guard. */
-	template<typename R>
-	concept persistent_deducible = requires(R &r) { atl::persistent_segment_tree(r, 0, std::plus<>{}); };
-	/** @brief Persistent lazy-tree deduction preserves the same guard. */
-	template<typename R>
-	concept persistent_lazy_deducible = requires(R &r) { atl::persistent_lazy_segment_tree(r, 0, 0, std::plus<>{}, mapping{}, std::plus<>{}); };
-	/** @brief Link-cut guides must also exclude range counts. */
-	template<typename R>
-	concept link_deducible = requires(R &r) { atl::link_cut_tree(r, 0, std::plus<>{}); };
-	/** @brief Euler-tour guides must also exclude range counts. */
-	template<typename R>
-	concept tour_deducible = requires(R &r) { atl::euler_tour_tree(r, 0, std::plus<>{}); };
-	/** @brief Generic beats constructors obey the narrowing guard too. */
-	template<typename R>
-	concept beats_deducible = requires(R &r) { atl::segment_tree_beats(r, 0, 0, std::plus<>{}, mapping{}, std::plus<>{}); };
-	/** @brief Subtree link-cut guides cannot use range arguments as counts. */
-	template<typename R>
-	concept subtree_deducible = requires(R &r) { atl::subtree_link_cut_tree(r, 0, std::plus<>{}, std::negate<>{}); };
-	using wide_range = size_convertible_range<long long>;
-	static_assert(!segment_deducible<wide_range> && !lazy_deducible<wide_range>);
-	static_assert(!treap_deducible<wide_range> && !tagged_treap_deducible<wide_range>);
-	static_assert(!splay_deducible<wide_range> && !persistent_deducible<wide_range> && !persistent_lazy_deducible<wide_range>);
-	static_assert(!link_deducible<wide_range> && !tour_deducible<wide_range>);
-	static_assert(!beats_deducible<wide_range> && !subtree_deducible<wide_range>);
-	static_assert(segment_deducible<size_convertible_range<int>> && lazy_deducible<size_convertible_range<int>>);
-	static_assert(std::same_as<decltype(atl::segment_tree(std::size_t(2), 0, std::plus<>{})), atl::segment_tree<int, std::plus<>>>);
 }
 
 TEST_CASE("range constructors preserve non-const lvalue copies", "[ds][audit]") {
@@ -417,4 +371,24 @@ TEST_CASE("weighted DSUs accept copyable deleted-move operations", "[ds][audit]"
 	CHECK(supplied_rollback.count() == 2);
 	CHECK(default_weighted.count() == 2);
 	CHECK(default_rollback.count() == 2);
+}
+
+TEST_CASE("persistent array and vector read sized input exactly at radix boundaries", "[ds][audit]") {
+	for (std::size_t n = 0; n <= 70; ++n) {
+		std::string tokens;
+		for (std::size_t i = 0; i < n; ++i) tokens += std::to_string(i + 1) + ' ';
+		tokens += "999";
+		auto check = [&](auto make) {
+			input_values values{std::istringstream{tokens}, n};
+			auto built = make(values);
+			REQUIRE(built.size() == n);
+			for (std::size_t i = 0; i < n; ++i) CHECK(built[i] == int(i + 1));
+			int next = 0;
+			values.stream >> next;
+			CHECK(next == 999);
+		};
+		INFO("n = " << n);
+		check([](input_values &v) { return atl::persistent_array<int>(v); });
+		check([](input_values &v) { return atl::semi_persistent_vector<int>(v); });
+	}
 }

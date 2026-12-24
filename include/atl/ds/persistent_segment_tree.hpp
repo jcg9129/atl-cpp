@@ -168,11 +168,9 @@ namespace atl {
 			requires std::default_initializable<T> && std::default_initializable<Op>
 			: persistent_segment_tree(0, T{}) {}
 
-		/** @brief @p count elements, all equal to @p identity. @complexity O(n) */
-		template<detail::size_argument N>
-		persistent_segment_tree(N count, T identity, Op op = Op{})
+		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
+		persistent_segment_tree(std::size_t n, T identity, Op op = Op{})
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), std::move(identity))) {
-			std::size_t const n = static_cast<std::size_t>(count);
 			atl_assert(n <= (std::numeric_limits<uint32>::max)() / 2 + 1);
 			pool_->n = n;
 			if (n > 0) {
@@ -348,8 +346,8 @@ namespace atl {
 	};
 
 	/** @brief Deduce the container types from constructor arguments and their algebra. */
-	template<detail::size_argument N, std::copyable T, binary_operation<T> Op>
-	persistent_segment_tree(N, T, Op) -> persistent_segment_tree<T, Op>;
+	template<std::copyable T, binary_operation<T> Op>
+	persistent_segment_tree(std::size_t, T, Op) -> persistent_segment_tree<T, Op>;
 	/**
 	 * @brief Deduces `T` from the identity; rejected if that would narrow the range's
 	 * values — spell the class arguments explicitly if the conversion is

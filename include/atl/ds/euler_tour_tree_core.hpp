@@ -829,16 +829,16 @@ namespace atl {
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	euler_tour_tree(std::size_t) -> euler_tour_tree<>;
 	/** @brief Vertex values: `Value` from the identity. */
-	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op>
-	euler_tour_tree(N, Value, Op) -> euler_tour_tree<Value, Op>;
+	template<std::copyable Value, binary_operation<Value> Op>
+	euler_tour_tree(std::size_t, Value, Op) -> euler_tour_tree<Value, Op>;
 	/** @brief `Value` from the identity; the elements must convert to it without narrowing. */
 	template<std::ranges::sized_range R, std::copyable Value, binary_operation<Value> Op>
 		requires requires(std::ranges::range_value_t<R> v) { Value{std::move(v)}; }
 	euler_tour_tree(R &&, Value, Op) -> euler_tour_tree<Value, Op>;
 	/** @brief Lazy updates: `Value` and `Tag` from the identities. */
-	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
+	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
 			 binary_operation<Tag> Compose>
-	euler_tour_tree(N, Value, Tag, Op, Mapping, Compose) -> euler_tour_tree<Value, Op, Tag, Mapping, Compose>;
+	euler_tour_tree(std::size_t, Value, Tag, Op, Mapping, Compose) -> euler_tour_tree<Value, Op, Tag, Mapping, Compose>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	template<std::ranges::sized_range R, std::copyable Value, std::copyable Tag, binary_operation<Value> Op,
 			 action<Tag, Value> Mapping, binary_operation<Tag> Compose>

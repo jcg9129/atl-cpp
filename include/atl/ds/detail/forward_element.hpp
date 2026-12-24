@@ -1,16 +1,10 @@
 #pragma once
-#include <concepts>
-#include <cstddef>
 #include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
 
 namespace atl::detail {
-	/** @brief A count argument must not bypass the range deduction guides. */
-	template<typename N>
-	concept size_argument = std::convertible_to<N, std::size_t> && !std::ranges::range<N>;
-
 	/**
 	 * @brief Visit a named range through the ranges begin/end CPOs.
 	 *

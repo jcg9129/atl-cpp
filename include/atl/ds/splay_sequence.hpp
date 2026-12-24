@@ -660,8 +660,15 @@ namespace atl {
 				requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<Source>>()); }
 			uint32 build_tree(std::remove_reference_t<Source> &values) {
 				std::vector<uint32> ids;
-				if constexpr (std::sized_sentinel_for<std::ranges::sentinel_t<Source>, std::ranges::iterator_t<Source>>) ids.reserve(std::size_t(std::ranges::size(values)));
-				atl::detail::for_each_range(values, [&](auto &&element) { ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(element)))); });
+				if constexpr (std::ranges::forward_range<Source>) {
+					auto it = std::ranges::begin(values);
+					auto const last = std::ranges::end(values);
+					if constexpr (std::sized_sentinel_for<std::ranges::sentinel_t<Source>, std::ranges::iterator_t<Source>>) ids.reserve(std::size_t(last - it));
+					for (; it != last; ++it) ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(*it))));
+				} else {
+					if constexpr (std::ranges::sized_range<Source>) ids.reserve(std::size_t(std::ranges::size(values)));
+					atl::detail::for_each_range(values, [&](auto &&element) { ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(element)))); });
+				}
 				return Engine::build_balanced(*pool_, ids);
 			}
 
@@ -1163,18 +1170,18 @@ namespace atl {
 	template<std::ranges::sized_range R>
 	splay_sequence(R &&) -> splay_sequence<std::ranges::range_value_t<R>>;
 	/** @brief Deduce the plain element type from the fill value. */
-	template<detail::size_argument N, typename T>
-	splay_sequence(N, T) -> splay_sequence<T>;
+	template<typename T>
+	splay_sequence(std::size_t, T) -> splay_sequence<T>;
 	/** @brief Deduce the element and fold types from a count and identity. */
-	template<detail::size_argument N, typename T, binary_operation<T> Op>
-	splay_sequence(N, T, Op) -> splay_sequence<T, Op>;
+	template<typename T, binary_operation<T> Op>
+	splay_sequence(std::size_t, T, Op) -> splay_sequence<T, Op>;
 	/** @brief Deduces `T` from the identity; rejected if that would narrow the range's values. */
 	template<std::ranges::sized_range R, typename T, binary_operation<T> Op>
 		requires requires(std::ranges::range_value_t<R> v) { T{std::move(v)}; }
 	splay_sequence(R &&, T, Op) -> splay_sequence<T, Op>;
 	/** @brief Deduce a tagged sequence from a count and both identities. */
-	template<detail::size_argument N, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
-	splay_sequence(N, T, F, Op, Mapping, Compose) -> splay_sequence<T, Op, F, Mapping, Compose>;
+	template<typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
+	splay_sequence(std::size_t, T, F, Op, Mapping, Compose) -> splay_sequence<T, Op, F, Mapping, Compose>;
 	/** @brief Deduce a tagged sequence from a range, rejecting narrowing to the identity type. */
 	template<std::ranges::sized_range R, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping,
 			 binary_operation<F> Compose>

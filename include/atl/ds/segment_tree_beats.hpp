@@ -843,16 +843,14 @@ namespace atl {
 				  && std::default_initializable<Mapping> && std::default_initializable<Compose>
 			: segment_tree_beats(0, Value{}, Tag{}) {}
 
-		/** @brief @p count elements, all equal to @p identity. @pre `n < 2^32 - 1` @complexity O(n) */
-		template<detail::size_argument N>
-		constexpr segment_tree_beats(N count, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
+		/** @brief @p n elements, all equal to @p identity. @pre `n < 2^32 - 1` @complexity O(n) */
+		constexpr segment_tree_beats(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
 									 Compose compose = Compose{})
 			: op_(atl::detail::move_or_copy(op)),
 			  mapping_(atl::detail::move_or_copy(mapping)),
 			  compose_(atl::detail::move_or_copy(compose)),
 			  element_identity_(std::move(identity)),
 			  tag_identity_(std::move(tag_identity)) {
-			std::size_t const n = static_cast<std::size_t>(count);
 			reset(n);
 		}
 
@@ -1243,8 +1241,8 @@ namespace atl {
 	};
 
 	/** @brief Deduces the algebra from the identities and the callables. */
-	template<detail::size_argument N, typename Value, typename Tag, binary_operation<Value> Op, fallible_action<Tag, Value> Mapping, binary_operation<Tag> Compose>
-	segment_tree_beats(N, Value, Tag, Op, Mapping, Compose) -> segment_tree_beats<Value, Tag, Op, Mapping, Compose>;
+	template<typename Value, typename Tag, binary_operation<Value> Op, fallible_action<Tag, Value> Mapping, binary_operation<Tag> Compose>
+	segment_tree_beats(std::size_t, Value, Tag, Op, Mapping, Compose) -> segment_tree_beats<Value, Tag, Op, Mapping, Compose>;
 
 	/**
 	 * @brief Deduces `Value` from the element identity; rejected if that would narrow the
