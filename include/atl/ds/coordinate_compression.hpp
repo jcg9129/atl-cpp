@@ -303,8 +303,16 @@ namespace atl {
 				std::size_t const count = [&] {
 					if constexpr (std::ranges::sized_range<R>)
 						return std::size_t(std::ranges::size(queries));
-					else
-						return std::size_t(std::ranges::distance(queries));
+					else {
+						std::size_t result = 0;
+						auto it = std::ranges::begin(queries);
+						auto const last = std::ranges::end(queries);
+						for (; it != last; ++it) {
+							atl_assert(result < (std::numeric_limits<uint32>::max)());
+							++result;
+						}
+						return result;
+					}
 				}();
 				atl_assert(count <= (std::numeric_limits<uint32>::max)());
 				std::size_t const min_merge_count = values_.size() / 64 + (values_.size() % 64 != 0);

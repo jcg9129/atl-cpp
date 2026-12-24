@@ -42,13 +42,14 @@ class rollback_weighted_dsu;
 The concepts check copyability, equality syntax, const-callability of composition
 and inversion, and conversion of their results to `Potential`. They cannot verify
 any group law. Composition and inversion use `std::invoke`, including member
-function pointers. Every size constructor checks
-`std::constructible_from<Op, Op&&> && std::constructible_from<Inverse, Inverse&&>`
-for direct construction into storage, accepting explicit move constructors.
+function pointers. Every size constructor requires each operation to be move-
+or copy-constructible. Operations are moved into storage when moving is
+supported, including explicit move constructors, and copied otherwise. This
+accepts copyable operations with an explicitly deleted move constructor.
 Omitted operations are value-initialized by constrained delegating overloads:
 `Op{}` and `Inverse{}` must be valid only when that argument is omitted.
-The one-argument overload additionally checks `Potential{}`. These same rules
-apply to the experimental weighted variants.
+The one-argument overload additionally checks `Potential{}`. Experimental
+weighted variants retain their separate constructor constraints.
 
 | `weighted_dsu` signature | Effect |
 |---|---|
@@ -69,16 +70,20 @@ The exact constructor constraints are:
 
 ```cpp
 constexpr explicit weighted_dsu(std::size_t n)
-    requires std::constructible_from<Op, Op&&> && std::constructible_from<Inverse, Inverse&&>
+    requires (std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+          && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
           && requires { Potential{}; Op{}; Inverse{}; };
 constexpr weighted_dsu(std::size_t n, Potential identity)
-    requires std::constructible_from<Op, Op&&> && std::constructible_from<Inverse, Inverse&&>
+    requires (std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+          && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
           && requires { Op{}; Inverse{}; };
 constexpr weighted_dsu(std::size_t n, Potential identity, Op op)
-    requires std::constructible_from<Op, Op&&> && std::constructible_from<Inverse, Inverse&&>
+    requires (std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+          && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
           && requires { Inverse{}; };
 constexpr weighted_dsu(std::size_t n, Potential identity, Op op, Inverse inverse)
-    requires std::constructible_from<Op, Op&&> && std::constructible_from<Inverse, Inverse&&>;
+    requires (std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+          && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>);
 ```
 
 Replace the constructor name with `rollback_weighted_dsu` for the rollback class;

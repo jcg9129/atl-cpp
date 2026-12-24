@@ -68,7 +68,8 @@ namespace atl {
 		 * @complexity Expected amortized O(n), plus a scan of old capacity if reservation grows.
 		 */
 		template<std::ranges::input_range R>
-			requires(!std::same_as<std::remove_cvref_t<R>, Key>
+			requires(!std::same_as<std::remove_cvref_t<R>, flat_hash_set>
+					 && !std::same_as<std::remove_cvref_t<R>, Key>
 					 && std::convertible_to<detail::forwarded_element_t<R>, Key>)
 		constexpr explicit flat_hash_set(R &&keys) {
 			insert(std::forward<R>(keys));

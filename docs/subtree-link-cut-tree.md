@@ -110,7 +110,6 @@ Euler-tour 230/244 ms (native/plain), so Euler-tour takes 1.12/1.19 times as lon
 The two benchmarks exercise different operation streams; do not substitute
 those times for this table's edge-swap row.
 
-
 ## Pitfalls and notes
 
 - `subtree_fold(v)` depends on the current root (`link` re-roots u's side,

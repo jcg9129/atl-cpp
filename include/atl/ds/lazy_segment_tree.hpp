@@ -135,14 +135,16 @@ namespace atl {
 				  && std::default_initializable<Mapping> && std::default_initializable<Compose>
 			: lazy_segment_tree(0, Value{}, Tag{}) {}
 
-		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
-		constexpr lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
+		/** @brief @p count elements, all equal to @p identity. @complexity O(n) */
+		template<detail::size_argument N>
+		constexpr lazy_segment_tree(N count, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
 									Compose compose = Compose{})
 			: op_(atl::detail::move_or_copy(op)),
 			  mapping_(atl::detail::move_or_copy(mapping)),
 			  compose_(atl::detail::move_or_copy(compose)),
 			  element_identity_(std::move(identity)),
 			  tag_identity_(std::move(tag_identity)) {
+			std::size_t const n = static_cast<std::size_t>(count);
 			reset(n, element_identity_);
 			pending_tags_.assign(size_, tag_identity_);
 		}
@@ -303,8 +305,8 @@ namespace atl {
 	};
 
 	/** @brief Deduce stored element and callable types from the constructor arguments. */
-	template<typename Value, typename Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
-	lazy_segment_tree(std::size_t, Value, Tag, Op, Mapping, Compose) -> lazy_segment_tree<Value, Tag, Op, Mapping, Compose>;
+	template<detail::size_argument N, typename Value, typename Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
+	lazy_segment_tree(N, Value, Tag, Op, Mapping, Compose) -> lazy_segment_tree<Value, Tag, Op, Mapping, Compose>;
 	/**
 	 * @brief Deduces `Value` from the element identity; rejected if that would narrow the
 	 * range's values — spell the class arguments explicitly if the conversion is

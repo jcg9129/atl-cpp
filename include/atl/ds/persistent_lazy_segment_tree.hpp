@@ -255,11 +255,13 @@ namespace atl {
 				  && std::default_initializable<Mapping> && std::default_initializable<Compose>
 			: persistent_lazy_segment_tree(0, Value{}, Tag{}) {}
 
-		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
-		persistent_lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{},
+		/** @brief @p count elements, all equal to @p identity. @complexity O(n) */
+		template<detail::size_argument N>
+		persistent_lazy_segment_tree(N count, Value identity, Tag tag_identity, Op op = Op{},
 									 Mapping mapping = Mapping{}, Compose compose = Compose{})
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose),
 										   std::move(identity), std::move(tag_identity))) {
+			std::size_t const n = static_cast<std::size_t>(count);
 			atl_assert(n <= (std::numeric_limits<uint32>::max)() / 2 + 1);
 			pool_->n = n;
 			if (n > 0) {
@@ -434,8 +436,8 @@ namespace atl {
 	};
 
 	/** @brief Deduce the container types from constructor arguments and their algebra. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
-	persistent_lazy_segment_tree(std::size_t, Value, Tag, Op, Mapping, Compose)
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
+	persistent_lazy_segment_tree(N, Value, Tag, Op, Mapping, Compose)
 		-> persistent_lazy_segment_tree<Value, Tag, Op, Mapping, Compose>;
 	/**
 	 * @brief Deduces `Value` from the element identity; rejected if that would narrow the
@@ -448,8 +450,8 @@ namespace atl {
 	persistent_lazy_segment_tree(R &&, Value, Tag, Op, Mapping, Compose)
 		-> persistent_lazy_segment_tree<Value, Tag, Op, Mapping, Compose>;
 	/** @brief The commutative mode, deduced from the leading @ref atl::commutative_tags argument. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
-	persistent_lazy_segment_tree(commutative_tags_t, std::size_t, Value, Tag, Op, Mapping, Compose)
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping, binary_operation<Tag> Compose>
+	persistent_lazy_segment_tree(commutative_tags_t, N, Value, Tag, Op, Mapping, Compose)
 		-> persistent_lazy_segment_tree<Value, Tag, Op, Mapping, Compose, commutative_tags_t>;
 	/** @brief The commutative mode from a range, with the untagged range guide's narrowing check. */
 	template<std::ranges::sized_range R, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,

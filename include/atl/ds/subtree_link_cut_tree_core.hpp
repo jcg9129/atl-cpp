@@ -88,8 +88,9 @@ namespace atl {
 			 *        @p op and inverted by @p inverse.
 			 * @pre `n < 2^32 - 1` (asserted) @complexity O(n)
 			 */
-			constexpr subtree_link_cut_tree_impl(std::size_t n, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
-				: base(n, std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
+			template<detail::size_argument N>
+			constexpr subtree_link_cut_tree_impl(N n, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
+				: base(std::size_t(n), std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
 
 			/**
 			 * @brief One isolated vertex per element of @p values. Elements are
@@ -214,8 +215,8 @@ namespace atl {
 	};
 
 	/** @brief `Value` from the identity. */
-	template<std::copyable Value, binary_operation<Value> Op, inverse_operation<Value> Inverse>
-	subtree_link_cut_tree(std::size_t, Value, Op, Inverse) -> subtree_link_cut_tree<Value, Op, Inverse>;
+	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op, inverse_operation<Value> Inverse>
+	subtree_link_cut_tree(N, Value, Op, Inverse) -> subtree_link_cut_tree<Value, Op, Inverse>;
 	/** @brief `Value` from the identity; the elements must convert to it without narrowing. */
 	template<std::ranges::sized_range R, std::copyable Value, binary_operation<Value> Op, inverse_operation<Value> Inverse>
 		requires requires(std::ranges::range_value_t<R> v) { Value{std::move(v)}; }

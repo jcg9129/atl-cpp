@@ -135,7 +135,9 @@ namespace atl {
 		// Bind constructor arguments directly to avoid an extra operation or identity transfer.
 		struct initialize_t {};
 
-		constexpr weighted_dsu(initialize_t, std::size_t n, Potential &&identity, Op &&op, Inverse &&inverse)
+		/** @brief Initialize storage, moving operations when supported and copying otherwise. */
+		template<typename OpArg, typename InverseArg>
+		constexpr weighted_dsu(initialize_t, std::size_t n, Potential &&identity, OpArg &&op, InverseArg &&inverse)
 			: count_(n), identity_(std::move(identity)), op_(atl::detail::move_or_copy(op)), inverse_(atl::detail::move_or_copy(inverse)) {
 			atl_assert(n <= std::size_t((std::numeric_limits<int32>::max)()));
 			if constexpr (is_interleaved)
@@ -179,24 +181,26 @@ namespace atl {
 		 * @param n Number of elements.
 		 * @pre `n <= 2³¹−1` (asserted); the supplied operations satisfy the class group contract.
 		 * @complexity O(n)
-		 * @note Omitted operations are value-initialized and directly constructed into storage from their rvalues.
+		 * @note Omitted operations are value-initialized and moved into storage, or copied when moving is unavailable.
 		 */
 		constexpr explicit weighted_dsu(std::size_t n)
-			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
-				  && requires { Potential{}; Op{}; Inverse{}; }
+			requires(std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+				 && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
+				 && requires { Potential{}; Op{}; Inverse{}; }
 			: weighted_dsu(initialize_t{}, n, Potential{}, Op{}, Inverse{}) {}
 
 		/**
 		 * @brief `n` singletons over the group `(Potential, op, identity, inverse)`.
 		 * @param n Number of elements.
 		 * @param identity Two-sided group identity.
-		 * @param op Group composition, directly constructed into storage from its rvalue.
-		 * @param inverse Group inversion, directly constructed into storage from its rvalue.
+		 * @param op Group composition, moved into storage or copied when moving is unavailable.
+		 * @param inverse Group inversion, moved into storage or copied when moving is unavailable.
 		 * @pre `n <= 2³¹−1`
 		 * @complexity O(n)
 		 */
 		constexpr weighted_dsu(std::size_t n, Potential identity, Op op, Inverse inverse)
-			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
+			requires(std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+				 && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
 			: weighted_dsu(initialize_t{}, n, std::move(identity), atl::detail::move_or_copy(op), atl::detail::move_or_copy(inverse)) {}
 
 		/**
@@ -207,21 +211,23 @@ namespace atl {
 		 * @complexity O(n)
 		 */
 		constexpr weighted_dsu(std::size_t n, Potential identity)
-			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
-				  && requires { Op{}; Inverse{}; }
+			requires(std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+				 && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
+				 && requires { Op{}; Inverse{}; }
 			: weighted_dsu(initialize_t{}, n, std::move(identity), Op{}, Inverse{}) {}
 
 		/**
 		 * @brief `n` singletons with a supplied composition and value-initialized inverse.
 		 * @param n Number of elements.
 		 * @param identity Two-sided group identity.
-		 * @param op Group composition, directly constructed into storage from its rvalue.
+		 * @param op Group composition, moved into storage or copied when moving is unavailable.
 		 * @pre The size bound and group laws of the four-argument constructor apply.
 		 * @complexity O(n)
 		 */
 		constexpr weighted_dsu(std::size_t n, Potential identity, Op op)
-			requires std::constructible_from<Op, Op &&> && std::constructible_from<Inverse, Inverse &&>
-				  && requires { Inverse{}; }
+			requires(std::is_move_constructible_v<Op> || std::is_copy_constructible_v<Op>)
+				 && (std::is_move_constructible_v<Inverse> || std::is_copy_constructible_v<Inverse>)
+				 && requires { Inverse{}; }
 			: weighted_dsu(initialize_t{}, n, std::move(identity), atl::detail::move_or_copy(op), Inverse{}) {}
 
 		/** @brief Number of elements. */

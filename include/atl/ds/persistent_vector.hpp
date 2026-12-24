@@ -1378,7 +1378,13 @@ namespace atl {
 					below.push_back(id);
 				}
 				uint32 tail = new_leaf();
-				for (uint32 j = 0; j < ts; static_cast<void>(++j), ++it) leaves[tail].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
+				for (uint32 j = 0; j < ts; ++j) {
+					leaves[tail].value[j] = static_cast<T>(atl::detail::forward_element<Range>(*it));
+					if constexpr (std::ranges::forward_range<Range>)
+						++it;
+					else if (j + 1 < ts)
+						++it;
+				}
 				while (below.size() > 1) {
 					std::vector<uint32> parents;
 					for (std::size_t i = 0; i < below.size(); i += Radix) {

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -62,15 +63,27 @@ namespace atl {
 		static constexpr std::vector<Value> differences(R const &values, Op const &op, Inverse const &inverse) {
 			std::vector<Value> out;
 			out.reserve(std::ranges::size(values));
-			auto it = std::ranges::begin(values);
-			auto const last = std::ranges::end(values);
-			if (it == last) return out;
-			Value prev = checked_value(*it);
-			out.push_back(prev);
-			for (++it; it != last; ++it) {
-				Value cur = checked_value(*it);
-				out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
-				prev = std::move(cur);
+			if constexpr (std::ranges::forward_range<R const>) {
+				auto it = std::ranges::begin(values);
+				auto const last = std::ranges::end(values);
+				if (it == last) return out;
+				Value prev = checked_value(*it);
+				out.push_back(prev);
+				for (++it; it != last; ++it) {
+					Value cur = checked_value(*it);
+					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
+					prev = std::move(cur);
+				}
+			} else {
+				std::optional<Value> prev;
+				atl::detail::for_each_range(values, [&](auto &&element) {
+					Value cur = checked_value(element);
+					if (prev)
+						out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, *prev)))));
+					else
+						out.push_back(cur);
+					prev = std::move(cur);
+				});
 			}
 			return out;
 		}

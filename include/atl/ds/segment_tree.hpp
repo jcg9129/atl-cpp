@@ -91,8 +91,10 @@ namespace atl {
 			requires std::default_initializable<T> && std::default_initializable<Op>
 			: segment_tree(0, T{}) {}
 
-		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
-		constexpr segment_tree(std::size_t n, T identity, Op op = Op{}) : op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
+		/** @brief @p count elements, all equal to @p identity. @complexity O(n) */
+		template<detail::size_argument N>
+		constexpr segment_tree(N count, T identity, Op op = Op{}) : op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
+			std::size_t const n = static_cast<std::size_t>(count);
 			reset(n, identity_);
 		}
 
@@ -256,8 +258,8 @@ namespace atl {
 	};
 
 	/** @brief Deduce stored element and callable types from the constructor arguments. */
-	template<typename T, binary_operation<T> Op>
-	segment_tree(std::size_t, T, Op) -> segment_tree<T, Op>;
+	template<detail::size_argument N, typename T, binary_operation<T> Op>
+	segment_tree(N, T, Op) -> segment_tree<T, Op>;
 	/**
 	 * @brief Deduces `T` from the identity; rejected if that would narrow the range's
 	 * values (e.g. `long long` elements with an `int` identity) — spell

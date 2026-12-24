@@ -655,13 +655,13 @@ namespace atl {
 				}
 			}
 
-			/** @brief Nodes for `[it, last)`, in order, linked balanced. @complexity O(n) */
-			template<std::ranges::range Source, std::input_iterator It, std::sentinel_for<It> Se>
-				requires requires(It it) { static_cast<T>(detail::forward_element<Source>(*it)); }
-			uint32 build_tree(It it, Se last) {
+			/** @brief Nodes from the source values, in order, linked balanced. @complexity O(n) */
+			template<std::ranges::input_range Source>
+				requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<Source>>()); }
+			uint32 build_tree(std::remove_reference_t<Source> &values) {
 				std::vector<uint32> ids;
-				if constexpr (std::sized_sentinel_for<Se, It>) ids.reserve(std::size_t(last - it));
-				for (; it != last; ++it) ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(*it))));
+				if constexpr (std::sized_sentinel_for<std::ranges::sentinel_t<Source>, std::ranges::iterator_t<Source>>) ids.reserve(std::size_t(std::ranges::size(values)));
+				atl::detail::for_each_range(values, [&](auto &&element) { ids.push_back(pool_->make(static_cast<T>(atl::detail::forward_element<Source>(element)))); });
 				return Engine::build_balanced(*pool_, ids);
 			}
 
@@ -709,14 +709,14 @@ namespace atl {
 				requires(std::is_void_v<Op>)
 				: pool_(std::make_shared<pool>()) {
 				auto const same = std::views::repeat(fill, n);
-				root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+				root_ = build_tree<decltype(same)>(same);
 			}
 
 			/** @brief From initial values (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
 			template<typename R>
 				requires(!std::derived_from<std::remove_cvref_t<R>, splay_sequence_impl>) && std::ranges::sized_range<R> && (std::is_void_v<Op> && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
 			explicit splay_sequence_impl(R &&values) : pool_(std::make_shared<pool>()) {
-				root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+				root_ = build_tree<R>(values);
 			}
 
 			/** @brief Construct @p n elements, all equal to @p s_identity (fold tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
@@ -724,7 +724,7 @@ namespace atl {
 				requires(!std::is_void_v<Op> && std::is_void_v<F> && std::same_as<OpArg, Op>)
 			splay_sequence_impl(std::size_t n, T s_identity, std::type_identity_t<OpArg> op) : pool_(std::make_shared<pool>(detail::move_or_copy(op), slot<Mapping>{}, slot<Compose>{}, std::move(s_identity))) {
 				auto const same = std::views::repeat(pool_->element_identity, n);
-				root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+				root_ = build_tree<decltype(same)>(same);
 			}
 
 			/**
@@ -736,7 +736,7 @@ namespace atl {
 			template<std::ranges::sized_range R, typename OpArg = Op>
 				requires(!std::is_void_v<Op> && std::is_void_v<F> && std::same_as<OpArg, Op> && requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); })
 			splay_sequence_impl(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op) : pool_(std::make_shared<pool>(detail::move_or_copy(op), slot<Mapping>{}, slot<Compose>{}, std::move(s_identity))) {
-				root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+				root_ = build_tree<R>(values);
 			}
 
 			/** @brief Construct @p n elements equal to @p s_identity, with the full tag algebra.
@@ -749,7 +749,7 @@ namespace atl {
 			splay_sequence_impl(std::size_t n, T s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)
 				: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose), std::move(s_identity), std::move(f_identity))) {
 				auto const same = std::views::repeat(pool_->element_identity, n);
-				root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+				root_ = build_tree<decltype(same)>(same);
 			}
 
 			/**
@@ -764,7 +764,7 @@ namespace atl {
 			splay_sequence_impl(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping,
 								std::type_identity_t<CompArg> compose)
 				: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose), std::move(s_identity), std::move(f_identity))) {
-				root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+				root_ = build_tree<R>(values);
 			}
 
 			/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
@@ -1163,18 +1163,18 @@ namespace atl {
 	template<std::ranges::sized_range R>
 	splay_sequence(R &&) -> splay_sequence<std::ranges::range_value_t<R>>;
 	/** @brief Deduce the plain element type from the fill value. */
-	template<typename T>
-	splay_sequence(std::size_t, T) -> splay_sequence<T>;
+	template<detail::size_argument N, typename T>
+	splay_sequence(N, T) -> splay_sequence<T>;
 	/** @brief Deduce the element and fold types from a count and identity. */
-	template<typename T, binary_operation<T> Op>
-	splay_sequence(std::size_t, T, Op) -> splay_sequence<T, Op>;
+	template<detail::size_argument N, typename T, binary_operation<T> Op>
+	splay_sequence(N, T, Op) -> splay_sequence<T, Op>;
 	/** @brief Deduces `T` from the identity; rejected if that would narrow the range's values. */
 	template<std::ranges::sized_range R, typename T, binary_operation<T> Op>
 		requires requires(std::ranges::range_value_t<R> v) { T{std::move(v)}; }
 	splay_sequence(R &&, T, Op) -> splay_sequence<T, Op>;
 	/** @brief Deduce a tagged sequence from a count and both identities. */
-	template<typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
-	splay_sequence(std::size_t, T, F, Op, Mapping, Compose) -> splay_sequence<T, Op, F, Mapping, Compose>;
+	template<detail::size_argument N, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping, binary_operation<F> Compose>
+	splay_sequence(N, T, F, Op, Mapping, Compose) -> splay_sequence<T, Op, F, Mapping, Compose>;
 	/** @brief Deduce a tagged sequence from a range, rejecting narrowing to the identity type. */
 	template<std::ranges::sized_range R, typename T, typename F, binary_operation<T> Op, action<F, T> Mapping,
 			 binary_operation<F> Compose>

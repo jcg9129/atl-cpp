@@ -79,11 +79,26 @@ namespace atl {
 				below.reserve(leaf_count);
 				auto it = std::ranges::begin(values);
 				auto last = std::ranges::end(values);
-				while (it != last) {
+				std::size_t consumed = 0;
+				auto available = [&] {
+					if constexpr (std::ranges::forward_range<Range>)
+						return static_cast<bool>(it != last);
+					else
+						return consumed < size;
+				};
+				while (available()) {
 					std::array<T, Radix> cell{};
 					std::size_t count = 0;
-					for (; count < Radix && static_cast<bool>(it != last); static_cast<void>(++count), ++it)
+					for (; count < Radix && available(); ++count) {
+						if constexpr (!std::ranges::forward_range<Range>) {
+							if (consumed != 0) ++it;
+						}
 						cell[count] = static_cast<T>(detail::forward_element<Range>(*it));
+						if constexpr (std::ranges::forward_range<Range>)
+							++it;
+						else
+							++consumed;
+					}
 					below.push_back(leaves.make(std::invoke(make_leaf, std::move(cell))));
 				}
 				for (std::size_t level = 1; level <= height; ++level) {

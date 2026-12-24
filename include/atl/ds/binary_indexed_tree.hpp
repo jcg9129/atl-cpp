@@ -50,7 +50,7 @@ namespace atl {
 		template<typename R>
 		using range_scalar_t = typename range_rank<std::remove_cvref_t<R>>::scalar;
 
-		/** @brief Shape discovery needs const size at every layer and const iteration only above the scalar layer. */
+		/** @brief Shape discovery needs const size at every layer and forward iteration above the scalar layer. */
 		template<typename R, std::size_t Depth>
 		inline constexpr bool is_sized_nested_range = [] {
 			if constexpr (Depth == 0)
@@ -58,7 +58,7 @@ namespace atl {
 			else if constexpr (std::ranges::sized_range<R> && requires(R const &r) { std::ranges::size(r); }) {
 				if constexpr (Depth == 1)
 					return true;
-				else if constexpr (std::ranges::range<R const>)
+				else if constexpr (std::ranges::forward_range<R> && std::ranges::forward_range<R const>)
 					return is_sized_nested_range<std::remove_cvref_t<std::ranges::range_reference_t<R const>>, Depth - 1>;
 				else
 					return false;
@@ -277,7 +277,8 @@ namespace atl {
 		 * @brief Build from a nested range of initial cell values, e.g. a
 		 *        `vector<vector<T>>` for `Dim == 2`. The dimension must match the
 		 *        range's nesting depth; the extents are read from the range (which
-		 *        must be rectangular). @complexity O(Dim * total).
+		 *        must be rectangular). Layers above the scalar range must be forward ranges,
+		 *        including through const access, for shape discovery. @complexity O(Dim * total).
 		 */
 		template<std::ranges::sized_range Range>
 			requires(detail::range_rank_v<Range> == Dim

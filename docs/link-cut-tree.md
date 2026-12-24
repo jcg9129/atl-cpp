@@ -63,8 +63,10 @@ holds `identity`); `(values, identity, op = {})` (vertex tier); `(n, identity,
 tag_identity, op = {}, mapping = {}, compose = {})`; `(values, identity,
 tag_identity, op, mapping, compose)`; each with a leading `commutative_fold`,
 `edge_values` (the `n` forms) or `edge_values, commutative_fold`. Deduction
-guides cover every form (`Value` from the identity; a values range must
-convert to it without narrowing). `n < 2^32 - 1` (`2^31` on the edge tier) is
+guides require the algebra objects needed to determine the template arguments
+(`Value` comes from the identity; a values range must convert to it without
+narrowing). Default operation arguments are available with explicitly specified
+types. `n < 2^32 - 1` (`2^31` on the edge tier) is
 asserted.
 
 | member | meaning | time (amortized) |

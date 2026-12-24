@@ -1527,16 +1527,16 @@ namespace atl {
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	link_cut_tree(std::size_t) -> link_cut_tree<>;
 	/** @brief Vertex values: `Value` from the identity. */
-	template<std::copyable Value, binary_operation<Value> Op>
-	link_cut_tree(std::size_t, Value, Op) -> link_cut_tree<Value, Op>;
+	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op>
+	link_cut_tree(N, Value, Op) -> link_cut_tree<Value, Op>;
 	/** @brief `Value` from the identity; the elements must convert to it without narrowing. */
 	template<std::ranges::sized_range R, std::copyable Value, binary_operation<Value> Op>
 		requires requires(std::ranges::range_value_t<R> v) { Value{std::move(v)}; }
 	link_cut_tree(R &&, Value, Op) -> link_cut_tree<Value, Op>;
 	/** @brief Lazy path updates: `Value` and `Tag` from the identities. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
 			 binary_operation<Tag> Compose>
-	link_cut_tree(std::size_t, Value, Tag, Op, Mapping, Compose) -> link_cut_tree<Value, Op, Tag, Mapping, Compose>;
+	link_cut_tree(N, Value, Tag, Op, Mapping, Compose) -> link_cut_tree<Value, Op, Tag, Mapping, Compose>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	template<std::ranges::sized_range R, std::copyable Value, std::copyable Tag, binary_operation<Value> Op,
 			 action<Tag, Value> Mapping, binary_operation<Tag> Compose>
@@ -1544,16 +1544,16 @@ namespace atl {
 	link_cut_tree(R &&, Value, Tag, Op, Mapping, Compose) -> link_cut_tree<Value, Op, Tag, Mapping, Compose>;
 
 	/** @brief The commutative-fold mode, deduced from the leading @ref atl::commutative_fold argument. */
-	template<std::copyable Value, binary_operation<Value> Op>
-	link_cut_tree(commutative_fold_t, std::size_t, Value, Op) -> link_cut_tree<Value, Op, void, void, void, commutative_fold_t>;
+	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op>
+	link_cut_tree(commutative_fold_t, N, Value, Op) -> link_cut_tree<Value, Op, void, void, void, commutative_fold_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	template<std::ranges::sized_range R, std::copyable Value, binary_operation<Value> Op>
 		requires requires(std::ranges::range_value_t<R> v) { Value{std::move(v)}; }
 	link_cut_tree(commutative_fold_t, R &&, Value, Op) -> link_cut_tree<Value, Op, void, void, void, commutative_fold_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
 			 binary_operation<Tag> Compose>
-	link_cut_tree(commutative_fold_t, std::size_t, Value, Tag, Op, Mapping, Compose)
+	link_cut_tree(commutative_fold_t, N, Value, Tag, Op, Mapping, Compose)
 		-> link_cut_tree<Value, Op, Tag, Mapping, Compose, commutative_fold_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
 	template<std::ranges::sized_range R, std::copyable Value, std::copyable Tag, binary_operation<Value> Op,
@@ -1563,20 +1563,20 @@ namespace atl {
 		-> link_cut_tree<Value, Op, Tag, Mapping, Compose, commutative_fold_t>;
 
 	/** @brief The edge tier, deduced from the leading `atl::edge_values` argument. */
-	template<std::copyable Value, binary_operation<Value> Op>
-	link_cut_tree(edge_values_t, std::size_t, Value, Op) -> link_cut_tree<Value, Op, void, void, void, void, edge_values_t>;
+	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op>
+	link_cut_tree(edge_values_t, N, Value, Op) -> link_cut_tree<Value, Op, void, void, void, void, edge_values_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
 			 binary_operation<Tag> Compose>
-	link_cut_tree(edge_values_t, std::size_t, Value, Tag, Op, Mapping, Compose)
+	link_cut_tree(edge_values_t, N, Value, Tag, Op, Mapping, Compose)
 		-> link_cut_tree<Value, Op, Tag, Mapping, Compose, void, edge_values_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
-	template<std::copyable Value, binary_operation<Value> Op>
-	link_cut_tree(edge_values_t, commutative_fold_t, std::size_t, Value, Op)
+	template<detail::size_argument N, std::copyable Value, binary_operation<Value> Op>
+	link_cut_tree(edge_values_t, commutative_fold_t, N, Value, Op)
 		-> link_cut_tree<Value, Op, void, void, void, commutative_fold_t, edge_values_t>;
 	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
-	template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
+	template<detail::size_argument N, std::copyable Value, std::copyable Tag, binary_operation<Value> Op, action<Tag, Value> Mapping,
 			 binary_operation<Tag> Compose>
-	link_cut_tree(edge_values_t, commutative_fold_t, std::size_t, Value, Tag, Op, Mapping, Compose)
+	link_cut_tree(edge_values_t, commutative_fold_t, N, Value, Tag, Op, Mapping, Compose)
 		-> link_cut_tree<Value, Op, Tag, Mapping, Compose, commutative_fold_t, edge_values_t>;
 }

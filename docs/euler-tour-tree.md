@@ -45,8 +45,10 @@ Constructors (O(n)): `euler_tour_tree()`; `explicit euler_tour_tree(n)`
 (structure only); `(n, identity, op = {})`; `(values, identity, op = {})`;
 `(n, identity, tag_identity, op = {}, mapping = {}, compose = {})`;
 `(values, identity, tag_identity, op, mapping, compose)`. Deduction guides
-cover every form (`Value` from the identity; a values range must convert to
-it without narrowing; an rvalue range that owns its elements is moved from).
+require the algebra objects needed to determine the template arguments
+(`Value` comes from the identity; a values range must convert to it without
+narrowing; an rvalue range that owns its elements is moved from). Default
+operation arguments are available with explicitly specified types.
 `n <= (2^32 - 1) / 3` is asserted (the tour has up to `3n - 2` nodes).
 
 | member | meaning | time (expected) |
