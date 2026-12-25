@@ -18,12 +18,14 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using atl::int64;
 using atl::experimental::arrangement_of_by_all_pairs;
 using atl::geometry::arrangement_of;
 using sg = atl::geometry::segment<int64>;
+using sgd = atl::geometry::segment<double>;
 
 TEST_CASE("arrangement benchmarks", "[geometry]") {
 	std::mt19937_64 rng(1);
@@ -66,6 +68,27 @@ TEST_CASE("arrangement benchmarks", "[geometry]") {
 			REQUIRE(std::abs(library.faces[i].area - contender.faces[i].area) <= 1e-8 * (1 + std::abs(library.faces[i].area)));
 		}
 	}
+	// the same inputs as doubles: the floating sweep must build the same topology
+	auto const as_double = [](std::vector<sg> const &input) {
+		std::vector<sgd> result;
+		result.reserve(input.size());
+		for (auto const &s : input)
+			result.push_back({{double(s.a.x), double(s.a.y)}, {double(s.b.x), double(s.b.y)}});
+		return result;
+	};
+	auto const sparse_double = as_double(sparse), dense_double = as_double(dense);
+	for (auto const &[input, floating] : {std::pair{&sparse, &sparse_double}, std::pair{&dense, &dense_double}}) {
+		auto const exact = arrangement_of(*input);
+		auto const rounded = arrangement_of(*floating);
+		REQUIRE(exact.origin == rounded.origin);
+		REQUIRE(exact.next == rounded.next);
+		REQUIRE(exact.face == rounded.face);
+		REQUIRE(exact.supporting == rounded.supporting);
+		REQUIRE(exact.vertices.size() == rounded.vertices.size());
+		REQUIRE(exact.faces.size() == rounded.faces.size());
+	}
+	BENCHMARK("library (double) -- sparse 5000 segments") { return arrangement_of(sparse_double).faces.size(); };
+	BENCHMARK("library (double) -- dense 700 chords") { return arrangement_of(dense_double).faces.size(); };
 	run("library -- sparse 5000 segments", sparse, [](auto const &input)
 			requires atl::geometry::segment_range<decltype(input)>
 		{ return arrangement_of(input); });
