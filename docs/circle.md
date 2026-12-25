@@ -149,9 +149,9 @@ Precision tiers: integral classifications and crossing **counts** are exact
 within these bounds. Floating circle expressions are rounded even with
 `exact` (unlike adaptive-exact ray orientations); `fast` also rounds, and
 `approx{eps}` applies its dead zone in squared-distance or discriminant units.
-Constructed outputs require an application tolerance. The enclosing-circle
-coverage guarantee allows `1e-12 * radius^2 + 1e-30` squared slack for
-all input points after conversion to double. Rebuild decisions instead use
+Constructed outputs require an application tolerance for geometric accuracy. The
+enclosing circle contains every input converted to double under the default
+`contains` policy, robustly to FMA contraction. Rebuild decisions instead use
 exact diameter-dot and circumdisk-incircle predicates of the supports.
 `circumcircle` is defined in `circle_core.hpp`: integral calls work with that
 header alone, without adaptive floating kernels. Floating calls use an expansion
@@ -169,10 +169,16 @@ the true circumradius plus origin magnitude, even for near-collinear supports,
 under the magnitude preconditions.
 Division, adding the origin, distances and the returned circle remain rounded.
 
-Diametral circles and standalone circumcircles set their radius to the maximum
-rounded distance from the rounded center to every converted support. The enclosing
-circle preserves exact rebuild decisions and support coverage, then expands its
-radius in one final scan to the maximum distance to every converted input.
+Diametral circles and standalone circumcircles cover the rounded distances from
+the rounded center to every converted support; circumcircles also preserve the
+geometric radius from the center offset. The enclosing circle preserves exact
+rebuild decisions and support coverage, then expands its radius after one final
+scan of the squared distances to every converted input. Covering radii are within
+a few ulps of the smallest radius that `contains` accepts, subject to the geometric
+and support radius floors. Coverage is robust to FMA contraction in both squared
+distances and radius gaps: for a rounded squared distance `d2`, the radius satisfies
+`std::fma(r, r, -t) >= 0` with `t = d2 * (1 + 0x1p-50)`. The margin and any
+`std::nextafter` steps are applied outside the per-point scans.
 This covers nonsupport points moved outside by center rounding. Three-support
 centers now have the circumcircle accuracy above. Relative radius accuracy can
 still be limited when the center's magnitude dominates the radius; conversion of

@@ -32,6 +32,7 @@ namespace {
 #include <atl/geometry/predicates_floating.hpp>
 #include <array>
 #include <catch2/catch.hpp>
+#include <limits>
 
 TEST_CASE("geometry headers: integral surfaces and later floating extension", "[geometry][predicates]") {
 	namespace geo = atl::geometry;
@@ -53,5 +54,7 @@ TEST_CASE("circle core supports a later floating circumcircle extension", "[geom
 	auto const integral = core_circumcircle();
 	REQUIRE(integral == geo::circumcircle(geo::point{0, 0}, geo::point{6, 0}, geo::point{0, 8}));
 	REQUIRE(integral == geo::circumcircle(geo::point{0.0, 0.0}, geo::point{6.0, 0.0}, geo::point{0.0, 8.0}));
-	REQUIRE(integral == geo::circle<double>{{3, 4}, 5});
+	REQUIRE(integral.center == geo::point<double>{3, 4});
+	REQUIRE(integral.radius >= 5);
+	REQUIRE(integral.radius - 5 <= 8 * std::numeric_limits<double>::epsilon() * 5);
 }

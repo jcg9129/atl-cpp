@@ -155,7 +155,8 @@ def main():
                               'auto check = []<typename T>() { '
                               'auto c = atl::geometry::circumcircle(atl::geometry::point<T>{0,0}, '
                               'atl::geometry::point<T>{6,0}, atl::geometry::point<T>{0,8}); '
-                              'return c.center == atl::geometry::point<double>{3,4} && c.radius == 5; }; '
+                              'return c.center == atl::geometry::point<double>{3,4} '
+                              '&& c.radius >= 5 && c.radius - 5 <= 0x1p-47; }; '
                               'return check.operator()<atl::int32>() && check.operator()<atl::int64>() ? 0 : 1; }')
             executable = scratch / 'integral-circumcircle.exe'
             if args.compiler_id == 'MSVC':

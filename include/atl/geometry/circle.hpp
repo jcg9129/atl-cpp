@@ -155,6 +155,8 @@ namespace atl::geometry {
 	 *        nested loops uses exact support predicates. The returned radius is
 	 *        expanded about the rounded center so the returned circle contains
 	 *        every input converted to `double`, using the default policy of contains.
+	 *        The radius is within a few ulps of the smallest radius at least as large
+	 *        as the support radius that contains accepts, robustly to FMA contraction.
 	 *        Three-support centers use the filtered circumcircle construction
 	 *        with the same center accuracy bound as circumcircle.
 	 *        The center and covering radius remain rounded; converting large
@@ -225,17 +227,12 @@ namespace atl::geometry {
 		}
 		// Rounding the center can also move nonsupport points outside. One
 		// final linear pass finds the largest rounded squared distance. Roots
-		// and radius stepping happen once, outside the scan. The fused residual
-		// also covers a contains evaluation that contracts radius^2 - distance^2.
+		// and radius stepping happen once, outside the scan, with a margin for
+		// FMA contraction in both squared distances and contains radius gaps.
 		float64 farthest2 = 0;
 		for (auto const q : pts)
 			farthest2 = (std::max)(farthest2, atl::geometry::squared_distance(best.center, q));
-		if (farthest2 >= best.radius * best.radius) {
-			best.radius = (std::max)(best.radius, std::sqrt(farthest2));
-			for (int step = 0; step < 2 && std::fma(best.radius, best.radius, -farthest2) < 0; ++step)
-				best.radius = std::nextafter(best.radius, std::numeric_limits<float64>::infinity());
-			atl_assert(std::fma(best.radius, best.radius, -farthest2) >= 0);
-		}
+		atl::geometry::detail::circle_cover_radius(best.radius, farthest2);
 		return best;
 	}
 }

@@ -20,6 +20,7 @@ namespace {
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -46,6 +47,21 @@ namespace {
 	using pt = point<std::int64_t>;
 	using ci = circle<std::int64_t>;
 	using ln = line<std::int64_t>;
+
+	/** @brief Check coverage with explicit fused and unfused distance and gap evaluations. */
+	void check_contraction_coverage(circle<double> const disk, point<double> const q) {
+		REQUIRE(contains(disk, q) != containment::outside);
+		double const dx = q.x - disk.center.x, dy = q.y - disk.center.y;
+		// Volatile stores force each product to round before the unfused sums
+		// and gaps, even when this test is compiled with -ffp-contract=fast.
+		double const volatile dx2 = dx * dx, dy2 = dy * dy, radius2 = disk.radius * disk.radius;
+		for (double const d2 : {dx2 + dy2, std::fma(dx, dx, dy2), std::fma(dy, dy, dx2)}) {
+			REQUIRE(radius2 - d2 >= 0);
+			REQUIRE(std::fma(disk.radius, disk.radius, -d2) >= 0);
+		}
+		double const target = atl::geometry::squared_distance(disk.center, q) * (1 + 0x1p-50);
+		REQUIRE(std::fma(disk.radius, disk.radius, -target) >= 0);
+	}
 
 	/**
 	 * @brief Check a rounded center against exact rational numerators on a binary grid.
@@ -205,12 +221,71 @@ TEST_CASE("circle constructions: returned circles contain their converted suppor
 						   circumcircle(atl::geometry::to_float64(supports[0]), atl::geometry::to_float64(supports[1]), atl::geometry::to_float64(supports[2])),
 						   minimum_enclosing_circle(supports)}) {
 		REQUIRE(got.center == point{0.0, 0.0});
-		REQUIRE(got.radius == covering);
+		REQUIRE(got.radius >= covering);
+		REQUIRE(got.radius - covering <= 8 * std::numeric_limits<double>::epsilon() * covering);
 		for (auto const q : supports)
-			REQUIRE(contains(got, atl::geometry::to_float64(q)) != containment::outside);
+			check_contraction_coverage(got, atl::geometry::to_float64(q));
 	}
 	std::array const diameter{supports[0], supports[1]};
-	REQUIRE(minimum_enclosing_circle(diameter).radius == covering);
+	auto const got = minimum_enclosing_circle(diameter);
+	REQUIRE(got.radius >= covering);
+	REQUIRE(got.radius - covering <= 8 * std::numeric_limits<double>::epsilon() * covering);
+}
+
+TEST_CASE("circumcircle: certify the rounded determinant before division", "[geometry]") {
+	constexpr std::int64_t n = std::int64_t(1) << 53;
+	std::array const supports{pt{0, 0}, pt{n, n}, pt{2 * n, 2 * n + 1}};
+	REQUIRE(atl::geometry::orientation(supports[0], supports[1], supports[2]) != 0);
+	std::array order{0, 1, 2};
+	do {
+		REQUIRE(std::feclearexcept(FE_ALL_EXCEPT) == 0);
+		auto const got = circumcircle(supports[order[0]], supports[order[1]], supports[order[2]]);
+		int const exceptions = std::fetestexcept(FE_DIVBYZERO | FE_INVALID);
+		REQUIRE(exceptions == 0);
+		check_rational_center(got, supports, 0);
+		// Exact center: (-2N^2-N-1/2, 2N^2+2N+1/2). Form its doubled
+		// coordinates as integers so the oracle does not lose the small terms.
+		using W = atl::int128;
+		point<double> const expected{double(-4 * W(n) * n - 2 * W(n) - 1) / 2,
+									 double(4 * W(n) * n + 4 * W(n) + 1) / 2};
+		REQUIRE(std::abs(got.center.x - expected.x) <= 2 * std::numeric_limits<double>::epsilon() * std::abs(expected.x));
+		REQUIRE(std::abs(got.center.y - expected.y) <= 2 * std::numeric_limits<double>::epsilon() * std::abs(expected.y));
+	} while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("circle coverage: fused radius gap on an integral diameter", "[geometry]") {
+	std::array const supports{point{-5, -4}, point{5, 4}, point{4, -5}};
+	double const rounded = std::sqrt(41.0);
+	double const volatile rounded_square = rounded * rounded;
+	REQUIRE(rounded_square == 41);
+	REQUIRE(std::fma(rounded, rounded, -41.0) < 0);
+	std::array const diameter{supports[0], supports[1]};
+	for (auto const got : {diametral_circle(supports[0], supports[1]),
+						   circumcircle(supports[0], supports[1], supports[2]),
+						   circumcircle(atl::geometry::to_float64(supports[0]), atl::geometry::to_float64(supports[1]), atl::geometry::to_float64(supports[2])),
+						   minimum_enclosing_circle(diameter), minimum_enclosing_circle(supports)}) {
+		REQUIRE(got.center == point{0.0, 0.0});
+		for (auto const q : supports)
+			check_contraction_coverage(got, atl::geometry::to_float64(q));
+	}
+}
+
+TEST_CASE("circle coverage: fused squared distances at a floating diameter", "[geometry]") {
+	constexpr double r = 0x1.f10fe50b256b2p0;
+	std::array const diameter{point{-r, 0.0}, point{r, 0.0}};
+	std::array const queries{point{1.6, 1.1}, point{1.1, 1.6}};
+	for (auto const q : queries) {
+		double const volatile x2 = q.x * q.x, y2 = q.y * q.y;
+		double const unfused = x2 + y2;
+		double const fused = q.x > q.y ? std::fma(q.y, q.y, x2) : std::fma(q.x, q.x, y2);
+		REQUIRE(fused == std::nextafter(unfused, std::numeric_limits<double>::infinity()));
+	}
+	std::array const points{diameter[0], diameter[1], queries[0], queries[1]};
+	for (auto const got : {diametral_circle(diameter[0], diameter[1]),
+						   minimum_enclosing_circle(diameter), minimum_enclosing_circle(points)}) {
+		for (auto const q : points)
+			check_contraction_coverage(got, q);
+	}
 }
 
 TEST_CASE("circumcircle: exact shortest edge despite equal rounded squared lengths", "[geometry]") {

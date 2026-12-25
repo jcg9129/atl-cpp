@@ -126,23 +126,33 @@ namespace atl::geometry {
 
 	namespace detail {
 		/**
-		 * @brief Enlarge a rounded radius minimally until the default contains covers @p q.
-		 * Start with the maximum of the old radius and the rounded distance.
-		 * A rounded square root needs at most two successor steps to make the
-		 * contains predicate non-negative, under the circle floating preconditions.
+		 * @brief Enlarge a radius to cover a rounded squared distance under any FMA contraction.
+		 * The relative margin exceeds differences between fused and unfused
+		 * squared distances and radius gaps. The result is within a few ulps of
+		 * the smallest covering radius at least as large as the old radius.
+		 * A rounded square root needs at most two successor steps under the
+		 * circle floating preconditions. Call outside per-point scans.
 		 */
+		inline void circle_cover_radius(float64 &radius, float64 const d2) {
+			float64 const target = d2 * (1 + 0x1p-50);
+			if (std::fma(radius, radius, -target) < 0) {
+				radius = (std::max)(radius, std::sqrt(target));
+				for (int step = 0; step < 2 && std::fma(radius, radius, -target) < 0; ++step)
+					radius = std::nextafter(radius, std::numeric_limits<float64>::infinity());
+			}
+			atl_assert(std::fma(radius, radius, -target) >= 0);
+		}
+
+		/** @brief Cover a converted support robustly to FMA contraction. */
 		inline void circle_cover_support(circle<float64> &c, point<float64> const q) {
-			c.radius = (std::max)(c.radius, atl::geometry::distance(c.center, q));
-			for (int step = 0; step < 2 && atl::geometry::contains(c, q) == containment::outside; ++step)
-				c.radius = std::nextafter(c.radius, std::numeric_limits<float64>::infinity());
-			atl_assert(atl::geometry::contains(c, q) != containment::outside);
+			atl::geometry::detail::circle_cover_radius(c.radius, atl::geometry::squared_distance(c.center, q));
 		}
 	}
 
 	/** @brief The circle with segment `a b` as diameter — a `double` construction.
 	 * The returned circle contains its supports converted to `double`, using the
-	 * default policy of contains. Its radius is the smallest double at least the
-	 * maximum rounded support distance that satisfies this guarantee.
+	 * default policy of contains, robustly to FMA contraction. Its radius is within
+	 * a few ulps of the smallest radius that contains accepts for every support.
 	 * @note Not constexpr (uses runtime math or seeded random state).
 	 */
 	template<coordinate T>
@@ -232,6 +242,11 @@ namespace atl::geometry {
 			[[nodiscard]] bool fast_offset(point<float64> const origin, point<float64> &offset) const {
 				float64 const left = u.x * v.y, right = u.y * v.x;
 				float64 const denominator = 2 * (left - right);
+				if (!std::isfinite(denominator)) return false;
+				float64 const determinant_error = 0x1.2p-50 * (std::abs(left) + std::abs(right));
+				float64 const lower = std::abs(denominator) - determinant_error;
+				// Certify a finite, nonzero denominator before either division.
+				if (!(lower > 0) || !std::isnormal(determinant_error)) return false;
 				float64 const nx_left = u2 * v.y, nx_right = v2 * u.y;
 				float64 const ny_left = v2 * u.x, ny_right = u2 * v.x;
 				offset = {(nx_left - nx_right) / denominator, (ny_left - ny_right) / denominator};
@@ -240,14 +255,12 @@ namespace atl::geometry {
 				float64 const sum = u2 + v2;
 				if (sum >= 0x1p-500 && sum <= 0x1p500 && std::abs(denominator) >= 0.25 * sum && sum <= origin_scale * origin_scale)
 					return true;
-				float64 const determinant_error = 0x1.2p-50 * (std::abs(left) + std::abs(right));
-				float64 const lower = std::abs(denominator) - determinant_error;
 				float64 const magnitude = (std::max)(std::abs(offset.x), std::abs(offset.y));
 				float64 const allowance = 0x1.8p-50 * (magnitude + origin_magnitude) * lower;
 				float64 const division_error = determinant_error + 0x1.8p-53 * std::abs(denominator);
 				float64 const x_error = 0x1.ep-51 * (std::abs(nx_left) + std::abs(nx_right)) + std::abs(offset.x) * division_error;
 				float64 const y_error = 0x1.ep-51 * (std::abs(ny_left) + std::abs(ny_right)) + std::abs(offset.y) * division_error;
-				return lower > 0 && std::isnormal(determinant_error) && std::isnormal(allowance) && x_error < allowance && y_error < allowance;
+				return std::isnormal(allowance) && x_error < allowance && y_error < allowance;
 			}
 		};
 
@@ -369,12 +382,11 @@ namespace atl::geometry {
 	 *        rounded before division and addition of the origin. Integral inputs use
 	 *        widened integers and int256, floating inputs use exact expansions;
 	 *        the same error bound holds, including near-collinear triples.
-	 *        Edge comparisons are filtered with exact fallback. The radius starts
-	 *        at the maximum of the geometric radius (the length of the center
-	 *        offset) and the rounded distances from that center to the converted
-	 *        supports, then increases minimally until
-	 *        the returned circle contains its supports converted to `double`, using
-	 *        the default policy of contains.
+	 *        Edge comparisons are filtered with exact fallback. The radius preserves
+	 *        the geometric radius (the length of the center offset) and is within
+	 *        a few ulps of the smallest radius at least that large that contains
+	 *        accepts for all supports converted to `double`, using its default
+	 *        policy, robustly to FMA contraction.
 	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
 	 * @pre For `int64`: `|x|, |y| < 2^62` (asserted); smaller integers use their full range.
 	 * @pre Floating expansion intermediates finite, nonzero products normal; center and
