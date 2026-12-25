@@ -526,7 +526,7 @@ namespace atl::geometry {
 		voronoi_diagram out;
 		out.vertices.reserve(d.triangles.size());
 		for (auto const &t : d.triangles)
-			out.vertices.push_back(circumcircle(first[t[0]], first[t[1]], first[t[2]]).center);
+			out.vertices.push_back(atl::geometry::circumcircle(first[t[0]], first[t[1]], first[t[2]]).center);
 		for (uint32 t = 0; t < uint32(d.triangles.size()); ++t)
 			for (uint32 e = 0; e < 3; ++e) {
 				vertex_index const u = d.triangles[t][e];

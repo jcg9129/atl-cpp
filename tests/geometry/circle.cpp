@@ -258,6 +258,67 @@ TEST_CASE("circumcircle: integral near-collinear triangles through 2^30", "[geom
 	check_circumcircle_permutations(distant, distant, 0);
 }
 
+TEST_CASE("circumcircle: exact rational centers at the integral coordinate bounds", "[geometry]") {
+	std::int64_t const bound = std::int64_t(1) << 62;
+	for (std::int64_t const delta : {1, 2, 127, 1025}) {
+		std::int64_t const n = bound - delta;
+		std::array const thin{pt{0, 0}, pt{n, n - 1}, pt{n - 1, n - 2}};
+		check_circumcircle_permutations(thin, thin, 0);
+		// Opposite corners exercise differences almost 2^63 and squared
+		// lengths almost 2^127, with determinant still exactly -1.
+		std::array const spanning{pt{-n, -n}, pt{n - 1, n - 2}, pt{n - 2, n - 3}};
+		check_circumcircle_permutations(spanning, spanning, 0);
+		// A nearby third support gives large, non-unit exact denominators.
+		std::array const perturbed{pt{-n, -n + 11}, pt{n - 17, n - 29}, pt{n - 18, n - 29}};
+		check_circumcircle_permutations(perturbed, perturbed, 0);
+	}
+	std::int64_t const lo = (std::numeric_limits<std::int32_t>::min)();
+	std::int64_t const hi = (std::numeric_limits<std::int32_t>::max)();
+	std::array const grid{pt{lo, lo}, pt{hi, hi - 1}, pt{hi - 1, hi - 2}};
+	std::array<point<std::int32_t>, 3> narrow{};
+	for (std::size_t i = 0; i < narrow.size(); ++i)
+		narrow[i] = {std::int32_t(grid[i].x), std::int32_t(grid[i].y)};
+	check_circumcircle_permutations(narrow, grid, 0);
+}
+
+TEST_CASE("circumcircle: coordinate and noncollinearity preconditions are asserted", "[geometry]") {
+	std::int64_t const bound = std::int64_t(1) << 62;
+	for (auto const outside : {pt{bound, 0}, pt{-bound, 0}, pt{0, bound}, pt{0, -bound}})
+		REQUIRE(atl_test::aborts([&] { (void)atl::geometry::circumcircle(pt{1, 0}, pt{0, 1}, outside); }));
+	REQUIRE(atl_test::aborts([] { (void)atl::geometry::circumcircle(pt{0, 0}, pt{1, 1}, pt{2, 2}); }));
+}
+
+TEST_CASE("circumcircle: int256 rounding keeps guard and sticky bits across limbs", "[geometry]") {
+	using W = atl::int128;
+	using Wide = atl::detail::int256;
+	auto const round = [](Wide const value) { return atl::geometry::detail::circumcircle_round_int256(value); };
+	REQUIRE(round(Wide{}) == 0);
+	REQUIRE(round(Wide::product(-17, 1)) == -17);
+	for (int exponent = 54; exponent <= 254; ++exponent) {
+		Wide power{};
+		power.limb[std::size_t(exponent / 64)] = std::uint64_t(1) << (exponent % 64);
+		int const half_exponent = exponent - 53;
+		Wide half{};
+		half.limb[std::size_t(half_exponent / 64)] = std::uint64_t(1) << (half_exponent % 64);
+		Wide const one = Wide::product(W(1), W(1));
+		double const base = std::ldexp(1.0, exponent);
+		double const ulp = std::ldexp(1.0, exponent - 52);
+		for (int const sign : {-1, 1}) {
+			auto const check = [&](Wide const value, double const expected) {
+				REQUIRE(round(sign < 0 ? -value : value) == double(sign) * expected);
+			};
+			check(power + half - one, base);
+			check(power + half, base);						   // even tie
+			check(power + half + one, base + ulp);			   // sticky, including low limbs
+			check(power + half + half + half, base + 2 * ulp); // odd tie
+			check(power - one, base);						   // significand carry
+		}
+	}
+	Wide lowest{};
+	lowest.limb[3] = std::uint64_t(1) << 63;
+	REQUIRE(round(lowest) == -std::ldexp(1.0, 255));
+}
+
 TEST_CASE("circle-line intersection: exact counts on small inputs, residuals", "[geometry]") {
 	ci const c{{0, 0}, 5};
 	auto const chord = intersection(c, ln{{3, -9}, {3, 4}});

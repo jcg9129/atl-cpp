@@ -1,3 +1,4 @@
+#include <atl/geometry/circle_core.hpp>
 #include <atl/geometry/halfplane_intersection_core.hpp>
 #include <atl/geometry/monotone_hull_core.hpp>
 #include <atl/geometry/point_location_integral.hpp>
@@ -16,6 +17,14 @@ static_assert([] {
 	return h.extreme({1, 0}) == 1 && h.contains({0, 1}) == atl::geometry::containment::boundary;
 }());
 
+namespace {
+	/** @brief Instantiate the integral circumcircle before installing the floating hook. */
+	auto core_circumcircle() {
+		return atl::geometry::circumcircle(atl::geometry::point{0, 0}, atl::geometry::point{6, 0}, atl::geometry::point{0, 8});
+	}
+}
+
+#include <atl/geometry/circle.hpp>
 #include <atl/geometry/halfplane_intersection.hpp>
 #include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point_location.hpp>
@@ -37,4 +46,12 @@ TEST_CASE("monotone hull core supports a later floating extension", "[geometry]"
 	h.push({0, 0});
 	h.push({1, 1});
 	REQUIRE(h.extreme({1, 0}) == 1);
+}
+
+TEST_CASE("circle core supports a later floating circumcircle extension", "[geometry]") {
+	namespace geo = atl::geometry;
+	auto const integral = core_circumcircle();
+	REQUIRE(integral == geo::circumcircle(geo::point{0, 0}, geo::point{6, 0}, geo::point{0, 8}));
+	REQUIRE(integral == geo::circumcircle(geo::point{0.0, 0.0}, geo::point{6.0, 0.0}, geo::point{0.0, 8.0}));
+	REQUIRE(integral == geo::circle<double>{{3, 4}, 5});
 }

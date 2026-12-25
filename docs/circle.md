@@ -12,8 +12,8 @@ centers, tangent lines and crossings. Rays are documented on this page.
 Use `<atl/geometry/circle.hpp>` as the normal entry point. For reduced
 integer-coordinate solutions, `<atl/geometry/circle_core.hpp>` shares the
 same definitions while omitting adaptive floating predicates. Exact floating
-predicates require the full header before their first instantiation; missing
-extensions produce a compile-time include diagnostic. The `_core` suffix
+predicates and floating `circumcircle` require the full header before their first
+instantiation; missing extensions produce a compile-time include diagnostic. The `_core` suffix
 matches the existing shared policy layers (`segment_core.hpp` and
 `angular_sort_core.hpp`).
 
@@ -125,7 +125,10 @@ Asserted: radii nonnegative, lines and rays nondegenerate for geometric
 queries, circumcircle triples noncollinear, enclosing-circle input nonempty.
 Integral circle containment, circle-circle relations and common tangents
 accept the full `int16`/`int32` range; `int64` coordinates and radii must have
-magnitude below `2^62`. Quadratic differences are below `2^127` in int128.
+magnitude below `2^62`. `circumcircle` accepts the same coordinate bounds
+(asserted), with no restriction on smaller integral types. Its squared differences
+are below `2^127` in int128, and its degree-three numerators are below `2^191`,
+fitting int256 without tightening the integral bound.
 Circle-line relations and circle-line/segment/ray crossings tighten to
 `|x|, |y|, radius < 2^30` for **both int32 and int64**, and `< 2^14` for int16.
 The degree-four discriminant subtracts two nonnegative terms: with bound B,
@@ -150,15 +153,20 @@ Constructed outputs require an application tolerance. The enclosing-circle
 coverage guarantee allows `1e-12 * radius^2 + 1e-30` squared slack for
 all input points after conversion to double. Rebuild decisions instead use
 exact diameter-dot and circumdisk-incircle predicates of the supports.
-`circumcircle` is provided by the full `circle.hpp`, including for integral
-coordinates, so `circle_core.hpp` keeps its reduced include closure. It uses a
-vertex of the shortest edge as origin. Differences (including subtraction tails),
-the determinant and both center numerators are evaluated exactly with floating
-expansions. Integral differences are widened before conversion, with their
-rounding tails preserved as well. Each expansion is estimated from its most
-significant component before division; the origin is then added back. The center
-has a few ulps of error on the scale of the true circumradius plus origin
-magnitude, even for near-collinear supports, under the magnitude preconditions.
+`circumcircle` is defined in `circle_core.hpp`: integral calls work with that
+header alone, without adaptive floating kernels. Floating calls use an expansion
+hook installed by `circle.hpp`; calling with floating coordinates through the
+core alone gives a compile-time diagnostic naming `<atl/geometry/circle.hpp>`.
+A vertex of the shortest edge is the origin. Integral differences are evaluated
+in widened integers, squared lengths in int128, and the determinant and both
+center numerators in int256. Each exact integer is correctly rounded to double
+once (nearest, ties to even), before division and addition of the origin.
+Floating differences (including subtraction tails), determinant and numerators
+use exact expansions, estimated from their most significant component before
+division; the origin is then added back. Both paths use the same definition
+regardless of include order. The center has a few ulps of error on the scale of
+the true circumradius plus origin magnitude, even for near-collinear supports,
+under the magnitude preconditions.
 Division, adding the origin, distances and the returned circle remain rounded.
 
 Diametral circles and standalone circumcircles set their radius to the maximum

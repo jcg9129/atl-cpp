@@ -9,10 +9,12 @@
 #include <atl/geometry/polygon_core.hpp>
 #include <atl/geometry/predicates_core.hpp>
 #include <atl/types/alias.hpp>
+#include <atl/types/detail/int256.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash_seed.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -130,6 +132,113 @@ namespace atl::geometry {
 									(float64(a.y) + float64(b.y)) / 2};
 		return {center, (std::max)(atl::geometry::distance(center, atl::geometry::to_float64(a)),
 								   atl::geometry::distance(center, atl::geometry::to_float64(b)))};
+	}
+
+	namespace detail {
+		/**
+		 * @brief Round a signed int256 to binary64, to nearest with ties to even.
+		 * The leading 53 bits, guard bit and all discarded sticky bits decide one
+		 * rounding; converting the resulting significand and scaling are exact.
+		 */
+		[[nodiscard]] inline float64 circumcircle_round_int256(atl::detail::int256 const value) {
+			bool const negative = value.sign() < 0;
+			auto const magnitude = negative ? -value : value;
+			int bits = 0;
+			for (std::size_t i = 4; i > 0; --i) {
+				if (magnitude.limb[i - 1] == 0) continue;
+				bits = int((i - 1) * 64) + int(std::bit_width(magnitude.limb[i - 1]));
+				break;
+			}
+			if (bits <= 53) {
+				float64 const result = float64(magnitude.limb[0]);
+				return negative ? -result : result;
+			}
+			int const shift = bits - 53;
+			std::size_t const word = std::size_t(shift / 64);
+			int const offset = shift % 64;
+			uint64 significand = magnitude.limb[word] >> offset;
+			if (offset != 0 && word + 1 < 4)
+				significand |= magnitude.limb[word + 1] << (64 - offset);
+			std::size_t const guard_word = std::size_t((shift - 1) / 64);
+			uint64 const guard_mask = uint64(1) << ((shift - 1) % 64);
+			bool const guard = (magnitude.limb[guard_word] & guard_mask) != 0;
+			bool sticky = (magnitude.limb[guard_word] & (guard_mask - 1)) != 0;
+			for (std::size_t i = 0; i < guard_word; ++i)
+				sticky = sticky || magnitude.limb[i] != 0;
+			if (guard && (sticky || (significand & 1) != 0)) ++significand;
+			float64 const result = std::ldexp(float64(significand), shift);
+			return negative ? -result : result;
+		}
+
+		/** @brief Optional circumcenter kernel; circle.hpp installs the floating implementation. */
+		template<coordinate T>
+		struct circumcenter_construction {
+			static_assert(sizeof(T) == 0, "Include <atl/geometry/circle.hpp> before using floating circumcircle");
+		};
+
+		/** @brief Integral circumcenter kernel with exact degree-two and degree-three arithmetic. */
+		template<coordinate T>
+			requires std::signed_integral<T>
+		struct circumcenter_construction<T> {
+			/**
+			 * @brief Center offset, rounding each exact numerator and determinant once before division.
+			 * @pre Non-collinear supports; for int64, `|x|, |y| < 2^62` (asserted).
+			 * Differences have magnitude below 2^63, lifts below 2^127 and cubic
+			 * numerators below 2^191, fitting int128 factors and signed int256 sums.
+			 */
+			[[nodiscard]] static point<float64> offset(point<T> const origin, point<T> const b,
+													   point<T> const c) {
+				atl::geometry::detail::check_difference_bounds(origin, b, c);
+				using D = product_t<T>;
+				using W = atl::int128;
+				using Wide = atl::detail::int256;
+				W const ux = W(D(b.x) - D(origin.x)), uy = W(D(b.y) - D(origin.y));
+				W const vx = W(D(c.x) - D(origin.x)), vy = W(D(c.y) - D(origin.y));
+				W const u2 = ux * ux + uy * uy, v2 = vx * vx + vy * vy;
+				Wide const determinant = Wide::product(ux, vy) - Wide::product(uy, vx);
+				atl_assert(determinant.sign() != 0);
+				Wide const nx = Wide::product(u2, vy) - Wide::product(v2, uy);
+				Wide const ny = Wide::product(v2, ux) - Wide::product(u2, vx);
+				float64 const denominator = 2 * atl::geometry::detail::circumcircle_round_int256(determinant);
+				return {atl::geometry::detail::circumcircle_round_int256(nx) / denominator,
+						atl::geometry::detail::circumcircle_round_int256(ny) / denominator};
+			}
+		};
+	}
+
+	/**
+	 * @brief The circle through three non-collinear points, constructed in `double`.
+	 *        A vertex of the shortest edge is the origin. Coordinate differences,
+	 *        the determinant and both center numerators are evaluated exactly, then
+	 *        rounded before division and addition of the origin. Integral inputs use
+	 *        widened integers and int256, floating inputs use exact expansions.
+	 *        The center error is a few ulps on the scale of the circumradius plus
+	 *        the origin magnitude, including near-collinear triples. The radius is
+	 *        the maximum rounded distance from that center to the converted supports.
+	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
+	 * @pre For `int64`: `|x|, |y| < 2^62` (asserted); smaller integers use their full range.
+	 * @pre Floating expansion intermediates finite, nonzero products normal; center and
+	 *      divisions representable in `double`. Round-to-nearest, no unsafe reassociation.
+	 * @note Center, distances and radius remain rounded constructions. Include
+	 *       `circle_core.hpp` for integral inputs and `circle.hpp` for floating inputs.
+	 * @note Not constexpr (uses runtime math).
+	 * @ingroup circle_geometry
+	 */
+	template<coordinate T>
+	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
+		std::array vertices{a, b, c};
+		auto const length2 = [](point<T> const from, point<T> const to) {
+			auto const d = atl::geometry::detail::float64_difference(from, to);
+			return d.x * d.x + d.y * d.y;
+		};
+		float64 const bc = length2(b, c);
+		if (bc < length2(a, b) && bc < length2(a, c))
+			std::swap(vertices[0], vertices[1]);
+		auto const offset = atl::geometry::detail::circumcenter_construction<T>::offset(vertices[0], vertices[1], vertices[2]);
+		point<float64> const center{float64(vertices[0].x) + offset.x, float64(vertices[0].y) + offset.y};
+		return {center, (std::max)({atl::geometry::distance(center, atl::geometry::to_float64(a)),
+									atl::geometry::distance(center, atl::geometry::to_float64(b)),
+									atl::geometry::distance(center, atl::geometry::to_float64(c))})};
 	}
 
 	/** @brief How a circle and a line relate. */
