@@ -1988,8 +1988,9 @@ namespace atl {
 			constexpr void assign_parents(Parents const &parents) {
 				atl_assert(is_all_isolated());
 				atl_assert(::atl::detail::has_parent_ids(parents, n_));
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				atl_assert(is_parent_forest(p, n_));
 				link_parent_array(p, std::vector<uint32>(n_, 0));
 			}
@@ -2008,8 +2009,9 @@ namespace atl {
 			constexpr void assign_parents(Parents const &parents, Weights &&weights) {
 				atl_assert(is_all_isolated());
 				atl_assert(::atl::detail::has_parent_ids(parents, n_));
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				atl_assert(is_parent_forest(p, n_));
 				edges_.reset(edges_.endpoints.size());
 				if (n_ == 0) return;
