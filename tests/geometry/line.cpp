@@ -373,3 +373,54 @@ TEST_CASE("line: coefficient product overflow is asserted", "[geometry]") {
 		(void)atl::geometry::line_from_coefficients(coefficients);
 	}));
 }
+
+TEST_CASE("line coefficients: large anchors preserve direction and side", "[geometry]") {
+	constexpr std::int64_t m = std::int64_t(1) << 48;
+	constexpr ln original{{12 * m, 24 * m}, {12 * m + 2, 24 * m - 1}};
+	constexpr auto coefficients = atl::geometry::line_coefficients(original);
+	STATIC_REQUIRE(coefficients[0] == 1);
+	STATIC_REQUIRE(coefficients[1] == 2);
+	STATIC_REQUIRE(coefficients[2] == -60 * m);
+	constexpr auto back = atl::geometry::line_from_coefficients(coefficients);
+	STATIC_REQUIRE(back.a == point{double(12 * m), double(24 * m)});
+	STATIC_REQUIRE(back.a != back.b);
+	// Independently, x + 2y - 60m = -2m at (20m, 19m).
+	REQUIRE(atl::geometry::side_of(back, point{double(20 * m), double(19 * m)}) == side::right);
+
+	std::mt19937_64 rng(34503);
+	for (int trial = 0; trial < 240; ++trial) {
+		auto const coordinate = [&] { return (std::int64_t(rng() % 49) - 24) * m; };
+		pt const anchor{coordinate(), coordinate()};
+		std::int64_t const dx = std::int64_t(rng() % 65) - 32, dy = std::int64_t(rng() % 65) - 32;
+		if (dx == 0 && dy == 0) continue;
+		ln const input{anchor, {anchor.x + dx, anchor.y + dy}};
+		auto const reconstructed = atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(input));
+		REQUIRE(reconstructed.a != reconstructed.b);
+		REQUIRE(std::isfinite(reconstructed.b.x));
+		REQUIRE(std::isfinite(reconstructed.b.y));
+		auto const delta = reconstructed.b - reconstructed.a;
+		double const scale = (std::max)(std::abs(delta.x), std::abs(delta.y));
+		double const exact_scale = double((std::max)(std::abs(dx), std::abs(dy)));
+		CHECK(std::hypot(delta.x / scale - double(dx) / exact_scale,
+						 delta.y / scale - double(dy) / exact_scale)
+			  <= 0x1p-25);
+		pt const q{coordinate(), coordinate()};
+		// Exact integer determinant, independent of coefficient conversion.
+		atl::int128 const value = atl::int128(dx) * (q.y - anchor.y) - atl::int128(dy) * (q.x - anchor.x);
+		if (value == 0) continue;
+		CHECK(atl::geometry::side_of(reconstructed, point{double(q.x), double(q.y)}) == (value < 0 ? side::right : side::left));
+	}
+}
+
+TEST_CASE("line coefficients: power-of-two tangent preserves the int32 side regression", "[geometry]") {
+	using I = std::int64_t;
+	constexpr I h = I{1} << 27, k = h + 1;
+	constexpr atl::geometry::line<I> original{{k, 2 * k}, {k + 2, 2 * k - 1}};
+	constexpr I x = k + 2 * h + 1, y = 2 * k - h;
+	static_assert(x + 2 * y - 5 * k == 1);
+	constexpr auto constant_back = atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(original));
+	auto const back = atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(original));
+	CHECK(back == constant_back);
+	CHECK(back.b - back.a == atl::geometry::point<double>{8, -4});
+	CHECK(atl::geometry::side_of(back, atl::geometry::point<double>{double(x), double(y)}) == atl::geometry::side::left);
+}

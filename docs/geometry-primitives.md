@@ -243,7 +243,13 @@ struct segment_intersection {
 type, so `line_from_coefficients(line_coefficients(l))` round-trips within the floating magnitude preconditions;
 `line_from_coefficients` anchors the line at the foot of the perpendicular
 from the origin, a construction, since an integer-coefficient line need not
-pass through any lattice point. `along_ray` is never produced by these
+pass through any lattice point. Its tangent is scaled by an exact power of two
+before endpoint addition, to keep the largest component at least
+`max(1, |anchor.x|, |anchor.y|) * 2^-26`. With normal tangent components,
+endpoint rounding changes the tangent by at most `2^-25` relative Euclidean
+error. Coefficient conversion and the anchor round separately; side predicates
+near the resulting angular or positional uncertainty need the original
+integer line for an exact classification. `along_ray` is never produced by these
 operations. All O(1).
 
 \include geometry-primitives/segments-and-lines.cpp
@@ -261,7 +267,10 @@ errors from differencing. Division amplifies it near parallel lines, and
 final coordinate cancellation can increase relative error. Their rounded denominator must be nonzero (asserted).
 Coefficient conversion requires finite, normal norm and anchor products, except
 zero-factor products; the norm and endpoints must be finite. The tangent step
-scales with the anchor magnitude so that the endpoints remain distinct.
+is at least `max(1, |anchor.x|, |anchor.y|) * 2^-26`, so the endpoints
+remain distinct and endpoint rounding perturbs the tangent direction by
+`O(2^-26)` relative error in Euclidean norm. Coefficient conversion and anchor
+rounding contribute separately; the round trip is a floating construction.
 
 ## Boxes: the area of a union
 

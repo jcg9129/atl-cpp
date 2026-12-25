@@ -48,6 +48,7 @@ def main():
         ('triangulation_core', 'triangulation', '(void)atl::geometry::triangulation_of(points);'),
         ('triangulation_integral', 'triangulation', '(void)atl::geometry::triangulation_of(points);'),
         ('convex_polygon_operations_core', 'convex_polygon_operations', '(void)atl::geometry::intersection_of_convex_polygons(points,points);'),
+        ('convex_polygon_operations_core', 'convex_polygon_operations', '(void)atl::geometry::closest_points_between_convex_hulls(points,points);'),
         ('convex_polygon_contact_core', 'convex_polygon_contact',
          'auto d=atl::geometry::detail::difference_of(points,points,atl::geometry::exact{}); (void)atl::geometry::detail::overlap_of(d,atl::geometry::exact{});'),
         ('halfplane_core', 'halfplane', '(void)atl::geometry::halfplane<double>::left_of(p,points[1]);'),
@@ -59,7 +60,9 @@ def main():
         # diagnostic names predicates.hpp. The specialized kernels name their
         # owning umbrella. Accept only that documented diagnostic.
         diagnostic = ('halfplane_intersection' if core == 'halfplane_intersection_core' else
-                      'halfplane' if core == 'halfplane_core' else 'predicates')
+                      'halfplane' if core == 'halfplane_core' else
+                      'convex_polygon_operations' if 'closest_points_between_convex_hulls' in operation else
+                      'predicates')
         cases.append((f'atl/geometry/{core}.hpp', f'atl/geometry/{full}.hpp',
                       '#include <array>\nint main() { '
                       'atl::geometry::point<double> p{0.,0.}; '
@@ -73,7 +76,7 @@ def main():
                       'atl::geometry::arrangement arr; atl::geometry::point<double> p{0.,0.}; '
                       'std::array segments{atl::geometry::segment<double>{p,p}}; '
                       + operation + ' }'))
-    sweep_cases = (
+    kernel_cases = (
         ('segment_intersections_core', 'segment_intersections',
          'atl::geometry::detail::segment_sweep<T> sweep(segments); (void)sweep.advance();'),
         ('arrangement_core', 'arrangement', '(void)atl::geometry::arrangement_of(segments);'),
@@ -82,6 +85,8 @@ def main():
          'atl::geometry::arrangement arr; atl::geometry::point_location index(arr,segments); (void)index.location_of(points[0]);'),
         ('point_location_integral', 'point_location',
          'atl::geometry::arrangement arr; (void)atl::geometry::locations_of(arr,segments,points);'),
+        ('convex_polygon_operations_core', 'convex_polygon_operations',
+         '(void)atl::geometry::closest_points_between_convex_hulls(points,points);'),
     )
     cases.append(('atl/geometry/circle_core.hpp', 'atl/geometry/circle.hpp',
                   'int main() { '
@@ -108,7 +113,8 @@ def main():
                     parser.exit(1, f'Extension case {index} failed:\n{output}')
                 if not full and (result.returncode == 0 or f'Include <{diagnostic}>' not in output):
                     parser.exit(1, f'Core case {index} did not give its compile-time include diagnostic:\n{output}')
-        for core, full, operation in sweep_cases:
+        for core, full, operation in kernel_cases:
+            diagnostic = full if core == 'convex_polygon_operations_core' else 'segment_intersections'
             core_include = f'#include <atl/geometry/{core}.hpp>\n'
             full_include = f'#include <atl/geometry/{full}.hpp>\n'
             def sweep_body(scalar, name):
@@ -129,7 +135,8 @@ def main():
             )
             if core == 'point_location_integral':
                 sources += ((core_include + '#include <atl/geometry/segment_intersections_floating.hpp>\n' + floating, False),)
-            diagnostic = 'point_location' if core == 'point_location_integral' else 'segment_intersections'
+            diagnostic = ('point_location' if core == 'point_location_integral' else
+                          full if core == 'convex_polygon_operations_core' else 'segment_intersections')
             for index, (body, succeeds) in enumerate(sources):
                 source = scratch / f'{core}-{index}.cpp'
                 source.write_text('#include <array>\n' + body)
@@ -141,10 +148,10 @@ def main():
                                         capture_output=True, text=True, timeout=60)
                 output = result.stdout + result.stderr
                 if succeeds and result.returncode != 0:
-                    parser.exit(1, f'Sweep case {core}/{index} failed:\n{output}')
+                    parser.exit(1, f'Kernel case {core}/{index} failed:\n{output}')
                 if not succeeds and (result.returncode == 0 or
                                      f'Include <atl/geometry/{diagnostic}.hpp>' not in output):
-                    parser.exit(1, f'Sweep case {core}/{index} did not give its include diagnostic:\n{output}')
+                    parser.exit(1, f'Kernel case {core}/{index} did not give its include diagnostic:\n{output}')
         core = 'atl/geometry/circle_core.hpp'
         extension = 'atl/geometry/circle.hpp'
         # The integral API works through core alone and every include order.
@@ -206,7 +213,7 @@ def main():
                 elif result.returncode == 0 or f'Include <{extension}>' not in output:
                     parser.exit(1, f'Composition inverse core did not give its include diagnostic:\n{output}')
     print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
-          f'{2 * len(sweep_cases) + 2} sweep/location core failures, {4 * len(sweep_cases)} sweep/location successes '
+          f'{2 * len(kernel_cases) + 2} kernel/location core failures, {4 * len(kernel_cases)} kernel/location successes '
           '(integral-only, both include orders and full-only), '
           '4 integral circumcircle executions and 6 composition inverse executions '
           '(both include orders and full-only) verified.')

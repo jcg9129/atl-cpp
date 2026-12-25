@@ -4,12 +4,14 @@
 #include <atl/geometry/polygon.hpp>
 #include <atl/types/alias.hpp>
 #include <algorithm>
+#include <bit>
 #include <catch2/catch.hpp>
 #include <cmath>
 #include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <utility>
 #include <vector>
@@ -563,31 +565,75 @@ namespace {
 		oracle_int n = 0, d = 1;
 	};
 
-	squared_fraction closest_squared_oracle(std::vector<pt> const &a, std::vector<pt> const &b, bool const overlaps) {
+	squared_fraction closest_squared_oracle(std::vector<pt> const &a, std::vector<pt> const &b, bool const overlaps,
+											std::vector<std::array<convex_rational, 2>> *witnesses = nullptr) {
 		if (overlaps) return {};
 		squared_fraction best{oracle_int(1) << 200, 1};
-		auto const visit = [&](std::vector<pt> const &sites, std::vector<pt> const &edges) {
+		auto const visit = [&](std::vector<pt> const &sites, std::vector<pt> const &edges, bool const swapped) {
 			for (auto const p : sites)
 				for (auto const u : edges)
 					for (auto const v : edges) {
 						oracle_int const dx = v.x - u.x, dy = v.y - u.y, px = p.x - u.x, py = p.y - u.y;
 						oracle_int const length = dx * dx + dy * dy, along = px * dx + py * dy;
 						squared_fraction value{px * px + py * py, 1};
+						convex_rational projection = rational(u);
 						if (length != 0 && along > 0) {
-							if (along >= length)
+							if (along >= length) {
 								value = {(px - dx) * (px - dx) + (py - dy) * (py - dy), 1};
-							else {
+								projection = rational(v);
+							} else {
 								oracle_int const cross = dx * py - dy * px;
 								value = {cross * cross, length};
+								projection = {oracle_int(u.x) * length + along * dx, oracle_int(u.y) * length + along * dy, length};
 							}
 						}
-						if (value.n * best.d < best.n * value.d) best = value;
+						if (value.n * best.d < best.n * value.d) {
+							best = value;
+							if (witnesses != nullptr) witnesses->clear();
+						}
+						if (witnesses != nullptr && value.n * best.d == best.n * value.d) {
+							std::array<convex_rational, 2> pair{rational(p), projection};
+							if (swapped) std::swap(pair[0], pair[1]);
+							witnesses->push_back(std::move(pair));
+						}
 					}
 		};
-		visit(a, b);
-		visit(b, a);
+		visit(a, b, false);
+		visit(b, a, true);
 		return best;
 	}
+
+	// Independent exact rounding through dyadic midpoint comparisons. The
+	// production integer path instead uses fixed-limb binary long division.
+	double rounded_oracle(oracle_int const &n, oracle_int const &d) {
+		if (n < 0) return -rounded_oracle(-n, d);
+		auto dyadic = [](double value) {
+			std::uint64_t const bits = std::bit_cast<std::uint64_t>(value);
+			int const field = int((bits >> 52) & 2047);
+			oracle_int numerator((bits & ((std::uint64_t{1} << 52) - 1)) | (field == 0 ? 0 : std::uint64_t{1} << 52)), denominator(1);
+			int const exponent = field == 0 ? -1074 : field - 1075;
+			if (exponent < 0)
+				denominator = denominator << unsigned(-exponent);
+			else
+				numerator = numerator << unsigned(exponent);
+			return squared_fraction{numerator, denominator};
+		};
+		double lower = double(n) / double(d);
+		auto above = [&](double value) {
+			auto const r = dyadic(value);
+			return r.n * d > n * r.d;
+		};
+		while (above(lower)) lower = std::nextafter(lower, 0.0);
+		double upper = std::nextafter(lower, (std::numeric_limits<double>::infinity)());
+		while (!above(upper)) {
+			lower = upper;
+			upper = std::nextafter(lower, (std::numeric_limits<double>::infinity)());
+		}
+		auto const lo = dyadic(lower), hi = dyadic(upper);
+		auto const left = n * 2 * lo.d * hi.d, right = (lo.n * hi.d + hi.n * lo.d) * d;
+		return left > right || (left == right && (std::bit_cast<std::uint64_t>(lower) & 1) != 0) ? upper : lower;
+	}
+
 }
 
 TEST_CASE("convex operations: rational all-pairs and triangle oracle on degenerate clouds", "[geometry]") {
@@ -869,4 +915,174 @@ TEST_CASE("convex contact: combined difference direction exceeds 2^62", "[geomet
 		CHECK(std::ranges::any_of(want, [&](convex_rational const &v) {
 			return v.x == oracle_int(q.x) * v.d && v.y == oracle_int(q.y) * v.d;
 		}));
+}
+
+TEST_CASE("convex closest points: rounded Minkowski overlap with empty intersection", "[geometry]") {
+	auto const verify = []<std::floating_point T>(T const extent, int const x, int const gap) {
+		using P = point<T>;
+		int const top = 3 * x - gap;
+		std::vector<P> const a{{T(x), T(top - 120)}, {T(x), T(top)}};
+		std::vector<P> const b{{-extent, -3 * extent}, {extent, 3 * extent}, {0, extent}};
+		// Independently, every segment point has y < 3x, whereas all
+		// triangle vertices have y >= 3x, so their intersection is empty.
+		for (auto const v : a) REQUIRE(v.y < 3 * v.x);
+		for (auto const v : b) REQUIRE(v.y >= 3 * v.x);
+		REQUIRE(atl::geometry::intersection_of_convex_polygons(a, b).empty());
+		// The closest point is the upper endpoint (x, top), projected onto
+		// y = 3x. Its projection is (x - 3gap/10, top + gap/10), and the
+		// squared distance is gap^2/10. Large-coordinate constructions
+		// are rounded only at the final rational coordinates.
+		fpt const on_a{double(x), double(top)};
+		fpt const on_b{double(x) - 3 * double(gap) / 10, double(top) + double(gap) / 10};
+		double const tolerance = 1e-12;
+		for (bool const swapped : {false, true}) {
+			auto const pair = swapped ? atl::geometry::closest_points_between_convex_hulls(b, a)
+									  : atl::geometry::closest_points_between_convex_hulls(a, b);
+			auto const pa = pair[swapped ? 1 : 0], pb = pair[swapped ? 0 : 1];
+			REQUIRE(std::isfinite(pa.x));
+			REQUIRE(std::isfinite(pa.y));
+			REQUIRE(std::isfinite(pb.x));
+			REQUIRE(std::isfinite(pb.y));
+			CHECK(pa.x == double(x));
+			CHECK(pa.y >= double(top - 120));
+			CHECK(pa.y <= double(top));
+			CHECK(std::hypot(pa.x - on_a.x, pa.y - on_a.y) <= tolerance);
+			CHECK(std::hypot(pb.x - on_b.x, pb.y - on_b.y) <= tolerance);
+			CHECK(std::abs(std::hypot(pb.x - pa.x, pb.y - pa.y) - double(gap) / std::sqrt(10.0)) <= 2 * tolerance);
+			CHECK(std::hypot(pb.x - pa.x, pb.y - pa.y) <= double(gap));
+		}
+	};
+	// Audit inputs: segment {(7,-100),(7,20)} and the large triangle.
+	verify(0x1p27f, 7, 1);
+	verify(0x1p56, 7, 1);
+
+	std::mt19937_64 rng(34504);
+	for (int trial = 0; trial < 80; ++trial) {
+		int const x = 1 + int(rng() % 16), gap = 1 + int(rng() % 16);
+		verify(std::ldexp(1.0f, 20 + int(rng() % 10)), x, gap);
+		verify(std::ldexp(1.0, 40 + int(rng() % 17)), x, gap);
+	}
+}
+
+TEST_CASE("convex closest points: proper floating overlap survives rounded difference boundary", "[geometry]") {
+	auto verify = []<typename T>(T extent) {
+		std::vector<point<T>> const a{{-1, 1}, {0, 1}, {1, 3}};
+		std::vector<point<T>> const b{{-extent, -extent}, {extent, extent}, {0, extent}};
+		for (bool swapped : {false, true}) {
+			auto const pair = swapped ? closest_points_between_convex_hulls(b, a) : closest_points_between_convex_hulls(a, b);
+			auto const p = pair[0];
+			CHECK(p == pair[1]);
+			CHECK(p.y >= 1);
+			CHECK(p.y >= 2 * p.x + 1);
+			CHECK(p.y <= p.x + 2);
+		}
+	};
+	verify(0x1p56);
+	verify(0x1p27f);
+}
+
+TEST_CASE("convex closest points: integral endpoints cannot manufacture intersection", "[geometry]") {
+	constexpr std::int64_t extent = std::int64_t{1} << 55;
+	std::vector<pt> const a{{1, 0}, {extent, 0}}, b{{0, 0}};
+	auto const pair = closest_points_between_convex_hulls(a, b);
+	CHECK(pair[0] == fpt{1, 0});
+	CHECK(pair[1] == fpt{0, 0});
+}
+
+TEST_CASE("convex closest points: exact distance comparisons resolve rounded square ties", "[geometry]") {
+	constexpr std::int64_t gap = std::int64_t{1} << 27;
+	std::vector<pt> const square{{0, 0}, {2, 0}, {2, 2}, {0, 2}};
+	for (pt const query : std::vector<pt>{{1, -gap}, {gap + 2, 1}, {1, gap + 2}, {-gap, 1}}) {
+		auto const pair = closest_points_between_convex_hulls(square, std::vector<pt>{query});
+		CHECK(pair[0] == fpt{std::clamp(double(query.x), 0.0, 2.0), std::clamp(double(query.y), 0.0, 2.0)});
+		CHECK(pair[1] == atl::geometry::to_float64(query));
+	}
+}
+
+TEST_CASE("convex closest points: randomized integral pairs against exact rational distances", "[geometry]") {
+	std::mt19937_64 rng(34522);
+	constexpr std::int64_t bound = (std::int64_t{1} << 61) - 1;
+	for (int trial = 0; trial < 600; ++trial) {
+		std::vector<pt> a(1 + std::size_t(rng() % 5)), b(1 + std::size_t(rng() % 5));
+		for (auto *cloud : {&a, &b}) {
+			std::int64_t const cx = (rng() & 1) != 0 ? bound - 10000 : -bound + 10000;
+			std::int64_t const cy = (rng() & 1) != 0 ? bound - 10000 : -bound + 10000;
+			for (auto &q : *cloud) {
+				q = {std::int64_t(rng() % 41) - 20, std::int64_t(rng() % 41) - 20};
+				if (trial % 3 == 1) {
+					q.x += cx;
+					q.y += cy;
+				}
+				if (trial % 3 == 2) {
+					q.x *= bound / 32;
+					q.y *= bound / 32;
+				}
+			}
+		}
+		if (trial % 7 == 0) {
+			a = {{-bound + 3, 0}, {bound - 7, 0}};
+			b = {{0, trial % 2 == 0 ? 1 : -1}};
+		}
+		bool const overlap = !intersection_oracle(a, b).empty();
+		std::vector<std::array<convex_rational, 2>> exact_pairs;
+		auto const exact_distance = closest_squared_oracle(a, b, overlap, &exact_pairs);
+		auto const pair = closest_points_between_convex_hulls(a, b);
+		CAPTURE(trial);
+		if (overlap)
+			CHECK(pair[0] == pair[1]);
+		else
+			CHECK(std::ranges::any_of(exact_pairs, [&](auto const &candidate) {
+				return pair[0] == fpt{rounded_oracle(candidate[0].x, candidate[0].d), rounded_oracle(candidate[0].y, candidate[0].d)}
+					&& pair[1] == fpt{rounded_oracle(candidate[1].x, candidate[1].d), rounded_oracle(candidate[1].y, candidate[1].d)};
+			}));
+		double const expected = std::sqrt(double(exact_distance.n) / double(exact_distance.d));
+		double const got = std::hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
+		// Four final coordinate roundings and the measured distance. Unlike
+		// an input-scale tolerance, this shrinks when the witnesses are small.
+		double const magnitude = (std::max)({1.0, std::abs(pair[0].x), std::abs(pair[0].y), std::abs(pair[1].x), std::abs(pair[1].y), expected});
+		CHECK(std::abs(got - expected) <= 8 * std::numeric_limits<double>::epsilon() * magnitude);
+		if (!overlap && expected >= 1 && magnitude < 0x1p50) CHECK(pair[0] != pair[1]);
+	}
+}
+
+TEST_CASE("convex closest points: floating degree-six exponent fallback and final subnormal rounding", "[geometry]") {
+	for (double const scale : {0x1p-400, 0x1p400}) {
+		std::vector<fpt> const a{{scale, 0}, {2 * scale, 0}}, b{{0, scale}};
+		auto const pair = closest_points_between_convex_hulls(a, b);
+		CHECK(pair[0] == fpt{scale, 0});
+		CHECK(pair[1] == fpt{0, scale});
+	}
+	// No floating predicate products are needed for two singleton hulls.
+	double const tiny = std::numeric_limits<double>::denorm_min();
+	auto const pair = closest_points_between_convex_hulls(std::vector<fpt>{{tiny, 0}}, std::vector<fpt>{{0, tiny}});
+	CHECK(pair[0] == fpt{tiny, 0});
+	CHECK(pair[1] == fpt{0, tiny});
+}
+
+TEST_CASE("convex closest points: floating expansions and exponent fallbacks match exact witnesses", "[geometry]") {
+	std::mt19937_64 rng(34523);
+	for (int trial = 0; trial < 80; ++trial) {
+		std::vector<pt> a(1 + std::size_t(rng() % 5)), b(1 + std::size_t(rng() % 5));
+		for (auto *cloud : {&a, &b})
+			for (auto &q : *cloud) q = {std::int64_t(rng() % 41) - 20, std::int64_t(rng() % 41) - 20};
+		bool const overlap = !intersection_oracle(a, b).empty();
+		std::vector<std::array<convex_rational, 2>> exact_pairs;
+		(void)closest_squared_oracle(a, b, overlap, &exact_pairs);
+		for (int const exponent : {-400, 0, 400}) {
+			std::vector<fpt> fa, fb;
+			for (auto const q : a) fa.push_back({std::scalbn(double(q.x), exponent), std::scalbn(double(q.y), exponent)});
+			for (auto const q : b) fb.push_back({std::scalbn(double(q.x), exponent), std::scalbn(double(q.y), exponent)});
+			auto const pair = closest_points_between_convex_hulls(fa, fb);
+			CAPTURE(trial, exponent);
+			if (overlap)
+				CHECK(pair[0] == pair[1]);
+			else
+				CHECK(std::ranges::any_of(exact_pairs, [&](auto const &candidate) {
+					auto const rounded = [&](convex_rational const &q) {
+						return fpt{std::scalbn(rounded_oracle(q.x, q.d), exponent), std::scalbn(rounded_oracle(q.y, q.d), exponent)};
+					};
+					return pair[0] == rounded(candidate[0]) && pair[1] == rounded(candidate[1]);
+				}));
+		}
+	}
 }

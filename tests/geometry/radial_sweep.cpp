@@ -310,3 +310,66 @@ TEST_CASE("max_points_in_circle: invalid floating magnitudes assert", "[geometry
 	CHECK(atl_test::aborts([] { (void)max_points_in_circle(std::vector<pd>{{0, 0}, {1e-190, 0}, {0, 1e-190}}, 1e-200); }));
 	CHECK(atl_test::aborts([] { (void)max_arc_overlap(std::vector<arc>{{std::numeric_limits<double>::quiet_NaN(), 0}}); }));
 }
+
+TEST_CASE("max_arc_overlap: coincident reduced endpoints keep tiny positive spans tiny", "[geometry]") {
+	// Both tiny arcs lie near -1, disjoint from [1, 2]. Reversing their
+	// endpoints covers almost the full turn and therefore meets [1, 2].
+	for (arc const tiny : {arc{-1.0, -1.0 + 0x1p-53}, arc{-1.0 - 1e-16, -1.0 + 1e-16}}) {
+		REQUIRE(tiny.from < tiny.to);
+		REQUIRE(max_arc_overlap(std::vector<arc>{tiny, {1, 2}}).count == 1);
+		REQUIRE(max_arc_overlap(std::vector<arc>{{tiny.to, tiny.from}, {1, 2}}).count == 2);
+	}
+
+	std::mt19937_64 rng(34505);
+	for (int trial = 0; trial < 240; ++trial) {
+		// Exact dyadic negative angles stay far from the positive test arc.
+		double const center = -double(1 + rng() % 512) / 256;
+		double const next = std::nextafter(center, 0.0);
+		std::vector<arc> const tiny{{center, next}, {1, 2}};
+		CHECK(max_arc_overlap(tiny).count == 1);
+		CHECK(max_arc_overlap(std::vector<arc>{{next, center}, {1, 2}}).count == 2);
+		CHECK(max_arc_overlap(std::vector<arc>{{center, center}, {1, 2}}).count == 1);
+	}
+	// Tiny seam-crossing arcs remain tiny; reversed ones are nearly full.
+	CHECK(max_arc_overlap(std::vector<arc>{{-2e-17, -1e-17}, {1, 2}}).count == 1);
+	CHECK(max_arc_overlap(std::vector<arc>{{-1e-17, -2e-17}, {1, 2}}).count == 2);
+	CHECK(max_arc_overlap(std::vector<arc>{{0, test_turn}, {1, 2}}).count == 1);
+}
+
+TEST_CASE("max_arc_overlap: whole-turn subtraction keeps its exact residual", "[geometry]") {
+	CHECK(max_arc_overlap(std::vector<arc>{{-1 + 0x1p-53, test_turn - 1}, {1, 2}}).count == 2);
+	CHECK(max_arc_overlap(std::vector<arc>{{test_turn - 1, -1 - 0x1p-51}, {1, 2}}).count == 2);
+	CHECK(max_arc_overlap(std::vector<arc>{{test_turn - 1, -1 + 0x1p-53}, {1, 2}}).count == 1);
+	CHECK(max_arc_overlap(std::vector<arc>{{-1 - 0x1p-51, test_turn - 1}, {1, 2}}).count == 1);
+}
+
+TEST_CASE("max_arc_overlap: random endpoints and spans near zero, pi and a turn", "[geometry]") {
+	std::mt19937_64 rng(34521);
+	for (int trial = 0; trial < 2400; ++trial) {
+		double const center = trial % 3 == 0 ? 0.0 : trial % 3 == 1 ? std::numbers::pi
+																	: test_turn;
+		auto endpoint = [&] {
+			double result = center + double(int(rng() % 5) - 2) * test_turn;
+			if (result == 0) return double(int(rng() % 17) - 8) * 0x1p-52;
+			for (unsigned step = 0, count = unsigned(rng() % 9); step < count; ++step)
+				result = std::nextafter(result, (rng() & 1) != 0 ? 100.0 : -100.0);
+			return result;
+		};
+		arc a{endpoint(), endpoint()};
+		if (trial % 4 == 0) a.to += std::numbers::pi;
+		// All sampled doubles lie on this exact integer lattice, including on
+		// platforms where long double has no more precision than double.
+		std::int64_t const turn = std::int64_t(std::ldexp(test_turn, 52));
+		auto reduced = [&](std::int64_t value) {
+			value %= turn;
+			return value < 0 ? value + turn : value;
+		};
+		std::int64_t const start = std::int64_t(std::ldexp(a.from, 52));
+		std::int64_t const finish = std::int64_t(std::ldexp(a.to, 52));
+		std::int64_t const from = reduced(start), span = reduced(finish - start);
+		auto covers = [&](std::int64_t probe) { return reduced((probe << 52) - from) <= span; };
+		unsigned const expected = covers(1) || covers(2) ? 2 : 1;
+		CAPTURE(a.from, a.to);
+		CHECK(max_arc_overlap(std::vector<arc>{a, {1, 2}}).count == expected);
+	}
+}

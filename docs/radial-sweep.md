@@ -40,6 +40,13 @@ An arc's span is the counterclockwise distance from `from` to `to` reduced
 into `[0, 2 pi)`: any finite radians are accepted, `from == to` is a single
 direction, and a full circle is not representable (count elements that cover
 every direction outside the sweep). Arcs touching at an endpoint overlap.
+When the signed remainder subtraction rounds to a whole turn, the sign of
+its exact residual distinguishes a nearly full arc (negative), a tiny arc
+(positive), and an exact whole-turn multiple (zero, a single direction).
+The larger remainder magnitude has an exactly representable complement
+to one turn (Sterbenz's lemma); comparing the smaller magnitude with that
+complement preserves the residual sign. Equal rounded reduced endpoints therefore do not
+by themselves imply a single direction.
 
 `max_points_in_circle` counts points at equal positions separately (all of
 them), and `radius == 0` gives the size of the largest group of equal points.
@@ -103,8 +110,10 @@ endpoints. Signed remainders of both original angles are taken before
 subtracting to find the span, so extreme finite angles neither lose the other
 endpoint nor overflow. A wrapping arc is counted open at angle 0. Rounding can carry such a wrapped exit to
 the arc's own entry, which would count it twice there, so it is clamped just
-below the entry. Entries and exits are sorted as two plain arrays and merged:
-before each entry, every exit strictly smaller closes (ties keep the arc open,
+below the entry. When both endpoints round to the same direction, the signed
+remainder difference distinguishes a tiny span (kept at that direction) from a
+nearly full turn (clamped below its entry). Entries and exits are sorted as two
+plain arrays and merged: before each entry, every exit strictly smaller closes (ties keep the arc open,
 since arcs are closed), then the entry opens; the best count is recorded at an
 entry, which is where a maximum is always reached.
 

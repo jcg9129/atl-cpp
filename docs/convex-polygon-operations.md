@@ -14,7 +14,9 @@ Use `<atl/geometry/convex_polygon_operations.hpp>` as the normal entry point. Fo
 integer-coordinate solutions, `<atl/geometry/convex_polygon_operations_core.hpp>` shares the
 same definitions while omitting adaptive floating predicates. Exact floating
 predicates require the full header before their first instantiation; missing
-extensions produce a compile-time include diagnostic. The `_core` suffix
+extensions produce a compile-time include diagnostic.
+`<atl/geometry/convex_polygon_operations_floating.hpp>` installs the exact
+floating closest-feature arithmetic; the full header includes it automatically. The `_core` suffix
 matches the existing shared policy layers (`segment_core.hpp` and
 `angular_sort_core.hpp`).
 
@@ -91,11 +93,24 @@ The three precision tiers need different expectations:
 
 1. Integral input within the bound has exact overlap classification and
    stitching, crossing-side and clipping-parameter decisions under exact/fast.
-   Intersection coordinates are rounded. Closest-point projection, clamping and
-   minimum-distance selection are floating constructions even for integral inputs.
+   Intersection coordinates are rounded. Closest-point overlap decisions use
+   separating axes on original hull edges, independent of rounded Minkowski
+   vertices. Projection clamping and squared-distance comparisons are exact,
+   using signed 512-bit integers for polynomials of degree at most six. Interior
+   distances compare `cross^2 / length^2` by exact cross multiplication. Returned
+   coordinates are rounded once from exact rational values, ties to even.
 2. Floating input uses exact policy predicates on input points, but the
    Minkowski differences and crossing-side expressions are rounded. Even
-   `exact` cannot certify the resulting topology. Require finite coordinates,
+   `exact` cannot certify the resulting intersection/union topology.
+   Closest points instead use original-hull orientation predicates and exact
+   support-coordinate arithmetic. Under `exact`, all their decisions are exact:
+   expansion primitives cover ordinary exponents; signed dyadic integers with
+   16384-bit significands cover extreme exponents without polynomial overflow
+   or underflow. The sufficient expansion envelope is zero or magnitudes in
+   `[2^-100, 2^100]`; values outside it select the dyadic fallback automatically.
+   Quotients round only at the final binary64 coordinates, including subnormal
+   results. The existing input-predicate preconditions still apply.
+   Require finite coordinates,
    finite normal products (zero factors allowed) and finite intermediate sums
    and constructions, under round-to-nearest without unsafe reassociation.
 3. For constructed inputs, choose `approx{eps}` from application tolerances;
@@ -115,7 +130,11 @@ This is not a complete comparison for this operations family.
 A hull-region closest pair can lie inside input edges or inside overlapping
 hulls; it is not a closest pair of original sites. Proper overlap need not
 produce a point on both boundaries. Strictness of a rounded result is not
-guaranteed. Compare constructions with a tolerance appropriate to their scale,
+guaranteed. For closest points, if M is the largest absolute exact witness
+coordinate and u = 2^-53, the returned separation differs from the true distance
+by at most `2 sqrt(2) (u M + 2^-1075)` from the four final coordinate roundings
+(the additional rounding in a caller's distance calculation is separate).
+Compare other constructions with a tolerance appropriate to their scale,
 including under FMA contraction and excess evaluation precision.
 
 ## How it works
@@ -127,8 +146,12 @@ supporting input faces. For proper overlap, angularly merged hull edges feed
 a half-plane deque; integral pops compare rational crossings without division.
 Intersection corners are constructed only once the active constraints are known.
 Union walks outside arcs between alternating polygon transitions. Degenerate
-segments use rational parameter clipping. Closest points split a minimum-distance
-Minkowski edge back into its two supporting hull edges. The implementation uses
+segments use rational parameter clipping. Closest points classify overlap
+with an orientation-based separating-axis sweep on the original hulls. For
+overlap, exact barycentric coordinates of zero in a support-difference fan
+produce a common point. For disjoint hulls, exact squared-distance comparisons
+select a support-difference edge; its rational projection parameter recovers
+both source witnesses. Endpoints are preserved explicitly. The implementation uses
 heap buffers and iterative walks, avoiding recursion proportional to cloud size.
 
 ## See also
