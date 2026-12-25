@@ -205,6 +205,8 @@ TEST_CASE("voronoi: circumcenter vertices and bisector edges", "[geometry]") {
 	REQUIRE(vor.vertices.size() == d.triangles.size());
 	for (std::size_t t = 0; t < d.triangles.size(); ++t) {
 		auto const c = vor.vertices[t];
+		auto const triangle = d.triangles[t];
+		REQUIRE(c == atl::geometry::circumcircle(pts[triangle[0]], pts[triangle[1]], pts[triangle[2]]).center);
 		double r0 = 0;
 		for (int k = 0; k < 3; ++k) {
 			auto const s = pts[d.triangles[t][k]];

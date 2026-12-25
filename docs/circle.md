@@ -12,13 +12,13 @@ centers, tangent lines and crossings. Rays are documented on this page.
 Use `<atl/geometry/circle.hpp>` as the normal entry point. For reduced
 integer-coordinate solutions, `<atl/geometry/circle_core.hpp>` shares the
 same definitions while omitting adaptive floating predicates. Exact floating
-predicates require the full header before their first instantiation; missing
-extensions produce a compile-time include diagnostic. The `_core` suffix
+predicates and floating `circumcircle` require the full header before their first
+instantiation; missing extensions produce a compile-time include diagnostic. The `_core` suffix
 matches the existing shared policy layers (`segment_core.hpp` and
 `angular_sort_core.hpp`).
 
-`minimum_enclosing_circle` predicates on constructed doubles and still needs
-the full umbrella for integer inputs too.
+`minimum_enclosing_circle` uses exact predicates on the input points converted
+to double and needs the full umbrella for integer inputs too.
 
 For rays, use `<atl/geometry/ray.hpp>` normally and
 `<atl/geometry/ray_core.hpp>` for the reduced shared implementation.
@@ -80,7 +80,7 @@ return the segment between their origins, a point, or nothing.
 | `static_vector<point<float64>, 2> tangent_points(circle<T> const c, point<T> const q, Policy const p = {})` | None inside, `q` on the boundary, two outside, left first; a point circle can give repeated touch points |
 | `static_vector<line<float64>, 4> common_tangents(circle<T> const a, circle<T> const b)` | Outer tangents then inner: 4/3/2/1/0 for disjoint/external touch/overlap/internal touch/nested; coincident gives empty |
 | `float64 intersection_area(circle<T> const c, R &&poly)` | Disk intersected with a simple polygon, either winding; reverse order also provided |
-| `circle<float64> minimum_enclosing_circle(R &&points)` | Best-effort enclosing disk of a nonempty set |
+| `circle<float64> minimum_enclosing_circle(R &&points)` | Enclosing disk of a nonempty set; rounded center and radius |
 
 Point-circle common tangents suppress duplicate sign choices: two distinct
 point circles give their single connecting line. An infinite tangent family
@@ -106,8 +106,15 @@ is represented by an empty result, so classify coincident circles first.
 ## Complexity
 
 Constant time and space except disk-polygon area, O(n) time/O(1) space, and
-minimum enclosing circle, expected O(n) with a random permutation, O(n^3)
-worst-case time and O(n) heap storage. Its three nested loops never recurse.
+minimum enclosing circle, expected O(n) for every input with a random
+permutation, O(n^3) worst-case time over permutations and O(n) heap storage.
+Its three nested loops never recurse. Exact support predicates preserve the
+randomized incremental invariant independently of rounded constructions:
+a prefix disk has at most three boundary witnesses, so a randomly last point
+violates it with probability at most 3/i (at most two/one in the constrained
+inner problems). Backwards analysis gives expected linear total work.
+Duplicates and cocircular points count as covered, including every support.
+A final coverage pass adds O(n) work.
 Ray queries use O(1) stack. Predicate and ray classification functions are
 `constexpr`; runtime constructions use square roots, trigonometry or seeded
 random state and are not `constexpr`.
@@ -118,7 +125,10 @@ Asserted: radii nonnegative, lines and rays nondegenerate for geometric
 queries, circumcircle triples noncollinear, enclosing-circle input nonempty.
 Integral circle containment, circle-circle relations and common tangents
 accept the full `int16`/`int32` range; `int64` coordinates and radii must have
-magnitude below `2^62`. Quadratic differences are below `2^127` in int128.
+magnitude below `2^62`. `circumcircle` accepts the same coordinate bounds
+(asserted), with no restriction on smaller integral types. Its squared differences
+are below `2^127` in int128, and its degree-three numerators are below `2^191`,
+fitting int256 without tightening the integral bound.
 Circle-line relations and circle-line/segment/ray crossings tighten to
 `|x|, |y|, radius < 2^30` for **both int32 and int64**, and `< 2^14` for int16.
 The degree-four discriminant subtracts two nonnegative terms: with bound B,
@@ -129,19 +139,53 @@ Ray predicates without circles accept full int16/int32 and int64 `< 2^62`.
 
 Documented only: polygons simple; all floating intermediates finite, nonzero
 products normal, round-to-nearest and no unsafe reassociation. Cheap radius,
-coordinate and orientation magnitude checks are asserted. Constructions do
-not rescale and require representable divisions and nonzero rounded
-denominators. There is no universal accuracy bound near collinearity,
-tangency, or coordinates whose conversion loses a small displacement.
+coordinate and orientation magnitude checks are asserted. Constructions require
+representable divisions and finite centers. Circumcircle expansions additionally require finite sums and normal nonzero products through
+the cubic center numerators. Its exact determinant cannot spuriously become zero
+for a noncollinear triple. Other constructions still have no universal accuracy
+bound near tangency or coordinates whose conversion loses a small displacement.
 
 Precision tiers: integral classifications and crossing **counts** are exact
 within these bounds. Floating circle expressions are rounded even with
 `exact` (unlike adaptive-exact ray orientations); `fast` also rounds, and
 `approx{eps}` applies its dead zone in squared-distance or discriminant units.
-Constructed outputs require an application tolerance. The enclosing-circle
-coverage check allows `1e-12 * radius^2 + 1e-30` squared slack: very tiny
-clouds can return radius zero. `set_hash_seed` pins the shuffle; a seed does
-not promise identical permutations across standard libraries.
+Constructed outputs require an application tolerance for geometric accuracy. The
+enclosing circle contains every input converted to double under the default
+`contains` policy, robustly to FMA contraction. Rebuild decisions instead use
+exact diameter-dot and circumdisk-incircle predicates of the supports.
+`circumcircle` is defined in `circle_core.hpp`: integral calls work with that
+header alone, without adaptive floating kernels. Floating calls use an expansion
+hook installed by `circle.hpp`; calling with floating coordinates through the
+core alone gives a compile-time diagnostic naming `<atl/geometry/circle.hpp>`.
+A vertex of the shortest edge is the origin. Integral differences are evaluated
+in widened integers, squared lengths in int128, and the determinant and both
+center numerators in int256. Each exact integer is correctly rounded to double
+once (nearest, ties to even), before division and addition of the origin.
+Floating differences (including subtraction tails), determinant and numerators
+use exact expansions, estimated from their most significant component before
+division; the origin is then added back. Both paths use the same definition
+regardless of include order. The center has a few ulps of error on the scale of
+the true circumradius plus origin magnitude, even for near-collinear supports,
+under the magnitude preconditions.
+Division, adding the origin, distances and the returned circle remain rounded.
+
+Diametral circles and standalone circumcircles cover the rounded distances from
+the rounded center to every converted support; circumcircles also preserve the
+geometric radius from the center offset. The enclosing circle preserves exact
+rebuild decisions and support coverage, then expands its radius after one final
+scan of the squared distances to every converted input. Covering radii are within
+a few ulps of the smallest radius that `contains` accepts, subject to the geometric
+and support radius floors. Coverage is robust to FMA contraction in both squared
+distances and radius gaps: for a rounded squared distance `d2`, the radius satisfies
+`std::fma(r, r, -t) >= 0` with `t = d2 * (1 + 0x1p-50)`. The margin and any
+`std::nextafter` steps are applied outside the per-point scans.
+This covers nonsupport points moved outside by center rounding. Three-support
+centers now have the circumcircle accuracy above. Relative radius accuracy can
+still be limited when the center's magnitude dominates the radius; conversion of
+large integers can also lose small offsets. For example, a small integral triangle
+near `2^60` can have distinct exact supports that all convert to the same double.
+`set_hash_seed` pins the shuffle; a seed does not promise identical permutations
+across standard libraries.
 
 ## Measured performance
 

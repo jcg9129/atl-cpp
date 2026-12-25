@@ -4,6 +4,7 @@
 #include <atl/geometry/convex_hull.hpp>
 #include <atl/geometry/convex_polygon_operations.hpp>
 #include <atl/geometry/detail/compare_products.hpp>
+#include <atl/geometry/detail/incircle_floating.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/predicates.hpp>
 #include <atl/geometry/segment.hpp>
@@ -37,150 +38,6 @@ namespace atl::geometry {
 	 * @{
 	 */
 	namespace detail {
-		/**
-		 * @brief Stage-A static filter bound for the adaptive incircle filter, in
-		 *        units of the determinant's permanent.
-		 */
-		inline constexpr float64 incircle_bound_a = (10.0 + 96.0 * epsilon) * epsilon;
-		/**
-		 * @brief Stage-B bound for the adaptive incircle filter (the exact
-		 *        determinant of the rounded differences), in units of the
-		 *        permanent.
-		 */
-		inline constexpr float64 incircle_bound_b = (4.0 + 48.0 * epsilon) * epsilon;
-
-		/** @brief Sign of a non-overlapping increasing-magnitude expansion. */
-		constexpr int expansion_sign(int const len, float64 const *h) {
-			float64 const top = h[len - 1];
-			return top > 0 ? 1 : top < 0 ? -1
-										 : 0;
-		}
-
-		/**
-		 * @brief EXACT incircle sign for `double` points, `pd` the query —
-		 *        the staged evaluation described at the incircle sign evaluation.
-		 * @pre Finite coordinates with no overflow/underflow in the products
-		 *      (the expansion-arithmetic precondition).
-		 */
-		inline int adaptive_incircle(point<float64> const pa, point<float64> const pb,
-									 point<float64> const pc, point<float64> const pd) {
-			check_floating_magnitude(pa);
-			check_floating_magnitude(pb);
-			check_floating_magnitude(pc);
-			check_floating_magnitude(pd);
-			float64 const adx = rounded_binary64(pa.x - pd.x), ady = rounded_binary64(pa.y - pd.y);
-			float64 const bdx = rounded_binary64(pb.x - pd.x), bdy = rounded_binary64(pb.y - pd.y);
-			float64 const cdx = rounded_binary64(pc.x - pd.x), cdy = rounded_binary64(pc.y - pd.y);
-			float64 const alift = adx * adx + ady * ady;
-			float64 const blift = bdx * bdx + bdy * bdy;
-			float64 const clift = cdx * cdx + cdy * cdy;
-			float64 const bdxcdy = bdx * cdy, cdxbdy = cdx * bdy;
-			float64 const cdxady = cdx * ady, adxcdy = adx * cdy;
-			float64 const adxbdy = adx * bdy, bdxady = bdx * ady;
-			float64 const det = alift * (bdxcdy - cdxbdy) + blift * (cdxady - adxcdy)
-							  + clift * (adxbdy - bdxady);
-			float64 const permanent = (std::abs(bdxcdy) + std::abs(cdxbdy)) * alift
-									+ (std::abs(cdxady) + std::abs(adxcdy)) * blift
-									+ (std::abs(adxbdy) + std::abs(bdxady)) * clift;
-			atl_assert(is_finite(permanent));
-			atl_assert(normal_product(alift, std::abs(bdxcdy) + std::abs(cdxbdy)));
-			atl_assert(normal_product(blift, std::abs(cdxady) + std::abs(adxcdy)));
-			atl_assert(normal_product(clift, std::abs(adxbdy) + std::abs(bdxady)));
-			float64 bound = incircle_bound_a * permanent;
-			if (det > bound) return 1;
-			if (-det > bound) return -1;
-
-			// stage B: the exact determinant of the ROUNDED differences
-			auto const cross_expansion = [](float64 const x1, float64 const y2,
-											float64 const x2, float64 const y1,
-											float64 *out4) {
-				float64 l0 = 0, r0 = 0;
-				float64 const l1 = two_product(x1, y2, l0);
-				float64 const r1 = two_product(x2, y1, r0);
-				two_two_diff(l1, l0, r1, r0, out4[3], out4[2], out4[1], out4[0]);
-			};
-			auto const lift_term = [](float64 const *cross4, float64 const dx,
-									  float64 const dy, float64 *out32) {
-				float64 sx[8]{}, sxx[16]{}, sy[8]{}, syy[16]{};
-				int const sxl = scale_expansion(4, cross4, dx, sx);
-				int const sxxl = scale_expansion(sxl, sx, dx, sxx);
-				int const syl = scale_expansion(4, cross4, dy, sy);
-				int const syyl = scale_expansion(syl, sy, dy, syy);
-				return expansion_sum(sxxl, sxx, syyl, syy, out32);
-			};
-			float64 bc4[4]{}, ca4[4]{}, ab4[4]{};
-			cross_expansion(bdx, cdy, cdx, bdy, bc4);
-			cross_expansion(cdx, ady, adx, cdy, ca4);
-			cross_expansion(adx, bdy, bdx, ady, ab4);
-			float64 adet[32]{}, bdet[32]{}, cdet[32]{}, abdet[64]{}, fin[96]{};
-			int const alen = lift_term(bc4, adx, ady, adet);
-			int const blen = lift_term(ca4, bdx, bdy, bdet);
-			int const clen = lift_term(ab4, cdx, cdy, cdet);
-			int const ablen = expansion_sum(alen, adet, blen, bdet, abdet);
-			int const finlen = expansion_sum(ablen, abdet, clen, cdet, fin);
-			float64 estimate = 0;
-			for (int k = 0; k < finlen; ++k) estimate += fin[k];
-			// non-strict on purpose, so estimate 0 under bound 0 (a repeated
-			// point: every product vanishes, the determinant is exactly zero)
-			// certifies sign 0 instead of falling through
-			bound = incircle_bound_b * permanent;
-			if (estimate >= bound || -estimate >= bound)
-				return estimate > 0 ? 1 : estimate < 0 ? -1
-													   : 0;
-
-			float64 const adxt = two_diff_tail(pa.x, pd.x, adx);
-			float64 const adyt = two_diff_tail(pa.y, pd.y, ady);
-			float64 const bdxt = two_diff_tail(pb.x, pd.x, bdx);
-			float64 const bdyt = two_diff_tail(pb.y, pd.y, bdy);
-			float64 const cdxt = two_diff_tail(pc.x, pd.x, cdx);
-			float64 const cdyt = two_diff_tail(pc.y, pd.y, cdy);
-			if (adxt == 0 && adyt == 0 && bdxt == 0 && bdyt == 0 && cdxt == 0 && cdyt == 0)
-				return expansion_sign(finlen, fin); // differences exact: done
-
-			// fully exact: generic expansion arithmetic over the exact
-			// two-component differences (tail first: increasing magnitude)
-			float64 const ax[2]{adxt, adx}, ay[2]{adyt, ady};
-			float64 const bx[2]{bdxt, bdx}, by[2]{bdyt, bdy};
-			float64 const cx[2]{cdxt, cdx}, cy[2]{cdyt, cdy};
-			float64 scratch[1600]{}, scaled[64]{};
-			auto const mul22 = [&](float64 const *e, float64 const *f, float64 *out8) {
-				return expansion_product(2, e, 2, f, out8, scratch, scaled);
-			};
-			auto const cross_exact = [&](float64 const *x1, float64 const *y2,
-										 float64 const *x2, float64 const *y1,
-										 float64 *out16) {
-				float64 left[8]{}, right[8]{};
-				int const ll = mul22(x1, y2, left);
-				int const rl = mul22(x2, y1, right);
-				for (int k = 0; k < rl; ++k) right[k] = -right[k];
-				return expansion_sum(ll, left, rl, right, out16);
-			};
-			auto const lift_exact = [&](float64 const *dx, float64 const *dy,
-										float64 *out16) {
-				float64 xx[8]{}, yy[8]{};
-				int const xl = mul22(dx, dx, xx);
-				int const yl = mul22(dy, dy, yy);
-				return expansion_sum(xl, xx, yl, yy, out16);
-			};
-			float64 bce[16]{}, cae[16]{}, abe[16]{}, alifte[16]{}, blifte[16]{}, clifte[16]{};
-			int const bcel = cross_exact(bx, cy, cx, by, bce);
-			int const cael = cross_exact(cx, ay, ax, cy, cae);
-			int const abel = cross_exact(ax, by, bx, ay, abe);
-			int const aliftl = lift_exact(ax, ay, alifte);
-			int const bliftl = lift_exact(bx, by, blifte);
-			int const cliftl = lift_exact(cx, cy, clifte);
-			static thread_local float64 term_a[600], term_b[600], term_c[600],
-				sum_ab[1200], total[1800];
-			int const tal = expansion_product(aliftl, alifte, bcel, bce, term_a, scratch,
-											  scaled);
-			int const tbl = expansion_product(bliftl, blifte, cael, cae, term_b, scratch,
-											  scaled);
-			int const tcl = expansion_product(cliftl, clifte, abel, abe, term_c, scratch,
-											  scaled);
-			int const sl = expansion_sum(tal, term_a, tbl, term_b, sum_ab);
-			int const tl = expansion_sum(sl, sum_ab, tcl, term_c, total);
-			return expansion_sign(tl, total);
-		}
 
 		/**
 		 * @brief The incircle sign for integral coordinates in int256, exact
@@ -669,7 +526,14 @@ namespace atl::geometry {
 		voronoi_diagram out;
 		out.vertices.reserve(d.triangles.size());
 		for (auto const &t : d.triangles)
-			out.vertices.push_back(circumcircle(first[t[0]], first[t[1]], first[t[2]]).center);
+			out.vertices.push_back(atl::geometry::detail::construct_circumcenter(first[t[0]], first[t[1]], first[t[2]]).center);
+		// Adjacency determines the exact output size: count each interior
+		// dual once and each hull ray once, avoiding repeated large copies.
+		std::size_t edge_count = 0;
+		for (uint32 t = 0; t < uint32(d.neighbors.size()); ++t)
+			for (auto const other : d.neighbors[t])
+				edge_count += other == delaunay_result::no_neighbor || t < other;
+		out.edges.reserve(edge_count);
 		for (uint32 t = 0; t < uint32(d.triangles.size()); ++t)
 			for (uint32 e = 0; e < 3; ++e) {
 				vertex_index const u = d.triangles[t][e];

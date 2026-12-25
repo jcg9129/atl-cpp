@@ -1,12 +1,26 @@
+#include <atl/geometry/circle_core.hpp>
+
+namespace {
+	/** @brief Instantiate the shortest-edge regression with only the integral circle core. */
+	auto core_shortest_edge_circumcircle() {
+		constexpr atl::int32 n = (atl::int32(1) << 29) + 4;
+		return atl::geometry::circumcircle(atl::geometry::point<atl::int32>{n, 0},
+										   atl::geometry::point<atl::int32>{0, 1},
+										   atl::geometry::point<atl::int32>{0, n + 1});
+	}
+}
+
 #include <atl/geometry/angular_sort.hpp>
 #include <atl/geometry/circle.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon.hpp>
 #include <atl/types/alias.hpp>
+#include <atl/types/detail/int256.hpp>
 #include <algorithm>
 #include <array>
 #include <catch2/catch.hpp>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -33,6 +47,77 @@ namespace {
 	using pt = point<std::int64_t>;
 	using ci = circle<std::int64_t>;
 	using ln = line<std::int64_t>;
+
+	/** @brief Check coverage with explicit fused and unfused distance and gap evaluations. */
+	void check_contraction_coverage(circle<double> const disk, point<double> const q) {
+		REQUIRE(contains(disk, q) != containment::outside);
+		double const dx = q.x - disk.center.x, dy = q.y - disk.center.y;
+		// Volatile stores force each product to round before the unfused sums
+		// and gaps, even when this test is compiled with -ffp-contract=fast.
+		double const volatile dx2 = dx * dx, dy2 = dy * dy, radius2 = disk.radius * disk.radius;
+		for (double const d2 : {dx2 + dy2, std::fma(dx, dx, dy2), std::fma(dy, dy, dx2)}) {
+			REQUIRE(radius2 - d2 >= 0);
+			REQUIRE(std::fma(disk.radius, disk.radius, -d2) >= 0);
+		}
+		double const target = atl::geometry::squared_distance(disk.center, q) * (1 + 0x1p-50);
+		REQUIRE(std::fma(disk.radius, disk.radius, -target) >= 0);
+	}
+
+	/**
+	 * @brief Check a rounded center against exact rational numerators on a binary grid.
+	 * @param grid Integer coordinates representing input coordinates divided by 2^exponent.
+	 * @param exponent Binary grid exponent; all oracle products fit signed int256.
+	 */
+	void check_rational_center(circle<double> const got, std::array<pt, 3> const &grid, int const exponent) {
+		using W = atl::int128;
+		using Wide = atl::detail::int256;
+		W const ux = W(grid[1].x) - grid[0].x, uy = W(grid[1].y) - grid[0].y;
+		W const vx = W(grid[2].x) - grid[0].x, vy = W(grid[2].y) - grid[0].y;
+		W const u2 = ux * ux + uy * uy, v2 = vx * vx + vy * vy;
+		W const den = 2 * (ux * vy - uy * vx);
+		REQUIRE(den != 0);
+		Wide const nx = Wide::product(grid[0].x, den) + Wide::product(vy, u2) - Wide::product(uy, v2);
+		Wide const ny = Wide::product(grid[0].y, den) + Wide::product(ux, v2) - Wide::product(vx, u2);
+		REQUIRE(std::isfinite(got.center.x));
+		REQUIRE(std::isfinite(got.center.y));
+		REQUIRE(std::isfinite(got.radius));
+		double magnitude = 0;
+		for (auto const q : grid)
+			magnitude = (std::max)({magnitude, std::abs(std::ldexp(double(q.x), exponent)), std::abs(std::ldexp(double(q.y), exponent))});
+		double const tolerance = 8 * std::numeric_limits<double>::epsilon() * (got.radius + magnitude);
+		// Truncating the binary64 center to the oracle grid introduces less
+		// than one grid unit. Everything after that conversion is exact:
+		// |rounded_center * den - numerator| <= tolerance * |den|.
+		W const units = W(std::ceil(std::ldexp(tolerance, -exponent))) + 1;
+		Wide const bound = Wide::product(units, den < 0 ? -den : den);
+		auto const check = [&](double const coordinate, Wide const numerator) {
+			W const scaled = W(std::ldexp(coordinate, -exponent));
+			Wide const residual = Wide::product(scaled, den) - numerator;
+			Wide const absolute = residual.sign() < 0 ? -residual : residual;
+			REQUIRE((absolute - bound).sign() <= 0);
+		};
+		check(got.center.x, nx);
+		check(got.center.y, ny);
+	}
+
+	/** @brief Exercise every support order against an exact rational center. */
+	template<atl::geometry::coordinate T>
+	void check_circumcircle_permutations(std::array<point<T>, 3> const &points,
+										 std::array<pt, 3> const &grid, int const exponent) {
+		std::array order{0, 1, 2};
+		do {
+			auto const got = atl::geometry::circumcircle(points[order[0]], points[order[1]], points[order[2]]);
+			check_rational_center(got, grid, exponent);
+			double radius = 0;
+			for (auto const q : points) {
+				radius = (std::max)(radius, atl::geometry::distance(got.center, atl::geometry::to_float64(q)));
+				REQUIRE(atl::geometry::contains(got, atl::geometry::to_float64(q)) != containment::outside);
+			}
+			REQUIRE(got.radius >= radius);
+			REQUIRE(got.radius - radius <= 8 * std::numeric_limits<double>::epsilon() * got.radius);
+		} while (std::next_permutation(order.begin(), order.end()));
+	}
+
 }
 
 TEST_CASE("circle contains: exhaustive small grid, every type and policy", "[geometry]") {
@@ -122,6 +207,363 @@ TEST_CASE("circumcircle: matches the exact rational center", "[geometry]") {
 	auto const diameter = diametral_circle(pt{0, 0}, pt{6, 8});
 	REQUIRE(atl::geometry::approx{1e-12}.equal(diameter.center, point{3.0, 4.0}));
 	REQUIRE(std::abs(diameter.radius - 5.0) < 1e-12);
+}
+
+TEST_CASE("circle constructions: returned circles contain their converted supports", "[geometry]") {
+	std::array const supports{point{-1, -8}, point{1, 8}, point{8, -1}};
+	double const rounded = 0x1.01fe03f61bad0p+3;
+	circle<double> const too_small{{0, 0}, rounded};
+	for (auto const q : supports)
+		REQUIRE(contains(too_small, atl::geometry::to_float64(q)) == containment::outside);
+	double const covering = std::nextafter(rounded, std::numeric_limits<double>::infinity());
+	for (auto const got : {diametral_circle(supports[0], supports[1]),
+						   circumcircle(supports[0], supports[1], supports[2]),
+						   circumcircle(atl::geometry::to_float64(supports[0]), atl::geometry::to_float64(supports[1]), atl::geometry::to_float64(supports[2])),
+						   minimum_enclosing_circle(supports)}) {
+		REQUIRE(got.center == point{0.0, 0.0});
+		REQUIRE(got.radius >= covering);
+		REQUIRE(got.radius - covering <= 8 * std::numeric_limits<double>::epsilon() * covering);
+		for (auto const q : supports)
+			check_contraction_coverage(got, atl::geometry::to_float64(q));
+	}
+	std::array const diameter{supports[0], supports[1]};
+	auto const got = minimum_enclosing_circle(diameter);
+	REQUIRE(got.radius >= covering);
+	REQUIRE(got.radius - covering <= 8 * std::numeric_limits<double>::epsilon() * covering);
+}
+
+TEST_CASE("circumcircle: certify the rounded determinant before division", "[geometry]") {
+	constexpr std::int64_t n = std::int64_t(1) << 53;
+	std::array const supports{pt{0, 0}, pt{n, n}, pt{2 * n, 2 * n + 1}};
+	REQUIRE(atl::geometry::orientation(supports[0], supports[1], supports[2]) != 0);
+	std::array order{0, 1, 2};
+	do {
+		REQUIRE(std::feclearexcept(FE_ALL_EXCEPT) == 0);
+		auto const got = circumcircle(supports[order[0]], supports[order[1]], supports[order[2]]);
+		int const exceptions = std::fetestexcept(FE_DIVBYZERO | FE_INVALID);
+		REQUIRE(exceptions == 0);
+		check_rational_center(got, supports, 0);
+		// Exact center: (-2N^2-N-1/2, 2N^2+2N+1/2). Form its doubled
+		// coordinates as integers so the oracle does not lose the small terms.
+		using W = atl::int128;
+		point<double> const expected{double(-4 * W(n) * n - 2 * W(n) - 1) / 2,
+									 double(4 * W(n) * n + 4 * W(n) + 1) / 2};
+		REQUIRE(std::abs(got.center.x - expected.x) <= 2 * std::numeric_limits<double>::epsilon() * std::abs(expected.x));
+		REQUIRE(std::abs(got.center.y - expected.y) <= 2 * std::numeric_limits<double>::epsilon() * std::abs(expected.y));
+	} while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("circle coverage: fused radius gap on an integral diameter", "[geometry]") {
+	std::array const supports{point{-5, -4}, point{5, 4}, point{4, -5}};
+	double const rounded = std::sqrt(41.0);
+	double const volatile rounded_square = rounded * rounded;
+	REQUIRE(rounded_square == 41);
+	REQUIRE(std::fma(rounded, rounded, -41.0) < 0);
+	std::array const diameter{supports[0], supports[1]};
+	for (auto const got : {diametral_circle(supports[0], supports[1]),
+						   circumcircle(supports[0], supports[1], supports[2]),
+						   circumcircle(atl::geometry::to_float64(supports[0]), atl::geometry::to_float64(supports[1]), atl::geometry::to_float64(supports[2])),
+						   minimum_enclosing_circle(diameter), minimum_enclosing_circle(supports)}) {
+		REQUIRE(got.center == point{0.0, 0.0});
+		for (auto const q : supports)
+			check_contraction_coverage(got, atl::geometry::to_float64(q));
+	}
+}
+
+TEST_CASE("circle coverage: fused squared distances at a floating diameter", "[geometry]") {
+	constexpr double r = 0x1.f10fe50b256b2p0;
+	std::array const diameter{point{-r, 0.0}, point{r, 0.0}};
+	std::array const queries{point{1.6, 1.1}, point{1.1, 1.6}};
+	for (auto const q : queries) {
+		double const volatile x2 = q.x * q.x, y2 = q.y * q.y;
+		double const unfused = x2 + y2;
+		double const fused = q.x > q.y ? std::fma(q.y, q.y, x2) : std::fma(q.x, q.x, y2);
+		REQUIRE(fused == std::nextafter(unfused, std::numeric_limits<double>::infinity()));
+	}
+	std::array const points{diameter[0], diameter[1], queries[0], queries[1]};
+	for (auto const got : {diametral_circle(diameter[0], diameter[1]),
+						   minimum_enclosing_circle(diameter), minimum_enclosing_circle(points)}) {
+		for (auto const q : points)
+			check_contraction_coverage(got, q);
+	}
+}
+
+TEST_CASE("circumcircle: exact shortest edge despite equal rounded squared lengths", "[geometry]") {
+	constexpr std::int32_t n = (std::int32_t(1) << 29) + 4;
+	point<double> const expected{double(n) / 2 + 0.5, double(n) / 2 + 1};
+	REQUIRE(core_shortest_edge_circumcircle().center == expected);
+	// The floating kernel must also distinguish N^2 from N^2 + 1.
+	REQUIRE(circumcircle(point{double(n), 0.0}, point{0.0, 1.0}, point{0.0, double(n) + 1}).center == expected);
+}
+
+TEST_CASE("circumcircle filters: certified decisions and exact fallback", "[geometry]") {
+	auto const circumcircle_fast_offset = [](auto const a, auto const b, auto const c, point<double> &offset) {
+		return atl::geometry::detail::circumcircle_rounded_triangle{a, b, c}.fast_offset(atl::geometry::to_float64(a), offset);
+	};
+	auto const circumcircle_shortest_filter = [](auto const a, auto const b, auto const c) {
+		return atl::geometry::detail::circumcircle_rounded_triangle{a, b, c}.shortest_filter();
+	};
+	REQUIRE(circumcircle_shortest_filter(pt{0, 0}, pt{10, 0}, pt{10, 1}) == 1);
+	REQUIRE(circumcircle_shortest_filter(point{0.0, 0.0}, point{1.0, 0.0}, point{0.0, 2.0}) == 0);
+	constexpr std::int64_t n = (std::int64_t(1) << 29) + 4;
+	REQUIRE(circumcircle_shortest_filter(pt{n, 0}, pt{0, 1}, pt{0, n + 1}) == -1);
+	REQUIRE(circumcircle_shortest_filter(point{double(n), 0.0}, point{0.0, 1.0}, point{0.0, double(n + 1)}) == -1);
+	point<double> offset;
+	REQUIRE(circumcircle_fast_offset(pt{1000, 1000}, pt{1006, 1000}, pt{1000, 1008}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	REQUIRE(circumcircle_fast_offset(point{1000.0, 1000.0}, point{1006.0, 1000.0}, point{1000.0, 1008.0}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	// This origin is too small for the semi-static test; the residual bound accepts.
+	REQUIRE(circumcircle_fast_offset(point{1.0, 1.0}, point{7.0, 1.0}, point{1.0, 9.0}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	for (int const exponent : {-330, -300, -100, 100, 300}) {
+		double const scale = std::ldexp(1.0, exponent);
+		std::array const supports{point{1000 * scale, 1000 * scale}, point{1006 * scale, 1000 * scale}, point{1000 * scale, 1008 * scale}};
+		// At -330 the residual certificate underflows and must defer, although
+		// all products required by the exact expansion construction are normal.
+		REQUIRE(circumcircle_fast_offset(supports[0], supports[1], supports[2], offset) == (exponent != -330));
+		auto const got = circumcircle(supports[0], supports[1], supports[2]);
+		REQUIRE(got.center == point{1003 * scale, 1004 * scale});
+		for (auto const q : supports) REQUIRE(contains(got, q) != containment::outside);
+	}
+	// The exact determinant is -1 while its rounded products nearly cancel.
+	std::array const thin{pt{0, 0}, pt{n, n - 1}, pt{n - 1, n - 2}};
+	std::array order{0, 1, 2};
+	do {
+		auto a = thin[order[0]], b = thin[order[1]], c = thin[order[2]];
+		if (atl::geometry::detail::circumcenter_construction<std::int64_t>::opposite_edge_shortest(a, b, c))
+			std::swap(a, b);
+		REQUIRE_FALSE(circumcircle_fast_offset(a, b, c, offset));
+		REQUIRE_FALSE(circumcircle_fast_offset(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), offset));
+		// The integral exact path retains all its stored fields, including radius padding.
+		auto const exact_offset = atl::geometry::detail::circumcenter_construction<std::int64_t>::offset(a, b, c);
+		circle<double> expected{{double(a.x) + exact_offset.x, double(a.y) + exact_offset.y}, std::hypot(exact_offset.x, exact_offset.y)};
+		for (auto const q : {a, b, c})
+			atl::geometry::detail::circle_cover_support(expected, atl::geometry::to_float64(q));
+		REQUIRE(circumcircle(thin[order[0]], thin[order[1]], thin[order[2]]) == expected);
+	} while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("enclosing-circle filter: clear decisions and ulp-wide uncertain bands", "[geometry]") {
+	using atl::geometry::detail::enclosing_circle_filter;
+	std::array const support{point{-5.0, 0.0}, point{0.0, 5.0}, point{5.0, 0.0}};
+	for (auto const disk : {diametral_circle(support[0], support[2]), circumcircle(support[0], support[1], support[2])}) {
+		enclosing_circle_filter const filter{disk.center, support[0], 5};
+		REQUIRE(filter.classify(point{0.0, 0.0}) == 1);
+		REQUIRE(filter.classify(point{10.0, 0.0}) == -1);
+		for (double const y : {std::nextafter(-5.0, -6.0), -5.0, std::nextafter(-5.0, 0.0)}) {
+			point const q{0.0, y};
+			REQUIRE(filter.classify(q) == 0);
+			int const exact_sign = atl::geometry::detail::adaptive_incircle(support[0], support[1], support[2], q)
+								 * atl::geometry::orientation(support[0], support[1], support[2]);
+			REQUIRE((exact_sign >= 0) == (y >= -5));
+			// An acute triple keeps three boundary supports; no pair is a diameter.
+			std::array const quadruple{point{5.0, 0.0}, point{-3.0, 4.0}, point{-3.0, -4.0}, q};
+			auto const got = minimum_enclosing_circle(quadruple);
+			for (auto const p : quadruple) REQUIRE(contains(got, p) != containment::outside);
+		}
+		for (int x = -12; x <= 12; ++x)
+			for (int y = -12; y <= 12; ++y) {
+				point const q{double(x), double(y)};
+				int const decision = filter.classify(q);
+				if (decision != 0) REQUIRE((decision > 0) == (x * x + y * y < 25));
+			}
+	}
+}
+
+TEST_CASE("enclosing-circle filter: point disks defer identity to the exact predicate", "[geometry]") {
+	point const support{1000.0, -1000.0};
+	atl::geometry::detail::enclosing_circle_filter const filter{support};
+	REQUIRE(filter.classify(support) == 0);
+	REQUIRE(filter.classify(point{std::nextafter(support.x, 2000.0), support.y}) == -1);
+	std::vector const repeated(100, support);
+	REQUIRE(minimum_enclosing_circle(repeated) == circle<double>{support, 0});
+}
+
+TEST_CASE("enclosing-circle filter: decisions match exact support predicates across scales", "[geometry]") {
+	std::mt19937_64 rng(0xc1cc1ef17eULL);
+	for (int const exponent : {-100, 0, 40}) {
+		double const scale = std::ldexp(1.0, exponent);
+		for (double const origin : {0.0, 0x1p40 * scale}) {
+			auto const sample = [&] {
+				return point{origin + double(int(rng() % 2001) - 1000) * scale,
+							 origin + double(int(rng() % 2001) - 1000) * scale};
+			};
+			for (int iteration = 0; iteration < 100; ++iteration) {
+				auto const a = sample(), b = sample(), c = sample();
+				int const direction = atl::geometry::orientation(a, b, c);
+				if (direction == 0) continue;
+				double const magnitude = (std::max)({std::abs(a.x), std::abs(a.y), std::abs(b.x), std::abs(b.y), std::abs(c.x), std::abs(c.y)});
+				atl::geometry::detail::enclosing_circle_filter const two{diametral_circle(a, b).center, a, magnitude};
+				atl::geometry::detail::enclosing_circle_filter const three{circumcircle(a, b, c).center, a, magnitude};
+				for (int query = 0; query < 20; ++query) {
+					auto const q = sample();
+					int const two_sign = two.classify(q), three_sign = three.classify(q);
+					if (two_sign != 0)
+						REQUIRE((two_sign > 0) == (atl::geometry::detail::dot_sign(q, a, q, b) <= 0));
+					if (three_sign != 0)
+						REQUIRE((three_sign > 0) == (direction * atl::geometry::detail::adaptive_incircle(a, b, c, q) >= 0));
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("circumcircle: geometric radius survives coincident converted int64 supports", "[geometry]") {
+	constexpr std::int64_t origin = std::int64_t(1) << 60;
+	std::array const supports{pt{origin - 3, origin - 4}, pt{origin + 3, origin - 4}, pt{origin - 3, origin + 4}};
+	point<double> const center{double(origin), double(origin)};
+	for (auto const q : supports)
+		REQUIRE(atl::geometry::to_float64(q) == center);
+	std::array order{0, 1, 2};
+	do {
+		auto const got = circumcircle(supports[order[0]], supports[order[1]], supports[order[2]]);
+		REQUIRE(got.center == center);
+		REQUIRE(got.radius == 5);
+		for (auto const q : supports)
+			REQUIRE(contains(got, atl::geometry::to_float64(q)) != containment::outside);
+	} while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("circumcircle and enclosing circle: cancellation regressions in every order", "[geometry]") {
+	constexpr double h = 13.0 / 8, u = 0x1p-52;
+	for (double const origin : {0.0, 5.0}) {
+		std::array const points{point{origin, origin}, point{h + u, h}, point{h, h + u}};
+		std::array<pt, 3> grid{};
+		for (std::size_t i = 0; i < points.size(); ++i)
+			grid[i] = {std::int64_t(std::ldexp(points[i].x, 52)), std::int64_t(std::ldexp(points[i].y, 52))};
+		check_circumcircle_permutations(points, grid, -52);
+		// The exact symmetric center differs from (origin+h)/2 by less
+		// than u, far below the required relative radius tolerance.
+		double const expected = std::abs(origin - h) / std::sqrt(2.0);
+		std::array order{0, 1, 2};
+		do {
+			std::array const permuted{points[order[0]], points[order[1]], points[order[2]]};
+			for (auto const got : {atl::geometry::circumcircle(permuted[0], permuted[1], permuted[2]), atl::geometry::minimum_enclosing_circle(permuted)}) {
+				check_rational_center(got, grid, -52);
+				REQUIRE(std::abs(got.radius - expected) <= 1e-12 * expected);
+			}
+		} while (std::next_permutation(order.begin(), order.end()));
+	}
+}
+
+TEST_CASE("circumcircle: near-collinear binary grids against exact int256 rationals", "[geometry]") {
+	std::mt19937_64 rng(0xc1cc1e2026ULL);
+	for (int const magnitude : {0, 20, 40}) {
+		int const exponent = magnitude - 52;
+		for (int iteration = 0; iteration < 300; ++iteration) {
+			auto const coordinate = [&] { return (std::int64_t(rng() % 33) - 16) * (std::int64_t(1) << 48); };
+			pt a{coordinate(), coordinate()}, b{coordinate(), coordinate()};
+			pt c{(a.x + b.x) / 2, (a.y + b.y) / 2};
+			if (iteration % 2 == 0) {
+				// Opposite large endpoints and a tiny shortest edge exercise
+				// subtraction tails even after choosing a nearby origin.
+				a = {-2 * (std::int64_t(1) << 52) + std::abs(a.x), -2 * (std::int64_t(1) << 52) + std::abs(a.y)};
+				b = {2 * (std::int64_t(1) << 52) - std::abs(b.x) - 8, 2 * (std::int64_t(1) << 52) - std::abs(b.y) - 8};
+				c = b;
+			}
+			std::int64_t const perturbation = std::int64_t(rng() % 4) + 1;
+			if ((rng() & 1) != 0)
+				c.x += perturbation;
+			else
+				c.y -= perturbation;
+			std::array const grid{a, b, c};
+			// Exact determinant in int128; skip duplicate/collinear samples.
+			atl::int128 const ux = atl::int128(b.x) - a.x, uy = atl::int128(b.y) - a.y;
+			atl::int128 const vx = atl::int128(c.x) - a.x, vy = atl::int128(c.y) - a.y;
+			if (ux * vy == uy * vx) continue;
+			std::array<point<double>, 3> points{};
+			for (std::size_t i = 0; i < points.size(); ++i)
+				points[i] = {std::ldexp(double(grid[i].x), exponent), std::ldexp(double(grid[i].y), exponent)};
+			check_circumcircle_permutations(points, grid, exponent);
+		}
+	}
+}
+
+TEST_CASE("circumcircle: integral near-collinear triangles through 2^30", "[geometry]") {
+	std::mt19937_64 rng(0xacc012345ULL);
+	for (int iteration = 0; iteration < 300; ++iteration) {
+		std::int64_t const n = (std::int64_t(1) << 29) + std::int64_t(rng() % (std::uint64_t(1) << 29));
+		// Determinant -1 despite products approaching 2^60.
+		std::array const thin{pt{0, 0}, pt{n, n - 1}, pt{n - 1, n - 2}};
+		check_circumcircle_permutations(thin, thin, 0);
+		auto const coordinate = [&] { return 2 * (std::int64_t(rng() % (std::uint64_t(1) << 30)) - (std::int64_t(1) << 29)); };
+		pt const a{coordinate(), coordinate()}, b{coordinate(), coordinate()};
+		pt const c{(a.x + b.x) / 2 + 1, (a.y + b.y) / 2};
+		if (atl::geometry::orientation(a, b, c) == 0) continue;
+		std::array const grid{a, b, c};
+		check_circumcircle_permutations(grid, grid, 0);
+		std::array<point<std::int32_t>, 3> narrow{};
+		for (std::size_t i = 0; i < narrow.size(); ++i)
+			narrow[i] = {std::int32_t(grid[i].x), std::int32_t(grid[i].y)};
+		check_circumcircle_permutations(narrow, grid, 0);
+	}
+	// Widened differences beyond 53 bits need their conversion tails too:
+	// the two long components round to the same double, but det is -1.
+	std::int64_t const large = std::int64_t(1) << 60;
+	std::array const distant{pt{0, 0}, pt{large, large - 1}, pt{large - 1, large - 2}};
+	check_circumcircle_permutations(distant, distant, 0);
+}
+
+TEST_CASE("circumcircle: exact rational centers at the integral coordinate bounds", "[geometry]") {
+	std::int64_t const bound = std::int64_t(1) << 62;
+	for (std::int64_t const delta : {1, 2, 127, 1025}) {
+		std::int64_t const n = bound - delta;
+		std::array const thin{pt{0, 0}, pt{n, n - 1}, pt{n - 1, n - 2}};
+		check_circumcircle_permutations(thin, thin, 0);
+		// Opposite corners exercise differences almost 2^63 and squared
+		// lengths almost 2^127, with determinant still exactly -1.
+		std::array const spanning{pt{-n, -n}, pt{n - 1, n - 2}, pt{n - 2, n - 3}};
+		check_circumcircle_permutations(spanning, spanning, 0);
+		// A nearby third support gives large, non-unit exact denominators.
+		std::array const perturbed{pt{-n, -n + 11}, pt{n - 17, n - 29}, pt{n - 18, n - 29}};
+		check_circumcircle_permutations(perturbed, perturbed, 0);
+	}
+	std::int64_t const lo = (std::numeric_limits<std::int32_t>::min)();
+	std::int64_t const hi = (std::numeric_limits<std::int32_t>::max)();
+	std::array const grid{pt{lo, lo}, pt{hi, hi - 1}, pt{hi - 1, hi - 2}};
+	std::array<point<std::int32_t>, 3> narrow{};
+	for (std::size_t i = 0; i < narrow.size(); ++i)
+		narrow[i] = {std::int32_t(grid[i].x), std::int32_t(grid[i].y)};
+	check_circumcircle_permutations(narrow, grid, 0);
+}
+
+TEST_CASE("circumcircle: coordinate and noncollinearity preconditions are asserted", "[geometry]") {
+	std::int64_t const bound = std::int64_t(1) << 62;
+	for (auto const outside : {pt{bound, 0}, pt{-bound, 0}, pt{0, bound}, pt{0, -bound}})
+		REQUIRE(atl_test::aborts([&] { (void)atl::geometry::circumcircle(pt{1, 0}, pt{0, 1}, outside); }));
+	REQUIRE(atl_test::aborts([] { (void)atl::geometry::circumcircle(pt{0, 0}, pt{1, 1}, pt{2, 2}); }));
+}
+
+TEST_CASE("circumcircle: int256 rounding keeps guard and sticky bits across limbs", "[geometry]") {
+	using W = atl::int128;
+	using Wide = atl::detail::int256;
+	auto const round = [](Wide const value) { return atl::geometry::detail::circumcircle_round_int256(value); };
+	REQUIRE(round(Wide{}) == 0);
+	REQUIRE(round(Wide::product(-17, 1)) == -17);
+	for (int exponent = 54; exponent <= 254; ++exponent) {
+		Wide power{};
+		power.limb[std::size_t(exponent / 64)] = std::uint64_t(1) << (exponent % 64);
+		int const half_exponent = exponent - 53;
+		Wide half{};
+		half.limb[std::size_t(half_exponent / 64)] = std::uint64_t(1) << (half_exponent % 64);
+		Wide const one = Wide::product(W(1), W(1));
+		double const base = std::ldexp(1.0, exponent);
+		double const ulp = std::ldexp(1.0, exponent - 52);
+		for (int const sign : {-1, 1}) {
+			auto const check = [&](Wide const value, double const expected) {
+				REQUIRE(round(sign < 0 ? -value : value) == double(sign) * expected);
+			};
+			check(power + half - one, base);
+			check(power + half, base);						   // even tie
+			check(power + half + one, base + ulp);			   // sticky, including low limbs
+			check(power + half + half + half, base + 2 * ulp); // odd tie
+			check(power - one, base);						   // significand carry
+		}
+	}
+	Wide lowest{};
+	lowest.limb[3] = std::uint64_t(1) << 63;
+	REQUIRE(round(lowest) == -std::ldexp(1.0, 255));
 }
 
 TEST_CASE("circle-line intersection: exact counts on small inputs, residuals", "[geometry]") {
@@ -564,9 +1006,12 @@ TEST_CASE("circle constructions keep their accuracy distant from the origin", "[
 	}
 	REQUIRE(std::abs(crossings[0].y + crossings[1].y) < 1e-12);
 
-	// 6-8-10 right triangle: circumradius 5, wherever it sits
+	// The exact center offset is (3,4), but all converted supports and
+	// the rounded center coincide at this magnitude. The geometric radius
+	// from that offset must survive conversion of the absolute coordinates.
 	auto const around = circumcircle(point<int64>{distant, distant}, point<int64>{distant + 6, distant}, point<int64>{distant, distant + 8});
-	REQUIRE(std::abs(around.radius - 5.0) < 1e-12);
+	REQUIRE(around.center == point<double>{double(distant), double(distant)});
+	REQUIRE(around.radius == 5.0);
 
 	// tangents from a point 5 away from a radius-3 circle: the chord sits
 	// 9/5 along the center line and reaches 12/5 to either side of it
@@ -674,7 +1119,10 @@ TEST_CASE("circle precision tiers at their magnitude bounds", "[geometry]") {
 
 TEST_CASE("enclosing-circle absolute slack at tiny floating scales", "[geometry]") {
 	std::array const points{point{0.0, 0.0}, point{0x1p-200, 0.0}, point{0.0, 0x1p-200}};
-	REQUIRE(minimum_enclosing_circle(points).radius == 0.0);
+	auto const result = minimum_enclosing_circle(points);
+	REQUIRE(result.radius > 0);
+	for (auto const q : points)
+		REQUIRE(atl::geometry::distance(result.center, q) <= result.radius);
 }
 
 TEST_CASE("disk polygon area: tangent edges contribute sectors", "[geometry]") {
@@ -684,4 +1132,107 @@ TEST_CASE("disk polygon area: tangent edges contribute sectors", "[geometry]") {
 	auto reversed = square;
 	std::ranges::reverse(reversed);
 	REQUIRE(std::abs(atl::geometry::intersection_area(disk, reversed) - std::numbers::pi) < 1e-12);
+}
+
+TEST_CASE("minimum_enclosing_circle: rounded centers cover supports without repeated rebuilds", "[geometry]") {
+	auto const check = [](auto const &points) {
+		auto const result = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) {
+			REQUIRE(contains(result, atl::geometry::to_float64(q)) != containment::outside);
+		}
+	};
+	// The cubic regression cannot complete this case within the binary's
+	// generous external timeout, independent of fine timing measurements.
+	std::vector<point<double>> floating;
+	std::vector<pt> integral;
+	constexpr std::int64_t large = std::int64_t(1) << 52;
+	for (int i = 0; i < 20'000; ++i) {
+		floating.push_back({i % 2 == 0 ? 1000.0 : std::nextafter(1000.0, 2000.0), 0});
+		integral.push_back({large + i % 2, 0});
+	}
+	check(floating);
+	check(integral);
+	for (auto const &points : {std::vector<point<double>>{{1000, 1000}, {std::nextafter(1000.0, 2000.0), 1000}, {1000, std::nextafter(1000.0, 2000.0)}},
+							   std::vector<point<double>>{{0, 0}, {6, 0}, {0, 8}}}) {
+		auto const c = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) REQUIRE(atl::geometry::distance(c.center, q) <= c.radius);
+		check(points);
+	}
+}
+
+TEST_CASE("minimum_enclosing_circle: floating clouds match small independent candidate oracle", "[geometry]") {
+	std::mt19937_64 rng(592634);
+	for (int iteration = 0; iteration < 300; ++iteration) {
+		std::vector<point<double>> points;
+		std::size_t const n = 1 + std::size_t(rng() % 9);
+		for (std::size_t i = 0; i < n; ++i) {
+			double x = double(int(rng() % 41) - 20) / 8;
+			double y = double(int(rng() % 41) - 20) / 8;
+			if (iteration % 4 == 0) y = 2 * x;
+			if (iteration % 4 == 1) {
+				x = 1000 + x * 0x1p-42;
+				y = 1000 + y * 0x1p-42;
+			}
+			if (iteration % 4 == 2) {
+				constexpr std::array<point<double>, 8> ring{{{5, 0}, {3, 4}, {0, 5}, {-3, 4}, {-5, 0}, {-3, -4}, {0, -5}, {3, -4}}};
+				auto const q = ring[std::size_t(rng() % ring.size())];
+				x = q.x;
+				y = q.y;
+			}
+			points.push_back({x, y});
+		}
+		long double best = (std::numeric_limits<long double>::max)();
+		auto const consider = [&](long double const cx, long double const cy) {
+			long double radius = 0;
+			for (auto const q : points)
+				radius = (std::max)(radius, std::hypot(static_cast<long double>(q.x) - cx, static_cast<long double>(q.y) - cy));
+			best = (std::min)(best, radius);
+		};
+		for (std::size_t i = 0; i < n; ++i) {
+			consider(points[i].x, points[i].y);
+			for (std::size_t j = 0; j < i; ++j) {
+				long double const ax = points[i].x, ay = points[i].y;
+				long double const bx = static_cast<long double>(points[j].x) - ax;
+				long double const by = static_cast<long double>(points[j].y) - ay;
+				consider(ax + bx / 2, ay + by / 2);
+				for (std::size_t k = 0; k < j; ++k) {
+					long double const cx = static_cast<long double>(points[k].x) - ax;
+					long double const cy = static_cast<long double>(points[k].y) - ay;
+					long double const den = 2 * (bx * cy - by * cx);
+					if (den == 0) continue;
+					long double const b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+					consider(ax + (cy * b2 - by * c2) / den, ay + (bx * c2 - cx * b2) / den);
+				}
+			}
+		}
+		auto const got = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) {
+			REQUIRE(contains(got, q) != containment::outside);
+		}
+		// Near-duplicate absolute centers can round by one input ulp.
+		double const tolerance = iteration % 4 == 1 ? 2e-13 : 1e-10;
+		REQUIRE(std::abs(got.radius - double(best)) <= tolerance);
+	}
+}
+
+TEST_CASE("minimum_enclosing_circle: final scan covers rounded rings across scales", "[geometry]") {
+	for (int const exponent : {-200, 0, 200}) {
+		double const scale = std::ldexp(1.0, exponent);
+		for (double const offset : {0.0, 1000.0, 0x1p40}) {
+			for (int const count : {3, 7, 16, 31}) {
+				std::vector<point<double>> points;
+				for (int i = 0; i < count; ++i) {
+					double const angle = 2 * std::numbers::pi * i / count;
+					points.push_back({scale * (offset + std::cos(angle)), scale * (offset + std::sin(angle))});
+				}
+				auto const got = minimum_enclosing_circle(points);
+				for (auto const q : points) {
+					REQUIRE(contains(got, q) != containment::outside);
+					// Check the stronger fused residual as well: caching radius^2
+					// must not overlook an outward rounding of that product.
+					REQUIRE(std::fma(got.radius, got.radius, -atl::geometry::squared_distance(got.center, q)) >= 0);
+				}
+			}
+		}
+	}
 }

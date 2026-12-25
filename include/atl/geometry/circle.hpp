@@ -2,6 +2,7 @@
 
 #include <atl/ds/static_vector.hpp>
 #include <atl/geometry/circle_core.hpp>
+#include <atl/geometry/detail/incircle_floating.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -12,14 +13,154 @@
 #include <atl/utils/hash.hpp>
 
 namespace atl::geometry {
+	namespace detail {
+		/**
+		 * @brief Concentric inner/outer disks filtering exact support containment.
+		 * Use r=rounded_distance(center, one support), independently of the
+		 * public covering radius. With u=2^-53, the per-coordinate center
+		 * bound 16u*(R+M) and R<=|center-exact_center|+r/(1-4u) imply
+		 * center error in norm <=32u*(r+M). The diameter construction obeys
+		 * the same bound. The rounded support distance then gives
+		 * |r-R| <=40u*(r+M). Thus 128u*(r+M) safely bounds the sum of center
+		 * and radius errors, including rounding of this bound. Squared
+		 * distances have relative error <=gamma(4); the additional 16u factors
+		 * cover that error and all rounding of the cached endpoints. Queries
+		 * strictly between the endpoints must use the exact support predicate.
+		 */
+		struct enclosing_circle_filter {
+			point<float64> center{};								   ///< Rounded support-circle center.
+			float64 inner2{};										   ///< Strictly below this squared distance implies inside.
+			float64 outer2 = std::numeric_limits<float64>::infinity(); ///< Strictly above implies outside.
+
+			/** @brief A point disk; zero rounded distances defer to exact identity. */
+			explicit enclosing_circle_filter(point<float64> const support) : center(support), outer2(0) {}
+
+			/** @brief Cache a constructed center, one support, and maximum support magnitude M. */
+			enclosing_circle_filter(point<float64> const rounded_center, point<float64> const support, float64 const magnitude) : center(rounded_center) {
+				float64 const radius = atl::geometry::distance(center, support);
+				float64 const error = 0x1p-46 * (radius + magnitude);
+				float64 const inner = (std::max)(0.0, radius - error), outer = radius + error;
+				float64 const upper = (outer * outer) * (1 + 0x1p-49);
+				if (std::isnormal(upper)) {
+					inner2 = (inner * inner) * (1 - 0x1p-49);
+					outer2 = upper;
+				}
+			}
+
+			/** @brief Return +1 inside, -1 outside, or zero when exact evaluation is needed. */
+			[[nodiscard]] int classify(point<float64> const q) const {
+				float64 const d2 = atl::geometry::squared_distance(center, q);
+				return d2 < inner2 ? 1 : d2 > outer2 ? -1
+													 : 0;
+			}
+		};
+
+		/** @brief Resolve only the uncertain band, keeping exact predicates out of the scan loops. */
+		[[nodiscard]] ATL_COLD_NOINLINE inline bool enclosing_circle_covers_exact(std::array<point<float64>, 3> const &support,
+																				  unsigned const support_count, point<float64> const q) {
+			if (support_count == 1) return q == support[0];
+			if (support_count == 2)
+				return atl::geometry::detail::dot_sign(q, support[0], q, support[1]) <= 0;
+			return atl::geometry::detail::adaptive_incircle(support[0], support[1], support[2], q)
+					 * atl::geometry::orientation(support[0], support[1], support[2])
+				>= 0;
+		}
+
+		/** @brief Estimate an exact expansion from its most significant component down. */
+		constexpr float64 circumcircle_estimate(int const length, float64 const *expansion) {
+			float64 result = expansion[length - 1];
+			for (int i = length - 2; i >= 0; --i)
+				result = atl::geometry::detail::rounded_binary64(result + expansion[i]);
+			return result;
+		}
+
+		/**
+		 * @brief Circumcenter offset with exact difference, determinant and numerator expansions.
+		 * @pre Non-collinear supports; expansion products normal unless zero and sums finite.
+		 */
+		template<coordinate T>
+			requires std::floating_point<T>
+		struct circumcenter_construction<T> {
+			/** @brief Whether BC is uniquely shortest, comparing exact squared-length expansions. */
+			[[nodiscard]] ATL_COLD_NOINLINE static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
+				auto const length2 = [](point<T> const from, point<T> const to, float64 *out) {
+					float64 x[2]{}, y[2]{}, xx[8]{}, yy[8]{}, scratch[8]{}, scaled[4]{};
+					x[1] = atl::geometry::detail::two_diff(float64(to.x), float64(from.x), x[0]);
+					y[1] = atl::geometry::detail::two_diff(float64(to.y), float64(from.y), y[0]);
+					int const xn = atl::geometry::detail::expansion_product(2, x, 2, x, xx, scratch, scaled);
+					int const yn = atl::geometry::detail::expansion_product(2, y, 2, y, yy, scratch, scaled);
+					return atl::geometry::detail::expansion_sum(xn, xx, yn, yy, out);
+				};
+				float64 bc[16]{}, other[16]{}, difference[32]{};
+				int const bcn = length2(b, c, bc);
+				for (auto const q : {b, c}) {
+					int const n = length2(a, q, other);
+					for (int i = 0; i < n; ++i) other[i] = -other[i];
+					int const dn = atl::geometry::detail::expansion_sum(bcn, bc, n, other, difference);
+					if (difference[dn - 1] >= 0) return false;
+				}
+				return true;
+			}
+
+			/** @brief Floating center offset from exact expansions. */
+			[[nodiscard]] ATL_COLD_NOINLINE static point<float64> offset(point<T> const origin, point<T> const b,
+																		 point<T> const c) {
+				atl_assert(atl::geometry::orientation(origin, b, c) != 0);
+				auto const u = atl::geometry::detail::float64_difference(origin, b);
+				auto const v = atl::geometry::detail::float64_difference(origin, c);
+				float64 ux[2]{0, u.x}, uy[2]{0, u.y}, vx[2]{0, v.x}, vy[2]{0, v.y};
+				ux[1] = atl::geometry::detail::two_diff(float64(b.x), float64(origin.x), ux[0]);
+				uy[1] = atl::geometry::detail::two_diff(float64(b.y), float64(origin.y), uy[0]);
+				vx[1] = atl::geometry::detail::two_diff(float64(c.x), float64(origin.x), vx[0]);
+				vy[1] = atl::geometry::detail::two_diff(float64(c.y), float64(origin.y), vy[0]);
+				float64 scratch[64]{}, scaled[32]{};
+				auto const product = [&](int const en, float64 const *e, int const fn,
+										 float64 const *f, float64 *out) {
+					return atl::geometry::detail::expansion_product(en, e, fn, f, out, scratch, scaled);
+				};
+				auto const lift = [&](float64 const *x, float64 const *y, float64 *out) {
+					float64 xx[8]{}, yy[8]{};
+					int const xn = product(2, x, 2, x, xx);
+					int const yn = product(2, y, 2, y, yy);
+					return atl::geometry::detail::expansion_sum(xn, xx, yn, yy, out);
+				};
+				auto const difference = [](int const ln, float64 const *left, int const rn,
+										   float64 *right, float64 *out) {
+					for (int i = 0; i < rn; ++i) right[i] = -right[i];
+					return atl::geometry::detail::expansion_sum(ln, left, rn, right, out);
+				};
+				float64 left[64]{}, right[64]{}, determinant[16]{}, numerator[128]{};
+				int const ln = product(2, ux, 2, vy, left);
+				int const rn = product(2, uy, 2, vx, right);
+				int const dn = difference(ln, left, rn, right, determinant);
+				float64 const denominator = 2 * atl::geometry::detail::circumcircle_estimate(dn, determinant);
+				float64 u2[16]{}, v2[16]{};
+				int const un = lift(ux, uy, u2), vn = lift(vx, vy, v2);
+				auto const quotient = [&](float64 const *p, float64 const *q) {
+					int const pn = product(un, u2, 2, p, left);
+					int const qn = product(vn, v2, 2, q, right);
+					int const nn = difference(pn, left, qn, right, numerator);
+					return atl::geometry::detail::circumcircle_estimate(nn, numerator) / denominator;
+				};
+				return {quotient(vy, uy), -quotient(vx, ux)};
+			}
+		};
+	}
+
 	/**
 	 * @brief The minimum enclosing circle of a non-empty point set —
 	 *        Randomized incremental construction, expected O(n) with a
 	 *        deterministic seeded shuffle (`atl::set_hash_seed` pins it).
 	 *        The result is a `double` construction; containment in the
-	 *        nested loops uses squared-distance slack `1e-12 * radius^2 + 1e-30`.
-	 *        This is best effort: there is no uniform relative error bound for
-	 *        ill-conditioned inputs or scales near the absolute slack. No recursion.
+	 *        nested loops uses exact support predicates. The returned radius is
+	 *        expanded about the rounded center so the returned circle contains
+	 *        every input converted to `double`, using the default policy of contains.
+	 *        The radius is within a few ulps of the smallest radius at least as large
+	 *        as the support radius that contains accepts, robustly to FMA contraction.
+	 *        Three-support centers use the filtered circumcircle construction
+	 *        with the same center accuracy bound as circumcircle.
+	 *        The center and covering radius remain rounded; converting large
+	 *        integers or rounding a center can dominate a small radius. No recursion.
 	 * @pre Floating intermediates must remain finite and nonzero products normal.
 	 *      Integer inputs are converted to `double` first; differences may lose bits.
 	 * @pre `size(points) >= 1` (asserted).
@@ -35,41 +176,63 @@ namespace atl::geometry {
 		std::vector<point<float64>> pts;
 		pts.reserve(std::ranges::size(points));
 		for (auto const &q : std::ranges::subrange(first, std::ranges::end(points)))
-			pts.push_back(to_float64(q));
+			pts.push_back(atl::geometry::to_float64(q));
 		std::mt19937_64 rng(atl::detail::hash_seed() ^ 0x0c1cc1e5eedULL);
 		std::ranges::shuffle(pts, rng);
 
-		auto const covers = [](circle<float64> const &c, point<float64> const q) {
-			float64 const dx = q.x - c.center.x, dy = q.y - c.center.y;
-			return dx * dx + dy * dy <= c.radius * c.radius * (1 + 1e-12) + 1e-30;
-		};
+		// Rebuild decisions use the exact disk defined by its supports, never
+		// its rounded center/radius. Thus a support is always covered and the
+		// usual backwards analysis applies to every input: at most three
+		// boundary witnesses, violation probability <= 3/i, expected O(n).
+		std::array<point<float64>, 3> support{pts[0], pts[0], pts[0]};
+		unsigned support_count = 1;
 		circle<float64> best{pts[0], 0};
-		for (std::size_t i = 1; i < pts.size(); ++i) {
-			if (covers(best, pts[i])) continue;
-			best = {pts[i], 0};
-			for (std::size_t j = 0; j < i; ++j) {
-				if (covers(best, pts[j])) continue;
-				best = diametral_circle(pts[i], pts[j]);
-				for (std::size_t k = 0; k < j; ++k) {
-					if (covers(best, pts[k])) continue;
-					if (exact{}.orientation(pts[i], pts[j], pts[k]) == 0) {
-						// exactly collinear boundary triple (possible only at
-						// the slack boundary): the farthest pair's diametral
-						// circle covers the third
-						auto const dij = squared_distance(pts[i], pts[j]);
-						auto const dik = squared_distance(pts[i], pts[k]);
-						auto const djk = squared_distance(pts[j], pts[k]);
-						if (dij >= dik && dij >= djk)
-							best = diametral_circle(pts[i], pts[j]);
-						else if (dik >= djk)
-							best = diametral_circle(pts[i], pts[k]);
-						else
-							best = diametral_circle(pts[j], pts[k]);
-					} else
-						best = circumcircle(pts[i], pts[j], pts[k]);
+		atl::geometry::detail::enclosing_circle_filter filter{support[0]};
+		auto const cache_filter = [&] {
+			float64 magnitude = 0;
+			for (auto const q : support)
+				magnitude = (std::max)({magnitude, std::abs(q.x), std::abs(q.y)});
+			filter = atl::geometry::detail::enclosing_circle_filter{best.center, support[0], magnitude};
+		};
+		auto const covers = [&](point<float64> const q) {
+			float64 const d2 = atl::geometry::squared_distance(filter.center, q);
+			if (d2 < filter.inner2) return true;
+			if (d2 > filter.outer2) return false;
+			return atl::geometry::detail::enclosing_circle_covers_exact(support, support_count, q);
+		};
+		auto const begin = pts.cbegin(), end = pts.cend();
+		for (auto i = begin + 1; i != end; ++i) {
+			if (covers(*i)) continue;
+			support = {*i, *i, *i};
+			support_count = 1;
+			best = {*i, 0};
+			filter = atl::geometry::detail::enclosing_circle_filter{*i};
+			for (auto j = begin; j != i; ++j) {
+				if (covers(*j)) continue;
+				support = {*i, *j, *j};
+				support_count = 2;
+				best = atl::geometry::diametral_circle(*i, *j);
+				cache_filter();
+				for (auto k = begin; k != j; ++k) {
+					if (covers(*k)) continue;
+					// With exact containment a violating third point cannot be
+					// collinear: the two fixed boundary points are extremes.
+					atl_assert(atl::geometry::orientation(*i, *j, *k) != 0);
+					support = {*i, *j, *k};
+					support_count = 3;
+					best = atl::geometry::circumcircle(*i, *j, *k);
+					cache_filter();
 				}
 			}
 		}
+		// Rounding the center can also move nonsupport points outside. One
+		// final linear pass finds the largest rounded squared distance. Roots
+		// and radius stepping happen once, outside the scan, with a margin for
+		// FMA contraction in both squared distances and contains radius gaps.
+		float64 farthest2 = 0;
+		for (auto const q : pts)
+			farthest2 = (std::max)(farthest2, atl::geometry::squared_distance(best.center, q));
+		atl::geometry::detail::circle_cover_radius(best.radius, farthest2);
 		return best;
 	}
 }

@@ -1,4 +1,5 @@
 #include <atl/geometry/calipers_core.hpp>
+#include <atl/geometry/circle_core.hpp>
 #include <atl/geometry/convex_layers_core.hpp>
 #include <atl/geometry/convex_polygon_operations_core.hpp>
 #include <atl/geometry/halfplane_intersection_core.hpp>
@@ -6,6 +7,9 @@
 #include <atl/geometry/triangulation_integral.hpp>
 #include <array>
 #include <catch2/catch.hpp>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -43,4 +47,24 @@ TEST_CASE("Minkowski difference keeps the support stream including parallel ties
 		}
 		REQUIRE(d.boundary.size() == (i == 0 ? 1 : i));
 	}
+}
+
+TEST_CASE("circle core constructs accurate integral circumcircles", "[geometry]") {
+	namespace geo = atl::geometry;
+	auto const check = []<typename T>(T const n) {
+		// The exact rational center is ((-2n^2 + 6n - 3)/2, (2n^2 - 2n - 1)/2).
+		// det is -1 even when its individual products round identically.
+		std::array const points{geo::point<T>{0, 0}, geo::point<T>{n, T(n - 1)}, geo::point<T>{T(n - 1), T(n - 2)}};
+		atl::int128 const square = atl::int128(n) * n;
+		geo::point<double> const expected{double(-2 * square + 6 * atl::int128(n) - 3) / 2,
+										  double(2 * square - 2 * atl::int128(n) - 1) / 2};
+		auto const got = geo::circumcircle(points[0], points[1], points[2]);
+		double const tolerance = 4 * std::numeric_limits<double>::epsilon() * std::hypot(expected.x, expected.y);
+		REQUIRE(std::abs(got.center.x - expected.x) <= tolerance);
+		REQUIRE(std::abs(got.center.y - expected.y) <= tolerance);
+		for (auto const q : points)
+			REQUIRE(geo::distance(got.center, geo::to_float64(q)) <= got.radius);
+	};
+	check((std::numeric_limits<std::int32_t>::max)());
+	check((std::int64_t(1) << 62) - 1);
 }

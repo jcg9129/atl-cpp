@@ -3,19 +3,23 @@
 /** @file
  * @brief Shared circle implementation without adaptive floating predicates.
  */
+#include <atl/config.hpp>
 #include <atl/ds/static_vector.hpp>
 #include <atl/geometry/line_core.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon_core.hpp>
 #include <atl/geometry/predicates_core.hpp>
 #include <atl/types/alias.hpp>
+#include <atl/types/detail/int256.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash_seed.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <ranges>
 #include <type_traits>
@@ -27,7 +31,8 @@ namespace atl::geometry {
 	 * @defgroup circle_geometry Circle geometry
 	 * @brief Integral circle predicates are exact within their asserted bounds;
 	 * floating circle predicates evaluate rounded expressions, even with `exact`.
-	 * Constructions have no uniform error bound near tangency or collinearity.
+	 * Intersection and tangent constructions have no uniform error bound near
+	 * tangency or collinearity.
 	 * @pre Floating inputs are finite, nonzero products normal, and sums finite.
 	 * @complexity O(1) time and space unless stated otherwise.
 	 * @{
@@ -119,34 +124,285 @@ namespace atl::geometry {
 		return circle_relation::overlapping;
 	}
 
+	namespace detail {
+		/**
+		 * @brief Enlarge a radius to cover a rounded squared distance under any FMA contraction.
+		 * The relative margin exceeds differences between fused and unfused
+		 * squared distances and radius gaps. The result is within a few ulps of
+		 * the smallest covering radius at least as large as the old radius.
+		 * A rounded square root needs at most two successor steps under the
+		 * circle floating preconditions. Call outside per-point scans.
+		 */
+		inline void circle_cover_radius(float64 &radius, float64 const d2) {
+			float64 const target = d2 * (1 + 0x1p-50);
+			if (std::fma(radius, radius, -target) < 0) {
+				radius = (std::max)(radius, std::sqrt(target));
+				for (int step = 0; step < 2 && std::fma(radius, radius, -target) < 0; ++step)
+					radius = std::nextafter(radius, std::numeric_limits<float64>::infinity());
+			}
+			atl_assert(std::fma(radius, radius, -target) >= 0);
+		}
+
+		/** @brief Cover a converted support robustly to FMA contraction. */
+		inline void circle_cover_support(circle<float64> &c, point<float64> const q) {
+			atl::geometry::detail::circle_cover_radius(c.radius, atl::geometry::squared_distance(c.center, q));
+		}
+	}
+
 	/** @brief The circle with segment `a b` as diameter — a `double` construction.
+	 * The returned circle contains its supports converted to `double`, using the
+	 * default policy of contains, robustly to FMA contraction. Its radius is within
+	 * a few ulps of the smallest radius that contains accepts for every support.
 	 * @note Not constexpr (uses runtime math or seeded random state).
 	 */
 	template<coordinate T>
 	[[nodiscard]] circle<float64> diametral_circle(point<T> const a, point<T> const b) {
 		point<float64> const center{(float64(a.x) + float64(b.x)) / 2,
 									(float64(a.y) + float64(b.y)) / 2};
-		return {center, distance(a, b) / 2};
+		circle<float64> result{center, 0};
+		atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(a));
+		atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(b));
+		return result;
+	}
+
+	namespace detail {
+		/**
+		 * @brief Once-rounded differences for circle filters.
+		 * The asserted int64 bound makes differences fit int64, so conversion
+		 * uses the native instruction rather than a software int128 conversion.
+		 * Smaller integers still subtract in their widened type.
+		 */
+		template<coordinate T>
+		[[nodiscard]] point<float64> circumcircle_difference(point<T> const from, point<T> const to) {
+			atl::geometry::detail::check_difference_bounds(from, to);
+			if constexpr (std::signed_integral<T> && sizeof(T) == 8)
+				return {float64(to.x - from.x), float64(to.y - from.y)};
+			else
+				return atl::geometry::detail::float64_difference(from, to);
+		}
+
+		/** @brief Rounded edge data shared by the length and center filters. */
+		struct circumcircle_rounded_triangle {
+			point<float64> u, v, w; ///< Once-rounded AB, AC and BC differences.
+			float64 u2, v2, w2;		///< Rounded squared edge lengths.
+
+			/** @brief Prepare differences before converting integral coordinates. */
+			template<coordinate T>
+			circumcircle_rounded_triangle(point<T> const a, point<T> const b, point<T> const c)
+				: u(atl::geometry::detail::circumcircle_difference(a, b)),
+				  v(atl::geometry::detail::circumcircle_difference(a, c)),
+				  w(atl::geometry::detail::circumcircle_difference(b, c)),
+				  u2(u.x * u.x + u.y * u.y), v2(v.x * v.x + v.y * v.y), w2(w.x * w.x + w.y * w.y) {}
+
+			/**
+			 * @brief Filter the uniquely-shortest-edge test; -1 means uncertain.
+			 * With u=2^-53, a squared length has relative error <=gamma(4).
+			 * A 16u times maximum-length band covers both length errors and
+			 * rounding of the band endpoints. Non-finite/underflowed bands defer.
+			 */
+			[[nodiscard]] int shortest_filter() const {
+				float64 const band = 0x1p-49 * (std::max)({w2, u2, v2});
+				if (!std::isnormal(band)) return -1;
+				int const shorter_u = w2 + band < u2, shorter_v = w2 + band < v2;
+				int const longer_u = w2 - band > u2, longer_v = w2 - band > v2;
+				// These outcomes are disjoint; encode them without an early exit.
+				return 2 * (shorter_u & shorter_v) + (longer_u | longer_v) - 1;
+			}
+
+			/** @brief Select either origin without repeating any difference or length evaluation. */
+			void select_origin(bool const second) {
+				u = {second ? -u.x : u.x, second ? -u.y : u.y};
+				v = {second ? w.x : v.x, second ? w.y : v.y};
+				v2 = second ? w2 : v2;
+			}
+
+			/**
+			 * @brief Try a binary64 offset with a forward-error certificate.
+			 * A semi-static first test uses S=|AB|^2+|AC|^2 and M=max|origin|.
+			 * If |2*det| >= S/4, the offset is bounded by 4*sqrt(S); the
+			 * determinant/numerator/division bounds below then give offset
+			 * error <128u*sqrt(S) per component, including rounding of this
+			 * test. If also M >=16*sqrt(S), adding the converted origin gives
+			 * center error <11u*M, within the promised 16u*(R+M). Restricting
+			 * S to [2^-500,2^500] bounds the cubic magnitudes and inverse
+			 * determinant away from overflow; other scales use the residual
+			 * certificate. Nonzero products obey the construction preconditions.
+			 *
+			 * Differences are rounded once, including integer differences. For
+			 * u=2^-53, determinant error is <=gamma(4) times its permanent and
+			 * numerator error <=gamma(7) times its permanent. The computed
+			 * permanents give conservative bounds 4.5u and 7.5u, including their
+			 * own rounding. Division contributes <=1.5u*|offset*denominator|.
+			 * The residual test uses 12u; including its own rounding it certifies
+			 * |offset-exact_offset| <13u*(max|offset| + max|origin|) per component.
+			 * Adding the converted origin gives <16u*(R + max|origin|) center
+			 * error per component. Uncertain, non-finite or underflowed
+			 * certificates defer to the exact construction.
+			 */
+			[[nodiscard]] bool fast_offset(point<float64> const origin, point<float64> &offset) const {
+				float64 const left = u.x * v.y, right = u.y * v.x;
+				float64 const denominator = 2 * (left - right);
+				if (!std::isfinite(denominator)) return false;
+				float64 const determinant_error = 0x1.2p-50 * (std::abs(left) + std::abs(right));
+				float64 const lower = std::abs(denominator) - determinant_error;
+				// Certify a finite, nonzero denominator before either division.
+				if (!(lower > 0) || !std::isnormal(determinant_error)) return false;
+				float64 const nx_left = u2 * v.y, nx_right = v2 * u.y;
+				float64 const ny_left = v2 * u.x, ny_right = u2 * v.x;
+				offset = {(nx_left - nx_right) / denominator, (ny_left - ny_right) / denominator};
+				float64 const origin_magnitude = (std::max)(std::abs(origin.x), std::abs(origin.y));
+				float64 const origin_scale = 0x1p-4 * origin_magnitude;
+				float64 const sum = u2 + v2;
+				if (sum >= 0x1p-500 && sum <= 0x1p500 && std::abs(denominator) >= 0.25 * sum && sum <= origin_scale * origin_scale)
+					return true;
+				float64 const magnitude = (std::max)(std::abs(offset.x), std::abs(offset.y));
+				float64 const allowance = 0x1.8p-50 * (magnitude + origin_magnitude) * lower;
+				float64 const division_error = determinant_error + 0x1.8p-53 * std::abs(denominator);
+				float64 const x_error = 0x1.ep-51 * (std::abs(nx_left) + std::abs(nx_right)) + std::abs(offset.x) * division_error;
+				float64 const y_error = 0x1.ep-51 * (std::abs(ny_left) + std::abs(ny_right)) + std::abs(offset.y) * division_error;
+				return std::isnormal(allowance) && x_error < allowance && y_error < allowance;
+			}
+		};
+
+		/**
+		 * @brief Round a signed int256 to binary64, to nearest with ties to even.
+		 * The leading 53 bits, guard bit and all discarded sticky bits decide one
+		 * rounding; converting the resulting significand and scaling are exact.
+		 */
+		[[nodiscard]] inline float64 circumcircle_round_int256(atl::detail::int256 const value) {
+			bool const negative = value.sign() < 0;
+			auto const magnitude = negative ? -value : value;
+			int bits = 0;
+			for (std::size_t i = 4; i > 0; --i) {
+				if (magnitude.limb[i - 1] == 0) continue;
+				bits = int((i - 1) * 64) + int(std::bit_width(magnitude.limb[i - 1]));
+				break;
+			}
+			if (bits <= 53) {
+				float64 const result = float64(magnitude.limb[0]);
+				return negative ? -result : result;
+			}
+			int const shift = bits - 53;
+			std::size_t const word = std::size_t(shift / 64);
+			int const offset = shift % 64;
+			uint64 significand = magnitude.limb[word] >> offset;
+			if (offset != 0 && word + 1 < 4)
+				significand |= magnitude.limb[word + 1] << (64 - offset);
+			std::size_t const guard_word = std::size_t((shift - 1) / 64);
+			uint64 const guard_mask = uint64(1) << ((shift - 1) % 64);
+			bool const guard = (magnitude.limb[guard_word] & guard_mask) != 0;
+			bool sticky = (magnitude.limb[guard_word] & (guard_mask - 1)) != 0;
+			for (std::size_t i = 0; i < guard_word; ++i)
+				sticky = sticky || magnitude.limb[i] != 0;
+			if (guard && (sticky || (significand & 1) != 0)) ++significand;
+			float64 const result = std::ldexp(float64(significand), shift);
+			return negative ? -result : result;
+		}
+
+		/** @brief Optional circumcenter kernel; circle.hpp installs the floating implementation. */
+		template<coordinate T>
+		struct circumcenter_construction {
+			static_assert(sizeof(T) == 0, "Include <atl/geometry/circle.hpp> before using floating circumcircle");
+		};
+
+		/** @brief Integral circumcenter kernel with exact degree-two and degree-three arithmetic. */
+		template<coordinate T>
+			requires std::signed_integral<T>
+		struct circumcenter_construction<T> {
+			/** @brief Whether BC is uniquely shortest, comparing exact widened squared lengths. */
+			[[nodiscard]] ATL_COLD_NOINLINE static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
+				auto const bc = atl::geometry::squared_distance(b, c);
+				return bc < atl::geometry::squared_distance(a, b) && bc < atl::geometry::squared_distance(a, c);
+			}
+
+			/**
+			 * @brief Center offset, rounding each exact numerator and determinant once before division.
+			 * @pre Non-collinear supports; for int64, `|x|, |y| < 2^62` (asserted).
+			 * Differences have magnitude below 2^63, lifts below 2^127 and cubic
+			 * numerators below 2^191, fitting int128 factors and signed int256 sums.
+			 */
+			[[nodiscard]] ATL_COLD_NOINLINE static point<float64> offset(point<T> const origin, point<T> const b,
+																		 point<T> const c) {
+				atl::geometry::detail::check_difference_bounds(origin, b, c);
+				using D = product_t<T>;
+				using W = atl::int128;
+				using Wide = atl::detail::int256;
+				W const ux = W(D(b.x) - D(origin.x)), uy = W(D(b.y) - D(origin.y));
+				W const vx = W(D(c.x) - D(origin.x)), vy = W(D(c.y) - D(origin.y));
+				W const u2 = ux * ux + uy * uy, v2 = vx * vx + vy * vy;
+				Wide const determinant = Wide::product(ux, vy) - Wide::product(uy, vx);
+				atl_assert(determinant.sign() != 0);
+				Wide const nx = Wide::product(u2, vy) - Wide::product(v2, uy);
+				Wide const ny = Wide::product(v2, ux) - Wide::product(u2, vx);
+				float64 const denominator = 2 * atl::geometry::detail::circumcircle_round_int256(determinant);
+				return {atl::geometry::detail::circumcircle_round_int256(nx) / denominator,
+						atl::geometry::detail::circumcircle_round_int256(ny) / denominator};
+			}
+		};
+
+		/** @brief Rounded circumcenter and its offset before absorbing the origin. */
+		struct circumcircle_frame {
+			point<float64> center; ///< Absolute center.
+			point<float64> offset; ///< Center relative to the selected support.
+		};
+
+		/**
+		 * @brief Shared filtered center construction, without computing a radius.
+		 * Keeping exact kernels out of line lets center-only users (the Voronoi
+		 * dual) share precisely the same construction without radius work.
+		 */
+		template<coordinate T>
+		[[nodiscard]] ATL_ALWAYS_INLINE inline circumcircle_frame construct_circumcenter(point<T> const a, point<T> const b, point<T> const c) {
+			atl::geometry::detail::circumcircle_rounded_triangle rounded{a, b, c};
+			int const filtered = rounded.shortest_filter();
+			bool const swap_origin = filtered < 0
+									   ? atl::geometry::detail::circumcenter_construction<T>::opposite_edge_shortest(a, b, c)
+									   : filtered != 0;
+			rounded.select_origin(swap_origin);
+			point<T> const origin_support{swap_origin ? b.x : a.x, swap_origin ? b.y : a.y};
+			point<float64> offset;
+			point<float64> const origin = atl::geometry::to_float64(origin_support);
+			if (!rounded.fast_offset(origin, offset)) {
+				point<T> const other{swap_origin ? a.x : b.x, swap_origin ? a.y : b.y};
+				offset = atl::geometry::detail::circumcenter_construction<T>::offset(origin_support, other, c);
+			}
+			return {{origin.x + offset.x, origin.y + offset.y}, offset};
+		}
+
 	}
 
 	/**
-	 * @brief The circle through three non-collinear points — a `double`
-	 *        construction (the true circumcenter is rational; certified
-	 *        against a rational test oracle).
+	 * @brief The circle through three non-collinear points, constructed in `double`.
+	 *        A vertex of the shortest edge is the origin. A filtered double
+	 *        construction certifies center error <= 8*epsilon*(R + M) per
+	 *        coordinate, where epsilon is binary64 machine epsilon, R is the
+	 *        exact circumradius and M the largest absolute origin coordinate.
+	 *        Otherwise coordinate differences, the
+	 *        determinant and both center numerators are evaluated exactly, then
+	 *        rounded before division and addition of the origin. Integral inputs use
+	 *        widened integers and int256, floating inputs use exact expansions;
+	 *        the same error bound holds, including near-collinear triples.
+	 *        Edge comparisons are filtered with exact fallback. The radius preserves
+	 *        the geometric radius (the length of the center offset) and is within
+	 *        a few ulps of the smallest radius at least that large that contains
+	 *        accepts for all supports converted to `double`, using its default
+	 *        policy, robustly to FMA contraction.
 	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
-	 *
-	 * @note Not constexpr (uses runtime math or seeded random state).
+	 * @pre For `int64`: `|x|, |y| < 2^62` (asserted); smaller integers use their full range.
+	 * @pre Floating expansion intermediates finite, nonzero products normal; center and
+	 *      divisions representable in `double`. Round-to-nearest, no unsafe reassociation.
+	 * @note Center, distances and radius remain rounded constructions. Include
+	 *       `circle_core.hpp` for integral inputs and `circle.hpp` for floating inputs.
+	 * @note Not constexpr (uses runtime math).
+	 * @ingroup circle_geometry
 	 */
 	template<coordinate T>
 	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
-		atl_assert(exact{}.orientation(a, b, c) != 0);
-		auto const u = detail::float64_difference(a, b), v = detail::float64_difference(a, c);
-		float64 const u2 = u.x * u.x + u.y * u.y, v2 = v.x * v.x + v.y * v.y;
-		float64 const d = 2 * (u.x * v.y - u.y * v.x);
-		// the center's offset from a; the radius is its length, taken before
-		// the offset is absorbed into a large absolute coordinate
-		float64 const ox = (v.y * u2 - u.y * v2) / d, oy = (u.x * v2 - v.x * u2) / d;
-		return {{float64(a.x) + ox, float64(a.y) + oy}, std::sqrt(ox * ox + oy * oy)};
+		auto const frame = atl::geometry::detail::construct_circumcenter(a, b, c);
+		circle<float64> result{frame.center, std::hypot(frame.offset.x, frame.offset.y)};
+		for (auto const q : {a, b, c})
+			atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(q));
+		return result;
 	}
 
 	/** @brief How a circle and a line relate. */

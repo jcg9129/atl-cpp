@@ -83,6 +83,10 @@ def main():
         ('point_location_integral', 'point_location',
          'atl::geometry::arrangement arr; (void)atl::geometry::locations_of(arr,segments,points);'),
     )
+    cases.append(('atl/geometry/circle_core.hpp', 'atl/geometry/circle.hpp',
+                  'int main() { '
+                  '(void)atl::geometry::circumcircle(atl::geometry::point{0.,0.}, '
+                  'atl::geometry::point{6.,0.}, atl::geometry::point{0.,8.}); }'))
     with tempfile.TemporaryDirectory(dir=args.build_dir) as directory:
         scratch = Path(directory)
         env = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
@@ -141,6 +145,30 @@ def main():
                 if not succeeds and (result.returncode == 0 or
                                      f'Include <atl/geometry/{diagnostic}.hpp>' not in output):
                     parser.exit(1, f'Sweep case {core}/{index} did not give its include diagnostic:\n{output}')
+        core = 'atl/geometry/circle_core.hpp'
+        extension = 'atl/geometry/circle.hpp'
+        # The integral API works through core alone and every include order.
+        for headers in ((core,), (core, extension), (extension, core), (extension,)):
+            source = scratch / 'integral-circumcircle.cpp'
+            source.write_text(''.join(f'#include <{header}>\n' for header in headers) +
+                              'int main() { '
+                              'auto check = []<typename T>() { '
+                              'auto c = atl::geometry::circumcircle(atl::geometry::point<T>{0,0}, '
+                              'atl::geometry::point<T>{6,0}, atl::geometry::point<T>{0,8}); '
+                              'return c.center == atl::geometry::point<double>{3,4} '
+                              '&& c.radius >= 5 && c.radius - 5 <= 0x1p-47; }; '
+                              'return check.operator()<atl::int32>() && check.operator()<atl::int64>() ? 0 : 1; }')
+            executable = scratch / 'integral-circumcircle.exe'
+            if args.compiler_id == 'MSVC':
+                options = ['/nologo', '/std:c++latest', '/I' + str(ROOT / 'include'),
+                           f'/Fe:{executable}', f'/Fo:{scratch}/']
+            else:
+                options = ['-std=c++23', '-I' + str(ROOT / 'include'), '-o', str(executable)]
+            result = subprocess.run([args.compiler, *options, str(source)], cwd=scratch, env=env,
+                                    capture_output=True, text=True, timeout=60)
+            if result.returncode != 0:
+                parser.exit(1, f'Integral circumcircle includes {headers} failed:\n{result.stdout}{result.stderr}')
+            subprocess.run([str(executable)], check=True, timeout=60, cwd=scratch, env=env)
         core = 'atl/nt/series_composition_ntt_core.hpp'
         extension = 'atl/nt/series_composition_ntt.hpp'
         for modulus in (7, 65537):
@@ -180,7 +208,8 @@ def main():
     print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
           f'{2 * len(sweep_cases) + 2} sweep/location core failures, {4 * len(sweep_cases)} sweep/location successes '
           '(integral-only, both include orders and full-only), '
-          'and 6 composition inverse executions (both include orders and full-only) verified.')
+          '4 integral circumcircle executions and 6 composition inverse executions '
+          '(both include orders and full-only) verified.')
 
 
 if __name__ == '__main__':
