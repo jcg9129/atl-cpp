@@ -18,17 +18,14 @@
 
 namespace atl {
 	namespace detail {
+		/** @brief An unqualified non-Boolean integer or a supported IEEE binary floating key. */
 		template<typename Key>
-		concept radix_key = (std::integral<Key> && !std::same_as<Key, bool>)
-						 || (std::floating_point<Key> && std::numeric_limits<Key>::is_iec559
-							 && std::numeric_limits<Key>::radix == 2
-							 && ((sizeof(Key) == sizeof(std::uint32_t) && std::numeric_limits<Key>::digits == 24 && std::numeric_limits<Key>::max_exponent == 128)
-								 || (sizeof(Key) == sizeof(std::uint64_t) && std::numeric_limits<Key>::digits == 53 && std::numeric_limits<Key>::max_exponent == 1024)));
+		concept radix_key = std::same_as<Key, std::remove_cv_t<Key>> && ((std::integral<Key> && !std::same_as<Key, bool>) || (std::floating_point<Key> && std::numeric_limits<Key>::is_iec559 && std::numeric_limits<Key>::radix == 2 && ((sizeof(Key) == sizeof(std::uint32_t) && std::numeric_limits<Key>::digits == 24 && std::numeric_limits<Key>::max_exponent == 128) || (sizeof(Key) == sizeof(std::uint64_t) && std::numeric_limits<Key>::digits == 53 && std::numeric_limits<Key>::max_exponent == 1024))));
 	}
 
 	/**
 	 * @brief Monotone min-priority queue; equal-key order is unspecified.
-	 * @tparam Key Integral other than bool, or IEEE binary floating type of 32 or 64 bits.
+	 * @tparam Key Unqualified integral other than bool, or IEEE binary floating type of 32 or 64 bits.
 	 * Floating keys must not be NaN; signed zeros compare equal.
 	 * @tparam Value Movable payload; no ordering of values is required.
 	 * @pre Every pushed key is at least the last popped key (asserted).

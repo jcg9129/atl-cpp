@@ -23,7 +23,7 @@ Only **prefix** queries are provided. A box (range) query needs `op` to be inver
 | parameter | meaning |
 |---|---|
 | `T` | element type |
-| `Dim` | number of dimensions (default 1) |
+| `Dim` | positive number of dimensions (default 1); zero is rejected by constraints |
 | `Op` | binary operation combining two elements, modelling `binary_operation<T>` (default `std::plus<>`) |
 
 > **Note.** `(T, op, identity)` must form a commutative monoid: `op` associative and
@@ -73,7 +73,7 @@ Deduce `T` and `Dim` without spelling the class template arguments:
 
 | function | description |
 |---|---|
-| `make_binary_indexed_tree<Op = std::plus<>>(T identity, Sizes... sizes)` → `binary_indexed_tree<T, sizeof...(Sizes), Op>` | empty box; `Dim` deduced from the number of `sizes`, `T` from `identity` |
+| `make_binary_indexed_tree<Op = std::plus<>>(T identity, Sizes... sizes)` → `binary_indexed_tree<T, sizeof...(Sizes), Op>` | empty box; at least one size required; `Dim` deduced from the number of `sizes`, `T` from `identity` |
 | `make_binary_indexed_tree_from<Op = std::plus<>>(Range&& values)` → tree | build from a nested range; both `T` and `Dim` deduced from its nesting depth. Sum trees only (the identity is `T{}`) |
 | `make_binary_indexed_tree_from<Op = std::plus<>>(Range&& values, Sizes... sizes)` → tree | build from a flat row-major range; `Dim` is the number of `sizes` |
 | `make_binary_indexed_tree_from<Op>(Identity identity, Range&& values, Sizes... sizes)` → tree | the same two builds for any other operation: the identity comes first (`make_binary_indexed_tree_from<std::multiplies<>>(1LL, values)`) |

@@ -144,7 +144,7 @@ Concepts (atl/types/algebraic.hpp): `binary_operation` (`Compress`, `Rake`,
 | `... add_edge, [reverse,] tag_identity, mapping, map_path, map_point, compose)` | lazy tier |
 | `top_tree(values, path_identity, point_identity, ...)` | one vertex per element (moved out of an owning rvalue range) |
 | `top_tree(commutative_fold, ...)`, `top_tree(edge_values, ...)`, `top_tree(edge_values, commutative_fold, ...)` | leading tags deduce `Reverse` / `ValuePlacement` |
-| `top_tree(n)`, `top_tree(values)` | ready-made sets only: identities from the types |
+| `top_tree(n)`, `top_tree(values)` | ready-made sets on either tier: identities from the types; ranges hold vertex-node values |
 | `top_tree()` | the empty forest (default-constructible callables) |
 
 The size/value and sized input range forms deduce from supplied algebra objects,
@@ -161,7 +161,7 @@ empty construction and omitted algebra objects require explicit template types. 
 | `cut(u, v)`, `cut(e)`, `cut_from_parent(v)` | remove an edge; the side holding the root keeps it, the other is rooted at its endpoint |
 | `connected(u, v)`, `root(v)`, `parent(v)`, `lca(u, v)`, `depth(v)`, `distance(u, v)` | as [`link_cut_tree`](link-cut-tree.md) (`none` across trees) |
 | `at(id)`, `set(id, x)`, `update(id, f)` | a vertex value (an edge value on the edge tier); `at` is O(1) by reference without tags |
-| `at_vertex(v)`, `set_vertex(v, x)`, `update_vertex(v, f)` | a vertex node's value (edge tier; on the vertex tier the same as above) |
+| `at_vertex(v)`, `set_vertex(v, x)`, `update_vertex(v, f)` | a vertex node's value on either tier; on the vertex tier these forward to `at`, `set`, `update`; untagged `at_vertex` is const and returns `Value const&`, tagged reads return `Value` and settle tags |
 | `Path fold(u, v)` | the tree as a path cluster with top u, bottom v: spine u..v plus everything hanging off it |
 | `Path subtree_fold(v)` | v's subtree under the current root as a one-vertex cluster at v |
 | `Path subtree_fold(v, p)` | v's side of the edge {v, p}, any root |
@@ -181,7 +181,11 @@ one access and read everything but p's side the same way. The by-rerooting conte
 
 Library value, cluster and tag types with their merges; identities are the
 types' default values. A `top_tree` over a set gets its named members and
-the `(n)` / `(values)` constructors.
+the `(n)` / `(values)` constructors on both tiers. The values range initializes
+vertex nodes, including on the edge tier: distance-set values must have length
+zero, and diameter values must carry the corresponding vertex id (use
+`diameter_value<W>::of_vertex(v)`). Marked-distance values may start marked.
+Edges and their lengths are supplied later through `link` or `assign_parents`.
 
 | Alias | Set | Named members |
 |---|---|---|
@@ -264,6 +268,11 @@ Path `apply`, both `subtree_apply` overloads, and `component_apply` take one tag
 snapshot by value before exposing or modifying the affected tree.
 
 ## Preconditions
+
+Parent-array integers are checked in their original width before conversion:
+entries must be in `[0, size())`, exactly `graph::none`, or signed `-1`.
+Both sentinels and self-parents denote roots. Other integers whose low 32 bits
+look like a valid id or sentinel are rejected with `ATL_ASSERT`.
 
 Asserted (`-DATL_ASSERT`): ids in range (`n < 2^31`, `2^30` on the edge
 tier); `link`: u and v in different trees; `cut(u, v)`: an edge; `cut(e)`,

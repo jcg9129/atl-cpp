@@ -45,7 +45,8 @@ Asserted with `atl_assert` when `ATL_ASSERT` is enabled:
 
 - `l <= r <= size()` for range apply; `i < size()` for point apply and at.
 - Built-in integer conversions from initial values or operation results must
-  be representable in `Value`.
+  be representable in `Value`, including differences, inverses, Fenwick builds,
+  updates and prefix folds; results are checked before narrowing.
 
 Documented only: op is associative and commutative, identity is its neutral
 element, and inverse is a two-sided group inverse. All calls must be valid;

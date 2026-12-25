@@ -263,13 +263,14 @@ so the argument may alias a summary returned by `fold()` or `at()`.
 
 Asserted (`-DATL_ASSERT`): indices and ranges; `n < 2^32 - 1` and a doubled power-of-two layout that fits `size_t`; the engine's
 laws where they can be observed (a single element never fails, a push never
-fails, a rule never declines a single element); `clamp_add` bounds ordered;
+fails, a rule never declines a single element); `clamp_add` bounds ordered
+(also on empty `apply` ranges);
 `chmin` / `chmax` / `assign` arguments and every element value strictly inside
 `Element`'s range (its two ends are the "no second value" sentinels);
 `max_right` / `min_left`: the start in range and `pred(identity)`;
 `modulo`: `m >= 1` and the range nonnegative; `floor_sqrt`: the range
-nonnegative; `divide`: `d >= 1`; every sum, product and value shift checked for
-overflow using portable range comparisons (free without asserts). Both trees of the
+nonnegative; `divide`: `d >= 1` and range bounds checked even when `d == 1`;
+every sum, product and value shift checked for overflow using portable range comparisons (free without asserts). Both trees of the
 clamp-add algebra share all of these.
 
 Documented only:

@@ -1497,9 +1497,14 @@ namespace atl {
 				init(n, [v = uint32(0)]() mutable { return ready_made_value(v++); }, Path{}, Point{});
 			}
 
-			/** @brief A ready-made set over the vertex values @p values. @complexity O(n) */
+			/**
+			 * @brief A ready-made set over the vertex-node values @p values, on either tier.
+			 * @pre Values obey the set's vertex invariants (distance sets: length zero;
+			 *      diameter values additionally carry their corresponding vertex ids).
+			 * @complexity O(n)
+			 */
 			template<std::ranges::sized_range R>
-				requires top_clusters::is_ready_made<Path> && (!has_edge_values)
+				requires top_clusters::is_ready_made<Path>
 					  && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>> && std::default_initializable<Compress>
 					  && std::default_initializable<Rake> && std::default_initializable<AddVertex>
 					  && std::default_initializable<AddEdge> && std::default_initializable<reverse_slot>
@@ -1740,8 +1745,9 @@ namespace atl {
 			[[nodiscard]] constexpr Value at(uint32 id)
 				requires has_tags
 			{
+				uint32 const x = value_node(id);
 				Value result = pool_.cp(0).value;
-				modify_value(value_node(id), [&result](Value &value) { result = value; });
+				modify_value(x, [&result](Value &value) { result = value; });
 				return result;
 			}
 
@@ -1809,9 +1815,23 @@ namespace atl {
 				update(v, std::forward<Update>(f));
 			}
 
+			/** @brief Vertex tier: `set` on vertex @p v (the spelling the edge tier shares). */
+			template<typename NewValue>
+				requires(!has_edge_values) && std::assignable_from<Value &, NewValue>
+			constexpr void set_vertex(uint32 v, NewValue &&x) {
+				set(v, std::forward<NewValue>(x));
+			}
+
 			/** @brief Vertex tier: `at` on vertex @p v (the spelling the edge tier shares). */
-			[[nodiscard]] constexpr decltype(auto) at_vertex(uint32 v)
-				requires(!has_edge_values)
+			[[nodiscard]] constexpr Value const &at_vertex(uint32 v) const
+				requires(!has_edge_values && !has_tags)
+			{
+				return at(v);
+			}
+
+			/** @copydoc at_vertex */
+			[[nodiscard]] constexpr Value at_vertex(uint32 v)
+				requires(!has_edge_values && has_tags)
 			{
 				return at(v);
 			}
@@ -1967,8 +1987,10 @@ namespace atl {
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && (!has_edge_values)
 			constexpr void assign_parents(Parents const &parents) {
 				atl_assert(is_all_isolated());
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				atl_assert(::atl::detail::has_parent_ids(parents, n_));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				atl_assert(is_parent_forest(p, n_));
 				link_parent_array(p, std::vector<uint32>(n_, 0));
 			}
@@ -1986,8 +2008,10 @@ namespace atl {
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && has_edge_values && std::constructible_from<Value, std::ranges::range_reference_t<Weights>>
 			constexpr void assign_parents(Parents const &parents, Weights &&weights) {
 				atl_assert(is_all_isolated());
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				atl_assert(::atl::detail::has_parent_ids(parents, n_));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				atl_assert(is_parent_forest(p, n_));
 				edges_.reset(edges_.endpoints.size());
 				if (n_ == 0) return;

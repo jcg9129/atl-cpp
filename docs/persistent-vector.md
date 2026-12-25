@@ -92,6 +92,7 @@ repeat a spill.
 
 `ATL_ASSERT` checks indices and ranges, nonempty front/back/pop,
 logical size <= 2^32-1, available 32-bit pool ids, and reserve arithmetic.
+Both fill constructors check the logical size before allocating temporary storage.
 Partial-vector mutations require the latest version. Its signed version stamp
 must remain below 2^31-1 before mutation. `T` is `std::semiregular`. The
 largest radix, 65536, uses every possible 16-bit child index. Wider nodes

@@ -5,6 +5,7 @@
 #include <atl/utils/hash_seed.hpp> // Preserve process seed initialization for vertex-only forest users.
 #include <concepts>
 #include <cstddef>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -34,6 +35,30 @@ namespace atl {
 }
 
 namespace atl::detail {
+	/** @brief Whether an original parent is a vertex, graph::none, or signed -1, before narrowing. */
+	template<typename Parent>
+	[[nodiscard]] constexpr bool is_parent_id(Parent const &parent, std::size_t n) {
+		if constexpr (std::integral<Parent>)
+			return std::cmp_equal(+parent, graph::none) || std::cmp_equal(+parent, -1)
+				|| (std::cmp_greater_equal(+parent, 0) && std::cmp_less(+parent, n));
+		else if constexpr (std::same_as<std::remove_cv_t<Parent>, int128>)
+			return parent == int128(-1) || parent == int128(graph::none) || (parent >= int128(0) && parent < int128(n));
+		else if constexpr (std::same_as<std::remove_cv_t<Parent>, uint128>)
+			return parent == uint128(graph::none) || parent < uint128(n);
+		else if constexpr (std::is_enum_v<Parent>)
+			return ::atl::detail::is_parent_id(static_cast<std::underlying_type_t<Parent>>(parent), n);
+		else
+			return uint32(parent) == graph::none || uint32(parent) < n;
+	}
+
+	/** @brief Check parent integers in their original width (assert-only). */
+	template<typename Parents>
+	[[nodiscard]] constexpr bool has_parent_ids(Parents const &parents, std::size_t n) {
+		for (auto it = std::ranges::begin(parents); it != std::ranges::end(parents); ++it)
+			if (!::atl::detail::is_parent_id(*it, n)) return false;
+		return true;
+	}
+
 	/** @brief The key of the unordered pair {u, v}: (min, max) packed into 64 bits. */
 	[[nodiscard]] constexpr uint64 forest_edge_key(uint32 u, uint32 v) {
 		return u < v ? uint64(u) << 32 | v : uint64(v) << 32 | u;

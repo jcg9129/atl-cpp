@@ -589,8 +589,8 @@ namespace atl {
 			p.reserve(n_);
 			atl::detail::for_each_range(parents, [&](auto const v) {
 				atl_assert(p.size() < n_);
+				atl_assert(detail::is_parent_id(v, n_));
 				uint32 const parent = uint32(v);
-				atl_assert(parent == none || std::cmp_equal(parent, v)); // no truncation into a valid id
 				p.push_back(parent);
 			});
 			atl_assert(detail::is_parent_forest(p, n_));

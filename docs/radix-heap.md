@@ -13,8 +13,9 @@ and movable payloads. Use it when newly inserted keys never precede the last ext
 ## API
 
 `template<detail::radix_key Key, std::movable Value> class radix_heap` lives
-in namespace `atl`. Keys are integral types other than bool, or IEEE binary32
-and binary64 floating types.
+in namespace `atl`. Keys are unqualified integral types other than bool, or
+unqualified IEEE binary32 and binary64 floating types. Const and volatile key
+types are rejected by constraints.
 Aliases are `key_type = Key`, `value_type = Value`, and
 `entry_type = std::pair<Key, Value>`. Values need no comparison operation.
 Signed keys support their entire domain, including negative keys. Floating

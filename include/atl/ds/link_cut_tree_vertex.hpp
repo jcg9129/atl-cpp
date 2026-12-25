@@ -224,6 +224,16 @@ namespace atl {
 					return store.payloads[x];
 			}
 
+			/** @brief Read x's payload in the interleaved or split layout. */
+			constexpr payload const &payload_at(uint32 x) const
+				requires(!is_columnar)
+			{
+				if constexpr (is_interleaved)
+					return store.nodes[x];
+				else
+					return store.payloads[x];
+			}
+
 			/** @brief x's child on @p side (0 left, 1 right), in any layout. */
 			[[nodiscard]] constexpr uint32 child(uint32 x, bool side) const {
 				if constexpr (is_columnar)
@@ -275,6 +285,16 @@ namespace atl {
 			}
 
 			[[nodiscard]] constexpr value_field &value(uint32 x)
+				requires has_value
+			{
+				if constexpr (is_columnar)
+					return store.values[x];
+				else
+					return payload_at(x).value;
+			}
+
+			/** @brief Read x's stored value in any layout. */
+			[[nodiscard]] constexpr value_field const &value(uint32 x) const
 				requires has_value
 			{
 				if constexpr (is_columnar)
@@ -782,8 +802,11 @@ namespace atl {
 			template<typename Parents>
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const>
 			[[nodiscard]] constexpr bool is_forest(Parents const &parents) const {
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				return is_parent_forest(std::vector<uint32>(std::ranges::begin(common), std::ranges::end(common)), n_);
+				if (!::atl::detail::has_parent_ids(parents, n_)) return false;
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
+				return is_parent_forest(p, n_);
 			}
 
 			/** @brief No vertex has an edge (assert-only, O(n)). */
@@ -852,8 +875,9 @@ namespace atl {
 			template<typename Parents>
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && has_subtree
 			constexpr void fold_virtual_children(Parents const &parents) {
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				std::vector<uint32> pending(n_, 0), ready;
 				ready.reserve(n_);
 				for (uint32 v = 0; v < n_; ++v)
@@ -1279,7 +1303,7 @@ namespace atl {
 			 *        O(1) without tags; with tags, by value after settling the tags
 			 *        above it (amortized O(log n)).
 			 */
-			[[nodiscard]] constexpr value_type const &at(uint32 id)
+			[[nodiscard]] constexpr value_type const &at(uint32 id) const
 				requires(has_value && !has_tags)
 			{
 				return s_.value(value_node(id));

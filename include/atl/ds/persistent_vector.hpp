@@ -24,6 +24,12 @@ namespace atl {
 	namespace detail {
 		struct persistent_vector_test_access;
 
+		/** @brief Validate a logical vector size before allocating fill storage. */
+		constexpr std::size_t checked_persistent_vector_size(std::size_t n) {
+			atl_assert(n <= (std::numeric_limits<uint32>::max)());
+			return n;
+		}
+
 		/** @brief Shift for a 64-bit radix digit. Mask even in unchecked builds. */
 		template<std::size_t Radix>
 		constexpr std::size_t vector_shift(std::size_t level) {
@@ -1529,7 +1535,7 @@ namespace atl {
 		 * @brief A vector of `n` copies of `value`.
 		 * @complexity O(n)
 		 */
-		explicit persistent_vector(std::size_t n, T value = T{}) : persistent_vector(std::vector<T>(n, std::move(value))) {}
+		explicit persistent_vector(std::size_t n, T value = T{}) : persistent_vector(std::vector<T>(detail::checked_persistent_vector_size(n), std::move(value))) {}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
 		std::size_t size() const noexcept { return pool_ ? handle_.size : 0; }
@@ -1904,7 +1910,7 @@ namespace atl {
 		 * @complexity O(n)
 		 */
 		explicit semi_persistent_vector(std::size_t n, T value = T{})
-			: semi_persistent_vector(std::vector<T>(n, std::move(value))) {}
+			: semi_persistent_vector(std::vector<T>(detail::checked_persistent_vector_size(n), std::move(value))) {}
 
 		/** @brief Number of elements in this version. @complexity O(1) */
 		std::size_t size() const noexcept { return pool_ ? handle_.size : 0; }

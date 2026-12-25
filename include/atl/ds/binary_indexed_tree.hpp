@@ -135,6 +135,7 @@ namespace atl {
 	 * [Fenwick tree algorithms](https://cp-algorithms.com/data_structures/fenwick.html)
 	 */
 	template<std::copyable T, std::size_t Dim = 1, binary_operation<T> Op = std::plus<>>
+		requires(Dim > 0)
 	class binary_indexed_tree {
 		std::array<std::size_t, Dim> sizes_;
 		std::array<std::size_t, Dim> strides_{};
@@ -417,7 +418,7 @@ namespace atl {
 	 *     auto prod = make_binary_indexed_tree<std::multiplies<>>(1, n);  // 1D product
 	 */
 	template<typename Op = std::plus<>, std::copyable T, integral... Sizes>
-		requires binary_operation<Op, T>
+		requires binary_operation<Op, T> && (sizeof...(Sizes) > 0)
 	constexpr auto make_binary_indexed_tree(T identity, Sizes... sizes) {
 		return binary_indexed_tree<T, sizeof...(Sizes), Op>(
 			std::array<std::size_t, sizeof...(Sizes)>{detail::checked_extent(sizes)...}, std::move(identity));
