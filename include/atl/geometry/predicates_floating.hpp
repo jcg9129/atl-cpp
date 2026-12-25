@@ -93,11 +93,12 @@ namespace atl::geometry::detail {
 			err = rounded_binary64(rounded_binary64(a - av) + rounded_binary64(b - bv));
 			return s;
 		};
-		if !consteval {
+		if consteval {
+			return body();
+		} else {
 			[[maybe_unused]] binary64_rounding_scope const scope;
 			return body();
 		}
-		return body();
 	}
 
 	/** @brief Exact error of the already computed difference `s = fl(a - b)`. */
@@ -107,11 +108,12 @@ namespace atl::geometry::detail {
 			float64 const av = rounded_binary64(s + bv);
 			return rounded_binary64(rounded_binary64(a - av) + rounded_binary64(bv - b));
 		};
-		if !consteval {
+		if consteval {
+			return body();
+		} else {
 			[[maybe_unused]] binary64_rounding_scope const scope;
 			return body();
 		}
-		return body();
 	}
 
 	/** @brief Exact difference: returns `fl(a - b)` and stores its rounding error in @p err. */
@@ -121,11 +123,12 @@ namespace atl::geometry::detail {
 			err = two_diff_tail(a, b, s);
 			return s;
 		};
-		if !consteval {
+		if consteval {
+			return body();
+		} else {
 			[[maybe_unused]] binary64_rounding_scope const scope;
 			return body();
 		}
-		return body();
 	}
 
 	/**
@@ -219,11 +222,12 @@ namespace atl::geometry::detail {
 			err = rounded_binary64(b - rounded_binary64(s - a));
 			return s;
 		};
-		if !consteval {
+		if consteval {
+			return body();
+		} else {
 			[[maybe_unused]] binary64_rounding_scope const scope;
 			return body();
 		}
-		return body();
 	}
 
 	/**
