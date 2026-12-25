@@ -135,7 +135,10 @@ independent points), `sign(v) -> int` for both `product_t<T>` and
    structure.
 
 On targets with `FLT_EVAL_METHOD != 0`, runtime error-free transforms force
-binary64 rounding through a store barrier. Constant evaluation keeps the plain
+binary64 rounding through a store barrier. On 32-bit x86 with x87 arithmetic
+(GCC and Clang) a store alone would round twice, so each transform also switches
+x87 precision control to 53 bits for its few operations and restores it, and the
+exact product uses the Dekker split instead of the library `fma`. Constant evaluation keeps the plain
 arithmetic path; other targets need no barrier. Round-to-nearest and no unsafe
 floating reassociation remain required.
 
