@@ -803,8 +803,10 @@ namespace atl {
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const>
 			[[nodiscard]] constexpr bool is_forest(Parents const &parents) const {
 				if (!::atl::detail::has_parent_ids(parents, n_)) return false;
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				return is_parent_forest(std::vector<uint32>(std::ranges::begin(common), std::ranges::end(common)), n_);
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
+				return is_parent_forest(p, n_);
 			}
 
 			/** @brief No vertex has an edge (assert-only, O(n)). */
@@ -873,8 +875,9 @@ namespace atl {
 			template<typename Parents>
 				requires std::ranges::forward_range<Parents const> && graph::vertex_range<Parents const> && has_subtree
 			constexpr void fold_virtual_children(Parents const &parents) {
-				auto common = std::views::common(std::ranges::ref_view{parents});
-				std::vector<uint32> p(std::ranges::begin(common), std::ranges::end(common));
+				std::vector<uint32> p;
+				p.reserve(n_);
+				::atl::detail::for_each_range(parents, [&p](auto const v) { p.push_back(static_cast<uint32>(v)); });
 				std::vector<uint32> pending(n_, 0), ready;
 				ready.reserve(n_);
 				for (uint32 v = 0; v < n_; ++v)
