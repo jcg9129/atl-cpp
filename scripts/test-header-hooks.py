@@ -135,7 +135,8 @@ def main():
             )
             if core == 'point_location_integral':
                 sources += ((core_include + '#include <atl/geometry/segment_intersections_floating.hpp>\n' + floating, False),)
-            diagnostic = 'point_location' if core == 'point_location_integral' else 'segment_intersections'
+            diagnostic = ('point_location' if core == 'point_location_integral' else
+                          full if core == 'convex_polygon_operations_core' else 'segment_intersections')
             for index, (body, succeeds) in enumerate(sources):
                 source = scratch / f'{core}-{index}.cpp'
                 source.write_text('#include <array>\n' + body)
