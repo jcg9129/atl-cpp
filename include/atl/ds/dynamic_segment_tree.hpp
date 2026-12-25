@@ -29,8 +29,10 @@ namespace atl {
 	 * *pending* node storing `(pos, value)` — the path below materializes only
 	 * when a second position lands in the subtree, i.e. down to where the two
 	 * diverge. Scattered updates avoid materializing most unary paths. A mutation
-	 * still takes O(log n) time and new nodes in the worst case; clustered
+	 * takes amortized O(log n) time and O(log n) new nodes in the worst case; clustered
 	 * positions can require long chains of unary internal nodes.
+	 *
+	 * Pool growth can additionally relocate O(P) constructed nodes in one call.
 	 *
 	 * Same monoid vocabulary as @ref atl::segment_tree. Reads (`fold`,
 	 * `at`) never allocate.
@@ -235,7 +237,7 @@ namespace atl {
 
 		/**
 		 * @brief Assign @p x to element @p i. @pre `i < size()`
-		 * @complexity O(log n) time and new nodes in the worst case
+		 * @complexity Amortized O(log n) time; O(log n) new nodes worst case. Pool growth also relocates O(P) nodes.
 		 */
 		constexpr void set(std::size_t i, T x) {
 			atl_assert(i < n_);
@@ -244,7 +246,8 @@ namespace atl {
 
 		/**
 		 * @brief Replace element @p i with `f(current)` — one descent; an untouched
-		 * position reads as `identity`. The callable runs exactly once. @pre `i < size()` @complexity O(log n)
+		 * position reads as `identity`. The callable runs exactly once. @pre `i < size()`
+		 * @complexity Amortized O(log n); pool growth also relocates O(P) nodes.
 		 */
 		template<update_function<T> Update>
 		constexpr void update(std::size_t i, Update &&f) {

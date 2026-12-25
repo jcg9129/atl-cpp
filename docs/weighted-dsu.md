@@ -109,6 +109,13 @@ or O(log(n + 1)) worst-case group operations without it. Rollback `undo` takes O
 potential assignments; `rollback(t)` undoes `time() − t` merges. Costs of user-supplied
 group operations, copies and assignments multiply these bounds.
 
+Rollback construction reserves all history entries. Copies need not preserve
+that capacity. A union after copying has amortized O(log(n + 1)) time for
+constant-cost group operations, with O(n) extra record moves on history growth;
+the sequence accounting includes the copy cost. The worst-case number of group
+operations above is unchanged. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 ## Preconditions
 
 Asserted under `ATL_ASSERT`: `n <= INT32_MAX`; all indices are less than `elements()`;

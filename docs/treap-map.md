@@ -73,15 +73,30 @@ are runtime-only because their ownership uses `std::shared_ptr`.
 
 ## Complexity
 
-Single-key operations, range folds and split take expected O(log n).
+Single-key operations, range folds and split take expected O(log n) under the
+priority assumptions below. Allocating operations amortize pool growth.
 Whole-tree folds, size, emptiness and sibling take O(1); range erasure and
-visitation add O(number of selected keys). Full visitation, copying, clearing,
-destruction and sorted construction take O(n). Move construction takes O(1);
+visitation add O(number of selected keys). Copying and sorted construction
+take amortized O(n); clearing and full visitation take O(n).
+Destruction recycles O(n) live nodes. Move construction takes O(1);
 move assignment first recycles the destination. A growing reserve takes O(pool
 size). Memory is O(allocated pool slots), including recycled slots and nodes
 owned by related handles. Costs assume constant-time payload operations.
 
-Union takes expected O(m log(1 + n/m)), for m <= n, including duplicate removal. Random-priority bounds assume unbiased priorities and inputs independent of the seed; worst-case depth and operation cost can be linear.
+With independent unbiased priorities, union takes expected O(m log(1 + n/m)),
+for m <= n. On a duplicate key, union keeps the larger of the two priorities
+(whichever value wins), so a key merged k times holds the best of k draws.
+Depth is then bounded as in a treap of every element merged in, duplicates
+included: expected O(log N) for N such elements, not O(log n) in the distinct
+keys. Priorities are 32-bit, so ties add an O(N / 2^32) term that matters
+only past billions of merged elements. Inputs must not depend on the seed;
+worst-case depth is linear.
+
+Copying takes amortized O(n) across the shared pool; insertion takes expected
+amortized O(log n) when the priority hypothesis holds. A call growing the pool
+also relocates O(P) slots. Destruction or assignment releasing its last owner
+adds O(P), even for an empty handle. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 ## Preconditions
 

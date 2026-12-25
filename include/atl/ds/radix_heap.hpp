@@ -32,7 +32,9 @@ namespace atl {
 	 * Floating keys must not be NaN; signed zeros compare equal.
 	 * @tparam Value Movable payload; no ordering of values is required.
 	 * @pre Every pushed key is at least the last popped key (asserted).
-	 * @complexity Push O(1) amortized; pop O(b) amortized, b the key bit width.
+	 * @complexity For p pushes, O(pb) total redistribution work, b the key bit width,
+	 * even for prefixes leaving entries queued. Push insertion work is O(1) amortized.
+	 * Charging O(b) per pop assumes a sequence that drains the queue.
 	 * Retained bucket capacities use O((p + 1) b) storage for p pushes since construction.
 	 */
 	template<detail::radix_key Key, std::movable Value>
@@ -135,7 +137,7 @@ namespace atl {
 			return i == 0 ? buckets_[0].back() : buckets_[i][minimum(i)];
 		}
 
-		/** @brief Remove and return a minimum key and payload. @pre Nonempty (asserted). @complexity O(b) amortized. */
+		/** @brief Remove and return a minimum key and payload. @pre Nonempty (asserted). @complexity O(b) amortized for draining sequences; otherwise see the aggregate class bound. */
 		constexpr entry_type pop() {
 			atl_assert(!empty());
 			if (buckets_[0].empty()) {
@@ -168,7 +170,8 @@ namespace atl {
 
 		/** @brief Discard rejected entries and extract the next accepted minimum, or nullopt.
 		 * Discarded bucket minima may advance the insertion bound as extraction does.
-		 * @complexity O(b) amortized per removed entry plus predicate calls.
+		 * @complexity O(pb) aggregate redistribution for p pushes, plus predicate calls;
+		 * predicates may also run on retained entries.
 		 */
 		template<typename Predicate>
 			requires std::predicate<Predicate &, entry_type const &>

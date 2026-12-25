@@ -57,7 +57,8 @@ namespace atl {
 	 *         `insert(slope, intercept)` shorthands and an exact overflow
 	 *         check. The value type is what `f(x)` returns.
 	 * @pre any two inserted functions cross at most once over the domain:
-	 *      `f(x)` better than `g(x)` on a prefix or a suffix of the points
+	 *      `f(x)` better than `g(x)` on a prefix or a suffix of the points, so a
+	 *      touching function that wins on both sides of the contact point is excluded
 	 *      (not checkable; documented, as for every non-line family). Every
 	 *      evaluation `f(x)` at a covered domain point is valid, including all intermediates (for a line
 	 *      over integers this is asserted at insertion).

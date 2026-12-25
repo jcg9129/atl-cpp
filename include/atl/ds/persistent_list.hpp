@@ -28,6 +28,11 @@ namespace atl {
 		 * in two `persistent_arena` "arenas" and are referenced by id; id 0 is
 		 * the null sentinel.
 		 *
+		 * Allocating time bounds amortize arena growth across all versions. A call
+		 * growing capacity can also relocate O(P) constructed slots, including old
+		 * history. New-node counts remain structural bounds. Final-owner release
+		 * destroys all retained slots, with O(P) additional cleanup.
+		 *
 		 * @tparam T The element type.
 		 */
 		template<std::semiregular T>
@@ -175,6 +180,11 @@ namespace atl {
 	 * per push, so it is far lighter and faster than a trie for growth while
 	 * keeping every version — an efficient persistent stack / deque-front, at the
 	 * cost of slower random indexing.
+	 *
+	 * Allocating time bounds amortize arena growth across all versions. A call
+	 * growing capacity can also relocate O(P) constructed slots, including old
+	 * history. New-node counts remain structural bounds. Final-owner release
+	 * destroys all retained slots, with O(P) additional cleanup.
 	 *
 	 * @tparam T The element type.
 	 *

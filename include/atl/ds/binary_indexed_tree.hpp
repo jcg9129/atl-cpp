@@ -128,7 +128,8 @@ namespace atl {
 	 *      of extents and every row-major stride fit size_t (asserted).
 	 *      An update index is less than its extent; a prefix endpoint is at most
 	 *      its extent. Index conversion to size_t must be exact (asserted).
-	 * @complexity Storage O(product of extents); build O(Dim * product of extents).
+	 * @complexity Storage O(Dim + total), total the product of extents.
+	 * Build O(Dim * (1 + total)), plus intermediate range visits for nested inputs.
 	 *
 	 * [Fenwick tree](https://en.wikipedia.org/wiki/Fenwick_tree)
 	 * [Fenwick tree algorithms](https://cp-algorithms.com/data_structures/fenwick.html)
@@ -278,7 +279,9 @@ namespace atl {
 		 *        `vector<vector<T>>` for `Dim == 2`. The dimension must match the
 		 *        range's nesting depth; the extents are read from the range (which
 		 *        must be rectangular). Layers above the scalar range must be forward ranges,
-		 *        including through const access, for shape discovery. @complexity O(Dim * total).
+		 *        including through const access, for shape discovery.
+		 * @complexity O(Dim * (1 + total) + I), where I counts intermediate range
+		 * elements, including empty rows, with or without assertions.
 		 */
 		template<std::ranges::sized_range Range>
 			requires(detail::range_rank_v<Range> == Dim
@@ -297,7 +300,7 @@ namespace atl {
 
 		/**
 		 * @brief Build from initial cell values already laid out flat and row-major
-		 *        (size == product of `sizes`), in O(Dim * total). Prefer the nested-range
+		 *        (size == product of `sizes`), in O(Dim * (1 + total)). Prefer the nested-range
 		 *        constructor unless the data is already flat (e.g. mdspan-backed).
 		 */
 		template<std::ranges::sized_range Range>

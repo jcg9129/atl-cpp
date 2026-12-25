@@ -23,7 +23,7 @@ namespace atl::detail {
 		std::vector<std::pair<uint32, uint32>> endpoints;
 		std::vector<uint32> free_ids;
 
-		/** @brief @p slots free ids, no edges. @complexity O(slots) */
+		/** @brief @p slots free ids, no edges. @complexity O(previous table capacity + slots), including retained occupancy reset. */
 		constexpr void reset(std::size_t slots) {
 			atl_assert(slots < graph::none); // ids are 32-bit with none reserved
 			ids.reset_entries();
@@ -43,7 +43,9 @@ namespace atl::detail {
 			return e;
 		}
 
-		/** @brief Forget the live edge @p e; its id becomes free. */
+		/** @brief Forget the live edge @p e; its id becomes free.
+		 * @complexity Expected O(1) hash erasure for seed-independent inputs,
+		 * plus amortized O(1) free-list append; copying can lose spare capacity. */
 		constexpr void release(uint32 e) {
 			auto const [a, b] = endpoints[e];
 			ids.erase_entry(forest_edge_key(a, b));

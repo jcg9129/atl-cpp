@@ -45,6 +45,17 @@ can be rebuilt by assigning a constructed version. Their version-returning `&&`
 overloads instead move the pool to the result; the consumed object has no
 configuration and may only be destroyed or assigned to.
 
+## Storage and allocation costs
+
+Time bounds for vector pools and arenas amortize growth unless stated otherwise.
+With P constructed slots, one growing call can relocate O(P) slots, including
+siblings and discarded history. Recycling and clearing can retain capacity.
+Copies need not retain spare capacity; a later history or free-list append may
+reallocate. Amortized sequences include construction or copying. Releasing the
+last shared owner destroys all P slots, even for an empty handle; assignment
+can have the same cost. Multiply slot counts by payload transfer and destruction
+costs. Reservation pays relocation up front and retains its capacity.
+
 ## Interface shape
 
 - Algorithms are free functions returning result structs

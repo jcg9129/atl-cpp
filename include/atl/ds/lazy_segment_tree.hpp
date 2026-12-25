@@ -28,7 +28,8 @@ namespace atl {
 	 *    folds the same as on elements. When a tag's effect depends on the segment
 	 *    width (e.g. add-to-sum), carry the width inside `Value` (see the docs).
 	 *    Mapping satisfies
-	 *    `mapping(compose(f, g), x) == mapping(f, mapping(g, x))`.
+	 *    `mapping(compose(f, g), x) == mapping(f, mapping(g, x))` and
+	 *    `mapping(tag_identity, x) == x`.
 	 *    It need not preserve the element identity: valid updates never tag padding.
 	 *
 	 * Iterative implementation over the shared `detail::segment_tree_base`.

@@ -62,7 +62,7 @@ operations. Persistence is inherited from `Backing`.
 | `front()` → `T const&` | the front element (precond: non-empty) | O(log capacity) |
 | `back()` → `T const&` | the back element (precond: non-empty) | O(log capacity) |
 | `operator[](std::size_t i)` → `T const&` | element `i`, 0 being the front (precond: `i < size()`) | O(log capacity) |
-| `reserve(std::size_t pushes)` | pre-grow the backing's arena for that many further pushes (when `Backing` has `reserve`) | O(pushes) |
+| `reserve(std::size_t pushes)` | forward `pushes` to the backing's `reserve`, when present; see its units below | backing's reservation cost |
 | `push_back(T value)` → `persistent_deque` | a new version with `value` at the back (precond: `size() < capacity()`) | O(log capacity) |
 | `push_front(T value)` → `persistent_deque` | a new version with `value` at the front (precond: `size() < capacity()`) | O(log capacity) |
 | `emplace_back(Args&&... args)` → `persistent_deque` | `push_back` of an element built in place from `args` (precond: `size() < capacity()`) | O(log capacity) |
@@ -84,11 +84,21 @@ are not transactional if allocation, element operations or callables throw.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 Queue push/pop/back take O(1); front takes O(min(size, log pushes)), where pushes
 counts all values pushed on the lineage. Deque reads and pushes cost the backing's
 indexed access/set (O(log capacity) for persistent_array); pops cost O(1).
 Storage is all backing nodes allocated across versions. A queue retains popped
 values, and a deque pop changes only indices, retaining its backing values.
+
+Deque `reserve(pushes)` guarantees that many additional point updates only
+when the backing's `reserve` has that semantic contract. The default array
+does; its call is O(1) with sufficient capacity and otherwise linear in
+relocated node storage. A `persistent_list` backing reserves front pushes,
+not point updates, so forwarding this call does not guarantee room for the
+deque's push burst. A callable `reserve` alone does not establish its units.
 
 ## Preconditions
 

@@ -27,7 +27,7 @@ namespace atl::detail {
 
 namespace atl {
 	/**
-	 * @brief Fully persistent sequence with worst-case O(log n) edits.
+	 * @brief Fully persistent sequence with O(log n) structural work per edit; arena growth is amortized.
 	 *
 	 * The path-copying counterpart of @ref atl::treap_sequence. All tiers use
 	 * deterministic AVL joins and splits. Mutators return new roots in a
@@ -42,6 +42,11 @@ namespace atl {
 	 * @note Constructor algebra arguments are non-deduced; const-qualified callable
 	 *       types accept ordinary callable arguments. Defaulted template parameters
 	 *       keep disabled tiers from declaring void parameters.
+	 *
+	 * Allocating time bounds amortize arena growth across all versions. A call
+	 * growing capacity can also relocate O(P) constructed slots, including old
+	 * history. New-node counts remain structural bounds. Final-owner release
+	 * destroys all retained slots, with O(P) additional cleanup.
 	 *
 	 * @tparam T       The element type.
 	 * @tparam Op      Optional element fold.
@@ -733,7 +738,7 @@ namespace atl {
 		 * @brief The version with @p x inserted before position @p i.
 		 * @pre `i <= size()`, and `size()` is not saturated (positions are
 		 *      exact only below 2^32 - 1)
-		 * @complexity O(log n) time and new nodes
+		 * @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		[[nodiscard]] persistent_sequence insert(std::size_t i, T x) const & {
 			persistent_sequence out(pool_, root_);

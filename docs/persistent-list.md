@@ -42,6 +42,9 @@ are not transactional if allocation, element operations or callables throw.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 End operations make O(1) new nodes; indexing and set take O(log n). Build and full traversal take O(n). Arena memory is the total allocated by every version.
 
 ## Preconditions

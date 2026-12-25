@@ -54,7 +54,7 @@ operation arguments are available with explicitly specified types.
 | member | meaning | time (expected) |
 |---|---|---|
 | `link(u, v)` | add edge u - v | O(log n) + expected O(1) |
-| `cut(u, v)` | remove edge u - v (either orientation) | O(log n) + expected O(1) |
+| `cut(u, v)` | remove edge u - v (either orientation) | amortized O(log n) + expected O(1) after copying |
 | `connected(u, v)` | same tree? | O(log n) |
 | `component_size(v)` | vertices in v's tree | O(log n) |
 | `component_fold(v)` | fold of every value in v's tree | O(log n) |
@@ -77,6 +77,11 @@ value, its subtree fold and the pending tag, and a 4-byte parent link per
 node in an array of its own. The bounds are expected over the treap
 priorities, drawn from a per-process seed (`atl::hash`'s), so an adversary
 has no public priority seed to target; these are probabilistic, not worst-case bounds.
+
+Copying need not preserve free-ID capacity. A subsequent cut can move O(n)
+free IDs on growth; cuts after copying have expected amortized O(log n) time.
+The structural treap bound remains expected O(log n). See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 Non-void `Value` and `Tag` types must satisfy `std::default_initializable`.
 Parent-array overloads require `std::ranges::forward_range<Parents const> &&
@@ -223,9 +228,10 @@ aggregate (the [`treap_sequence`](treap-sequence.md) scheme); `push`
 settles them one level and skips an identity tag when `Tag` is comparable.
 There is no reversal: rotations of a cyclic tour need none.
 
-**Edge lookup and constexpr.** A `flat_hash_map` from the sorted endpoint
-pair (packed into 64 bits) to the edge id, with the seeded `atl::hash` at run
-time and an unseeded mix in constant evaluation; edge ids come from a LIFO
+**Edge lookup and constexpr.** A `detail::edge_id_table` maps the sorted endpoint
+pair (packed into 64 bits) to the edge id, using linear probing and
+backward-shift deletion, with a seeded mix at runtime and a fixed mix in
+constant evaluation; edge ids come from a LIFO
 free list. Priorities come from splitmix64 of the node id and the
 per-process seed (a fixed seed in constant evaluation). The whole class is
 `constexpr` (proofs in tests/ds/constexpr_checks.cpp).

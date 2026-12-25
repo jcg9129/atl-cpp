@@ -46,7 +46,9 @@ no function covers has no value, and no infinity is ever stored.
 
 **Any family that crosses at most once.** The algorithm needs only one
 property: for any two members `f`, `g`, the points where `f` beats `g` form a
-prefix or a suffix of the domain, so the two cross at most once. `Function`
+prefix or a suffix of the domain, so the two cross at most once. A function
+that touches another and wins on both sides of the contact point, such as
+`-(x - 2)^2` against `0`, breaks this and can give wrong answers. `Function`
 is any [`envelope_function`](../include/atl/ds/linear_function.hpp): a
 semiregular callable, `f(x)` at a `Coordinate`, whose result `Compare`
 orders. The value type is what `f(x)` returns. Insert members with
@@ -84,9 +86,18 @@ for `int128` lines (read off the node struct and confirmed with `sizeof` on
 the two instantiations on that ABI: a line, 16 / 32 bytes, the child ids and the kind,
 and for `int128` a separate 16-byte bound, since a 64-bit bound is packed
 into the unused child fields of a clipped leaf). A whole-domain insertion
-creates at most two nodes, a segment about `2 log W` (one boundary path per
-end, stopping at the first missing node), so budget `2 * segments * log2(W)`
-nodes at most, and the nodes stay fewer than `2^32 - 1` (asserted).
+creates at most two nodes. A segment creates O(1 + log W) nodes, including
+clipped-path expansion. `2 log W` is only an approximate planning figure,
+not a guaranteed per-insertion or total capacity bound. For W >= 1, let
+H = ceil(log2 W). A conservative bound is 8H + 2 new nodes per segment.
+There are at most 2H partial nodes, each creating at most two nodes, and at
+most 2H + 1 fully covered stopping nodes, each creating at most two through
+line insertion. This also covers width one. Budget the current `node_count()`
+plus this bound for each planned segment and two for each whole-domain
+insertion, with checked arithmetic. The nodes stay
+fewer than `2^32 - 1` (asserted). Insertion time amortizes pool growth: a call
+can additionally relocate O(P) entries. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 ## Preconditions
 

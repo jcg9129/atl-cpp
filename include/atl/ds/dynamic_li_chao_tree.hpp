@@ -47,8 +47,11 @@ namespace atl {
 	 * its covered part. The race measured int64 lines on random traffic only.
 	 *
 	 * Memory on the measured x86-64 ABI: a node is 32 bytes for `int64` lines and 64 bytes for `int128`
-	 * lines; a segment insertion adds about `2 log W` nodes (a whole-domain
-	 * one at most two).
+	 * lines. With H = ceil(log2 W), a segment insertion creates at most
+	 * 8H + 2 nodes (a whole-domain insertion at most two). The approximate
+	 * `2 log W` planning figure is not a guaranteed bound.
+	 * Insertion time amortizes pool growth; one call can additionally relocate
+	 * O(P) constructed nodes. New-node counts exclude that relocation.
 	 *
 	 * @tparam Coordinate A signed or unsigned integer type for the domain
 	 *         (`int64`, `int128`).
@@ -58,7 +61,9 @@ namespace atl {
 	 *         `linear_function<Coordinate>` by default, which also gets the
 	 *         `insert(slope, intercept)` shorthands and an exact overflow
 	 *         check.
-	 * @pre any two inserted functions cross at most once over the domain
+	 * @pre any two inserted functions cross at most once over the domain:
+	 *      `f(x)` better than `g(x)` on a prefix or a suffix of the points, so a
+	 *      touching function that wins on both sides of the contact point is excluded
 	 *      (not checkable; documented); every evaluation at a covered point
 	 *      is valid, including intermediates (asserted at insertion for integer lines).
 	 *      Comparisons must remain ordered; floating evaluations must be finite.
@@ -133,7 +138,7 @@ namespace atl {
 		/**
 		 * @brief Add `f` over the whole domain.
 		 * @param f Function whose evaluations satisfy the class preconditions.
-		 * @complexity O(log W), at most two new nodes
+		 * @complexity Amortized O(1 + log W) time, at most two new nodes; O(P) extra on pool growth.
 		 */
 		constexpr void insert(Function f) {
 			if (is_empty_) return;
@@ -148,7 +153,7 @@ namespace atl {
 		 * @param f Function to add.
 		 * @param l Inclusive segment bound.
 		 * @param r Exclusive segment bound.
-		 * @complexity O(log^2 W), O(log W) new nodes
+		 * @complexity Amortized O((1 + log W)^2) time; at most 8 ceil(log2 W) + 2 new nodes; O(P) extra on pool growth.
 		 */
 		constexpr void insert(Function const &f, Coordinate l, Coordinate r) {
 			if (is_empty_ || !(l < r)) return;
@@ -163,7 +168,7 @@ namespace atl {
 		/**
 		 * @brief Add the line `slope * x + intercept` over the whole domain.
 		 * @pre its product and sum at every domain point fit (asserted at the two ends)
-		 * @complexity O(log W), at most two new nodes
+		 * @complexity Amortized O(1 + log W) time, at most two new nodes; O(P) extra on pool growth.
 		 */
 		constexpr void insert(Coordinate slope, Coordinate intercept)
 			requires detail::is_linear_function_of<Function, Coordinate>
@@ -173,7 +178,7 @@ namespace atl {
 
 		/**
 		 * @brief Add the line `slope * x + intercept` on `l <= x < r` only.
-		 * @complexity O(log^2 W), O(log W) new nodes
+		 * @complexity Amortized O((1 + log W)^2) time; at most 8 ceil(log2 W) + 2 new nodes; O(P) extra on pool growth.
 		 */
 		constexpr void insert(Coordinate slope, Coordinate intercept, Coordinate l, Coordinate r)
 			requires detail::is_linear_function_of<Function, Coordinate>

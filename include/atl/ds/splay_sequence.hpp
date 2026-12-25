@@ -672,7 +672,7 @@ namespace atl {
 				return Engine::build_balanced(*pool_, ids);
 			}
 
-			/** @brief A balanced copy of @p o's tree in this pool, tags settled. @complexity O(n) */
+			/** @brief A balanced copy of @p o's tree in this pool, tags settled. @complexity Amortized O(n), plus O(P) on growth */
 			uint32 clone_from(splay_sequence_impl const &o) {
 				// Snapshot logical values before allocating in the shared pool: visits
 				// can keep references into storage which make() may relocate.
@@ -774,13 +774,13 @@ namespace atl {
 				root_ = build_tree<R>(values);
 			}
 
-			/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity Amortized O(source size), plus O(P) on shared-pool growth @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl(splay_sequence_impl const &o) : pool_(o.pool_), root_(o.pool_ ? clone_from(o) : 0) {}
 
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl(splay_sequence_impl &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
-			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity Amortized O(destination size + source size), plus O(P) on pool growth or last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl &operator=(splay_sequence_impl const &o) {
 				if (this != std::addressof(o)) {
 					splay_sequence_impl copy(o);
@@ -790,7 +790,7 @@ namespace atl {
 				return *this;
 			}
 
-			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size), plus O(P) on last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 			splay_sequence_impl &operator=(splay_sequence_impl &&o) noexcept {
 				if (this != std::addressof(o)) {
 					if (pool_) pool_->recycle(root_);
@@ -803,7 +803,7 @@ namespace atl {
 				return *this;
 			}
 
-			/** @brief Recycle this handle's nodes into the shared pool. @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Recycle this handle's nodes into the shared pool. @complexity O(n), plus O(P) for the last owner. @note Not constexpr (uses a shared_ptr node pool). */
 			~splay_sequence_impl() {
 				if (pool_) pool_->recycle(root_);
 			}
@@ -1136,6 +1136,10 @@ namespace atl {
 	 * @note Constructor algebra arguments are non-deduced; const-qualified callable
 	 *       types accept ordinary callable arguments. Defaulted template parameters
 	 *       keep disabled tiers from declaring void parameters.
+	 *
+	 * Allocating time bounds amortize shared-pool growth: one growing call can
+	 * also relocate O(P) constructed slots, including siblings and recycled slots.
+	 * Releasing the last owner, including through assignment, adds O(P) cleanup.
 	 *
 	 * @tparam T            The element type.
 	 * @tparam Op           Optional element fold: any `op(T, T)` convertible to `T`.

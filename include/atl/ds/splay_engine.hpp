@@ -269,7 +269,8 @@ namespace atl {
 			/**
 			 * @brief Join two trees, every element of @p a before every element
 			 *        of @p b; either may be 0. Splays a's last node to the root
-			 *        and hangs @p b to its right.
+			 *        and hangs @p b to its right when both are nonempty. An empty operand
+			 *        returns the other tree unchanged.
 			 * @pre `a` and `b` are roots of different trees
 			 * @complexity amortized O(log n)
 			 */
@@ -472,7 +473,7 @@ namespace atl {
 			static constexpr uint32 build_balanced(Store &s, R const &ids) {
 				std::size_t const count = std::ranges::size(ids);
 				if (count == 0) return 0;
-				atl_assert(count < (std::numeric_limits<uint32>::max)());
+				atl_assert(count <= (std::numeric_limits<uint32>::max)());
 
 				/** @brief A pending half-open id range [lo, hi) and where its middle node hangs. */
 				struct range {
@@ -595,7 +596,8 @@ namespace atl {
 			/** @brief Append a detached node (size 1 when sized) and return its id. */
 			constexpr uint32 add_node() {
 				if (links.empty()) links.emplace_back();
-				atl_assert(links.size() < (std::numeric_limits<uint32>::max)()); // ids are 32-bit
+				atl_assert(links.size() <= (std::numeric_limits<uint32>::max)()); // The new id is the old size.
+				atl_assert(links.size() < (std::numeric_limits<std::size_t>::max)());
 				link &l = links.emplace_back();
 				if constexpr (IsSized) l.size = 1;
 				return uint32(links.size() - 1);
@@ -606,7 +608,8 @@ namespace atl {
 
 			/** @brief Room for @p nodes nodes besides the sentinel. */
 			constexpr void reserve(std::size_t nodes) {
-				atl_assert(nodes < (std::numeric_limits<uint32>::max)() && nodes < (std::numeric_limits<std::size_t>::max)());
+				atl_assert(nodes <= (std::numeric_limits<uint32>::max)());
+				atl_assert(nodes < (std::numeric_limits<std::size_t>::max)());
 				links.reserve(nodes + 1);
 			}
 		};

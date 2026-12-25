@@ -39,6 +39,10 @@ namespace atl {
 	 * `operator==` when possible — identity tags are then skipped when
 	 * settling, saving both `mapping` calls and child materializations.
 	 *
+	 * Mapping must also satisfy `mapping(tag_identity, x) == x`.
+	 * Mutation time amortizes pool growth; a growing call can additionally relocate
+	 * O(P) constructed nodes. New-node counts remain worst-case structural bounds.
+	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
 	 * @tparam Op      Element fold: any `op(Value, Value)` convertible to `Value`.
@@ -276,7 +280,7 @@ namespace atl {
 
 		/**
 		 * @brief Apply tag @p f to every element of `[l, r)`.
-		 * @pre `l <= r <= size()` @complexity O(log n) time and new nodes
+		 * @pre `l <= r <= size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case; O(P) extra relocation on pool growth.
 		 */
 		constexpr void apply(std::size_t l, std::size_t r, Tag const f) {
 			atl_assert(l <= r && r <= n_);
@@ -284,7 +288,7 @@ namespace atl {
 			apply_rec(root_, 0, n_, l, r, f);
 		}
 
-		/** @brief Assign @p x to element @p i. @pre `i < size()` @complexity O(log n) */
+		/** @brief Assign @p x to element @p i. @pre `i < size()` @complexity Amortized O(log n); O(P) extra relocation on pool growth. */
 		constexpr void set(std::size_t i, Value x) {
 			atl_assert(i < n_);
 			nodes_[settle_to_leaf(i)].aggregate = std::move(x);
@@ -293,7 +297,7 @@ namespace atl {
 
 		/**
 		 * @brief Apply tag @p f to the single element at @p i. @pre `i < size()`
-		 * @complexity O(log n) time and new nodes
+		 * @complexity Amortized O(log n) time; O(log n) new nodes worst case; O(P) extra relocation on pool growth.
 		 */
 		constexpr void apply(std::size_t i, Tag const f) {
 			atl_assert(i < n_);

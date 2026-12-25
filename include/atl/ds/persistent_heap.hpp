@@ -229,6 +229,11 @@ namespace atl {
 	 * element, so `std::less<>` (the default) gives a max-heap and
 	 * `std::greater<>` a min-heap.
 	 *
+	 * Allocating time bounds amortize arena growth across all versions. A call
+	 * growing capacity can also relocate O(P) constructed slots, including old
+	 * history. New-node counts remain structural bounds. Final-owner release
+	 * destroys all retained slots, with O(P) additional cleanup.
+	 *
 	 * @tparam T The element type (`std::semiregular`: the pool's null node
 	 *         holds a default-constructed `T`, and path copying copies values).
 	 * @tparam Compare A strict weak order on `T`.
@@ -407,7 +412,7 @@ namespace atl {
 
 		/**
 		 * @brief The heap with `value` added.
-		 * @complexity O(log n) expected time and new nodes
+		 * @complexity Expected amortized O(log n) time; expected O(log n) new nodes
 		 */
 		[[nodiscard]] persistent_heap push(T value) const & { return push_in(pool_, root_, size_, std::move(value)); }
 
@@ -415,7 +420,7 @@ namespace atl {
 		 * @brief `push` consuming this version: the pool is moved, not copied (no
 		 *        atomic refcount traffic), so `h = std::move(h).push(x)` is the cheap
 		 *        linear idiom. The consumed heap may only be destroyed or assigned to.
-		 * @complexity O(log n) expected
+		 * @complexity Expected amortized O(log n) time
 		 */
 		[[nodiscard]] persistent_heap push(T value) && {
 			auto root = atl::detail::take_and_reset(root_);
@@ -425,7 +430,7 @@ namespace atl {
 
 		/**
 		 * @brief `push` of an element constructed in place from `args`.
-		 * @complexity O(log n) expected
+		 * @complexity Expected amortized O(log n) time
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
@@ -435,7 +440,7 @@ namespace atl {
 
 		/**
 		 * @brief `emplace` consuming this version (see the rvalue `push`).
-		 * @complexity O(log n) expected
+		 * @complexity Expected amortized O(log n) time
 		 */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
@@ -448,14 +453,14 @@ namespace atl {
 		/**
 		 * @brief The heap without its top.
 		 * @pre `!empty()` (asserted)
-		 * @complexity O(log n) expected time and new nodes
+		 * @complexity Expected amortized O(log n) time; expected O(log n) new nodes
 		 */
 		[[nodiscard]] persistent_heap pop() const & { return pop_in(pool_, root_, size_); }
 
 		/**
 		 * @brief `pop` consuming this version (see the rvalue `push`).
 		 * @pre `!empty()` (asserted)
-		 * @complexity O(log n) expected
+		 * @complexity Expected amortized O(log n) time
 		 */
 		[[nodiscard]] persistent_heap pop() && {
 			auto root = atl::detail::take_and_reset(root_);
@@ -467,7 +472,7 @@ namespace atl {
 		 * @brief The heap holding the elements of both versions (`other` may be
 		 *        this version itself).
 		 * @pre Non-empty operands share one pool, i.e. derive from one heap (asserted)
-		 * @complexity O(log n + log m) expected time and new nodes
+		 * @complexity Expected amortized O(log n + log m) time; expected O(log n + log m) new nodes
 		 */
 		[[nodiscard]] persistent_heap meld(persistent_heap const &other) const & {
 			// Same order as the consuming overload: with both empty, the receiver's pool wins.
@@ -480,7 +485,7 @@ namespace atl {
 		/**
 		 * @brief `meld` consuming this version (see the rvalue `push`).
 		 * @pre Non-empty operands share one pool (asserted)
-		 * @complexity O(log n + log m) expected
+		 * @complexity Expected amortized O(log n + log m) time
 		 */
 		[[nodiscard]] persistent_heap meld(persistent_heap const &other) && {
 			if (other.empty()) {
@@ -502,7 +507,7 @@ namespace atl {
 		/**
 		 * @brief The heap with every element of `values` added: one O(k)
 		 *        array-built heap, then one meld.
-		 * @complexity O(k + log n) expected time and new nodes
+		 * @complexity Expected amortized O(k + log n) time; expected O(k + log n) new nodes
 		 */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
@@ -512,7 +517,7 @@ namespace atl {
 
 		/**
 		 * @brief `push_range` consuming this version (see the rvalue `push`).
-		 * @complexity O(k + log n) expected
+		 * @complexity Expected amortized O(k + log n) time
 		 */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>
@@ -545,6 +550,8 @@ namespace atl {
 	 * of a version is itself a version, so @ref left and @ref right walk the
 	 * heap tree by ids (what @ref atl::persistent_heap::node_view does for the
 	 * class). No element count is kept per version.
+	 * Allocating time bounds amortize pool growth; a growing call also relocates
+	 * O(P) constructed slots, where P is the entire pool population.
 	 *
 	 * @tparam T, Compare As for @ref atl::persistent_heap.
 	 * @note `top` returns a reference into the pool, invalidated by a later
@@ -607,7 +614,7 @@ namespace atl {
 
 		/**
 		 * @brief Version `heap` with `value` added; returns the new version.
-		 * @complexity O(log n) expected time and new nodes
+		 * @complexity Expected amortized O(log n) time; expected O(log n) new nodes
 		 */
 		[[nodiscard]] constexpr heap_id push(heap_id heap, T value) {
 			check(heap);
@@ -616,7 +623,7 @@ namespace atl {
 			return pool_.meld(heap, leaf, fresh);
 		}
 
-		/** @brief `push(heap, T(args...))`. @complexity O(log n) expected */
+		/** @brief `push(heap, T(args...))`. @complexity Expected amortized O(log n) time */
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		[[nodiscard]] constexpr heap_id emplace(heap_id heap, Args &&...args) {
@@ -626,7 +633,7 @@ namespace atl {
 		/**
 		 * @brief Version `heap` without its top.
 		 * @pre `heap` nonempty (asserted)
-		 * @complexity O(log n) expected time and new nodes
+		 * @complexity Expected amortized O(log n) time; expected O(log n) new nodes
 		 */
 		[[nodiscard]] constexpr heap_id pop(heap_id heap) {
 			check(heap);
@@ -636,7 +643,7 @@ namespace atl {
 
 		/**
 		 * @brief The version holding the elements of both `a` and `b` (they may be equal).
-		 * @complexity O(log n + log m) expected time and new nodes
+		 * @complexity Expected amortized O(log n + log m) time; expected O(log n + log m) new nodes
 		 */
 		[[nodiscard]] constexpr heap_id meld(heap_id a, heap_id b) {
 			check(a);
@@ -648,7 +655,7 @@ namespace atl {
 		 * @brief Version `heap` with every element of `values` added (one O(k)
 		 *        array-built heap, then one meld); `push_range(empty_heap,
 		 *        values)` builds a heap of a range.
-		 * @complexity O(k + log n) expected time and new nodes
+		 * @complexity Expected amortized O(k + log n) time; expected O(k + log n) new nodes
 		 */
 		template<std::ranges::input_range R>
 			requires std::convertible_to<detail::forwarded_element_t<R>, T>

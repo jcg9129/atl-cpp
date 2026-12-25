@@ -119,7 +119,7 @@ namespace atl {
 		/**
 		 * @brief Prepend @p value.
 		 * @pre size() is below max_size() (asserted).
-		 * @complexity O(1) amortized, O(n) worst case (vector growth); one operation call.
+		 * @complexity O(1) amortized, O(n) worst case (vector growth); at most one operation call.
 		 */
 		constexpr void push_front(Value value) {
 			atl_assert(size() < max_size());
@@ -129,7 +129,7 @@ namespace atl {
 		/**
 		 * @brief Append @p value.
 		 * @pre size() is below max_size() (asserted).
-		 * @complexity O(1) amortized, O(n) worst case (vector growth); one operation call.
+		 * @complexity O(1) amortized, O(n) worst case (vector growth); at most one operation call.
 		 */
 		constexpr void push_back(Value value) {
 			atl_assert(size() < max_size());
@@ -157,7 +157,7 @@ namespace atl {
 		/**
 		 * @brief Remove the first value.
 		 * @pre The deque is nonempty (asserted).
-		 * @complexity O(1) amortized; O(n) and n operation calls when the front side is empty and the back side
+		 * @complexity O(1) amortized; O(n) and at most n operation calls when the front side is empty and the back side
 		 * (of two or more values) is split. The split allocates first, so a failed allocation leaves the deque
 		 * unchanged.
 		 */
@@ -174,7 +174,7 @@ namespace atl {
 		/**
 		 * @brief Remove the last value.
 		 * @pre The deque is nonempty (asserted).
-		 * @complexity O(1) amortized; O(n) and n operation calls when the back side is empty and the front side
+		 * @complexity O(1) amortized; O(n) and at most n operation calls when the back side is empty and the front side
 		 * (of two or more values) is split. The split allocates first, so a failed allocation leaves the deque
 		 * unchanged.
 		 */

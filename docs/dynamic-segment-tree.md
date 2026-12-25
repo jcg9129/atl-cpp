@@ -26,8 +26,8 @@ elements and returns a result convertible to `T`. `value_type` is `T`;
 |---|---|---|
 | `constexpr dynamic_segment_tree()` | empty, value-initialized identity and operation; both must be default-initializable | O(1) |
 | `constexpr dynamic_segment_tree(std::size_t n, T identity, Op op = Op{})` | domain `[0, n)`, only a null sentinel allocated | O(1) |
-| `constexpr void set(std::size_t i, T x)` | assign one position | O(log n) time and new nodes, worst case |
-| `template<update_function<T> Update> constexpr void update(std::size_t i, Update&& f)` | replace by `f(current)`; invoke exactly once, including at an untouched position | O(log n) time and new nodes, worst case |
+| `constexpr void set(std::size_t i, T x)` | assign one position | amortized O(log n) time; O(log n) new nodes worst case |
+| `template<update_function<T> Update> constexpr void update(std::size_t i, Update&& f)` | replace by `f(current)`; invoke exactly once, including at an untouched position | amortized O(log n) time; O(log n) new nodes worst case |
 | `constexpr T fold(std::size_t l, std::size_t r) const` | ordered fold; identity when empty | O(log n), no allocation |
 | `constexpr T const& fold() const` | current whole-domain fold | O(1) |
 | `constexpr T const& at(std::size_t i) const` | stored value, or identity if untouched | O(log n), no allocation |
@@ -36,6 +36,10 @@ elements and returns a result convertible to `T`. `value_type` is `T`;
 | `constexpr std::size_t size() const noexcept`, `constexpr bool empty() const noexcept` | domain size and emptiness | O(1) |
 | `constexpr std::size_t node_count() const noexcept` | pool entries, including the null sentinel | O(1) |
 | `constexpr void reserve(std::size_t ops)` | capacity hint: current entries + `3*ops + 64` | O(current entries) if reallocated |
+
+Mutation bounds amortize pool growth. A call that grows the pool can also
+relocate O(P) constructed entries. Reads keep their worst-case bounds. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 The pool uses 32-bit child ids. Memory is O(q log n) in the worst case for
 q distinct touched positions; scattered positions benefit from compressed

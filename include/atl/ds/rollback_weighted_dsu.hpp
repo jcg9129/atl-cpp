@@ -27,6 +27,10 @@ namespace atl {
 	 * `rollback` work exactly as there. Undoing a merge resets the child root's
 	 * weight to the identity (a root's weight is always the identity), so the log
 	 * holds the same 12-byte `detail::dsu_undo` entries as @ref rollback_dsu.
+	 * Copying need not retain history capacity: union time after copying is
+	 * amortized O(log n), with O(n) record moves on growth. The worst-case
+	 * O(log n) group-operation count is unchanged.
+	 *
 	 * Typical use: offline dynamic bipartiteness over Z/2.
 	 *
 	 * @pre Documented-only: `op` is associative with two-sided identity `identity`;
@@ -132,10 +136,10 @@ namespace atl {
 		}
 
 	public:
-		/** @brief Copy the container state. */
+		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_weighted_dsu(rollback_weighted_dsu const &) = default;
 
-		/** @brief Copy the container state. */
+		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_weighted_dsu &operator=(rollback_weighted_dsu const &) = default;
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
@@ -260,7 +264,7 @@ namespace atl {
 		 * @return `unite_outcome`::merged if it joined two sets (only these are
 		 *         recorded, so only these are undone by @ref undo); otherwise whether
 		 *         it agrees with what the set already implies.
-		 * @complexity O(log n)
+		 * @complexity O(log n) structural work; amortized time after copying, plus O(n) record moves on history growth.
 		 */
 		constexpr unite_outcome unite(std::size_t a, std::size_t b, Potential w) {
 			auto [ra, pa] = locate(a);

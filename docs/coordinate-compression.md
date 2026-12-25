@@ -104,8 +104,9 @@ Radix keys narrower than 32 bits use a 32-bit unsigned intermediate so an
 ## Complexity
 
 The table counts comparisons and constant-cost moves. Construction sorts n values
-in O(n log n) time with O(n) storage; its final universe occupies O(m), m distinct
-values. Adopting a sorted vector is O(1), plus O(m) assertion checking. Individual
+in O(n log n) time with O(n) storage; its final universe has m distinct
+values but can retain O(n) capacity after duplicate removal. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs). Adopting a sorted vector is O(1), plus O(m) assertion checking. Individual
 rank and membership queries use O(log m) comparisons and O(1) extra storage.
 `compress` uses fixed-width radix passes for standard and atl integer types,
 including native and software 128-bit keys; bool uses comparison sorting.

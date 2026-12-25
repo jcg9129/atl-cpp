@@ -90,6 +90,18 @@ supplies:
 | `AddEdge` | `Path` -> `Point` | a child's cluster (top = the child) seen from its parent | |
 | `Reverse` | `void` / `commutative_fold_t` / `Path(Path const &)` | how a cluster's ends swap under re-rooting | a callable must reverse exactly |
 
+`add_edge` must be independent of the preferred continuation. For every
+realizable hanging set P, value v and nonempty continuation C, require:
+
+```text
+add_edge(compress(add_vertex(P, v), C))
+  == add_edge(add_vertex(rake(P, add_edge(C)), v))
+```
+
+This decomposition law makes a preferred child and the same child stored in
+the hanging set contribute identically. Include it in a custom algebra's
+oracle, along with merge, identity and reversal laws.
+
 `Reverse = void` (default) keeps a reversed cluster per node (two more
 `compress` calls per pull; always correct). `commutative_fold_t` declares
 clusters symmetric (sums, extremes: nothing kept, nothing done). A callable

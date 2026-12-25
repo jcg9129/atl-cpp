@@ -139,6 +139,11 @@ namespace atl {
 	 * whole arena is freed once the last version referencing it dies. Individual
 	 * unreachable nodes are not reclaimed — a good fit for keep-all workloads.
 	 *
+	 * Update time amortizes arena growth across the family. A growing call can
+	 * additionally relocate O(P) constructed slots, including historical nodes.
+	 * DSST amortized new-node bounds do not include relocation. Releasing the
+	 * final family owner also destroys O(P) retained slots.
+	 *
 	 * @tparam T     The element type.
 	 * @tparam Radix The trie branching factor (power of two). The default 16 makes
 	 *               an internal node exactly one 64-byte cache line with 32-bit child ids. Larger radices copy more slots per update.
@@ -440,6 +445,11 @@ namespace atl {
 	 * version off an older one is a precondition violation. Chain updates on the
 	 * value returned by the previous `set`.
 	 *
+	 * Update time amortizes arena growth across the family. A growing call can
+	 * additionally relocate O(P) constructed slots, including historical nodes.
+	 * DSST amortized new-node bounds do not include relocation. Releasing the
+	 * final family owner also destroys O(P) retained slots.
+	 *
 	 * @tparam T     The element type.
 	 * @tparam Radix The trie branching factor (power of two), default 16.
 	 *
@@ -660,7 +670,8 @@ namespace atl {
 		 * @param value Replacement value.
 		 * @pre `index < size()` (asserted).
 		 * @return New version sharing the family pool.
-		 * @complexity O(Radix * (1 + log_Radix(n))) worst case, O(Radix) amortised space; O(1) for fixed Radix.
+		 * @complexity O(Radix * (1 + log_Radix(n))) structural work; time amortizes arena growth;
+		 * O(Radix) amortised extra storage, O(1) for fixed Radix.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		[[nodiscard]] semi_persistent_array set(std::size_t index, T value) const & {
@@ -674,7 +685,8 @@ namespace atl {
 		 * @param value Replacement value.
 		 * @pre `index < size()` (asserted).
 		 * @return New version sharing the family pool.
-		 * @complexity O(Radix * (1 + log_Radix(n))) worst case, O(Radix) amortised space; O(1) for fixed Radix.
+		 * @complexity O(Radix * (1 + log_Radix(n))) structural work; time amortizes arena growth;
+		 * O(Radix) amortised extra storage, O(1) for fixed Radix.
 		 * @note Not constexpr (shared pool access and ownership are runtime-only).
 		 */
 		[[nodiscard]] semi_persistent_array set(std::size_t index, T value) && {

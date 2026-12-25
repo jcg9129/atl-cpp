@@ -1241,6 +1241,8 @@ namespace atl {
 				if (level == 1) return branch_set(node, d, leafid, t, false);
 				uint32 child = branch_read(node, d, t);
 				uint32 nc = child ? insert_leaf(child, level - 1, leaf_no, leafid, t) : build_path(level - 1, leafid);
+				// An unchanged link must not consume a version modification slot.
+				if (nc == child) return node;
 				return branch_set(node, d, nc, t, false);
 			}
 

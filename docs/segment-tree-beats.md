@@ -115,6 +115,12 @@ template<std::copyable Value, std::copyable Tag, binary_operation<Value> Op = be
 class segment_tree_beats;
 ```
 
+The explicit-identity size constructor creates n copies of the supplied
+identity summary. Library identities describe empty ranges, so these slots
+must each be initialized with `set(i, Value::of(x))` or the element overload
+`set(i, x)` before named range updates. Prefer the element-count constructor `(n)` or an element
+range for n ordinary values; those build width-one summaries.
+
 The algebra is [`lazy_segment_tree`](lazy-segment-tree.md)'s (`op` with an
 identity, `compose(f, g)` = "`g` first, then `f`" with a tag identity) with one
 change: the mapping works in place and reports whether the summary alone could
@@ -275,9 +281,16 @@ Documented only:
   inside `Element` and `4nA` inside `Sum`. For example,
   `|a[i]| <= 1e12` throughout with n = 2e5 gives `4 · 2e5 · 1e12` within
   int64, so no int128 is needed.
+- `sqrt_add_sum<Element, Sum>` with `add<Element>`: every accumulated pending
+  delta, including derived floor-sqrt/divide deltas, must fit `Element`.
+  Every intermediate sum and delta-times-width product must fit `Sum`.
+  Representable element values and final sums alone do not ensure this.
 - User algebras: a leaf never fails; a tag that succeeded on a node succeeds
-  on both children's current summaries (the push law); where it succeeds, the
-  mapping agrees with applying the tag to every element. And **a successful
+  on both children's current summaries (the push law). Successful pending
+  compositions must also be closed: if g succeeds on s and f succeeds on its
+  result, `compose(f, g)` must succeed on the original s with that same result.
+  This law extends to every accumulated pending tag, so pushes never fail.
+  Where it succeeds, the mapping agrees with applying the tag to every element. And **a successful
   mapping must be node-independent**: the same tag is composed into the
   node's pending tag and later applied to its children, so a mapping that
   "succeeds" by an effect depending on the node's values (turning a floor
@@ -424,9 +437,14 @@ moves by.
 **Why the bounds hold.** Without add, take as potential the number of
 distinct values summed over all nodes: a failing chmin node has its maximum
 and second maximum merged, losing at least one, and an update adds O(log n)
-on the boundary paths, so the total is O((n + q) log n). With add, a boundary
-node can regain a distinct value per add, and the accounting over the
-log n levels gives O((n + q) log² n) under the beats potential argument. Modulo: a value at least `m`
+on the boundary paths, so the total is O((n + q) log n). With add, count internal nodes whose children's maxima disagree, plus
+those whose children's minima disagree. A fully covered monotone clamp or
+addition cannot create a disagreement between equal child extrema. A partial
+update creates at most O(log n) disagreements on its boundary paths. A failed
+chmin merges extreme classes and eliminates a maximum disagreement somewhere
+below it; chmax is symmetric. Each eliminated disagreement pays for at most
+O(log n) failed ancestors in that update. Starting with O(n) disagreements
+and creating O(log n) per update gives O((n + q) log² n) total work. Modulo: a value at least `m`
 falls below half, and an assignment makes a node single-valued, which the
 modulo rule handles without descending. Floor sqrt and divide succeed when
 `max - f(max) == min - f(min)`, as `v - f(v)` is nondecreasing, so the whole

@@ -6,6 +6,7 @@
 #include <atl/types/algebraic.hpp>
 #include <atl/types/tags.hpp>
 #include <atl/utils/assert.hpp>
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -838,11 +839,33 @@ namespace atl {
 			}
 		}
 
-		/** @brief Reserve node space for n additional keys, including recycled nodes. */
+		/**
+		 * @brief Reserve node space for n additional keys, including splits of existing full nodes.
+		 * @param n Number of additional keys.
+		 * @complexity O(new pool slots); existing entries are not moved.
+		 * @pre `n < 2^31`, `size() + n` fits `size_t`, and the required pool ids are representable (asserted).
+		 */
 		void reserve(std::size_t n) {
 			atl_assert(state_ && n < leaf_bit);
-			state_->leaves.ensure(n / minimum + (n != 0 ? 1 : 0));
-			state_->branches.ensure(n / (std::size_t(minimum) * minimum) + (n != 0 ? 64 : 0));
+			atl_assert(n <= (std::numeric_limits<std::size_t>::max)() - state_->size);
+			if (n == 0) return;
+			std::size_t const total = state_->size + n;
+			// Non-root leaves hold at least minimum keys; internal nodes have
+			// at least minimum + 1 children, except the root which has at least two.
+			std::size_t const leaf_limit = total / minimum + 1;
+			std::size_t const branch_limit = leaf_limit / minimum + 1;
+			std::size_t const live_leaves = state_->leaves.blocks.size() * block_size - state_->leaves.free_size;
+			std::size_t const live_branches = state_->branches.blocks.size() * block_size - state_->branches.free_size;
+			// One insertion adds at most one leaf and one branch per branch level
+			// (plus a new root), so small requests on a dense tree stay small.
+			std::size_t branch_levels = 1;
+			for (std::size_t width = leaf_limit; width > 1; width /= minimum + 1) ++branch_levels;
+			std::size_t const per_insert_branches =
+				n <= (std::numeric_limits<std::size_t>::max)() / branch_levels ? n * branch_levels : (std::numeric_limits<std::size_t>::max)();
+			std::size_t const leaf_deficit = leaf_limit > live_leaves ? leaf_limit - live_leaves : 0;
+			std::size_t const branch_deficit = branch_limit > live_branches ? branch_limit - live_branches : 0;
+			state_->leaves.ensure((std::min)(leaf_deficit, n));
+			state_->branches.ensure((std::min)(branch_deficit, per_insert_branches));
 		}
 
 		/** @brief Test membership, without reading subtree counts. */

@@ -290,6 +290,9 @@ namespace atl {
 		 *        amount.
 		 *
 		 * @tparam Element The element type.
+		 * @pre Every accumulated pending add (including derived tags) fits `Element`;
+		 * every intermediate sum and delta-times-width product fits `Sum`.
+		 * Representable elements and final sums alone are insufficient.
 		 * @tparam Sum     The sum type, at least as wide as `Element`.
 		 */
 		template<signed_integral Element, signed_integral Sum = Element>
@@ -648,7 +651,10 @@ namespace atl {
 	 *  - `mapping(f, s)` laws (documented, not checkable): a single element never
 	 *    fails; a tag that succeeded on a node succeeds on both children's current
 	 *    summaries (so pushes never fail — asserted); where it succeeds it agrees
-	 *    with applying `f` to every element and folding.
+	 *    with applying `f` to every element and folding. Successful compositions
+	 *    are closed: if g succeeds on s and f succeeds on its result,
+	 *    compose(f, g) succeeds on the original s with that same result. This
+	 *    covers every accumulated pending tag, not only individual updates.
 	 *
 	 * Node-dependent updates (floor sqrt, modulo: the tag a node can absorb depends
 	 * on its values) go through `apply_derived`, whose rule computes the tag per
@@ -843,7 +849,13 @@ namespace atl {
 				  && std::default_initializable<Mapping> && std::default_initializable<Compose>
 			: segment_tree_beats(0, Value{}, Tag{}) {}
 
-		/** @brief @p n elements, all equal to @p identity. @pre `n < 2^32 - 1` @complexity O(n) */
+		/**
+		 * @brief @p n summary slots, all equal to @p identity.
+		 * Library identities represent empty ranges: initialize each real slot with
+		 * `set(i, Value::of(x))` or the element overload `set(i, x)` before named range updates. Prefer
+		 * the identity-free size or element-range constructors for ordinary elements.
+		 * @pre `n < 2^32 - 1` @complexity O(n)
+		 */
 		constexpr segment_tree_beats(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{},
 									 Compose compose = Compose{})
 			: op_(atl::detail::move_or_copy(op)),

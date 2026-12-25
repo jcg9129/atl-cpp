@@ -68,10 +68,13 @@ and `bool operator==(iterator const &o) const`.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 Let h = O(1 + log_Radix n). Construction takes O(n + Radix) time and storage;
 for fixed Radix it is O(n + 1). Copying a version takes O(1). Reads take O(h).
 A full update copies one leaf and h−1 branches, O(Radix · h) work and extra storage.
-A partial update costs O(Radix · h) worst case and amortized O(Radix) extra storage;
+A partial update does O(Radix · h) structural work and uses amortized O(Radix) extra storage;
 for fixed Radix the latter is O(1).
 
 `size`, `empty` and `end` take O(1); `begin` takes O(h). Iteration caches one leaf

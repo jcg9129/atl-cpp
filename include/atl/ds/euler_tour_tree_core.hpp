@@ -662,7 +662,8 @@ namespace atl {
 		/**
 		 * @brief Remove the edge u - v; its arc nodes return to the free list.
 		 * @pre `u, v < size()`, u - v is an edge (asserted)
-		 * @complexity expected O(log n) plus one hash erasure (expected O(1))
+		 * @complexity Expected amortized O(log n), plus one expected O(1) hash erasure.
+		 * Copying need not retain free-ID capacity; a growing cut can move O(n) IDs.
 		 */
 		constexpr void cut(uint32 u, uint32 v) {
 			check_vertex(u);

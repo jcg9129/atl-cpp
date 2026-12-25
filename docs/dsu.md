@@ -68,10 +68,16 @@ Construction takes O(n) time and space. `elements()` and `count()` take O(1).
 
 | Operation | `dsu` | `rollback_dsu` | `persistent_dsu` with supplied arrays |
 |---|---|---|---|
-| `find`, `same`, `size`, `unite` | O(α(n)) amortized | O(log(n + 1)) worst case | O(log²(n + 1)) worst case |
+| `find`, `same`, `size`, `unite` | O(α(n)) amortized | O(log(n + 1)) queries; amortized union after copying | O(log²(n + 1)) reads; amortized union |
 | `undo` | — | O(1) | — |
 | `rollback(t)` | — | O(time() − t) | — |
 | Copy a version | O(n) | O(n) | O(1) |
+
+Construction reserves rollback history for all merges. Copies need not retain
+that capacity, so a later successful union can additionally move O(n) undo records.
+The amortized sequence bound includes the copy cost.
+Persistent unions also amortize backing-arena growth. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 Rollback keeps at most n−1 history entries, each three `uint32` words. A persistent
 merge makes two backing-array updates and O(Radix · (1 + log_Radix n)) extra storage

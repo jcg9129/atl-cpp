@@ -69,7 +69,7 @@ key order, so the operation can be noncommutative.
 | `fold_type fold() const` | ordered fold over the whole tree, identity if empty; requires `std::copy_constructible<fold_type>` |
 | `void for_each(Visit visit) const` | in-order `visit(key)` or `visit(key, value)` |
 | `void for_each(Lo const& lo, Hi const& hi, Visit visit) const` | visit just `[lo, hi)` |
-| `void reserve(std::size_t n)` | preallocate nodes for n additional keys, counting recycled slots |
+| `void reserve(std::size_t n)` | preallocate nodes for n additional keys, including splits of existing full nodes and recycled slots |
 | `std::size_t size() const noexcept` / `bool empty() const noexcept` | element count / emptiness |
 | `void clear() noexcept` | destroy all entries and release node storage |
 
@@ -101,6 +101,10 @@ take time proportional to allocated pool slots. Move construction takes O(1)
 and move assignment first destroys the destination. Reserve costs O(new pool
 slots). Memory is O(allocated slots), including recycled nodes and block
 rounding. Costs assume constant-time payload and algebra operations.
+
+`reserve(n)` bounds the possible leaf and branch populations after n additional
+keys, using minimum occupancy, and subtracts live nodes before reserving
+the deficit. It covers splits of existing full leaves and internal nodes.
 
 ## Preconditions
 
