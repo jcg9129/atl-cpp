@@ -339,15 +339,14 @@ namespace atl {
 		std::size_t arena_size() const noexcept { return pool_ ? pool_->nodes.size() : 0; }
 
 		/**
-		 * @brief Reserve arena capacity for @p ops further mutations, avoiding
-		 *        reallocation spikes mid-run. Range copies can rebuild two boundary
-		 *        paths; point mutations rebuild one.
+		 * @brief Reserve arena capacity for @p ops further point mutations, avoiding
+		 *        reallocation spikes mid-run. A range copy rebuilds up to two boundary
+		 *        paths, so count each planned `copy_range` as two operations.
 		 */
 		void reserve(std::size_t ops) {
 			std::size_t const levels = size() > 1 ? std::size_t(std::bit_width(size() - 1)) : 1;
-			std::size_t const per_operation = 2 * levels + 1;
-			atl_assert(ops <= (std::numeric_limits<std::size_t>::max)() / per_operation);
-			pool_->nodes.reserve_extra(ops * per_operation);
+			atl_assert(ops <= (std::numeric_limits<std::size_t>::max)() / (levels + 1));
+			pool_->nodes.reserve_extra(ops * (levels + 1));
 		}
 	};
 

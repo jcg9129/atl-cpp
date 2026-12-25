@@ -46,7 +46,9 @@ no function covers has no value, and no infinity is ever stored.
 
 **Any family that crosses at most once.** The algorithm needs only one
 property: for any two members `f`, `g`, the points where `f` beats `g` form a
-prefix or a suffix of the domain, so the two cross at most once. `Function`
+prefix or a suffix of the domain, so the two cross at most once. A function
+that touches another and wins on both sides of the contact point, such as
+`-(x - 2)^2` against `0`, breaks this and can give wrong answers. `Function`
 is any [`envelope_function`](../include/atl/ds/linear_function.hpp): a
 semiregular callable, `f(x)` at a `Coordinate`, whose result `Compare`
 orders. The value type is what `f(x)` returns. Insert members with

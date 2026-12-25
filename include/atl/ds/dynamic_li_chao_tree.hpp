@@ -61,7 +61,9 @@ namespace atl {
 	 *         `linear_function<Coordinate>` by default, which also gets the
 	 *         `insert(slope, intercept)` shorthands and an exact overflow
 	 *         check.
-	 * @pre any two inserted functions cross at most once over the domain
+	 * @pre any two inserted functions cross at most once over the domain:
+	 *      `f(x)` better than `g(x)` on a prefix or a suffix of the points, so a
+	 *      touching function that wins on both sides of the contact point is excluded
 	 *      (not checkable; documented); every evaluation at a covered point
 	 *      is valid, including intermediates (asserted at insertion for integer lines).
 	 *      Comparisons must remain ordered; floating evaluations must be finite.

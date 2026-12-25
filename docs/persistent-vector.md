@@ -78,8 +78,8 @@ push in m also copies a path of O(1 + h) branches, giving O(m + h)
 amortized time. A relaxed spill or refill can require boundary redistribution.
 Fresh growth of the semi-persistent vector allocates O(1) amortized nodes
 per push. A spill still descends the full trie path; unchanged child IDs do
-not consume modification slots, so node allocation does not grow with that
-traversal length. Both pools retain their allocated nodes until the arena dies.
+not consume modification slots, so amortized node allocation does not grow with that
+traversal length. A single spill that builds a missing path can still allocate O(h) nodes. Both pools retain their allocated nodes until the arena dies.
 These bounds charge arena growth amortized over allocations.
 
 **Mixed pushes and pops can cost O(log n) per operation in both variants.**

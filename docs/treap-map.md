@@ -88,7 +88,9 @@ for m <= n. On a duplicate key, union keeps the larger of the two priorities
 (whichever value wins), so a key merged k times holds the best of k draws.
 Depth is then bounded as in a treap of every element merged in, duplicates
 included: expected O(log N) for N such elements, not O(log n) in the distinct
-keys. Inputs must not depend on the seed; worst-case depth is linear.
+keys. Priorities are 32-bit, so ties add an O(N / 2^32) term that matters
+only past billions of merged elements. Inputs must not depend on the seed;
+worst-case depth is linear.
 
 Copying takes amortized O(n) across the shared pool; insertion takes expected
 amortized O(log n) when the priority hypothesis holds. A call growing the pool

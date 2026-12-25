@@ -18,13 +18,23 @@ namespace {
 	bool audit_reject_large_allocations = false;
 	/** @brief Count allocations during a reserved mutation burst. */
 	bool audit_watch_allocations = false;
+	/** @brief Set when the large-allocation probe rejected a request. */
+	bool audit_rejected_large_allocation = false;
 	/** @brief Allocations observed in that burst. */
 	std::size_t audit_allocation_count = 0;
+	/** @brief Bytes requested in that burst. */
+	std::size_t audit_allocation_bytes = 0;
 
 	/** @brief Allocate test storage, with an optional bounded allocation probe. */
 	void *audit_allocate(std::size_t bytes) {
-		if (audit_watch_allocations) ++audit_allocation_count;
-		if (audit_reject_large_allocations && bytes > 1048576) throw std::bad_alloc{};
+		if (audit_watch_allocations) {
+			++audit_allocation_count;
+			audit_allocation_bytes += bytes;
+		}
+		if (audit_reject_large_allocations && bytes > 1048576) {
+			audit_rejected_large_allocation = true;
+			throw std::bad_alloc{};
+		}
 		if (void *result = std::malloc(bytes ? bytes : 1)) return result;
 		throw std::bad_alloc{};
 	}
@@ -48,17 +58,17 @@ void operator delete(void *pointer, std::size_t) noexcept { std::free(pointer); 
 /** @brief Release sized array probe storage. */
 void operator delete[](void *pointer, std::size_t) noexcept { std::free(pointer); }
 
-TEST_CASE("persistent segment reserve covers both range-copy boundaries") {
+TEST_CASE("persistent segment reserve counting a range copy as two covers both boundaries") {
 	std::array<int, 64> values{};
 	atl::persistent_segment_tree tree(values, 0, std::plus<int>{});
-	auto source = tree.set(20, 1);
-	tree.reserve(256);
+	auto source = tree.set(0, 100).set(1, 1).set(62, 2).set(63, 200);
+	tree.reserve(2 * 256);
 	audit_allocation_count = 0;
 	audit_watch_allocations = true;
 	bool correct = true;
 	for (int i = 0; i < 256; ++i) {
 		auto version = tree.copy_range(source, 1, 63);
-		correct = correct && version.fold() == 1;
+		correct = correct && version.fold() == 3;
 	}
 	audit_watch_allocations = false;
 	REQUIRE(correct);
@@ -98,6 +108,7 @@ TEST_CASE("splay reservation accepts every nonzero uint32 id when size_t permits
 		}
 		audit_reject_large_allocations = false;
 		REQUIRE(reached_allocator);
+		REQUIRE(audit_rejected_large_allocation);
 	}
 }
 
@@ -113,4 +124,22 @@ TEST_CASE("B-tree reserve covers splits of already full leaves") {
 	REQUIRE(audit_allocation_count == 0);
 	REQUIRE(tree.size() == 8384);
 	for (int i = 0; i < 65; ++i) REQUIRE(tree.contains(130 * i + 1));
+}
+
+namespace {
+	/** @brief Bytes a fresh dense 8319-key B-tree requests for `reserve(n)`. */
+	std::size_t btree_reserve_bytes(std::size_t n) {
+		std::vector<int> keys;
+		for (int i = 0; i < 8319; ++i) keys.push_back(2 * i);
+		atl::btree_set<int> tree(atl::sorted_unique_t{}, keys);
+		audit_allocation_bytes = 0;
+		audit_watch_allocations = true;
+		tree.reserve(n);
+		audit_watch_allocations = false;
+		return audit_allocation_bytes;
+	}
+}
+
+TEST_CASE("B-tree reserve of one key on a dense tree stays small") {
+	REQUIRE(btree_reserve_bytes(1) < btree_reserve_bytes(65));
 }

@@ -27,7 +27,7 @@ T and Op; this value must be a valid identity before folding it.
 | `T fold() const` | whole fold; O(1) |
 | `static std::size_t descend(persistent_segment_tree const& a, persistent_segment_tree const& b, Choose&& choose)` | choose on corresponding left folds, result convertible to bool; O(log n) |
 | `std::size_t size() const noexcept`, `bool empty() const noexcept` | O(1) |
-| `std::size_t arena_size() const noexcept`, `void reserve(std::size_t ops)` | node footprint, capacity hint in mutations |
+| `std::size_t arena_size() const noexcept`, `void reserve(std::size_t ops)` | node footprint, capacity hint in point mutations (a range copy counts as two) |
 
 Move construction and assignment leave the source empty while sharing its pool,
 so its configured identities and callables are kept, including on self-move.
@@ -45,9 +45,10 @@ Allocating operations amortize arena growth, and new-node counts exclude it; see
 
 Construction makes 2n-1 tree nodes plus a sentinel. Each point mutation copies
 one root-to-leaf path. Range copy rebuilds only boundary paths and shares fully
-covered subtrees. `reserve(ops)` budgets `2 * levels + 1` nodes per mutation
-to cover both range-copy boundaries; its checked product fits `size_t`.
-Storage is O(n + q log n) after q mutations; reserve can relocate the entire shared arena and is a capacity hint.
+covered subtrees. `reserve(ops)` budgets one path, `levels + 1` nodes, per point
+mutation; a range copy can rebuild two boundary paths, so count it as two.
+Constructed nodes number O(n + q log n) after q mutations; allocated storage also
+includes retained and reserved capacity. Reserve can relocate the entire shared arena.
 
 ## Preconditions
 

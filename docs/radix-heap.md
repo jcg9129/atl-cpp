@@ -38,7 +38,8 @@ Here b is the unsigned key bit width. Each entry moves to a strictly lower
 bucket on redistribution, at most b times. For p pushes since construction,
 redistribution work is O(pb), even for a prefix that leaves entries in the
 queue. A push can add b units of bucket-index potential; charging all this
-work only to removed entries is valid for sequences that drain the queue.
+work only to removed entries is valid for sequences that drain the queue by
+extracting every pushed entry (`clear()` does not count).
 The familiar O(1) amortized push / O(b) amortized pop split uses that draining
 qualification. Bucket vector growth is amortized separately. For p pushes,
 retained bucket capacity is conservatively O((p + 1) b): cleared buckets keep

@@ -281,9 +281,8 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Make room in the backing's arena for @p pushes further pushes
-		 *        (each is one `set` on the backing), when the backing offers a
-		 *        `reserve`. This forwards the backing's own reservation units; room
+		 * @brief Forward @p pushes to the backing's `reserve`, when it has one
+		 *        (each push is one `set` on the backing). This forwards the backing's own reservation units; room
 		 *        for pushes is guaranteed only if those units are point updates.
 		 *        `persistent_list::reserve` counts front pushes and gives no such guarantee.
 		 * @complexity The backing's reservation cost: with the default array, O(1)

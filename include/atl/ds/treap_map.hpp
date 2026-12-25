@@ -50,7 +50,7 @@ namespace atl {
 	 * Expected bounds require unbiased priorities and seed-independent inputs.
 	 * Duplicate unions retain the larger priority, so depth is bounded as in a
 	 * treap of every element merged in, duplicates included: expected O(log N)
-	 * for N such elements. Worst-case depth is linear.
+	 * for N such elements, plus O(N / 2^32) from 32-bit priority ties. Worst-case depth is linear.
 	 *
 	 * Allocating time bounds amortize shared-pool growth: one growing call can
 	 * also relocate O(P) constructed slots, including siblings and recycled slots.
@@ -871,7 +871,7 @@ namespace atl {
 		 * O(m log(1 + n/m)) for sizes n >= m — asymptotically better than inserting
 		 * the smaller map element by element when the key ranges interleave
 		 * little. @complexity expected O(m log(1 + n/m)) with independent unbiased priorities;
-		 * after duplicate unions, depth is expected O(log N) in all elements merged in.
+		 * after duplicate unions, depth is expected O(log N + N / 2^32) in all elements merged in.
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void merge_union(treap_map &&other) {
