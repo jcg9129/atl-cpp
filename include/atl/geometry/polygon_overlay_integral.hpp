@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file
- * @brief Polygon overlays and Boolean areas built from exact event sweeps.
+ * @brief Polygon overlays for integral coordinates without adaptive floating kernels.
  */
 #include <atl/geometry/arrangement_core.hpp>
 #include <atl/geometry/point.hpp>

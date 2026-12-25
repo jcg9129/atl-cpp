@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file
- * @brief Arrangements with scalar hashing and exact event sweeps.
+ * @brief Arrangements with scalar hashing and without adaptive floating kernels.
  */
 #include <atl/ds/detail/edge_id_table.hpp>
 #include <atl/geometry/angular_sort_core.hpp>

@@ -8,6 +8,7 @@
 #include <atl/geometry/predicates_floating.hpp>
 #include <atl/geometry/segment.hpp>
 #include <atl/geometry/segment_intersections.hpp>
+#include <atl/geometry/segment_intersections_floating.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/detail/int256.hpp>
 #include <atl/utils/assert.hpp>

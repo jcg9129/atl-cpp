@@ -16,9 +16,9 @@ Expected stdout:
 \verbinclude polygon-overlay/quick.out
 
 `<atl/geometry/polygon_overlay.hpp>` is the normal entry point for all coordinate
-types. The example uses the integral-compatible alternative
-`<atl/geometry/polygon_overlay_integral.hpp>`. Both headers include the shared
-exact sweep and its floating expansion kernels.
+types. The example uses the reduced alternative
+`<atl/geometry/polygon_overlay_integral.hpp>` for integral overlays, omitting
+adaptive floating kernels.
 
 ## API
 
@@ -112,3 +112,8 @@ and rounded constructions on random small inputs, including shared boundaries.
 
 [Arrangements](arrangement.md), [Point location](point-location.md),
 [Convex polygon operations](convex-polygon-operations.md), [Polygons](polygon.md).
+
+Floating sweeps through a reduced header require the corresponding full header
+(`<atl/geometry/segment_intersections.hpp>`, `<atl/geometry/arrangement.hpp>`, or
+`<atl/geometry/polygon_overlay.hpp>`) before their first instantiation. Missing
+floating kernels fail at compile time with an include diagnostic.
