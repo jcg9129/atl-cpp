@@ -334,3 +334,23 @@ TEST_CASE("polygon overlay: int64 bound and floating tier", "[geometry]") {
 	std::array const floating{pf{0, 0}, pf{4, 0}, pf{4, 4}, pf{0, 4}};
 	REQUIRE(std::abs(intersection_area(floating, floating) - 16) <= 1e-9);
 }
+
+TEST_CASE("polygon overlay: exact floating X crossing sweep", "[geometry]") {
+	std::array const first{lp{0, 1}, lp{99999, 100000}, lp{99999, 1}};
+	std::array const second{lp{0, 100000}, lp{99999, 0}, lp{99999, 100000}};
+	std::array<point<double>, 3> floating_first{}, floating_second{};
+	for (std::size_t i = 0; i < first.size(); ++i) {
+		floating_first[i] = {static_cast<double>(first[i].x), static_cast<double>(first[i].y)};
+		floating_second[i] = {static_cast<double>(second[i].x), static_cast<double>(second[i].y)};
+	}
+	auto const expected = overlay_of(first, second);
+	auto const actual = overlay_of(floating_first, floating_second);
+	REQUIRE(actual.arr.vertices.size() == expected.arr.vertices.size());
+	REQUIRE(actual.arr.origin == expected.arr.origin);
+	REQUIRE(actual.arr.next == expected.arr.next);
+	REQUIRE(actual.arr.face == expected.arr.face);
+	REQUIRE(actual.arr.supporting == expected.arr.supporting);
+	REQUIRE(actual.in_first == expected.in_first);
+	REQUIRE(actual.in_second == expected.in_second);
+	REQUIRE(std::abs(intersection_area(actual) - intersection_area(expected)) < 1e-5);
+}

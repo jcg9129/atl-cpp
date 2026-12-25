@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file
- * @brief Policy-based segment intersections without adaptive floating kernels.
+ * @brief Exact integral segment-intersection sweeps without adaptive floating kernels.
  */
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/predicates_core.hpp>
@@ -54,8 +54,8 @@ namespace atl::geometry {
 		/** @brief `below` when no segment is under the event point. */
 		static constexpr segment_index no_below = ~segment_index(0);
 
-		point<float64> at;						 ///< the common point (exact when it is an
-												 ///< input endpoint — coordinates < 2^32 < 2^53)
+		point<float64> at;						 ///< rounded common point; original input
+												 ///< endpoints are represented exactly
 		std::span<segment_index const> starting; ///< U(p): p is their sweep-first endpoint
 		std::span<segment_index const> ending;	 ///< L(p): p is their sweep-last endpoint
 		std::span<segment_index const> passing;	 ///< C(p): p is interior to them
@@ -66,14 +66,54 @@ namespace atl::geometry {
 	};
 
 	namespace detail {
+		/** @brief An event point as the unreduced rational `(nx/d, ny/d)`, `d > 0`. */
+		struct integral_sweep_point {
+			int128 nx{}; ///< Exact homogeneous x numerator.
+			int128 ny{}; ///< Exact homogeneous y numerator.
+			int128 d{1}; ///< Positive homogeneous denominator.
+
+			/** @brief Sign of `a*b - c*e` — exact through int256 products for `int128`. */
+			[[nodiscard]] static int scaled_compare(int128 const a, int128 const b, int128 const c, int128 const e) {
+				return atl::detail::compare_products(a, b, c, e);
+			}
+
+			/** @brief Lexicographic `(x, then y)` order of the rational points — the sweep order. */
+			[[nodiscard]] friend bool operator<(integral_sweep_point const &l, integral_sweep_point const &r) {
+				int const by_x = integral_sweep_point::scaled_compare(l.nx, r.d, r.nx, l.d);
+				if (by_x != 0) return by_x < 0;
+				return integral_sweep_point::scaled_compare(l.ny, r.d, r.ny, l.d) < 0;
+			}
+
+			/** @brief The point as `double`s: exact for input endpoints (`d == 1`), rounded otherwise. */
+			[[nodiscard]] point<float64> rounded() const {
+				return {float64(nx) / float64(d), float64(ny) / float64(d)};
+			}
+		};
+
+		/** @brief Optional exact sweep kernel; the full header installs floating support. */
+		template<coordinate T>
+		struct segment_sweep_kernel {
+			static_assert(sizeof(T) == 0,
+						  "Include <atl/geometry/segment_intersections.hpp> before using floating segment sweeps "
+						  "(or <atl/geometry/arrangement.hpp> / <atl/geometry/polygon_overlay.hpp>)");
+		};
+
+		/** @brief Integral sweep events use widened exact rational arithmetic. */
+		template<coordinate T>
+			requires std::signed_integral<T>
+		struct segment_sweep_kernel<T> {
+			/** @brief Exact rational event representation. */
+			using sweep_point = atl::geometry::detail::integral_sweep_point;
+		};
+
 		/**
 		 * @brief The sweep engine: Bentley-Ottmann in the de Berg et al.
 		 *        event-point formulation. Integral coordinates: every
 		 *        ordering decision is EXACT — event points are unreduced
 		 *        rationals `(nx/d, ny/d)` compared through int256 products;
 		 *        status order evaluates lines at rational points the same
-		 *        way. Floating coordinates run the same code over rounded
-		 *        `float64` (best-effort ordering, documented).
+		 *        way. Floating coordinates use filtered symbolic rational events
+		 *        and exact expansion fallbacks on the original input coordinates.
 		 *
 		 * Status structure: `std::set` with a STATEFUL TRANSPARENT
 		 * comparator — segments order by y at the current event's x (ties by
@@ -90,35 +130,11 @@ namespace atl::geometry {
 			/** @brief Working scalar: `int128` for integral coordinates (exact), `float64` otherwise. */
 			using W = std::conditional_t<std::floating_point<T>, float64, int128>;
 
-			/** @brief An event point as the unreduced rational `(nx/d, ny/d)`, `d > 0`. */
-			struct sweep_point {
-				W nx{};
-				W ny{};
-				W d{1};
+			/** @brief Integral rational event representation. */
+			using integral_sweep_point = atl::geometry::detail::integral_sweep_point;
 
-				/** @brief Sign of `a*b - c*e` — exact through int256 products for `int128`. */
-				[[nodiscard]] static int scaled_compare(W const a, W const b, W const c, W const e) {
-					if constexpr (std::same_as<W, int128>)
-						return atl::detail::compare_products(a, b, c, e);
-					else {
-						float64 const v = a * b - c * e;
-						return v > 0 ? 1 : v < 0 ? -1
-												 : 0;
-					}
-				}
-
-				/** @brief Lexicographic `(x, then y)` order of the rational points — the sweep order. */
-				[[nodiscard]] friend bool operator<(sweep_point const &l, sweep_point const &r) {
-					int const by_x = scaled_compare(l.nx, r.d, r.nx, l.d);
-					if (by_x != 0) return by_x < 0;
-					return scaled_compare(l.ny, r.d, r.ny, l.d) < 0;
-				}
-
-				/** @brief The point as `double`s: exact for input endpoints (`d == 1`), rounded otherwise. */
-				[[nodiscard]] point<float64> rounded() const {
-					return {float64(nx) / float64(d), float64(ny) / float64(d)};
-				}
-			};
+			/** @brief Exact event representation selected without changing integral arithmetic. */
+			using sweep_point = typename atl::geometry::detail::segment_sweep_kernel<T>::sweep_point;
 
 			/**
 			 * @brief Starts a sweep, optionally including singleton endpoints.
@@ -155,10 +171,7 @@ namespace atl::geometry {
 					}
 				}
 				if constexpr (std::floating_point<T>) {
-					for ([[maybe_unused]] auto const &s : segments_) {
-						atl_assert(detail::is_finite(s.a.x) && detail::is_finite(s.a.y));
-						atl_assert(detail::is_finite(s.b.x) && detail::is_finite(s.b.y));
-					}
+					atl::geometry::detail::segment_sweep_kernel<T>::check_bounds(segments_);
 				}
 				for (segment_index i = 0; i < segment_index(segments_.size()); ++i) {
 					auto const [first, last] = ends_of(i);
@@ -227,7 +240,9 @@ namespace atl::geometry {
 			 * @brief The supporting line of segment @p si, with `a = dy`,
 			 *        `b = -dx`: exact in `int128` within the 2^32 bound.
 			 */
-			[[nodiscard]] line_coeffs line_of(segment_index const si) const {
+			[[nodiscard]] line_coeffs line_of(segment_index const si) const
+				requires std::integral<T>
+			{
 				auto const s = segments_[si];
 				W const a = W(s.b.y) - W(s.a.y);
 				W const b = W(s.a.x) - W(s.b.x);
@@ -241,15 +256,13 @@ namespace atl::geometry {
 			 * @brief Sign of `a*x + b*y + c` at the rational point p — exact via
 			 * an int256 three-product sum for integral coordinates.
 			 */
-			[[nodiscard]] int line_value_sign(line_coeffs const l, sweep_point const &p) const {
-				if constexpr (std::same_as<W, int128>) {
-					auto acc = atl::detail::int256::product(l.a, p.nx);
-					acc += atl::detail::int256::product(l.b, p.ny);
-					acc += atl::detail::int256::product(l.c, p.d);
-					return acc.sign();
-				} else {
-					return sign_of(l.a * p.nx + l.b * p.ny + l.c * p.d);
-				}
+			[[nodiscard]] int line_value_sign(line_coeffs const l, sweep_point const &p) const
+				requires std::integral<T>
+			{
+				auto acc = atl::detail::int256::product(l.a, p.nx);
+				acc += atl::detail::int256::product(l.b, p.ny);
+				acc += atl::detail::int256::product(l.c, p.d);
+				return acc.sign();
 			}
 
 			/**
@@ -257,9 +270,13 @@ namespace atl::geometry {
 			 * value divided by b (b = a.x - b.x != 0).
 			 */
 			[[nodiscard]] int y_at_versus(segment_index const si, sweep_point const &p) const {
-				line_coeffs const l = line_of(si);
-				// a x + b y + c = b (y - y_s(x)) => y_s(x) - y = -value / b
-				return -line_value_sign(l, p) * sign_of(l.b);
+				if constexpr (std::floating_point<T>) {
+					return atl::geometry::detail::segment_sweep_kernel<T>::compare_height_to_point(segments_[si], p);
+				} else {
+					line_coeffs const l = line_of(si);
+					// a x + b y + c = b (y - y_s(x)) => y_s(x) - y = -value / b
+					return -line_value_sign(l, p) * sign_of(l.b);
+				}
 			}
 
 			[[nodiscard]] bool is_vertical(segment_index const si) const {
@@ -275,16 +292,16 @@ namespace atl::geometry {
 				if (is_s_vertical && is_t_vertical) return 0;
 				if (is_s_vertical) return -y_at_versus(ti, current_);
 				if (is_t_vertical) return y_at_versus(si, current_);
-				line_coeffs const s = line_of(si), t = line_of(ti);
+				if constexpr (std::floating_point<T>)
+					if (current_.on_source(segments_[si]) && current_.on_source(segments_[ti])) return 0;
 				// y_s - y_t = [-(as nx + cs d) bt + (at nx + ct d) bs] / (bs bt d)
 				if constexpr (std::same_as<W, int128>) {
+					line_coeffs const s = line_of(si), t = line_of(ti);
 					auto acc = atl::detail::int256::product(t.a * s.b - s.a * t.b, current_.nx);
 					acc += atl::detail::int256::product(t.c * s.b - s.c * t.b, current_.d);
 					return acc.sign() * sign_of(s.b) * sign_of(t.b);
 				} else {
-					float64 const v = (t.a * s.b - s.a * t.b) * current_.nx
-									+ (t.c * s.b - s.c * t.b) * current_.d;
-					return sign_of(v) * sign_of(s.b) * sign_of(t.b);
+					return atl::geometry::detail::segment_sweep_kernel<T>::compare_heights(segments_[si], segments_[ti], current_);
 				}
 			}
 
@@ -298,12 +315,16 @@ namespace atl::geometry {
 			[[nodiscard]] int slope_order(segment_index const si, segment_index const ti) const {
 				auto const [sa, sb] = sweep_order_ends(si);
 				auto const [ta, tb] = sweep_order_ends(ti);
-				W const sdx = W(sb.x) - W(sa.x), sdy = W(sb.y) - W(sa.y);
-				W const tdx = W(tb.x) - W(ta.x), tdy = W(tb.y) - W(ta.y);
-				if (sdx == 0 && tdx == 0) return 0;
-				if (sdx == 0) return 1;
-				if (tdx == 0) return -1;
-				return sign_of(sdy * tdx - tdy * sdx); // both dx > 0
+				if constexpr (std::floating_point<T>) {
+					return atl::geometry::detail::segment_sweep_kernel<T>::compare_slopes(sa, sb, ta, tb);
+				} else {
+					W const sdx = W(sb.x) - W(sa.x), sdy = W(sb.y) - W(sa.y);
+					W const tdx = W(tb.x) - W(ta.x), tdy = W(tb.y) - W(ta.y);
+					if (sdx == 0 && tdx == 0) return 0;
+					if (sdx == 0) return 1;
+					if (tdx == 0) return -1;
+					return sign_of(sdy * tdx - tdy * sdx); // both dx > 0
+				}
 			}
 
 			struct probe {};
@@ -365,22 +386,27 @@ namespace atl::geometry {
 			 */
 			void enqueue_crossing(segment_index const si, segment_index const ti) {
 				auto const s = segments_[si], t = segments_[ti];
-				if (!intersects(s, t)) return;
-				line_coeffs const ls = line_of(si), lt = line_of(ti);
-				W d = ls.a * lt.b - lt.a * ls.b;
-				// parallel and intersecting means collinear: every set-change
-				// point of the overlap is an input endpoint, already an event
-				if (d == 0) return;
-				W nx = ls.b * lt.c - lt.b * ls.c;
-				W ny = ls.c * lt.a - lt.c * ls.a;
-				if (d < 0) {
-					d = -d;
-					nx = -nx;
-					ny = -ny;
+				if (!atl::geometry::intersects(s, t)) return;
+				if constexpr (std::floating_point<T>) {
+					sweep_point const q{s, t};
+					if (q.denominator_sign() != 0 && current_ < q) queue_[q];
+				} else {
+					line_coeffs const ls = line_of(si), lt = line_of(ti);
+					W d = ls.a * lt.b - lt.a * ls.b;
+					// parallel and intersecting means collinear: every set-change
+					// point of the overlap is an input endpoint, already an event
+					if (d == 0) return;
+					W nx = ls.b * lt.c - lt.b * ls.c;
+					W ny = ls.c * lt.a - lt.c * ls.a;
+					if (d < 0) {
+						d = -d;
+						nx = -nx;
+						ny = -ny;
+					}
+					sweep_point const q{nx, ny, d};
+					if (!(current_ < q)) return; // at or before the current event
+					queue_[q];					 // point-only: C/L come from the status
 				}
-				sweep_point const q{nx, ny, d};
-				if (!(current_ < q)) return; // at or before the current event
-				queue_[q];					 // point-only: C/L come from the status
 			}
 
 			/**
@@ -472,8 +498,10 @@ namespace atl::geometry {
 	 * @pre Fewer than 2^32 segments (asserted). int32 accepts its full range.
 	 * @pre For integral coordinates: `|x|, |y| < 2^32` (asserted) — every
 	 *      ordering decision is then exact (int256 rational comparisons).
-	 *      Floating inputs use rounded comparisons throughout: best-effort
-	 *      ordering, ulp-close events may merge or misorder.
+	 * @pre Floating coordinates: each is zero or has magnitude in [2^-100, 2^100]
+	 *      (asserted); round-to-nearest, without fast-math reassociation or FTZ.
+	 *      Every topology decision is exact on the input binary values;
+	 *      output coordinates remain rounded double constructions.
 	 * @complexity O((n + I) log(n + 1)) time, O(n + I) space, I = total segment/event incidences.
 	 * Overlaps can make I quadratic even with only linearly many distinct events.
 	 * @note Not constexpr (uses runtime ordered containers). No recursion per segment.
@@ -610,8 +638,8 @@ namespace atl::geometry {
 	 * `conflict` reports the offending event's point: exact for integral
 	 * inputs when it is an input vertex, the rounded crossing point
 	 * otherwise. Inherits the sweep's bounds: `|x|, |y| < 2^32` for 64-bit
-	 * integral coordinates (asserted) and best-effort ordering for floating
-	 * inputs.
+	 * integral coordinates (asserted); floating inputs inherit the exact sweep's
+	 * asserted [2^-100, 2^100] nonzero coordinate envelope.
 	 * @note Not constexpr (runtime segment sweep). No recursion per vertex.
 	 * @complexity O(n log(n + 1)) for simple input; early exit on a conflict.
 	 */

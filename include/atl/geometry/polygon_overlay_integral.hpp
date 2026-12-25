@@ -60,7 +60,8 @@ namespace atl::geometry {
 	 * @pre Both inputs are simple polygons (asserted through
 	 *      @ref atl::geometry::simplicity_of under `ATL_ASSERT`).
 	 * @pre Integral coordinates: `|x|, |y| < 2^32` (the arrangement's
-	 *      bound); floating inputs best-effort.
+	 *      bound); floating sweeps are exact within their asserted nonzero
+	 *      [2^-100, 2^100] envelope; angular assembly uses rounded differences.
 	 * @complexity Expected O((n + k) log(n + k + 1)) time, O(n + k) storage, k = boundary crossings.
 	 * @pre int32 accepts its full range; combined edge count below 2^32 (asserted).
 	 * @note Not constexpr (runtime arrangement construction). Parity propagation is iterative.

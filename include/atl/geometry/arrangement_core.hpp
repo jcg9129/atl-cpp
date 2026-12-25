@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file
- * @brief Policy-based arrangements with scalar hashing and without adaptive floating kernels.
+ * @brief Arrangements with scalar hashing and without adaptive floating kernels.
  */
 #include <atl/ds/detail/edge_id_table.hpp>
 #include <atl/geometry/angular_sort_core.hpp>
@@ -311,7 +311,8 @@ namespace atl::geometry {
 	 * @param segments Closed input segments; all degeneracies are allowed.
 	 * @return Owned half-edge subdivision, with the unbounded face at index zero.
 	 * @pre For integral coordinates: `|x|, |y| < 2^32` (asserted); floating
-	 *      inputs get best-effort ordering.
+	 *      inputs get exact sweep events within its asserted nonzero coordinate
+	 *      envelope [2^-100, 2^100]; angular assembly uses rounded differences.
 	 * @complexity Expected O((n + I) log(n + I + 1)) time, O(n + I) storage, I = segment/event incidences.
 	 * Includes angular stitching and overlap support lists.
 	 * @pre int32 accepts its full range; fewer than 2^32 vertices and 2^31 edges (asserted).

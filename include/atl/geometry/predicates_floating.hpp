@@ -29,6 +29,47 @@ namespace atl::geometry::detail {
 	 * @{
 	 */
 
+	/** @brief Whether runtime error-free transforms switch x87 precision control (32-bit x86 GCC/Clang). */
+	inline constexpr bool x87_precision_control =
+#if defined(__i386__) && FLT_EVAL_METHOD != 0 && (defined(__GNUC__) || defined(__clang__))
+		true;
+#else
+		false;
+#endif
+
+	/**
+	 * @brief While alive, x87 arithmetic rounds every operation directly to a
+	 *        53-bit significand (precision control), so error-free transforms
+	 *        stay exact: with 64-bit intermediates a sum can round twice and
+	 *        lose the error term (Shewchuk sets the same control word). The
+	 *        previous control word is restored on exit. A no-op on targets
+	 *        without excess precision, including SSE2 and MSVC x86.
+	 */
+	class binary64_rounding_scope {
+#if defined(__i386__) && FLT_EVAL_METHOD != 0 && (defined(__GNUC__) || defined(__clang__))
+		unsigned short saved_ = 0; ///< Control word on entry.
+
+	public:
+		/** @brief Switches precision control to 53 bits. */
+		binary64_rounding_scope() {
+			unsigned short word = 0;
+			__asm__ volatile("fnstcw %0" : "=m"(word)::"memory");
+			saved_ = word;
+			word = static_cast<unsigned short>((word & ~0x0300U) | 0x0200U);
+			__asm__ volatile("fldcw %0" ::"m"(word) : "memory");
+		}
+
+		/** @brief Restores the entry control word. */
+		~binary64_rounding_scope() { __asm__ volatile("fldcw %0" ::"m"(saved_) : "memory"); }
+#else
+	public:
+		/** @brief Nothing to change: operations already round once to binary64. */
+		binary64_rounding_scope() = default;
+#endif
+		binary64_rounding_scope(binary64_rounding_scope const &) = delete;
+		binary64_rounding_scope &operator=(binary64_rounding_scope const &) = delete;
+	};
+
 	/** @brief Force binary64 rounding on targets with excess evaluation precision. */
 	constexpr float64 rounded_binary64(float64 const value) {
 #if FLT_EVAL_METHOD != 0
@@ -45,50 +86,88 @@ namespace atl::geometry::detail {
 
 	/** @brief Knuth two-sum: exact for any argument magnitudes. */
 	constexpr float64 two_sum(float64 const a, float64 const b, float64 &err) {
-		float64 const s = rounded_binary64(a + b);
-		float64 const bv = rounded_binary64(s - a);
-		float64 const av = rounded_binary64(s - bv);
-		err = rounded_binary64(rounded_binary64(a - av) + rounded_binary64(b - bv));
-		return s;
+		auto const body = [&] {
+			float64 const s = rounded_binary64(a + b);
+			float64 const bv = rounded_binary64(s - a);
+			float64 const av = rounded_binary64(s - bv);
+			err = rounded_binary64(rounded_binary64(a - av) + rounded_binary64(b - bv));
+			return s;
+		};
+		if consteval {
+			return body();
+		} else {
+			[[maybe_unused]] binary64_rounding_scope const scope;
+			return body();
+		}
 	}
 
 	/** @brief Exact error of the already computed difference `s = fl(a - b)`. */
 	constexpr float64 two_diff_tail(float64 const a, float64 const b, float64 const s) {
-		float64 const bv = rounded_binary64(a - s);
-		float64 const av = rounded_binary64(s + bv);
-		return rounded_binary64(rounded_binary64(a - av) + rounded_binary64(bv - b));
+		auto const body = [&] {
+			float64 const bv = rounded_binary64(a - s);
+			float64 const av = rounded_binary64(s + bv);
+			return rounded_binary64(rounded_binary64(a - av) + rounded_binary64(bv - b));
+		};
+		if consteval {
+			return body();
+		} else {
+			[[maybe_unused]] binary64_rounding_scope const scope;
+			return body();
+		}
 	}
 
 	/** @brief Exact difference: returns `fl(a - b)` and stores its rounding error in @p err. */
 	constexpr float64 two_diff(float64 const a, float64 const b, float64 &err) {
-		float64 const s = rounded_binary64(a - b);
-		err = two_diff_tail(a, b, s);
-		return s;
+		auto const body = [&] {
+			float64 const s = rounded_binary64(a - b);
+			err = two_diff_tail(a, b, s);
+			return s;
+		};
+		if consteval {
+			return body();
+		} else {
+			[[maybe_unused]] binary64_rounding_scope const scope;
+			return body();
+		}
 	}
 
 	/**
 	 * @brief Exact product: result + err == a * b. Runtime uses one fma;
-	 * constant evaluation uses the Veltkamp/Dekker split (fma is not
-	 * constant-evaluable).
+	 * constant evaluation and x87 targets (whose library fma may compute in
+	 * 64-bit precision, which the 53-bit precision scope would break) use the
+	 * Veltkamp/Dekker split, exact when every operation rounds once.
 	 */
 	constexpr float64 two_product(float64 const a, float64 const b, float64 &err) {
-		float64 const p = rounded_binary64(a * b);
-		if consteval {
+		auto const split_product = [&] {
+			float64 const p = rounded_binary64(a * b);
 			constexpr float64 splitter = 0x1p27 + 1.0;
 			auto const split = [](float64 const v, float64 &lo) {
-				float64 const c = splitter * v;
-				float64 const hi = c - (c - v);
-				lo = v - hi;
+				float64 const c = rounded_binary64(splitter * v);
+				float64 const hi = rounded_binary64(c - rounded_binary64(c - v));
+				lo = rounded_binary64(v - hi);
 				return hi;
 			};
 			float64 alo = 0, blo = 0;
 			float64 const ahi = split(a, alo);
 			float64 const bhi = split(b, blo);
-			err = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+			float64 const e1 = rounded_binary64(rounded_binary64(ahi * bhi) - p);
+			float64 const e2 = rounded_binary64(e1 + rounded_binary64(ahi * blo));
+			float64 const e3 = rounded_binary64(e2 + rounded_binary64(alo * bhi));
+			err = rounded_binary64(e3 + rounded_binary64(alo * blo));
+			return p;
+		};
+		if consteval {
+			return split_product();
 		} else {
-			err = rounded_binary64(std::fma(a, b, -p));
+			if constexpr (x87_precision_control) {
+				[[maybe_unused]] binary64_rounding_scope const scope;
+				return split_product();
+			} else {
+				float64 const p = rounded_binary64(a * b);
+				err = rounded_binary64(std::fma(a, b, -p));
+				return p;
+			}
 		}
-		return p;
 	}
 
 	/** @brief Two-component expansion minus a double -> three components. */
@@ -138,9 +217,17 @@ namespace atl::geometry::detail {
 	 * `two_sum` (Dekker).
 	 */
 	constexpr float64 fast_two_sum(float64 const a, float64 const b, float64 &err) {
-		float64 const s = rounded_binary64(a + b);
-		err = rounded_binary64(b - rounded_binary64(s - a));
-		return s;
+		auto const body = [&] {
+			float64 const s = rounded_binary64(a + b);
+			err = rounded_binary64(b - rounded_binary64(s - a));
+			return s;
+		};
+		if consteval {
+			return body();
+		} else {
+			[[maybe_unused]] binary64_rounding_scope const scope;
+			return body();
+		}
 	}
 
 	/**

@@ -65,6 +65,12 @@ def main():
                       'atl::geometry::point<double> p{0.,0.}; '
                       'std::array points{p,atl::geometry::point{1.,0.},atl::geometry::point{0.,1.}}; '
                       + operation + ' }', f'atl/geometry/{diagnostic}.hpp'))
+    sweep_cases = (
+        ('segment_intersections_core', 'segment_intersections',
+         'atl::geometry::detail::segment_sweep<T> sweep(segments); (void)sweep.advance();'),
+        ('arrangement_core', 'arrangement', '(void)atl::geometry::arrangement_of(segments);'),
+        ('polygon_overlay_integral', 'polygon_overlay', '(void)atl::geometry::overlay_of(points,points);'),
+    )
     with tempfile.TemporaryDirectory(dir=args.build_dir) as directory:
         scratch = Path(directory)
         env = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
@@ -86,6 +92,40 @@ def main():
                     parser.exit(1, f'Extension case {index} failed:\n{output}')
                 if not full and (result.returncode == 0 or f'Include <{diagnostic}>' not in output):
                     parser.exit(1, f'Core case {index} did not give its compile-time include diagnostic:\n{output}')
+        for core, full, operation in sweep_cases:
+            core_include = f'#include <atl/geometry/{core}.hpp>\n'
+            full_include = f'#include <atl/geometry/{full}.hpp>\n'
+            def sweep_body(scalar, name):
+                return (f'int {name}() {{ using T = {scalar}; '
+                        'using P = atl::geometry::point<T>; using S = atl::geometry::segment<T>; '
+                        'std::array points{P{0,0},P{2,0},P{0,2}}; '
+                        'std::array segments{S{points[0],points[1]},S{points[1],points[2]}}; '
+                        + operation + ' return 0; }\n')
+            integral = sweep_body('atl::int64', 'integral_check')
+            floating = sweep_body('double', 'floating_check')
+            sources = (
+                (core_include + integral, True),
+                (core_include + floating, False),
+                (core_include + '#include <atl/geometry/predicates_floating.hpp>\n' + floating, False),
+                (core_include + integral + full_include + floating, True),
+                (full_include + core_include + integral + floating, True),
+                (full_include + floating, True),
+            )
+            for index, (body, succeeds) in enumerate(sources):
+                source = scratch / f'{core}-{index}.cpp'
+                source.write_text('#include <array>\n' + body)
+                if args.compiler_id == 'MSVC':
+                    options = ['/nologo', '/std:c++latest', '/Zs', '/DATL_ASSERT', '/I' + str(ROOT / 'include')]
+                else:
+                    options = ['-std=c++23', '-fsyntax-only', '-DATL_ASSERT', '-I' + str(ROOT / 'include')]
+                result = subprocess.run([args.compiler, *options, str(source)], env=env,
+                                        capture_output=True, text=True, timeout=60)
+                output = result.stdout + result.stderr
+                if succeeds and result.returncode != 0:
+                    parser.exit(1, f'Sweep case {core}/{index} failed:\n{output}')
+                if not succeeds and (result.returncode == 0 or
+                                     'Include <atl/geometry/segment_intersections.hpp>' not in output):
+                    parser.exit(1, f'Sweep case {core}/{index} did not give its include diagnostic:\n{output}')
         core = 'atl/nt/series_composition_ntt_core.hpp'
         extension = 'atl/nt/series_composition_ntt.hpp'
         for modulus in (7, 65537):
@@ -123,6 +163,7 @@ def main():
                 elif result.returncode == 0 or f'Include <{extension}>' not in output:
                     parser.exit(1, f'Composition inverse core did not give its include diagnostic:\n{output}')
     print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
+          '6 sweep core failures, 12 sweep successes (integral-only, both include orders and full-only), '
           'and 6 composition inverse executions (both include orders and full-only) verified.')
 
 

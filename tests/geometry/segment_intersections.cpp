@@ -457,3 +457,240 @@ TEST_CASE("segment sweep: coordinate bounds are asserted", "[geometry]") {
 TEST_CASE("segment_intersections: simultaneous x crossings keep resident order", "[geometry]") {
 	verify({{{0, 0}, {2, 2}}, {{0, 2}, {2, 0}}, {{0, 3}, {2, 5}}, {{0, 5}, {2, 3}}});
 }
+
+TEST_CASE("floating sweep: exact event order regression 4c-F1", "[geometry][floating-sweep]") {
+	using key = atl::geometry::detail::segment_sweep<double>::sweep_point;
+	constexpr double u = 0x1p-52;
+	key const a{1.5 + 2 * u, 1, 1};
+	key const b{1.5 + 3 * u, -1, 1};
+	key const c{4.5 + 8 * u, 0, 3};
+	REQUIRE(a < c);
+	REQUIRE(c < b);
+	REQUIRE(a < b);
+	for (key const &p : {a, b, c}) REQUIRE_FALSE(p < p);
+	REQUIRE_FALSE((a < b && b < c && c < a));
+}
+
+TEST_CASE("floating sweep: FMA X crossing regression 4c-F2", "[geometry][floating-sweep]") {
+	segment<double> input[] = {{{0, 1}, {99999, 100000}}, {{0, 100000}, {99999, 0}}};
+	auto const events = segment_intersections(input);
+	REQUIRE(events.size() == 1);
+	REQUIRE(events[0].passing.size() == 2);
+	REQUIRE(events[0].starting.empty());
+	REQUIRE(events[0].ending.empty());
+	// The shared primitive must retain the product's exact residual under contraction.
+	double error = 0;
+	double const volatile first_factor = 1 + 0x1p-52;
+	double const volatile second_factor = 1 - 0x1p-52;
+	double const product = atl::geometry::detail::two_product(first_factor, second_factor, error);
+	REQUIRE(product == 1);
+	REQUIRE(error == -0x1p-104);
+}
+
+TEST_CASE("floating sweep: exact shared endpoint regression 4c-F3", "[geometry][floating-sweep]") {
+	segment<double> input[] = {{{0, 0x1p-55}, {2, 1}}, {{1, 1}, {2, 1}}};
+	auto const events = segment_intersections(input);
+	REQUIRE(events.size() == 1);
+	REQUIRE(events[0].at == input[0].b);
+	REQUIRE(events[0].ending.size() == 2);
+	REQUIRE(events[0].passing.empty());
+}
+
+TEST_CASE("floating sweep: exact slope regression 4c-F4", "[geometry][floating-sweep]") {
+	constexpr double u = 0x1p-52;
+	segment<double> const rays[] = {{{0, 0}, {1, 1.5 + 3 * u}},
+									{{0, 0}, {3, 4.5 + 8 * u}},
+									{{0, 0}, {1, 1.5 + 2 * u}}};
+	constexpr int height[] = {9, 8, 6};
+	for (auto const &pair : {std::pair{0, 1}, std::pair{1, 2}, std::pair{0, 2}}) {
+		segment<double> const marker{{0, 1}, {0, 1}};
+		segment<double> input[] = {rays[pair.first], rays[pair.second], marker, marker};
+		segment_intersections_view view(input);
+		auto it = view.begin();
+		REQUIRE(it != view.end());
+		++it;
+		REQUIRE(it != view.end());
+		REQUIRE((*it).below == (height[pair.first] > height[pair.second] ? 0U : 1U));
+	}
+}
+
+namespace {
+	/** @brief Compare floating event order and membership against a bounded integral translation oracle. */
+	void verify_floating(std::vector<sg> const &integer, double const scale = 1,
+						 double const offset = 0) {
+		std::vector<segment<double>> floating;
+		for (sg const s : integer)
+			floating.push_back({{static_cast<double>(s.a.x) / scale + offset,
+								 static_cast<double>(s.a.y) / scale + offset},
+								{static_cast<double>(s.b.x) / scale + offset,
+								 static_cast<double>(s.b.y) / scale + offset}});
+		auto const expected = segment_intersections(integer);
+		auto const actual = segment_intersections(floating);
+		REQUIRE(actual.size() == expected.size());
+		for (std::size_t i = 0; i < actual.size(); ++i) {
+			CAPTURE(i, scale, offset);
+			auto const ordered = [](auto values) {
+				std::ranges::sort(values);
+				return values;
+			};
+			REQUIRE(ordered(actual[i].starting) == ordered(expected[i].starting));
+			REQUIRE(ordered(actual[i].ending) == ordered(expected[i].ending));
+			REQUIRE(ordered(actual[i].passing) == ordered(expected[i].passing));
+			REQUIRE(actual[i].below == expected[i].below);
+			double const tolerance = 4 * std::numeric_limits<double>::epsilon() * std::abs(offset)
+								   + 1e-8 / scale;
+			REQUIRE(std::abs(actual[i].at.x - (expected[i].at.x / scale + offset)) <= tolerance);
+			REQUIRE(std::abs(actual[i].at.y - (expected[i].at.y / scale + offset)) <= tolerance);
+		}
+	}
+}
+
+TEST_CASE("floating sweep: randomized integral and decimal cross-checks", "[geometry][floating-sweep]") {
+	std::mt19937_64 rng(7);
+	for (int iteration = 0; iteration < 3200; ++iteration) {
+		CAPTURE(iteration);
+		std::size_t const n = 2 + static_cast<std::size_t>(rng() % 11);
+		auto const coordinate = [&] { return static_cast<std::int64_t>(rng() % 199999) - 99999; };
+		auto const make_point = [&] { return point<std::int64_t>{coordinate(), coordinate()}; };
+		std::vector<sg> input;
+		for (std::size_t i = 0; i < n; ++i) input.push_back({make_point(), make_point()});
+		verify_floating(input);
+		// The integral sweep asserts |c| < 2^32. Translate its exact integer
+		// inputs to 2^40 for the floating run; all topology is translation invariant.
+		if (iteration < 1200) verify_floating(input, 1, 0x1p40);
+		if (iteration < 1600) {
+			input.clear();
+			point<std::int64_t> previous = make_point();
+			for (std::size_t i = 0; i < n; ++i) {
+				auto const next = make_point();
+				input.push_back({previous, next});
+				previous = next;
+			}
+			verify_floating(input, 10);
+		}
+	}
+	for (int iteration = 0; iteration < 3; ++iteration) {
+		std::vector<sg> input;
+		for (int i = 0; i < 200; ++i) {
+			auto const coordinate = [&] { return static_cast<std::int64_t>(rng() % 199999) - 99999; };
+			input.push_back({{coordinate(), coordinate()}, {coordinate(), coordinate()}});
+		}
+		verify_floating(input, 1, iteration == 0 ? 0x1p40 : 0);
+	}
+}
+
+TEST_CASE("floating sweep: near degeneracies and envelope boundaries", "[geometry][floating-sweep]") {
+	SECTION("distinct crossings one ulp apart") {
+		double const x = 1, next = std::nextafter(x, 2.0);
+		segment<double> input[] = {{{0, 0}, {2, 0}}, {{x, -1}, {x, 1}}, {{next, -1}, {next, 1}}};
+		auto const events = segment_intersections(input);
+		REQUIRE(events.size() == 2);
+		REQUIRE(events[0].at == point{x, 0.0});
+		REQUIRE(events[1].at == point{next, 0.0});
+		REQUIRE(events[0].passing.size() == 2);
+		REQUIRE(events[1].passing.size() == 2);
+		REQUIRE(std::ranges::find(events[0].passing, 1U) != events[0].passing.end());
+		REQUIRE(std::ranges::find(events[1].passing, 2U) != events[1].passing.end());
+	}
+	SECTION("distinct exact events with identical rounded outputs") {
+		segment<double> input[] = {{{0, 0}, {1, 0}}, {{0, -2}, {1, 1}}, {{0, -2}, {1, 1 + 0x1p-52}}};
+		auto const events = segment_intersections(input);
+		REQUIRE(events.size() == 3);
+		REQUIRE(events[1].at == events[2].at);
+		REQUIRE(events[1].passing.size() == 2);
+		REQUIRE(events[2].passing.size() == 2);
+		REQUIRE(std::ranges::find(events[1].passing, 2U) != events[1].passing.end());
+		REQUIRE(std::ranges::find(events[2].passing, 1U) != events[2].passing.end());
+	}
+
+	SECTION("nearly parallel, crossing in the interior") {
+		segment<double> input[] = {{{0, 0}, {2, 2}}, {{0, 0x1p-51}, {2, 2 - 0x1p-51}}};
+		auto const events = segment_intersections(input);
+		REQUIRE(events.size() == 1);
+		REQUIRE(events[0].at == point{1.0, 1.0});
+		REQUIRE(events[0].passing.size() == 2);
+	}
+	SECTION("verticals, points, duplicates and overlaps at both exponent extremes") {
+		std::vector<sg> const integer{{{0, 0}, {8, 0}}, {{2, 0}, {6, 0}}, {{4, -4}, {4, 4}}, {{4, 0}, {4, 0}}, {{0, 0}, {8, 0}}};
+		for (double const factor : {0x1p-100, 0x1p97}) verify_floating(integer, 1 / factor);
+	}
+	SECTION("mixed extremes with degree-five cancellation") {
+		double const tiny_magnitude = 0x1p-100, huge_magnitude = 0x1p100;
+		segment<double> input[] = {{{-huge_magnitude, -tiny_magnitude}, {huge_magnitude, tiny_magnitude}},
+								   {{-huge_magnitude, tiny_magnitude}, {huge_magnitude, -tiny_magnitude}},
+								   {{0, -huge_magnitude}, {0, huge_magnitude}},
+								   {{-tiny_magnitude, 0}, {tiny_magnitude, 0}},
+								   {{0, 0}, {0, 0}}};
+		auto const events = segment_intersections(input);
+		REQUIRE(events.size() == 1);
+		REQUIRE(events[0].at == point{0.0, 0.0});
+		REQUIRE(events[0].passing.size() == 4);
+		REQUIRE(events[0].starting == std::vector<segment_index>{4});
+		REQUIRE(events[0].ending == std::vector<segment_index>{4});
+	}
+}
+
+TEST_CASE("floating sweep: coordinate envelope is asserted", "[geometry][floating-sweep]") {
+	for (double const value : {0x1p-101, 0x1p101, std::numeric_limits<double>::infinity(),
+							   std::numeric_limits<double>::quiet_NaN()}) {
+		REQUIRE(atl_test::aborts([value] {
+			segment<double> input[] = {{{value, 0}, {0, 0}}};
+			(void)segment_intersections(input);
+		}));
+	}
+}
+
+TEST_CASE("floating sweep: close rational comparisons against exact products", "[geometry][floating-sweep]") {
+	using key = atl::geometry::detail::segment_sweep<double>::sweep_point;
+	std::mt19937_64 rng(41);
+	for (int iteration = 0; iteration < 4000; ++iteration) {
+		std::int64_t const a = (std::int64_t(1) << 52) + static_cast<std::int64_t>(rng() % 32);
+		std::int64_t const b = (std::int64_t(1) << 52) + static_cast<std::int64_t>(rng() % 32);
+		std::int64_t const c = (std::int64_t(1) << 52) + static_cast<std::int64_t>(rng() % 32);
+		std::int64_t const d = (std::int64_t(1) << 52) + static_cast<std::int64_t>(rng() % 32);
+		int128 const difference = int128(a) * b - int128(c) * d;
+		int const expected = difference > 0 ? 1 : difference < 0 ? -1
+																 : 0;
+		REQUIRE(key::scaled_compare(static_cast<double>(a), static_cast<double>(b),
+									static_cast<double>(c), static_cast<double>(d))
+				== expected);
+		key const left{static_cast<double>(a), 0, static_cast<double>(d)};
+		key const right{static_cast<double>(c), 0, static_cast<double>(b)};
+		REQUIRE((left < right) == (expected < 0));
+		REQUIRE((right < left) == (expected > 0));
+	}
+}
+
+TEST_CASE("floating sweep: ulp grids at the asserted envelope edges", "[geometry][floating-sweep]") {
+	std::mt19937_64 rng(53);
+	for (int iteration = 0; iteration < 200; ++iteration) {
+		CAPTURE(iteration);
+		std::vector<sg> input;
+		for (int i = 0; i < 8; ++i) {
+			auto const coordinate = [&] { return static_cast<std::int64_t>(rng() % 65); };
+			input.push_back({{coordinate(), coordinate()}, {coordinate(), coordinate()}});
+		}
+		// These transforms are exact: every coordinate is a few ulps from
+		// an envelope edge. Differences reach 2^-152, and degree-five
+		// comparisons exercise expansion residuals on the 2^-760 grid.
+		verify_floating(input, 0x1p152, 0x1p-100);
+		verify_floating(input, 0x1p-47, 0x1p100 - 0x1p53);
+	}
+}
+
+TEST_CASE("floating sweep: point segment on a line whose coefficient sum double-rounds on x87", "[geometry][floating-sweep]") {
+	// (0.75, 0.25) lies on x = 3y between the endpoints; the coefficient
+	// ax - bx = -(L + H) rounds twice under 80-bit intermediate evaluation.
+	using P = atl::geometry::point<double>;
+	using S = atl::geometry::segment<double>;
+	double const h = 1.0 + 5.0 * 0x1p-52;
+	double const l = 0x1p-53 - 5.0 * 0x1p-106;
+	P const p{0.75, 0.25};
+	std::array const segments{S{P{-l, -l / 3}, P{h, h / 3}}, S{p, p}};
+	auto const events = atl::geometry::segment_intersections(segments);
+	REQUIRE(events.size() == 1);
+	REQUIRE(events[0].passing.size() == 1);
+	CHECK(events[0].passing[0] == 0);
+	CHECK(events[0].starting.size() == 1);
+	CHECK(events[0].ending.size() == 1);
+}

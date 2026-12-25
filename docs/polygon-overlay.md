@@ -79,11 +79,12 @@ edge count below `2^32`, and the arrangement's index bounds. int64 needs
 [sweep's degree-five bound](segment-intersections.md) supplies exact integral
 topology. Empty/degenerate polygons are outside the simple-polygon contract.
 
-Float/double topology is best effort, with finite input and finite intermediate
-products required. Area uses rounded vertices even for exact integer topology;
-there is no uniform relative error bound for arbitrarily thin intersections.
-Choose application tolerances for all area comparisons. There is no exact
-floating-input tier for the overlay sweep.
+Float/double event order and incidence use the exact
+[sweep](segment-intersections.md), with its asserted zero-or-[2^-100, 2^100]
+coordinate envelope. Later arrangement angular assembly still uses rounded
+endpoint differences. Area uses rounded vertices even for exact integer
+topology; there is no uniform relative error bound for arbitrarily thin
+intersections. Choose application tolerances for all area comparisons.
 
 ## Measured performance
 
@@ -112,6 +113,7 @@ and rounded constructions on random small inputs, including shared boundaries.
 [Arrangements](arrangement.md), [Point location](point-location.md),
 [Convex polygon operations](convex-polygon-operations.md), [Polygons](polygon.md).
 
-Exact floating predicates through a reduced header require
-`<atl/geometry/predicates.hpp>` before their first instantiation; missing
+Floating sweeps through a reduced header require the corresponding full header
+(`<atl/geometry/segment_intersections.hpp>`, `<atl/geometry/arrangement.hpp>`, or
+`<atl/geometry/polygon_overlay.hpp>`) before their first instantiation. Missing
 floating kernels fail at compile time with an include diagnostic.
