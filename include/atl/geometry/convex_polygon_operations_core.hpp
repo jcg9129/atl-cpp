@@ -5,6 +5,7 @@
  */
 #include <atl/geometry/convex_hull_core.hpp>
 #include <atl/geometry/convex_polygon_contact_core.hpp>
+#include <atl/geometry/detail/closest_arithmetic.hpp>
 #include <atl/geometry/detail/compare_products.hpp>
 #include <atl/geometry/line_core.hpp>
 #include <atl/geometry/point.hpp>
@@ -648,29 +649,156 @@ namespace atl::geometry {
 		return {detail::normalized_constructed_polygon(boundary)};
 	}
 
+	namespace detail {
+		/**
+		 * @brief Exact separating-axis test on original hull edges, including degeneracies.
+		 * The maximizing vertex advances monotonically around the other CCW hull.
+		 * Coordinate intervals supply the missing longitudinal axis for segments/points.
+		 * @complexity O(h + k) time and O(1) memory.
+		 */
+		template<coordinate T>
+		[[nodiscard]] bool closest_hulls_overlap(std::vector<point<T>> const &a, std::vector<point<T>> const &b) {
+			auto const intervals = [](auto const &hull) {
+				std::array<T, 4> box{hull[0].x, hull[0].x, hull[0].y, hull[0].y};
+				for (auto const q : hull) {
+					box[0] = (std::min)(box[0], q.x);
+					box[1] = (std::max)(box[1], q.x);
+					box[2] = (std::min)(box[2], q.y);
+					box[3] = (std::max)(box[3], q.y);
+				}
+				return box;
+			};
+			auto const ab = intervals(a), bb = intervals(b);
+			if (ab[1] < bb[0] || bb[1] < ab[0] || ab[3] < bb[2] || bb[3] < ab[2]) return false;
+			auto const separated = [](auto const &host, auto const &other) {
+				if (host.size() == 1) return false;
+				auto const next = [](std::size_t const i, std::size_t const n) { return i + 1 == n ? 0 : i + 1; };
+				std::size_t best = 0;
+				for (std::size_t j = 1; j < other.size(); ++j)
+					if (atl::geometry::exact{}.cross_sign(host[0], host[1], other[best], other[j]) > 0) best = j;
+				for (std::size_t i = 0; i < host.size(); ++i) {
+					auto const u = host[i], v = host[next(i, host.size())];
+					for (std::size_t steps = 0; steps + 1 < other.size(); ++steps) {
+						std::size_t const after = next(best, other.size());
+						if (atl::geometry::exact{}.cross_sign(u, v, other[best], other[after]) < 0) break;
+						best = after;
+					}
+					if (atl::geometry::exact{}.orientation(u, v, other[best]) < 0) return true;
+				}
+				return false;
+			};
+			return !separated(a, b) && !separated(b, a);
+		}
+	}
+
+	namespace detail {
+		/** @brief Recover exact closest features once per coordinate type, independent of input range/policy types. */
+		template<coordinate T>
+		[[nodiscard]] std::array<point<float64>, 2> closest_hull_pair(minkowski_difference<T> const &d) {
+			using S = typename atl::geometry::detail::closest_arithmetic<T>::scalar;
+
+			std::vector<point<T>> b;
+			b.reserve(d.negated_b_hull.size());
+			for (auto const q : d.negated_b_hull) b.push_back(-q);
+			auto const difference = [&](std::size_t const index) {
+				auto const support = d.supports[index];
+				auto const a0 = d.a_hull[support[0]], b0 = d.negated_b_hull[support[1]];
+				return std::array<S, 2>{S(a0.x) + S(b0.x), S(a0.y) + S(b0.y)};
+			};
+			auto const cross_value = [](auto const &u, auto const &v) { return u[0] * v[1] - u[1] * v[0]; };
+			auto const interpolate = [](point<T> const u, point<T> const v, S const &n, S const &den) {
+				if (n.sign() == 0) return atl::geometry::to_float64(u);
+				if ((den - n).sign() == 0) return atl::geometry::to_float64(v);
+				return point<float64>{S::quotient((den - n) * S(u.x) + n * S(v.x), den),
+									  S::quotient((den - n) * S(u.y) + n * S(v.y), den)};
+			};
+			if (atl::geometry::detail::closest_hulls_overlap(d.a_hull, b)) {
+				// A fan of exact support differences contains zero. Its barycentric
+				// coordinates give the same convex combination in both source hulls.
+				auto const w0 = difference(0);
+				if (w0[0].sign() == 0 && w0[1].sign() == 0) {
+					auto const common = atl::geometry::to_float64(d.a_hull[d.supports[0][0]]);
+					return {common, common};
+				}
+				for (std::size_t i = 1; i < d.supports.size(); ++i) {
+					auto const wi = difference(i);
+					S const n = -(w0[0] * (wi[0] - w0[0]) + w0[1] * (wi[1] - w0[1]));
+					S const den = (wi[0] - w0[0]) * (wi[0] - w0[0]) + (wi[1] - w0[1]) * (wi[1] - w0[1]);
+					if (cross_value(w0, wi).sign() == 0 && n.sign() >= 0 && (den - n).sign() >= 0 && den.sign() > 0) {
+						auto const common = interpolate(d.a_hull[d.supports[0][0]], d.a_hull[d.supports[i][0]], n, den);
+						return {common, common};
+					}
+					if (i + 1 == d.supports.size()) continue;
+					auto const wj = difference(i + 1);
+					S const c0 = cross_value(wi, wj), ci = cross_value(wj, w0), cj = cross_value(w0, wi);
+					S const total = c0 + ci + cj;
+					if (total.sign() <= 0 || c0.sign() < 0 || ci.sign() < 0 || cj.sign() < 0) continue;
+					auto const a0 = d.a_hull[d.supports[0][0]], ai = d.a_hull[d.supports[i][0]], aj = d.a_hull[d.supports[i + 1][0]];
+					point<float64> const common{S::quotient(c0 * S(a0.x) + ci * S(ai.x) + cj * S(aj.x), total),
+												S::quotient(c0 * S(a0.y) + ci * S(ai.y) + cj * S(aj.y), total)};
+					return {common, common};
+				}
+			}
+			S best_n, best_d(1), best_t, best_den(1);
+			std::size_t best_from = 0, best_to = 0;
+			bool have_best = false;
+			for (std::size_t i = 0, j = d.supports.size() - 1; i < d.supports.size(); j = i++) {
+				auto const u = difference(j), v = difference(i);
+				S const dx = v[0] - u[0], dy = v[1] - u[1];
+				S den = dx * dx + dy * dy;
+				S n = -(u[0] * dx + u[1] * dy);
+				S gap_n, gap_d(1);
+				if (den.sign() == 0 || n.sign() <= 0) {
+					n = S(0);
+					den = S(1);
+					gap_n = u[0] * u[0] + u[1] * u[1];
+				} else if ((den - n).sign() <= 0) {
+					n = S(1);
+					den = S(1);
+					gap_n = v[0] * v[0] + v[1] * v[1];
+				} else {
+					S const area = cross_value(u, v);
+					gap_n = area * area;
+					gap_d = den;
+				}
+				if (!have_best || (gap_n * best_d - best_n * gap_d).sign() < 0) {
+					have_best = true;
+					best_n = gap_n;
+					best_d = gap_d;
+					best_from = j;
+					best_to = i;
+					best_t = n;
+					best_den = den;
+				}
+			}
+			auto const from = d.supports[best_from], to = d.supports[best_to];
+			auto const on_a = interpolate(d.a_hull[from[0]], d.a_hull[to[0]], best_t, best_den);
+			auto const negated_on_b = interpolate(d.negated_b_hull[from[1]], d.negated_b_hull[to[1]], best_t, best_den);
+			return {on_a, point<float64>{-negated_on_b.x, -negated_on_b.y}};
+		}
+	}
+
 	/**
-	 * @brief The pair of points ACHIEVING `distance_between_convex_hulls` — one on
-	 *        each hull (boundary points when disjoint), `double` constructions (the closest point
-	 *        is usually interior to an edge, so no input-index form can
-	 *        exist). Touching hulls give the shared boundary point twice.
-	 *        Recovery: the closest point at parameter `t` on a Minkowski
-	 *        difference edge splits as `a(t) - b(t)` along the source edges
-	 *        (each difference edge advances A's edge, B's edge, or — on
-	 *        parallel ties — both, and the same `t` parameterizes each part).
-	 * @param a_points First point set; not modified.
-	 * @param b_points Second point set; not modified.
-	 * @param p Sign policy.
-	 * @return One constructed point per hull; ties resolve arbitrarily. Projection,
-	 * clamping and minimum-distance selection are floating constructions, even
-	 * for integral inputs; only overlap classification uses exact predicates.
-	 * @note Not constexpr (uses runtime square roots and intersection cleanup).
-	 * @tparam RA First vertex range.
-	 * @tparam RB Second vertex range with the same coordinate type.
-	 * @tparam Policy Sign policy for that coordinate type.
-	 * @pre As `intersection_of_convex_polygons`: both inputs non-empty;
-	 *      integral coordinates `|x|, |y| < 2^61` for int64, with the narrower
-	 *      storage limits stated there (asserted at entry). Properly overlapping hulls
-	 *      return a common point twice, via the intersection machinery.
+	 * @brief Closest hull-region points, chosen with exact squared-distance comparisons.
+	 * Overlap is tested by orientation-based separating axes on original hulls,
+	 * including point and segment degeneracies. An overlapping pair returns one
+	 * common point twice. Otherwise an exact support sweep chooses the closest
+	 * Minkowski feature; rounded difference vertices never decide the result.
+	 * @param a_points First nonempty point cloud; not modified.
+	 * @param b_points Second nonempty point cloud; not modified.
+	 * @param p Policy for hull construction and angular support ordering.
+	 * @return One point per hull, rounded once from exact rational coordinates;
+	 * equal-distance feature ties resolve arbitrarily. Rounding can move a witness
+	 * off its hull. Integral decisions use 512-bit integers (degree at most six).
+	 * Floating decisions use exact expansions, with a dyadic integer fallback
+	 * for extreme exponents, supplied by the full header.
+	 * @pre Integral bounds as intersection_of_convex_polygons (asserted at entry).
+	 * Floating coordinates satisfy the exact input-predicate preconditions (finite
+	 * normal orientation products, except zero factors). Round-to-nearest
+	 * without unsafe reassociation is required.
+	 * Exact/fast policies must produce strict CCW hulls and exact angular order;
+	 * approximate policies describe the hulls they construct, not the original regions.
+	 * @note Not constexpr (runtime exact arithmetic and heap buffers).
 	 * @complexity O((n + m) log(n + m)) time and O(n + m) extra memory.
 	 */
 	template<vertex_range RA, vertex_range RB,
@@ -678,46 +806,9 @@ namespace atl::geometry {
 		requires std::same_as<vertex_coordinate_t<RA>, vertex_coordinate_t<RB>>
 	[[nodiscard]] std::array<point<float64>, 2> closest_points_between_convex_hulls(RA &&a_points, RB &&b_points,
 																					Policy const p = {}) {
-		using T = vertex_coordinate_t<RA>;
 		atl::geometry::detail::check_operation_bounds(a_points);
 		atl::geometry::detail::check_operation_bounds(b_points);
 		auto const d = atl::geometry::detail::difference_of(a_points, b_points, p);
-		point<T> const origin{};
-		if (d.boundary.size() >= 3 && atl::geometry::contains(d.boundary, origin, p) == containment::inside) {
-			// A rounded Minkowski boundary can report overlap for disjoint
-			// floating hulls. Confirm it before returning a common point;
-			// otherwise recover the closest pair by projection below.
-			auto const common = atl::geometry::intersection_of_convex_polygons(a_points, b_points, p);
-			if (!common.empty()) return {common.front(), common.front()};
-		}
-		float64 best = std::numeric_limits<float64>::infinity();
-		std::size_t best_from = 0, best_to = 0;
-		float64 best_t = 0;
-		for (std::size_t i = 0, j = d.boundary.size() - 1; i < d.boundary.size(); j = i++) {
-			point<float64> const from = atl::geometry::to_float64(d.boundary[j]);
-			point<float64> const step = atl::geometry::detail::float64_difference(d.boundary[j], d.boundary[i]);
-			float64 const len2 = step.x * step.x + step.y * step.y;
-			float64 t = len2 == 0 ? 0 : -(from.x * step.x + from.y * step.y) / len2;
-			t = t < 0 ? 0 : t > 1 ? 1
-								  : t;
-			point<float64> const at{from.x + t * step.x, from.y + t * step.y};
-			float64 const gap = std::sqrt(at.x * at.x + at.y * at.y);
-			if (gap < best) {
-				best = gap;
-				best_from = j;
-				best_to = i;
-				best_t = t;
-			}
-		}
-		auto const &[pa_from, qb_from] = d.supports[best_from];
-		auto const &[pa_to, qb_to] = d.supports[best_to];
-		auto const lerp = [](point<T> const u, point<T> const v, float64 const t) {
-			auto const step = atl::geometry::detail::float64_difference(u, v);
-			return point<float64>{float64(u.x) + t * step.x, float64(u.y) + t * step.y};
-		};
-		point<float64> const on_a = lerp(d.a_hull[pa_from], d.a_hull[pa_to], best_t);
-		point<float64> const negated_on_b =
-			lerp(d.negated_b_hull[qb_from], d.negated_b_hull[qb_to], best_t);
-		return {on_a, point<float64>{-negated_on_b.x, -negated_on_b.y}};
+		return atl::geometry::detail::closest_hull_pair(d);
 	}
 }

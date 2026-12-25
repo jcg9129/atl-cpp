@@ -201,7 +201,8 @@ def main():
     # path for small integer coordinates.
     floating_headers = tuple(f"atl/geometry/{name}.hpp" for name in (
         "predicates_floating", "halfplane_floating",
-        "halfplane_intersection_floating", "segment_intersections_floating"))
+        "halfplane_intersection_floating", "segment_intersections_floating",
+        "convex_polygon_operations_floating"))
     floating_names = (
         "adaptive_orientation", "adaptive_cross_sign", "adaptive_cross_tail",
         "adaptive_incircle", "scale_expansion", "rounded_binary64",
@@ -210,8 +211,9 @@ def main():
         "two_two_diff", "fast_two_sum",
         "floating_sweep_point", "sweep_filter", "sweep_expansion", "sweep_sign",
         "floating_sweep_line", "sweep_coordinate_in_bounds", "floating_point_location_kernel",
+        "closest_expansion", "closest_floating", "closest_dyadic",
     )
-    for name in ("circle", "convex_polygon_contains", "convex_polygon_tangents", "monotone_hull"):
+    for name in ("circle", "convex_polygon_contains", "convex_polygon_tangents", "monotone_hull", "convex_polygon_operations"):
         check(f"include/atl/geometry/{name}_core.hpp", floating_headers, floating_names)
     for name in ("segment_intersections_core", "arrangement_core", "polygon_overlay_integral",
                  "point_location_integral", "angular_sort_core"):

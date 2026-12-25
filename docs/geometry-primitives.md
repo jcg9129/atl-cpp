@@ -243,7 +243,13 @@ struct segment_intersection {
 type, so `line_from_coefficients(line_coefficients(l))` round-trips within the floating magnitude preconditions;
 `line_from_coefficients` anchors the line at the foot of the perpendicular
 from the origin, a construction, since an integer-coefficient line need not
-pass through any lattice point. `along_ray` is never produced by these
+pass through any lattice point. Its tangent is scaled by an exact power of two
+before endpoint addition, to keep the largest component at least
+`max(1, |anchor.x|, |anchor.y|) * 2^-26`. With normal tangent components,
+endpoint rounding changes the tangent by at most `2^-25` relative Euclidean
+error. Coefficient conversion and the anchor round separately; side predicates
+near the resulting angular or positional uncertainty need the original
+integer line for an exact classification. `along_ray` is never produced by these
 operations. All O(1).
 
 \include geometry-primitives/segments-and-lines.cpp

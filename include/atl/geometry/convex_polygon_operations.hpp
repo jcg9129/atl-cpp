@@ -4,6 +4,7 @@
 #include <atl/geometry/convex_hull.hpp>
 #include <atl/geometry/convex_polygon_contact.hpp>
 #include <atl/geometry/convex_polygon_operations_core.hpp>
+#include <atl/geometry/convex_polygon_operations_floating.hpp>
 #include <atl/geometry/detail/compare_products.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/point.hpp>

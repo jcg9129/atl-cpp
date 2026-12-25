@@ -335,3 +335,41 @@ TEST_CASE("max_arc_overlap: coincident reduced endpoints keep tiny positive span
 	CHECK(max_arc_overlap(std::vector<arc>{{-1e-17, -2e-17}, {1, 2}}).count == 2);
 	CHECK(max_arc_overlap(std::vector<arc>{{0, test_turn}, {1, 2}}).count == 1);
 }
+
+TEST_CASE("max_arc_overlap: whole-turn subtraction keeps its exact residual", "[geometry]") {
+	CHECK(max_arc_overlap(std::vector<arc>{{-1 + 0x1p-53, test_turn - 1}, {1, 2}}).count == 2);
+	CHECK(max_arc_overlap(std::vector<arc>{{test_turn - 1, -1 - 0x1p-51}, {1, 2}}).count == 2);
+	CHECK(max_arc_overlap(std::vector<arc>{{test_turn - 1, -1 + 0x1p-53}, {1, 2}}).count == 1);
+	CHECK(max_arc_overlap(std::vector<arc>{{-1 - 0x1p-51, test_turn - 1}, {1, 2}}).count == 1);
+}
+
+TEST_CASE("max_arc_overlap: random endpoints and spans near zero, pi and a turn", "[geometry]") {
+	std::mt19937_64 rng(34521);
+	for (int trial = 0; trial < 2400; ++trial) {
+		double const center = trial % 3 == 0 ? 0.0 : trial % 3 == 1 ? std::numbers::pi
+																	: test_turn;
+		auto endpoint = [&] {
+			double result = center + double(int(rng() % 5) - 2) * test_turn;
+			if (result == 0) return double(int(rng() % 17) - 8) * 0x1p-52;
+			for (unsigned step = 0, count = unsigned(rng() % 9); step < count; ++step)
+				result = std::nextafter(result, (rng() & 1) != 0 ? 100.0 : -100.0);
+			return result;
+		};
+		arc a{endpoint(), endpoint()};
+		if (trial % 4 == 0) a.to += std::numbers::pi;
+		// All sampled doubles lie on this exact integer lattice, including on
+		// platforms where long double has no more precision than double.
+		std::int64_t const turn = std::int64_t(std::ldexp(test_turn, 52));
+		auto reduced = [&](std::int64_t value) {
+			value %= turn;
+			return value < 0 ? value + turn : value;
+		};
+		std::int64_t const start = std::int64_t(std::ldexp(a.from, 52));
+		std::int64_t const finish = std::int64_t(std::ldexp(a.to, 52));
+		std::int64_t const from = reduced(start), span = reduced(finish - start);
+		auto covers = [&](std::int64_t probe) { return reduced((probe << 52) - from) <= span; };
+		unsigned const expected = covers(1) || covers(2) ? 2 : 1;
+		CAPTURE(a.from, a.to);
+		CHECK(max_arc_overlap(std::vector<arc>{a, {1, 2}}).count == expected);
+	}
+}

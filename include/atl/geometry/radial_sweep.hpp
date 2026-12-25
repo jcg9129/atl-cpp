@@ -127,11 +127,23 @@ namespace atl::geometry {
 			entries.push_back(from);
 			// Reduce signed endpoints before subtracting: huge angles must not
 			// absorb the other endpoint or overflow their difference.
-			float64 const raw = std::fmod(std::fmod(a.to, turn) - std::fmod(a.from, turn), turn);
+			float64 const end_remainder = std::fmod(a.to, turn), start_remainder = std::fmod(a.from, turn);
+			float64 const raw = std::fmod(end_remainder - start_remainder, turn);
+			bool negative_residual = false;
+			if (raw == 0 && end_remainder != start_remainder) {
+				// The rounded difference is +/-turn. The larger magnitude is
+				// at least turn/2, so its complement is EXACT by Sterbenz's
+				// lemma. Comparing the smaller magnitude with that complement
+				// preserves the residual sign without a rounded subtraction.
+				float64 const larger = (std::max)(std::abs(end_remainder), std::abs(start_remainder));
+				float64 const lesser = (std::min)(std::abs(end_remainder), std::abs(start_remainder));
+				float64 const complement = turn - larger;
+				negative_residual = end_remainder > start_remainder ? lesser < complement : lesser > complement;
+			}
 			float64 to = atl::geometry::detail::reduced_angle(a.to, false);
 			if (from > to) {
 				++open;
-			} else if (from == to && (raw >= std::numbers::pi || (-std::numbers::pi < raw && raw < 0))) {
+			} else if (from == to && (raw >= std::numbers::pi || (-std::numbers::pi < raw && raw < 0) || (raw == 0 && negative_residual))) {
 				// Equal rounded endpoints can also describe a tiny positive arc.
 				// Only a span in the upper half-turn is nearly full.
 				// At zero no reduced exit can precede the entry. Represent

@@ -19,6 +19,8 @@ TEST_CASE("narrow integer algorithms preserve degenerate and constructed results
 	std::array const adjacent{geo::point{4, 0}, geo::point{8, 0}, geo::point{8, 4}, geo::point{4, 4}};
 	auto const contact = geo::intersection_of_convex_polygons(square, adjacent);
 	REQUIRE(contact.size() == 2);
+	auto const closest = geo::closest_points_between_convex_hulls(square, adjacent);
+	REQUIRE(closest[0] == closest[1]);
 	REQUIRE(geo::polygon_area(contact) == 0);
 	REQUIRE(geo::union_of_convex_polygons(square, adjacent).size() == 1);
 	REQUIRE(geo::squared_distance(geo::farthest_pair(square)[0], geo::farthest_pair(square)[1]) == 32);

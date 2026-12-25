@@ -40,6 +40,13 @@ An arc's span is the counterclockwise distance from `from` to `to` reduced
 into `[0, 2 pi)`: any finite radians are accepted, `from == to` is a single
 direction, and a full circle is not representable (count elements that cover
 every direction outside the sweep). Arcs touching at an endpoint overlap.
+When the signed remainder subtraction rounds to a whole turn, the sign of
+its exact residual distinguishes a nearly full arc (negative), a tiny arc
+(positive), and an exact whole-turn multiple (zero, a single direction).
+The larger remainder magnitude has an exactly representable complement
+to one turn (Sterbenz's lemma); comparing the smaller magnitude with that
+complement preserves the residual sign. Equal rounded reduced endpoints therefore do not
+by themselves imply a single direction.
 
 `max_points_in_circle` counts points at equal positions separately (all of
 them), and `radius == 0` gives the size of the largest group of equal points.

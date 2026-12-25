@@ -411,3 +411,16 @@ TEST_CASE("line coefficients: large anchors preserve direction and side", "[geom
 		CHECK(atl::geometry::side_of(reconstructed, point{double(q.x), double(q.y)}) == (value < 0 ? side::right : side::left));
 	}
 }
+
+TEST_CASE("line coefficients: power-of-two tangent preserves the int32 side regression", "[geometry]") {
+	using I = std::int64_t;
+	constexpr I h = I{1} << 27, k = h + 1;
+	constexpr atl::geometry::line<I> original{{k, 2 * k}, {k + 2, 2 * k - 1}};
+	constexpr I x = k + 2 * h + 1, y = 2 * k - h;
+	static_assert(x + 2 * y - 5 * k == 1);
+	constexpr auto constant_back = atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(original));
+	auto const back = atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(original));
+	CHECK(back == constant_back);
+	CHECK(back.b - back.a == atl::geometry::point<double>{8, -4});
+	CHECK(atl::geometry::side_of(back, atl::geometry::point<double>{double(x), double(y)}) == atl::geometry::side::left);
+}

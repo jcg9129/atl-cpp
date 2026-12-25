@@ -166,9 +166,15 @@ namespace atl::geometry {
 	 * Takes the array @ref atl::geometry::line_coefficients returns, so the two round-trip:
 	 * @p Coefficient may be any signed integer (`atl::int128` included) or
 	 * floating type, each coefficient converted to `double` once.
-	 * Endpoint rounding perturbs the tangent direction by O(2^-26) relative
-	 * error in Euclidean norm; the anchor and coefficient conversions are
-	 * rounded separately, so the round trip is a floating construction.
+	 * The tangent is a power-of-two multiple of `(B, -A)` after coefficient
+	 * conversion, with largest component at least max(1, |anchor.x|,
+	 * |anchor.y|) * 2^-26. Finite power-of-two scaling is exact.
+	 * If v is that scaled tangent and w is the real difference between the
+	 * stored endpoints, `||w - v||_2 <= 2^-25 ||v||_2` (round-to-nearest, normal
+	 * nonzero tangent components). Anchor and coefficient conversions round
+	 * separately. This does not guarantee
+	 * side preservation for queries within that angular/construction error;
+	 * use the original integral line for guaranteed exact side predicates.
 	 * @pre All formed squares and pairwise products of converted coefficients
 	 *      are finite and normal, except products with a zero factor (asserted
 	 *      for the norm and anchor products); the norm and endpoints are finite.
@@ -190,7 +196,19 @@ namespace atl::geometry {
 		float64 const anchor_scale = (std::max)({1.0, anchor.x < 0 ? -anchor.x : anchor.x, anchor.y < 0 ? -anchor.y : anchor.y});
 		float64 const tangent_scale = (std::max)(af < 0 ? -af : af, bf < 0 ? -bf : bf);
 		float64 const displacement = (std::max)(tangent_scale, anchor_scale * 0x1p-26);
-		point<float64> const endpoint = anchor + point<float64>{(bf / tangent_scale) * displacement, (-af / tangent_scale) * displacement};
+		point<float64> tangent{bf, -af};
+		if consteval {
+			float64 size = tangent_scale;
+			while (size < displacement) {
+				size *= 2;
+				tangent = tangent * 2.0;
+			}
+		} else {
+			int exponent = std::ilogb(displacement) - std::ilogb(tangent_scale);
+			if (std::scalbn(tangent_scale, exponent) < displacement) ++exponent;
+			tangent = {std::scalbn(bf, exponent), std::scalbn(-af, exponent)};
+		}
+		point<float64> const endpoint = anchor + tangent;
 		atl_assert(anchor != endpoint);
 		atl_assert(endpoint.x <= (std::numeric_limits<float64>::max)() && endpoint.x >= -(std::numeric_limits<float64>::max)());
 		atl_assert(endpoint.y <= (std::numeric_limits<float64>::max)() && endpoint.y >= -(std::numeric_limits<float64>::max)());

@@ -1,4 +1,5 @@
 #include <atl/geometry/circle_core.hpp>
+#include <atl/geometry/convex_polygon_operations_core.hpp>
 #include <atl/geometry/halfplane_intersection_core.hpp>
 #include <atl/geometry/monotone_hull_core.hpp>
 #include <atl/geometry/point_location_integral.hpp>
@@ -24,7 +25,14 @@ namespace {
 	}
 }
 
+// Instantiate integral closest arithmetic before installing the floating hook.
+static auto integral_closest_header_probe() {
+	std::array const points{atl::geometry::point{0, 0}, atl::geometry::point{2, 0}};
+	return atl::geometry::closest_points_between_convex_hulls(points, points);
+}
+
 #include <atl/geometry/circle.hpp>
+#include <atl/geometry/convex_polygon_operations.hpp>
 #include <atl/geometry/halfplane_intersection.hpp>
 #include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point_location.hpp>
@@ -57,4 +65,14 @@ TEST_CASE("circle core supports a later floating circumcircle extension", "[geom
 	REQUIRE(integral.center == geo::point<double>{3, 4});
 	REQUIRE(integral.radius >= 5);
 	REQUIRE(integral.radius - 5 <= 8 * std::numeric_limits<double>::epsilon() * 5);
+}
+
+TEST_CASE("closest arithmetic core supports a later floating extension", "[geometry]") {
+	auto const integral = integral_closest_header_probe();
+	CHECK(integral[0] == integral[1]);
+	std::array const a{atl::geometry::point{1.0, 0.0}, atl::geometry::point{2.0, 0.0}};
+	std::array const b{atl::geometry::point{0.0, 0.0}};
+	auto const floating = atl::geometry::closest_points_between_convex_hulls(a, b);
+	CHECK(floating[0] == atl::geometry::point{1.0, 0.0});
+	CHECK(floating[1] == atl::geometry::point{0.0, 0.0});
 }
