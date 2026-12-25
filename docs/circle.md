@@ -12,8 +12,8 @@ centers, tangent lines and crossings. Rays are documented on this page.
 Use `<atl/geometry/circle.hpp>` as the normal entry point. For reduced
 integer-coordinate solutions, `<atl/geometry/circle_core.hpp>` shares the
 same definitions while omitting adaptive floating predicates. Exact floating
-predicates and floating `circumcircle` require the full header before their first
-instantiation; missing extensions produce a compile-time include diagnostic. The `_core` suffix
+predicates, floating `circumcircle` and floating `intersection_area` require the
+full header before their first instantiation; missing extensions produce a compile-time include diagnostic. The `_core` suffix
 matches the existing shared policy layers (`segment_core.hpp` and
 `angular_sort_core.hpp`).
 
@@ -125,8 +125,8 @@ Asserted: radii nonnegative, lines and rays nondegenerate for geometric
 queries, circumcircle triples noncollinear, enclosing-circle input nonempty.
 Integral circle containment, circle-circle relations and common tangents
 accept the full `int16`/`int32` range; `int64` coordinates and radii must have
-magnitude below `2^62`. `circumcircle` accepts the same coordinate bounds
-(asserted), with no restriction on smaller integral types. Its squared differences
+magnitude below `2^62`. `circumcircle` and `intersection_area` accept the same
+coordinate bounds (asserted), with no restriction on smaller integral types. Its squared differences
 are below `2^127` in int128, and its degree-three numerators are below `2^191`,
 fitting int256 without tightening the integral bound.
 Circle-line relations and circle-line/segment/ray crossings tighten to
@@ -146,9 +146,9 @@ for a noncollinear triple. Other constructions still have no universal accuracy
 bound near tangency or coordinates whose conversion loses a small displacement.
 
 Precision tiers: integral classifications and crossing **counts** are exact
-within these bounds. Floating circle expressions are rounded even with
-`exact` (unlike adaptive-exact ray orientations); `fast` also rounds, and
-`approx{eps}` applies its dead zone in squared-distance or discriminant units.
+within these bounds. Floating circle expressions generally round even with
+`exact`; disk-polygon clipping decisions and adaptive-exact ray orientations
+are exceptions. `fast` also rounds, and `approx{eps}` applies its dead zone in squared-distance or discriminant units.
 Constructed outputs require an application tolerance for geometric accuracy. The
 enclosing circle contains every input converted to double under the default
 `contains` policy, robustly to FMA contraction. Rebuild decisions instead use
@@ -186,6 +186,31 @@ large integers can also lose small offsets. For example, a small integral triang
 near `2^60` can have distinct exact supports that all convert to the same double.
 `set_hash_seed` pins the shuffle; a seed does not promise identical permutations
 across standard libraries.
+
+Disk-polygon `intersection_area` makes exact crossing and endpoint decisions for
+both integral and floating coordinates. Integral coordinates through 32 bits
+have no extra magnitude bound; for int64, every polygon/center coordinate must
+satisfy `|x|, |y| < 2^62` and `0 <= radius < 2^62` (asserted). This is separate
+from the stricter bound on circle-line relations. Differences fit the widened
+`product_t`, degree-two dot products and determinants fit int128, and the
+perpendicular discriminant `radius^2 * |d|^2 - cross(a,d)^2` fits signed int256:
+differences are below `2^63`, degree-two values below `2^127`, and quartic
+terms below `2^254`. Floating inputs use exact expansions including subtraction
+tails; expansion products must be normal unless zero, and sums must stay finite.
+The floating kernel is installed by `circle.hpp`; the integral kernel also works
+with `circle_core.hpp` alone, regardless of include order.
+
+Crossings are constructed in coordinates relative to the disk center around
+the perpendicular foot, using exact numerators rounded before division.
+They avoid the cancellation in `a + t*d`, even for edges much longer than the
+radius. For example, the rectangle `(+-2^30, +-1)` clipped by the radius-2 disk
+has area `2*sqrt(3) + 8*asin(1/2)`, approximately `7.652891819924146`.
+Fan pieces use compensated summation. The returned area remains a rounded
+binary64 construction: with usual libm rounding, its absolute error is on the scale of `n * epsilon * radius^2`.
+Cancellation of signed fan pieces prevents a uniform relative error bound for
+very small overlap areas. Exactly representable common translations introduce
+no error proportional to the absolute center coordinates; translations that
+round the input coordinates can change the input geometry itself.
 
 ## Measured performance
 

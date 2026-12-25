@@ -75,6 +75,75 @@ namespace atl::geometry {
 		}
 
 		/**
+		 * @brief Floating disk clipping using exact difference and degree-four expansions.
+		 * @pre Expansion products are normal unless zero, and all sums finite.
+		 */
+		template<coordinate T>
+			requires std::floating_point<T>
+		struct disk_edge_construction<T> {
+			/** @brief Make exact clipping decisions, then estimate exact foot numerators before division. */
+			[[nodiscard]] static disk_edge_frame make(circle<T> const c, point<T> const from, point<T> const to) {
+				float64 ax[2]{}, ay[2]{}, bx[2]{}, by[2]{}, dx[2]{}, dy[2]{};
+				ax[1] = atl::geometry::detail::two_diff(float64(from.x), float64(c.center.x), ax[0]);
+				ay[1] = atl::geometry::detail::two_diff(float64(from.y), float64(c.center.y), ay[0]);
+				bx[1] = atl::geometry::detail::two_diff(float64(to.x), float64(c.center.x), bx[0]);
+				by[1] = atl::geometry::detail::two_diff(float64(to.y), float64(c.center.y), by[0]);
+				dx[1] = atl::geometry::detail::two_diff(float64(to.x), float64(from.x), dx[0]);
+				dy[1] = atl::geometry::detail::two_diff(float64(to.y), float64(from.y), dy[0]);
+				float64 scratch[512]{}, scaled[32]{};
+				auto const product = [&](int const en, float64 const *e, int const fn, float64 const *f, float64 *out) {
+					return atl::geometry::detail::expansion_product(en, e, fn, f, out, scratch, scaled);
+				};
+				auto const difference = [](int const ln, float64 const *left, int const rn, float64 *right, float64 *out) {
+					for (int i = 0; i < rn; ++i) right[i] = -right[i];
+					return atl::geometry::detail::expansion_sum(ln, left, rn, right, out);
+				};
+				auto const bilinear = [&](float64 const *ux, float64 const *uy, float64 const *vx, float64 const *vy,
+										  bool const subtract, float64 *out) {
+					float64 left[8]{}, right[8]{};
+					int const ln = product(2, ux, 2, vx, left), rn = product(2, uy, 2, vy, right);
+					if (subtract) return difference(ln, left, rn, right, out);
+					return atl::geometry::detail::expansion_sum(ln, left, rn, right, out);
+				};
+				auto const estimate = [](int const n, float64 const *e) {
+					return atl::geometry::detail::circumcircle_estimate(n, e);
+				};
+				float64 determinant[16]{}, dot[16]{}, length2[16]{}, start_dot[16]{}, end_dot[16]{};
+				int const kn = bilinear(ax, ay, by, bx, true, determinant);
+				int const dn = bilinear(ax, ay, bx, by, false, dot);
+				int const ln = bilinear(dx, dy, dx, dy, false, length2);
+				int const sn = bilinear(ax, ay, dx, dy, false, start_dot);
+				int const en = bilinear(bx, by, dx, dy, false, end_dot);
+				float64 radius2[2]{}, start2[16]{}, end2[16]{}, start_gap[18]{}, end_gap[18]{};
+				radius2[1] = atl::geometry::detail::two_product(float64(c.radius), float64(c.radius), radius2[0]);
+				int const an = bilinear(ax, ay, ax, ay, false, start2), bn = bilinear(bx, by, bx, by, false, end2);
+				float64 negative_radius2[2]{-radius2[0], -radius2[1]};
+				int const agn = atl::geometry::detail::expansion_sum(an, start2, 2, negative_radius2, start_gap);
+				int const bgn = atl::geometry::detail::expansion_sum(bn, end2, 2, negative_radius2, end_gap);
+				disk_edge_frame out{{estimate(2, ax), estimate(2, ay)}, {estimate(2, bx), estimate(2, by)}, {}, {}, estimate(kn, determinant), estimate(dn, dot), start_gap[agn - 1] <= 0, end_gap[bgn - 1] <= 0, false};
+				if (length2[ln - 1] == 0) return out;
+				if (out.inside_a && out.inside_b) return out;
+				float64 left[64]{}, right[512]{}, discriminant[576]{};
+				int const leftn = product(ln, length2, 2, radius2, left);
+				int const rightn = product(kn, determinant, kn, determinant, right);
+				int const zn = difference(leftn, left, rightn, right, discriminant);
+				if (discriminant[zn - 1] <= 0 || (start_gap[agn - 1] >= 0 && start_dot[sn - 1] >= 0)
+					|| (end_gap[bgn - 1] >= 0 && end_dot[en - 1] <= 0)) return out;
+				float64 const denominator = estimate(ln, length2);
+				int const nx = product(kn, determinant, 2, dy, left);
+				float64 const foot_x = estimate(nx, left) / denominator;
+				int const ny = product(kn, determinant, 2, dx, left);
+				float64 const foot_y = -estimate(ny, left) / denominator;
+				float64 const half = std::sqrt(estimate(zn, discriminant)) / denominator;
+				point<float64> const offset{half * estimate(2, dx), half * estimate(2, dy)};
+				out.enter = out.inside_a ? out.a : point<float64>{foot_x - offset.x, foot_y - offset.y};
+				out.leave = out.inside_b ? out.b : point<float64>{foot_x + offset.x, foot_y + offset.y};
+				out.clipped = true;
+				return out;
+			}
+		};
+
+		/**
 		 * @brief Circumcenter offset with exact difference, determinant and numerator expansions.
 		 * @pre Non-collinear supports; expansion products normal unless zero and sums finite.
 		 */
