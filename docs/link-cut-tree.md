@@ -140,6 +140,11 @@ Path `apply` takes one tag snapshot by value before exposing or modifying its pa
 
 ## Preconditions
 
+Parent-array integers are checked in their original width before conversion:
+entries must be in `[0, size())`, exactly `graph::none`, or signed `-1`.
+Both sentinels and self-parents denote roots. Other integers whose low 32 bits
+look like a valid id or sentinel are rejected with `ATL_ASSERT`.
+
 Asserted (`-DATL_ASSERT`): ids in range; `link`: u and v in different trees;
 `cut(u, v)`: u - v is an edge; `cut(e)`, `at(e)`, `set(e, ...)`: e is a live
 edge id; `cut_from_parent(v)`: v is not a root; `fold`, `apply`: u and v

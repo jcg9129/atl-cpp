@@ -521,6 +521,7 @@ namespace atl {
 			/** @brief Every element of @p s becomes @p x. */
 			template<signed_integral Element, signed_integral Sum>
 			static constexpr void flatten(extremes<Element, Sum> &s, Element x) noexcept {
+				atl_assert((std::numeric_limits<Element>::lowest)() < x && x < (std::numeric_limits<Element>::max)());
 				s.max = s.min = x;
 				s.second_max = (std::numeric_limits<Element>::lowest)();
 				s.second_min = (std::numeric_limits<Element>::max)();
@@ -961,6 +962,7 @@ namespace atl {
 		/** @brief Apply tag @p f to the single element at @p i. @pre `i < size()` @complexity O(log n) */
 		constexpr void apply(std::size_t i, Tag const f) {
 			atl_assert(i < n_);
+			if constexpr (detail::is_beats_clamp_add<Tag>) atl_assert(f.lower <= f.upper);
 			std::size_t const k = leaf(i);
 			push_to_leaf(k);
 			bool const absorbed = std::invoke(std::as_const(mapping_), f, nodes_[k]);
@@ -975,6 +977,7 @@ namespace atl {
 		 */
 		constexpr void apply(std::size_t l, std::size_t r, Tag const f) {
 			atl_assert(l <= r && r <= n_);
+			if constexpr (detail::is_beats_clamp_add<Tag>) atl_assert(f.lower <= f.upper);
 			if (l == r) return;
 			descend_boundaries(l, r, [&](std::size_t k) { push_down(k); });
 			decompose(l, r, [&](std::size_t k) { beat(k, f); }, [&](std::size_t k) { beat(k, f); });
@@ -1171,6 +1174,7 @@ namespace atl {
 		constexpr void divide(std::size_t l, std::size_t r, tag_element d)
 			requires detail::is_beats_sqrt_add_sum<Value> && detail::is_beats_add<Tag>
 		{
+			atl_assert(l <= r && r <= n_);
 			atl_assert(d >= 1);
 			if (d == 1) return;
 			apply_derived(l, r, [d](Value const &s) -> std::optional<Tag> {

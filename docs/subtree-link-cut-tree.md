@@ -69,6 +69,11 @@ graph::vertex_range<Parents const>`.
 
 ## Preconditions
 
+Parent-array integers are checked in their original width before conversion:
+entries must be in `[0, size())`, exactly `graph::none`, or signed `-1`.
+Both sentinels and self-parents denote roots. Other integers whose low 32 bits
+look like a valid id or sentinel are rejected with `ATL_ASSERT`.
+
 Asserted (`-DATL_ASSERT`): ids in range; `link`: different trees; `cut(u, v)`:
 an edge; `cut_from_parent(v)`: v not a root; `fold`: connected;
 `subtree_fold(v, p)`, `subtree_size(v, p)`: {v, p} is an edge;

@@ -42,9 +42,6 @@ namespace atl {
 	template<std::copyable Value, binary_operation<Value> Op = std::plus<>, inverse_operation<Value> Inverse = std::negate<>>
 		requires std::copy_constructible<Op> && std::move_constructible<Inverse>
 	class difference_fenwick {
-		binary_indexed_tree<Value, 1, Op> diff_;
-		[[no_unique_address]] Inverse inverse_;
-
 		/** @brief Convert an input element, asserting representability for built-in integer conversions. */
 		template<std::convertible_to<Value> Element>
 		static constexpr Value checked_value(Element &&value) {
@@ -54,6 +51,31 @@ namespace atl {
 			}
 			return static_cast<Value>(std::forward<Element>(value));
 		}
+
+		/** @brief Check built-in integer results before conversion, preserving other algebra results. */
+		template<typename Callable, typename... Args>
+		static constexpr decltype(auto) checked_invoke(Callable const &callable, Args &&...args) {
+			if constexpr (std::integral<Value> && std::integral<std::remove_cvref_t<std::invoke_result_t<Callable const &, detail::algebra_operand_t<Args>...>>>) {
+				if constexpr (std::is_member_pointer_v<Callable>)
+					return checked_value(std::invoke(callable, static_cast<detail::algebra_operand_t<Args>>(args)...));
+				else
+					return checked_value(callable(static_cast<detail::algebra_operand_t<Args>>(args)...));
+			} else
+				return detail::invoke_algebra<Value>(callable, std::forward<Args>(args)...);
+		}
+
+		/** @brief The Fenwick group operation with the same integer checks as differences and inverses. */
+		struct checked_operation {
+			[[no_unique_address]] Op op; ///< The caller's group operation.
+
+			/** @brief Combine two stored values, checking the result before narrowing it. */
+			constexpr decltype(auto) operator()(Value const &a, Value const &b) const {
+				return checked_invoke(op, a, b);
+			}
+		};
+
+		binary_indexed_tree<Value, 1, checked_operation> diff_;
+		[[no_unique_address]] Inverse inverse_;
 
 		/** @brief The differences `a[i] op inverse(a[i - 1])` of @p values. */
 		template<typename R>
@@ -70,7 +92,7 @@ namespace atl {
 				out.push_back(prev);
 				for (++it; it != last; ++it) {
 					Value cur = checked_value(*it);
-					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
+					out.push_back(checked_value(checked_invoke(op, cur, checked_value(checked_invoke(inverse, prev)))));
 					prev = std::move(cur);
 				}
 			} else {
@@ -83,7 +105,7 @@ namespace atl {
 				for (decltype(std::ranges::size(values)) i = 1; i < count; ++i) {
 					++it;
 					Value cur = checked_value(*it);
-					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
+					out.push_back(checked_value(checked_invoke(op, cur, checked_value(checked_invoke(inverse, prev)))));
 					prev = std::move(cur);
 				}
 			}
@@ -119,7 +141,7 @@ namespace atl {
 
 		/** @brief @p n elements, all equal to @p fill. @complexity O(n) */
 		constexpr difference_fenwick(std::size_t n, Value const &fill, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
-			: diff_(n, std::move(identity), std::move(op)), inverse_(std::move(inverse)) {
+			: diff_(n, std::move(identity), checked_operation{std::move(op)}), inverse_(std::move(inverse)) {
 			if (n > 0) diff_.update(fill, 0);
 		}
 
@@ -128,7 +150,7 @@ namespace atl {
 			requires std::ranges::sized_range<R const> && std::ranges::input_range<R const>
 					  && std::convertible_to<std::ranges::range_reference_t<R const>, Value>
 		constexpr difference_fenwick(R const &values, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
-			: diff_(differences(values, op, inverse), std::move(identity), op), inverse_(std::move(inverse)) {}
+			: diff_(differences(values, op, inverse), std::move(identity), checked_operation{op}), inverse_(std::move(inverse)) {}
 
 		/**
 		 * @brief Combine @p f into every element of `[l, r)`.
@@ -139,7 +161,7 @@ namespace atl {
 			atl_assert(l <= r && r <= size());
 			if (l == r) return;
 			diff_.update(f, l);
-			if (r < size()) diff_.update(checked_value(atl::detail::invoke_algebra<Value>(inverse_, f)), r);
+			if (r < size()) diff_.update(checked_value(checked_invoke(inverse_, f)), r);
 		}
 
 		/**

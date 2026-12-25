@@ -143,7 +143,9 @@ are stored at the root. No operation recurses per character or node.
 ## How it works
 
 A shared `include/atl/ds/detail/hashed_child_pool.hpp` arena stores sibling BST
-links ordered by a seeded, bijective 64-bit symbol hash. Distinct symbols have
+links ordered by a seeded, bijective 64-bit symbol hash. Its `sibling_node`
+constraint requires addressable, full-width `uint32` symbol and link members;
+bit-fields are rejected. Distinct symbols have
 distinct order keys, and storage scales with actual edges. Each trie node fuses
 its incoming edge, child-tree root and two counts. Insert updates counts along
 one path. Erase records that path on the heap, checks the terminal count and

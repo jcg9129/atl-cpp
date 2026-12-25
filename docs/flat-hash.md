@@ -84,9 +84,13 @@ the map also exposes `mapped_type`. Set iterators are read-only. The map's
 `value_type` is `std::pair<Key, T>`, with mutable mapped values.
 
 The set's range overloads exclude `R` equal to `Key` and require forwarded element
-conversion to `Key`. Map ranges require `std::get<0>` and `std::get<1>` on forwarded
-elements convertible to `Key` and `T`. Owning rvalue ranges move elements; lvalues,
-borrowed ranges and views copy lvalue elements. Value-yielding iterators forward
+conversion to `Key`. Map range elements must specialize
+`std::tuple_size<std::remove_cvref_t<Entry>>` with a size of at least two, and
+provide `std::get<0>` and `std::get<1>` on forwarded elements convertible to
+`Key` and `T`. Standard pairs, tuples and arrays of at least two elements
+qualify; derivatives of `std::pair` need their own tuple-size specialization.
+The size check prevents out-of-bounds `std::get` instantiations on short tuples.
+Owning rvalue ranges move elements; lvalues, borrowed ranges and views copy lvalue elements. Value-yielding iterators forward
 temporaries as rvalues. A duplicate does not consume the mapped argument.
 
 ### Heterogeneous lookup

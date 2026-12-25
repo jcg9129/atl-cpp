@@ -227,7 +227,8 @@ source automaton's memory.
 ## How it works
 
 The shared `include/atl/ds/detail/hashed_child_pool.hpp` stores hashed sibling
-BSTs in a flat arena. Each node fuses incoming symbol, parent, suffix/output
+BSTs in a flat arena. Its `sibling_node` constraint requires addressable,
+full-width `uint32` symbol and link members, excluding bit-fields. Each node fuses incoming symbol, parent, suffix/output
 links, length and match counts. BFS resolves suffix links using completed
 shallower nodes, propagates match counts and records an order valid for both
 trees. A stable counting-sort bucket maps pattern IDs to terminal-node spans.

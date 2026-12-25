@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace atl::detail {
@@ -17,13 +18,14 @@ namespace atl::detail {
 	 * fields — an explicit target state, payload counts — belong to the owner
 	 * and are untouched by the pool. Value initialization starts payload from its
 	 * member initializers or zero. Vector growth move-constructs nodes; they are never
-	 * assigned, so nodes with const payload fields are fine.
+	 * assigned, so nodes with const payload fields are fine. The three pool
+	 * fields must be addressable, full-width uint32 members (not bit-fields).
 	 */
 	template<typename Node>
 	concept sibling_node = std::default_initializable<Node> && std::move_constructible<Node> && requires(Node &n) {
-		{ n.symbol } -> std::same_as<uint32 &>;
-		{ n.left } -> std::same_as<uint32 &>;
-		{ n.right } -> std::same_as<uint32 &>;
+		{ std::addressof(n.symbol) } -> std::same_as<uint32 *>;
+		{ std::addressof(n.left) } -> std::same_as<uint32 *>;
+		{ std::addressof(n.right) } -> std::same_as<uint32 *>;
 	};
 
 	/**
