@@ -18,6 +18,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <ranges>
 #include <type_traits>
@@ -122,16 +123,35 @@ namespace atl::geometry {
 		return circle_relation::overlapping;
 	}
 
+	namespace detail {
+		/**
+		 * @brief Enlarge a rounded radius minimally until the default contains covers @p q.
+		 * Start with the maximum of the old radius and the rounded distance.
+		 * A rounded square root needs at most two successor steps to make the
+		 * contains predicate non-negative, under the circle floating preconditions.
+		 */
+		inline void circle_cover_support(circle<float64> &c, point<float64> const q) {
+			c.radius = (std::max)(c.radius, atl::geometry::distance(c.center, q));
+			for (int step = 0; step < 2 && atl::geometry::contains(c, q) == containment::outside; ++step)
+				c.radius = std::nextafter(c.radius, std::numeric_limits<float64>::infinity());
+			atl_assert(atl::geometry::contains(c, q) != containment::outside);
+		}
+	}
+
 	/** @brief The circle with segment `a b` as diameter — a `double` construction.
-	 * The radius covers both converted supports about the rounded center.
+	 * The returned circle contains its supports converted to `double`, using the
+	 * default policy of contains. Its radius is the smallest double at least the
+	 * maximum rounded support distance that satisfies this guarantee.
 	 * @note Not constexpr (uses runtime math or seeded random state).
 	 */
 	template<coordinate T>
 	[[nodiscard]] circle<float64> diametral_circle(point<T> const a, point<T> const b) {
 		point<float64> const center{(float64(a.x) + float64(b.x)) / 2,
 									(float64(a.y) + float64(b.y)) / 2};
-		return {center, (std::max)(atl::geometry::distance(center, atl::geometry::to_float64(a)),
-								   atl::geometry::distance(center, atl::geometry::to_float64(b)))};
+		circle<float64> result{center, 0};
+		atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(a));
+		atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(b));
+		return result;
 	}
 
 	namespace detail {
@@ -180,6 +200,12 @@ namespace atl::geometry {
 		template<coordinate T>
 			requires std::signed_integral<T>
 		struct circumcenter_construction<T> {
+			/** @brief Whether BC is uniquely shortest, comparing exact widened squared lengths. */
+			[[nodiscard]] static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
+				auto const bc = atl::geometry::squared_distance(b, c);
+				return bc < atl::geometry::squared_distance(a, b) && bc < atl::geometry::squared_distance(a, c);
+			}
+
 			/**
 			 * @brief Center offset, rounding each exact numerator and determinant once before division.
 			 * @pre Non-collinear supports; for int64, `|x|, |y| < 2^62` (asserted).
@@ -213,8 +239,12 @@ namespace atl::geometry {
 	 *        rounded before division and addition of the origin. Integral inputs use
 	 *        widened integers and int256, floating inputs use exact expansions.
 	 *        The center error is a few ulps on the scale of the circumradius plus
-	 *        the origin magnitude, including near-collinear triples. The radius is
-	 *        the maximum rounded distance from that center to the converted supports.
+	 *        the origin magnitude, including near-collinear triples. Edge lengths
+	 *        are compared exactly. The radius starts at the maximum of the geometric
+	 *        radius (the length of the center offset) and the rounded distances from
+	 *        that center to the converted supports, then increases minimally until
+	 *        the returned circle contains its supports converted to `double`, using
+	 *        the default policy of contains.
 	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
 	 * @pre For `int64`: `|x|, |y| < 2^62` (asserted); smaller integers use their full range.
 	 * @pre Floating expansion intermediates finite, nonzero products normal; center and
@@ -227,18 +257,14 @@ namespace atl::geometry {
 	template<coordinate T>
 	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
 		std::array vertices{a, b, c};
-		auto const length2 = [](point<T> const from, point<T> const to) {
-			auto const d = atl::geometry::detail::float64_difference(from, to);
-			return d.x * d.x + d.y * d.y;
-		};
-		float64 const bc = length2(b, c);
-		if (bc < length2(a, b) && bc < length2(a, c))
+		if (atl::geometry::detail::circumcenter_construction<T>::opposite_edge_shortest(a, b, c))
 			std::swap(vertices[0], vertices[1]);
 		auto const offset = atl::geometry::detail::circumcenter_construction<T>::offset(vertices[0], vertices[1], vertices[2]);
 		point<float64> const center{float64(vertices[0].x) + offset.x, float64(vertices[0].y) + offset.y};
-		return {center, (std::max)({atl::geometry::distance(center, atl::geometry::to_float64(a)),
-									atl::geometry::distance(center, atl::geometry::to_float64(b)),
-									atl::geometry::distance(center, atl::geometry::to_float64(c))})};
+		circle<float64> result{center, std::hypot(offset.x, offset.y)};
+		for (auto const q : vertices)
+			atl::geometry::detail::circle_cover_support(result, atl::geometry::to_float64(q));
+		return result;
 	}
 
 	/** @brief How a circle and a line relate. */

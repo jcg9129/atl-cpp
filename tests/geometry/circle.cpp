@@ -1,3 +1,15 @@
+#include <atl/geometry/circle_core.hpp>
+
+namespace {
+	/** @brief Instantiate the shortest-edge regression with only the integral circle core. */
+	auto core_shortest_edge_circumcircle() {
+		constexpr atl::int32 n = (atl::int32(1) << 29) + 4;
+		return atl::geometry::circumcircle(atl::geometry::point<atl::int32>{n, 0},
+										   atl::geometry::point<atl::int32>{0, 1},
+										   atl::geometry::point<atl::int32>{0, n + 1});
+	}
+}
+
 #include <atl/geometry/angular_sort.hpp>
 #include <atl/geometry/circle.hpp>
 #include <atl/geometry/line.hpp>
@@ -81,9 +93,12 @@ namespace {
 			auto const got = atl::geometry::circumcircle(points[order[0]], points[order[1]], points[order[2]]);
 			check_rational_center(got, grid, exponent);
 			double radius = 0;
-			for (auto const q : points)
+			for (auto const q : points) {
 				radius = (std::max)(radius, atl::geometry::distance(got.center, atl::geometry::to_float64(q)));
-			REQUIRE(got.radius == radius);
+				REQUIRE(atl::geometry::contains(got, atl::geometry::to_float64(q)) != containment::outside);
+			}
+			REQUIRE(got.radius >= radius);
+			REQUIRE(got.radius - radius <= 8 * std::numeric_limits<double>::epsilon() * got.radius);
 		} while (std::next_permutation(order.begin(), order.end()));
 	}
 
@@ -176,6 +191,50 @@ TEST_CASE("circumcircle: matches the exact rational center", "[geometry]") {
 	auto const diameter = diametral_circle(pt{0, 0}, pt{6, 8});
 	REQUIRE(atl::geometry::approx{1e-12}.equal(diameter.center, point{3.0, 4.0}));
 	REQUIRE(std::abs(diameter.radius - 5.0) < 1e-12);
+}
+
+TEST_CASE("circle constructions: returned circles contain their converted supports", "[geometry]") {
+	std::array const supports{point{-1, -8}, point{1, 8}, point{8, -1}};
+	double const rounded = 0x1.01fe03f61bad0p+3;
+	circle<double> const too_small{{0, 0}, rounded};
+	for (auto const q : supports)
+		REQUIRE(contains(too_small, atl::geometry::to_float64(q)) == containment::outside);
+	double const covering = std::nextafter(rounded, std::numeric_limits<double>::infinity());
+	for (auto const got : {diametral_circle(supports[0], supports[1]),
+						   circumcircle(supports[0], supports[1], supports[2]),
+						   circumcircle(atl::geometry::to_float64(supports[0]), atl::geometry::to_float64(supports[1]), atl::geometry::to_float64(supports[2])),
+						   minimum_enclosing_circle(supports)}) {
+		REQUIRE(got.center == point{0.0, 0.0});
+		REQUIRE(got.radius == covering);
+		for (auto const q : supports)
+			REQUIRE(contains(got, atl::geometry::to_float64(q)) != containment::outside);
+	}
+	std::array const diameter{supports[0], supports[1]};
+	REQUIRE(minimum_enclosing_circle(diameter).radius == covering);
+}
+
+TEST_CASE("circumcircle: exact shortest edge despite equal rounded squared lengths", "[geometry]") {
+	constexpr std::int32_t n = (std::int32_t(1) << 29) + 4;
+	point<double> const expected{double(n) / 2 + 0.5, double(n) / 2 + 1};
+	REQUIRE(core_shortest_edge_circumcircle().center == expected);
+	// The floating kernel must also distinguish N^2 from N^2 + 1.
+	REQUIRE(circumcircle(point{double(n), 0.0}, point{0.0, 1.0}, point{0.0, double(n) + 1}).center == expected);
+}
+
+TEST_CASE("circumcircle: geometric radius survives coincident converted int64 supports", "[geometry]") {
+	constexpr std::int64_t origin = std::int64_t(1) << 60;
+	std::array const supports{pt{origin - 3, origin - 4}, pt{origin + 3, origin - 4}, pt{origin - 3, origin + 4}};
+	point<double> const center{double(origin), double(origin)};
+	for (auto const q : supports)
+		REQUIRE(atl::geometry::to_float64(q) == center);
+	std::array order{0, 1, 2};
+	do {
+		auto const got = circumcircle(supports[order[0]], supports[order[1]], supports[order[2]]);
+		REQUIRE(got.center == center);
+		REQUIRE(got.radius == 5);
+		for (auto const q : supports)
+			REQUIRE(contains(got, atl::geometry::to_float64(q)) != containment::outside);
+	} while (std::next_permutation(order.begin(), order.end()));
 }
 
 TEST_CASE("circumcircle and enclosing circle: cancellation regressions in every order", "[geometry]") {
@@ -760,11 +819,11 @@ TEST_CASE("circle constructions keep their accuracy distant from the origin", "[
 	REQUIRE(std::abs(crossings[0].y + crossings[1].y) < 1e-12);
 
 	// The exact center offset is (3,4), but all converted supports and
-	// the rounded center coincide at this magnitude. Radius covers those
-	// converted supports rather than retaining the unrounded offset length.
+	// the rounded center coincide at this magnitude. The geometric radius
+	// from that offset must survive conversion of the absolute coordinates.
 	auto const around = circumcircle(point<int64>{distant, distant}, point<int64>{distant + 6, distant}, point<int64>{distant, distant + 8});
 	REQUIRE(around.center == point<double>{double(distant), double(distant)});
-	REQUIRE(around.radius == 0.0);
+	REQUIRE(around.radius == 5.0);
 
 	// tangents from a point 5 away from a radius-3 circle: the chord sits
 	// 9/5 along the center line and reaches 12/5 to either side of it
@@ -891,9 +950,7 @@ TEST_CASE("minimum_enclosing_circle: rounded centers cover supports without repe
 	auto const check = [](auto const &points) {
 		auto const result = atl::geometry::minimum_enclosing_circle(points);
 		for (auto const q : points) {
-			double const dx = double(q.x) - result.center.x;
-			double const dy = double(q.y) - result.center.y;
-			REQUIRE(dx * dx + dy * dy <= result.radius * result.radius * (1 + 1e-12) + 1e-30);
+			REQUIRE(contains(result, atl::geometry::to_float64(q)) != containment::outside);
 		}
 	};
 	// The cubic regression cannot complete this case within the binary's
@@ -962,8 +1019,7 @@ TEST_CASE("minimum_enclosing_circle: floating clouds match small independent can
 		}
 		auto const got = atl::geometry::minimum_enclosing_circle(points);
 		for (auto const q : points) {
-			double const dx = q.x - got.center.x, dy = q.y - got.center.y;
-			REQUIRE(dx * dx + dy * dy <= got.radius * got.radius * (1 + 1e-12) + 1e-30);
+			REQUIRE(contains(got, q) != containment::outside);
 		}
 		// Near-duplicate absolute centers can round by one input ulp.
 		double const tolerance = iteration % 4 == 1 ? 2e-13 : 1e-10;

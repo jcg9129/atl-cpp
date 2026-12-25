@@ -29,6 +29,27 @@ namespace atl::geometry {
 		template<coordinate T>
 			requires std::floating_point<T>
 		struct circumcenter_construction<T> {
+			/** @brief Whether BC is uniquely shortest, comparing exact squared-length expansions. */
+			[[nodiscard]] static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
+				auto const length2 = [](point<T> const from, point<T> const to, float64 *out) {
+					float64 x[2]{}, y[2]{}, xx[8]{}, yy[8]{}, scratch[8]{}, scaled[4]{};
+					x[1] = atl::geometry::detail::two_diff(float64(to.x), float64(from.x), x[0]);
+					y[1] = atl::geometry::detail::two_diff(float64(to.y), float64(from.y), y[0]);
+					int const xn = atl::geometry::detail::expansion_product(2, x, 2, x, xx, scratch, scaled);
+					int const yn = atl::geometry::detail::expansion_product(2, y, 2, y, yy, scratch, scaled);
+					return atl::geometry::detail::expansion_sum(xn, xx, yn, yy, out);
+				};
+				float64 bc[16]{}, other[16]{}, difference[32]{};
+				int const bcn = length2(b, c, bc);
+				for (auto const q : {b, c}) {
+					int const n = length2(a, q, other);
+					for (int i = 0; i < n; ++i) other[i] = -other[i];
+					int const dn = atl::geometry::detail::expansion_sum(bcn, bc, n, other, difference);
+					if (difference[dn - 1] >= 0) return false;
+				}
+				return true;
+			}
+
 			/** @brief Floating center offset from exact expansions. */
 			[[nodiscard]] static point<float64> offset(point<T> const origin, point<T> const b,
 													   point<T> const c) {
@@ -80,8 +101,8 @@ namespace atl::geometry {
 	 *        deterministic seeded shuffle (`atl::set_hash_seed` pins it).
 	 *        The result is a `double` construction; containment in the
 	 *        nested loops uses exact support predicates. The returned radius is
-	 *        expanded about the rounded center to cover every converted input
-	 *        within squared-distance slack `1e-12 * radius^2 + 1e-30`.
+	 *        expanded about the rounded center so the returned circle contains
+	 *        every input converted to `double`, using the default policy of contains.
 	 *        Three-support centers use exact circumcircle expansions and have
 	 *        a few ulps of error on the scale of radius plus origin magnitude.
 	 *        The center and covering radius remain rounded; converting large
@@ -138,17 +159,14 @@ namespace atl::geometry {
 					support = {pts[i], pts[j], pts[k]};
 					support_count = 3;
 					best = atl::geometry::circumcircle(pts[i], pts[j], pts[k]);
-					best.radius = (std::max)({atl::geometry::distance(best.center, pts[i]),
-											  atl::geometry::distance(best.center, pts[j]),
-											  atl::geometry::distance(best.center, pts[k])});
 				}
 			}
 		}
 		// Rounding the center can also move nonsupport points outside. One
-		// final linear pass certifies coverage using the same distance as the
-		// support constructions, without feeding rounding back into rebuilds.
+		// final linear pass certifies coverage with the public contains predicate,
+		// without feeding rounding back into rebuilds.
 		for (auto const q : pts)
-			best.radius = (std::max)(best.radius, atl::geometry::distance(best.center, q));
+			atl::geometry::detail::circle_cover_support(best, q);
 		return best;
 	}
 }
