@@ -437,3 +437,21 @@ TEST_CASE("arrangement: all-pairs coordinates at its asserted int32 bound", "[ge
 TEST_CASE("arrangement: simultaneous x crossings keep resident order", "[geometry]") {
 	verify({{{0, 0}, {2, 2}}, {{0, 2}, {2, 0}}, {{0, 3}, {2, 5}}, {{0, 5}, {2, 3}}});
 }
+
+TEST_CASE("arrangement: exact floating crossing and endpoint regressions", "[geometry]") {
+	using sd = segment<double>;
+	for (std::vector<sd> const &input : {
+			 std::vector<sd>{{{0, 1}, {99999, 100000}}, {{0, 100000}, {99999, 0}}},
+			 std::vector<sd>{{{0, 0x1p-55}, {2, 1}}, {{1, 1}, {2, 1}}}}) {
+		auto const result = arrangement_of(input);
+		REQUIRE(result.faces.size() == 1);
+		if (input[0].b == input[1].b) {
+			REQUIRE(result.vertices.size() == 3);
+			REQUIRE(result.origin.size() == 4);
+			REQUIRE(result.vertices.back() == input[0].b);
+		} else {
+			REQUIRE(result.vertices.size() == 5);
+			REQUIRE(result.origin.size() == 8);
+		}
+	}
+}

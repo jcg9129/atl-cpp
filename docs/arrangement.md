@@ -26,7 +26,7 @@ are those of [the overview](geometry.md). No input lifetime is retained.
 |---|---|
 | `static constexpr uint32 none` | Absent-index sentinel |
 | `static constexpr uint32 unbounded_face` | Zero, the unbounded face |
-| `std::vector<point<float64>> vertices` | Rounded positions, ids in exact sweep order for integer inputs |
+| `std::vector<point<float64>> vertices` | Rounded positions, ids in exact sweep order |
 | `std::vector<uint32> origin, next, face` | Per half-edge source vertex, cycle successor, left face |
 | `std::vector<std::vector<uint32>> supporting` | Per undirected edge, every input segment containing that piece |
 | `std::vector<face_data> faces` | Regions, unbounded first |
@@ -61,8 +61,11 @@ applies; angular directions widen to int64, avoiding subtraction in int32.
 
 Topology is exact for integral input within bounds; positions and areas are
 rounded constructions without a universal relative error bound for tiny faces.
-Floating topology is best effort and inherits the sweep's finite-intermediate
-requirements. Use tolerances for area certificates, including translated inputs.
+Floating vertex identity, event order and incidence inherit the exact
+[sweep](segment-intersections.md), including its asserted zero-or-[2^-100, 2^100]
+coordinate envelope. Later angular assembly uses rounded endpoint differences;
+its direction and area constructions do not gain an exactness guarantee from
+the sweep. Use tolerances for area certificates, including translated inputs.
 
 ## Measured performance
 

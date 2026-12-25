@@ -115,11 +115,15 @@ independent points), `sign(v) -> int` for both `product_t<T>` and
    on their family pages.
 2. **Floating input data.** Orientation-based predicates stay exact under the default policy, so
    orientation-based sorts on `double` input are safe, exact ties included.
-   Segment sweeps, arrangements, point location and overlay also compare
-   constructed rational values: their floating topology is best effort, as
-   their family pages document. `float`
-   coordinates convert to `double` exactly and get the same guarantee. The
-   precondition is finite coordinates and finite, normal squares and pairwise
+   Segment sweeps also have exact event and status order on the original binary
+   values: their asserted sufficient envelope is zero or `2^-100 <= |c| <= 2^100`,
+   with round-to-nearest and no fast-math reassociation or flush-to-zero. See the
+   [expansion and filter proof](segment-intersections.md). Arrangement and overlay
+   inherit that exact sweep; later direction/area constructions retain the
+   qualifications on their family pages. Point location has its own bounds.
+   `float` coordinates convert to `double` exactly. Reported sweep coordinates
+   (`at`, `conflict`) remain rounded constructions. For the other orientation-based
+   primitives, the precondition is finite coordinates and finite, normal squares and pairwise
    products of the coordinates and differences formed by the function, with
    zero-factor products allowed. Sums must remain finite too; centroid moments
    and coefficient anchors have additional product bounds documented at their

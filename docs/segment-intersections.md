@@ -67,14 +67,49 @@ denominators degree two: loose bounds are `|a|,|b| < 2B`, `|c| < 4B^2`,
 status and event comparisons have degree at most five and fit int256
 (magnitude below `256 B^5`). Software int128 uses the same code.
 
-Floating sweeps use rounded rational arithmetic and **best-effort topology**,
-even though their initial pairwise predicates use exact orientation. Finite
-input and finite intermediate products/divisors are documented requirements;
-no universal floating coordinate envelope protects arbitrarily close crossings.
-The exact floating-input tier of the primitives therefore does not extend to
-this sweep. Constructions require an application tolerance; integral endpoints
-convert exactly, other events are rounded divisions with no uniform relative
-error bound near zero.
+Floating sweeps also have **exact topology**, on the exact binary rational
+values of the input `float`/`double` coordinates. Asserted at construction:
+each coordinate is zero or has magnitude in **[2^-100, 2^100]**. Arithmetic
+must use round-to-nearest, without fast-math reassociation or flush-to-zero.
+There is no rescaling. This is a sufficient envelope, not a necessary bound.
+
+An event stores an original endpoint or the original endpoints of its two
+supporting segments. Its homogeneous coordinates are polynomial expressions,
+never rounded constructions used as new predicate inputs. Ordinary comparisons
+use cached approximations and absolute-term permanents (the sum of magnitudes
+of the expanded monomials). A sign is certified only when its magnitude exceeds
+`2^-40 * permanent`; otherwise the same expression is rebuilt with exact
+expansions using the shared error-free sum/product primitives. Runtime products
+recover their residual with `std::fma`, including under FMA contraction. Event
+order, status height and slope, containment, parallelism and collinearity all
+use exact signs; distinct events stay distinct even if their outputs coincide.
+
+Here is the exponent and filter argument. Every admitted binary64 coordinate
+is a multiple of `q = 2^-152` (the smallest binade starts at `2^-100` and has
+52 fractional bits). A degree-d polynomial, and each component in its expansion,
+is a multiple of `q^d`. All nonzero expansion components and product residuals
+therefore have magnitude at least `2^-912` even at degree six, above the smallest
+normal binary64 `2^-1022`. The implemented line coefficients have at most two
+monomials, homogeneous crossing coordinates at most eight, and the event/status
+comparisons at most 128, of degree at most five. Conservatively allowing degree
+six and 256 terms bounds all intermediate absolute sums by `256*(2^100)^6 =
+2^608`, well below overflow. Expansion merges and error recovery have the same
+quantum and ample upper-exponent margin. The filter multiplication by `2^-40`
+also stays normal for every nonzero permanent. The unrolled scalar expressions
+have at most 39 operations: a crossing numerator needs 11, a denominator seven,
+and comparing two rational coordinates needs `2*(11+7+1)+1 = 39`. Line-value
+and status-height expressions have the same maximum. The conservative standard
+bound `gamma(64) = 64u/(1-64u)`, `u=2^-53`, bounds error relative to the exact
+permanent, and also bounds the permanent's relative error. `2^-40` exceeds
+`gamma(64)/(1-gamma(64))` with ample margin;
+contracting operations into FMAs only decreases the number of rounding errors.
+Thus no uncertain or zero sign can pass the filter.
+
+Output coordinates (`at`, and `simplicity_of`'s `conflict`) remain rounded
+`double` constructions. Endpoints retain their original binary coordinates;
+crossings use rounded expansion estimates and division, without a uniform
+relative error bound near zero. Applications should choose tolerances for
+measurements on those output coordinates, independently of exact topology.
 
 ## Measured performance
 
@@ -86,7 +121,8 @@ endpoints enabled; those whole-call timings are not intersection-only timings.
 
 Overlap continua are represented by set-change endpoints and crossings inside
 the overlap; their interior points are not enumerated. Events are ordered by
-exact rational positions for integers, not by their rounded output coordinates.
+exact rational positions for both integral and floating inputs, independently of
+their rounded output coordinates.
 Distinct events may round to the same point. `simplicity_of` accepts only edges
 meeting at their common cyclically adjacent endpoints and rejects backtracking,
 pinches, zero-length edges and crossings.
