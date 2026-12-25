@@ -62,15 +62,30 @@ namespace atl {
 		static constexpr std::vector<Value> differences(R const &values, Op const &op, Inverse const &inverse) {
 			std::vector<Value> out;
 			out.reserve(std::ranges::size(values));
-			auto it = std::ranges::begin(values);
-			auto const last = std::ranges::end(values);
-			if (it == last) return out;
-			Value prev = checked_value(*it);
-			out.push_back(prev);
-			for (++it; it != last; ++it) {
-				Value cur = checked_value(*it);
-				out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
-				prev = std::move(cur);
+			if constexpr (std::ranges::forward_range<R const>) {
+				auto it = std::ranges::begin(values);
+				auto const last = std::ranges::end(values);
+				if (it == last) return out;
+				Value prev = checked_value(*it);
+				out.push_back(prev);
+				for (++it; it != last; ++it) {
+					Value cur = checked_value(*it);
+					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
+					prev = std::move(cur);
+				}
+			} else {
+				// Single pass: read exactly size() elements, never stepping past the last one used.
+				auto const count = std::ranges::size(values);
+				if (count == 0) return out;
+				auto it = std::ranges::begin(values);
+				Value prev = checked_value(*it);
+				out.push_back(prev);
+				for (decltype(std::ranges::size(values)) i = 1; i < count; ++i) {
+					++it;
+					Value cur = checked_value(*it);
+					out.push_back(checked_value(atl::detail::invoke_algebra<Value>(op, cur, checked_value(atl::detail::invoke_algebra<Value>(inverse, prev)))));
+					prev = std::move(cur);
+				}
 			}
 			return out;
 		}

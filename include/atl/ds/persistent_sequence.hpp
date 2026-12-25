@@ -585,14 +585,17 @@ namespace atl {
 		// In-order consumption builds a midpoint tree in a single pass.
 		template<std::ranges::input_range R, std::input_iterator It>
 			requires std::constructible_from<T, atl::detail::forwarded_element_t<R>>
-		uint32 build_tree(It &it, std::size_t count) {
+		uint32 build_tree(It &it, std::size_t count, std::size_t &remaining) {
 			if (count == 0) return 0;
 			std::size_t const half = count / 2;
-			uint32 const l = build_tree<R>(it, half);
+			uint32 const l = build_tree<R>(it, half, remaining);
 			node nd = pool_->singleton(static_cast<T>(atl::detail::forward_element<R>(*it)));
-			++it;
+			if constexpr (std::ranges::forward_range<R>)
+				++it;
+			else if (--remaining != 0)
+				++it;
 			nd.left = l;
-			nd.right = build_tree<R>(it, count - half - 1);
+			nd.right = build_tree<R>(it, count - half - 1, remaining);
 			return pool_->store(std::move(nd));
 		}
 
@@ -602,8 +605,10 @@ namespace atl {
 			auto const count = std::ranges::size(values);
 			atl_assert(count <= saturated);
 			pool_->nodes.reserve_extra(std::size_t(count));
+			if (count == 0) return 0;
 			auto it = std::ranges::begin(values);
-			return build_tree<R>(it, std::size_t(count));
+			std::size_t remaining = std::size_t(count);
+			return build_tree<R>(it, std::size_t(count), remaining);
 		}
 
 		std::pair<uint32, uint32> split_off_end(uint32 t, bool is_front) const {

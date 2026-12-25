@@ -11,6 +11,8 @@ namespace atl::detail {
 	 * The range and callable are never copied. Iterator and sentinel may have
 	 * different types; dereferenced elements retain their reference category.
 	 * Calling directly also preserves copy elision for yielded prvalues.
+	 * Sized single-pass ranges are consumed exactly size() times, without
+	 * advancing after the last used element or starting an empty range.
 	 * Callers keep responsibility for the range's element-forwarding policy.
 	 * @tparam R The source range type (iteration always uses its named lvalue).
 	 * @tparam Visit An inlineable callable invoked once per element.
@@ -19,13 +21,26 @@ namespace atl::detail {
 	 */
 	template<std::ranges::range R, typename Visit>
 	constexpr void for_each_range(R &&range, Visit &&visit) {
-		auto it = std::ranges::begin(range);
-		auto last = std::ranges::end(range);
-		for (; it != last; ++it) {
-			if constexpr (std::is_member_pointer_v<std::remove_cvref_t<Visit>>)
-				std::invoke(visit, *it);
-			else
-				visit(*it); // Preserve mandatory elision for immovable yielded prvalues.
+		if constexpr (std::ranges::sized_range<R> && !std::ranges::forward_range<R>) {
+			auto const count = std::ranges::size(range);
+			if (count == 0) return;
+			auto it = std::ranges::begin(range);
+			for (decltype(std::ranges::size(range)) i = 0; i < count; ++i) {
+				if (i != 0) ++it;
+				if constexpr (std::is_member_pointer_v<std::remove_cvref_t<Visit>>)
+					std::invoke(visit, *it);
+				else
+					visit(*it);
+			}
+		} else {
+			auto it = std::ranges::begin(range);
+			auto last = std::ranges::end(range);
+			for (; it != last; ++it) {
+				if constexpr (std::is_member_pointer_v<std::remove_cvref_t<Visit>>)
+					std::invoke(visit, *it);
+				else
+					visit(*it); // Preserve mandatory elision for immovable yielded prvalues.
+			}
 		}
 	}
 

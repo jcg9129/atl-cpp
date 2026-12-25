@@ -135,7 +135,9 @@ Concepts (atl/types/algebraic.hpp): `binary_operation` (`Compress`, `Rake`,
 | `top_tree(n)`, `top_tree(values)` | ready-made sets only: identities from the types |
 | `top_tree()` | the empty forest (default-constructible callables) |
 
-Every form deduces from lambdas (CTAD). Vertex ids are `uint32` in
+The size/value and sized input range forms deduce from supplied algebra objects,
+including lambdas and leading placement/reversal tags (CTAD). Ready-made sets,
+empty construction and omitted algebra objects require explicit template types. Vertex ids are `uint32` in
 `[0, size())`; `none == graph::none`.
 
 ### Members (amortized O(log n) unless noted)

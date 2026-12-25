@@ -428,13 +428,13 @@ namespace atl {
 		 * Evicted nodes and, finally, the remaining spine are pulled
 		 * children-first, so every augmentation is computed exactly once.
 		 * @tparam Source the constructor's range type: elements are moved or
-		 * copied out of `[it, last)` by the library rule in
+		 * copied out of the source range by the library rule in
 		 * `detail::forward_element`.
 		 * @complexity O(n)
 		 */
-		template<std::ranges::range Source, std::input_iterator It, std::sentinel_for<It> Se>
-			requires requires(It it) { static_cast<T>(detail::forward_element<Source>(*it)); }
-		uint32 build_tree(It it, Se last) {
+		template<std::ranges::input_range Source>
+			requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<Source>>()); }
+		uint32 build_tree(std::remove_reference_t<Source> &values) {
 			std::vector<uint32> ids, spine;
 
 			struct cleanup {
@@ -451,11 +451,11 @@ namespace atl {
 				}
 			} guard{*pool_, ids};
 
-			for (; it != last; ++it) {
+			atl::detail::for_each_range(values, [&](auto &&element) {
 				// Reserve before allocating the next node, so tracking cannot throw.
 				if (ids.size() == ids.capacity()) ids.reserve(ids.empty() ? 1 : 2 * ids.size());
-				ids.push_back(pool_->make(static_cast<T>(detail::forward_element<Source>(*it))));
-			}
+				ids.push_back(pool_->make(static_cast<T>(detail::forward_element<Source>(element))));
+			});
 			spine.reserve(ids.size());
 			for (uint32 id : ids) {
 				uint32 evicted = 0;
@@ -559,14 +559,14 @@ namespace atl {
 			requires(!has_op)
 			: pool_(std::make_shared<pool>()) {
 			auto const same = std::views::repeat(fill, n);
-			root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+			root_ = build_tree<decltype(same)>(same);
 		}
 
 		/** @brief From initial values (plain tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
 		template<typename R>
 			requires(!std::derived_from<std::remove_cvref_t<R>, treap_sequence>) && std::ranges::sized_range<R> && (!has_op && std::ranges::input_range<R> && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		explicit treap_sequence(R &&values) : pool_(std::make_shared<pool>()) {
-			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+			root_ = build_tree<R>(values);
 		}
 
 		/** @brief @p n elements, all equal to @p s_identity (fold tier). @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
@@ -574,7 +574,7 @@ namespace atl {
 			requires(has_op && !has_tags && std::same_as<OpArg, Op>)
 		treap_sequence(std::size_t n, T s_identity, std::type_identity_t<OpArg> op) : pool_(std::make_shared<pool>(detail::move_or_copy(op), slot<Mapping>{}, slot<Compose>{}, std::move(s_identity))) {
 			auto const same = std::views::repeat(pool_->element_identity, n);
-			root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+			root_ = build_tree<decltype(same)>(same);
 		}
 
 		/**
@@ -587,7 +587,7 @@ namespace atl {
 			requires(has_op && !has_tags && std::ranges::input_range<R> && std::same_as<OpArg, Op>
 					 && requires(detail::forwarded_element_t<R> element) { static_cast<T>(std::forward<detail::forwarded_element_t<R>>(element)); })
 		treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<OpArg> op) : pool_(std::make_shared<pool>(detail::move_or_copy(op), slot<Mapping>{}, slot<Compose>{}, std::move(s_identity))) {
-			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+			root_ = build_tree<R>(values);
 		}
 
 		/**
@@ -601,7 +601,7 @@ namespace atl {
 		treap_sequence(std::size_t n, T s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping, std::type_identity_t<CompArg> compose)
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose), std::move(s_identity), std::move(f_identity))) {
 			auto const same = std::views::repeat(pool_->element_identity, n);
-			root_ = build_tree<decltype(same)>(std::ranges::begin(same), std::ranges::end(same));
+			root_ = build_tree<decltype(same)>(same);
 		}
 
 		/**
@@ -616,7 +616,7 @@ namespace atl {
 		treap_sequence(R &&values, std::type_identity_t<T> s_identity, std::type_identity_t<FArg> f_identity, std::type_identity_t<OpArg> op, std::type_identity_t<MapArg> mapping,
 					   std::type_identity_t<CompArg> compose)
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose), std::move(s_identity), std::move(f_identity))) {
-			root_ = build_tree<R>(std::ranges::begin(values), std::ranges::end(values));
+			root_ = build_tree<R>(values);
 		}
 
 		/** @brief Rebuild a copy with independent priorities in the source pool. @param o Source handle. @complexity amortized O(source size) @note Not constexpr (uses a shared_ptr node pool). */
@@ -627,7 +627,7 @@ namespace atl {
 			std::vector<T> values;
 			values.reserve(o.size());
 			o.for_each([&](T const &value) { values.push_back(value); });
-			root_ = build_tree<std::vector<T>>(values.begin(), values.end());
+			root_ = build_tree<std::vector<T>>(values);
 		}
 
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */

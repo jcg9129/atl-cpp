@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -1245,11 +1246,21 @@ namespace atl {
 			template<std::ranges::input_range R>
 				requires std::constructible_from<Value, atl::detail::forwarded_element_t<R>>
 			static constexpr auto values_source(std::remove_reference_t<R> &values) {
-				return [it = std::ranges::begin(values)]() mutable -> Value {
-					Value value(atl::detail::forward_element<R>(*it));
-					++it;
-					return value;
-				};
+				if constexpr (std::ranges::forward_range<R>) {
+					return [it = std::ranges::begin(values)]() mutable -> Value {
+						Value value(atl::detail::forward_element<R>(*it));
+						++it;
+						return value;
+					};
+				} else {
+					return [&values, it = std::optional<std::ranges::iterator_t<R>>{}]() mutable -> Value {
+						if (it)
+							++*it;
+						else
+							it.emplace(std::ranges::begin(values));
+						return Value(atl::detail::forward_element<R>(**it));
+					};
+				}
 			}
 
 			/** @brief The starting value of vertex @p v for a ready-made set: `Value::of_vertex(v)`, else `Value{}`. */
@@ -1410,30 +1421,32 @@ namespace atl {
 			 * @complexity O(n)
 			 */
 			template<std::ranges::sized_range R>
-				requires(!has_tags && !has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
+				requires(!has_tags && !has_reverse_callable && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress = {}, std::type_identity_t<Rake> rake = {},
 									std::type_identity_t<AddVertex> add_vertex = {}, std::type_identity_t<AddEdge> add_edge = {})
 				: pool_(make_pool(detail::move_or_copy(compress), detail::move_or_copy(rake), detail::move_or_copy(add_vertex), detail::move_or_copy(add_edge), {}, {}, {}, {}, {},
 								  {})) {
-				init(std::ranges::size(values), values_source<R>(values), path_identity, point_identity);
+				auto const count = std::ranges::size(values);
+				init(count, values_source<R>(values), path_identity, point_identity);
 			}
 
 			/** @copydoc top_tree_impl(R &&, std::type_identity_t<Path>, std::type_identity_t<Point>, std::type_identity_t<Compress>, std::type_identity_t<Rake>, std::type_identity_t<AddVertex>, std::type_identity_t<AddEdge>) */
 			template<std::ranges::sized_range R>
-				requires(!has_tags && has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
+				requires(!has_tags && has_reverse_callable && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
 									std::type_identity_t<reverse_slot> reverse)
 				: pool_(make_pool(detail::move_or_copy(compress), detail::move_or_copy(rake), detail::move_or_copy(add_vertex), detail::move_or_copy(add_edge), detail::move_or_copy(reverse),
 								  {}, {}, {}, {}, {})) {
-				init(std::ranges::size(values), values_source<R>(values), path_identity, point_identity);
+				auto const count = std::ranges::size(values);
+				init(count, values_source<R>(values), path_identity, point_identity);
 			}
 
 			/** @brief One vertex per element of @p values, with the lazy tier. @complexity O(n) */
 			template<std::ranges::sized_range R>
-				requires(has_tags && !has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
+				requires(has_tags && !has_reverse_callable && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
@@ -1444,12 +1457,13 @@ namespace atl {
 				: pool_(make_pool(detail::move_or_copy(compress), detail::move_or_copy(rake), detail::move_or_copy(add_vertex), detail::move_or_copy(add_edge), {},
 								  std::move(tag_identity), detail::move_or_copy(mapping), detail::move_or_copy(map_path), detail::move_or_copy(map_point),
 								  detail::move_or_copy(compose))) {
-				init(std::ranges::size(values), values_source<R>(values), path_identity, point_identity);
+				auto const count = std::ranges::size(values);
+				init(count, values_source<R>(values), path_identity, point_identity);
 			}
 
 			/** @brief One vertex per element of @p values, lazy tier with a callable `reverse`. @complexity O(n) */
 			template<std::ranges::sized_range R>
-				requires(has_tags && has_reverse_callable && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
+				requires(has_tags && has_reverse_callable && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>>)
 			constexpr top_tree_impl(R &&values, std::type_identity_t<Path> path_identity, std::type_identity_t<Point> point_identity,
 									std::type_identity_t<Compress> compress, std::type_identity_t<Rake> rake,
 									std::type_identity_t<AddVertex> add_vertex, std::type_identity_t<AddEdge> add_edge,
@@ -1461,7 +1475,8 @@ namespace atl {
 				: pool_(make_pool(detail::move_or_copy(compress), detail::move_or_copy(rake), detail::move_or_copy(add_vertex), detail::move_or_copy(add_edge), detail::move_or_copy(reverse),
 								  std::move(tag_identity), detail::move_or_copy(mapping), detail::move_or_copy(map_path), detail::move_or_copy(map_point),
 								  detail::move_or_copy(compose))) {
-				init(std::ranges::size(values), values_source<R>(values), path_identity, point_identity);
+				auto const count = std::ranges::size(values);
+				init(count, values_source<R>(values), path_identity, point_identity);
 			}
 
 			/**
@@ -1484,14 +1499,15 @@ namespace atl {
 			/** @brief A ready-made set over the vertex values @p values. @complexity O(n) */
 			template<std::ranges::sized_range R>
 				requires top_clusters::is_ready_made<Path> && (!has_edge_values)
-					  && std::constructible_from<Value, atl::detail::forwarded_element_t<R>> && std::default_initializable<Compress>
+					  && std::ranges::input_range<R> && std::constructible_from<Value, atl::detail::forwarded_element_t<R>> && std::default_initializable<Compress>
 					  && std::default_initializable<Rake> && std::default_initializable<AddVertex>
 					  && std::default_initializable<AddEdge> && std::default_initializable<reverse_slot>
 					  && std::default_initializable<tag_type> && std::default_initializable<mapping_slot>
 					  && std::default_initializable<map_path_slot> && std::default_initializable<map_point_slot>
 					  && std::default_initializable<compose_slot>
 			constexpr explicit top_tree_impl(R &&values) : pool_(make_pool({}, {}, {}, {}, {}, {}, {}, {}, {}, {})) {
-				init(std::ranges::size(values), values_source<R>(values), Path{}, Point{});
+				auto const count = std::ranges::size(values);
+				init(count, values_source<R>(values), Path{}, Point{});
 			}
 
 			/** @brief The forms above in the commutative mode, deduced from the leading @ref atl::commutative_fold. */
@@ -2204,4 +2220,42 @@ namespace atl {
 	top_tree(edge_values_t, commutative_fold_t, std::size_t, Value, Path, Point, Compress, Rake, AddVertex, AddEdge, Tag, Mapping,
 			 MapPath, MapPoint, Compose) -> top_tree<Value, Path, Point, Compress, Rake, AddVertex, AddEdge, commutative_fold_t, Tag,
 													 Mapping, MapPath, MapPoint, Compose, edge_values_t>;
+	/** @brief Edge values: deduce the value type and algebra from a sized input range. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge>
+	top_tree(edge_values_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, void, void, void, void, void, void, edge_values_t>;
+	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge, typename Reverse>
+		requires detail::is_top_reverse_callable<Reverse>
+	top_tree(edge_values_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge, Reverse)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, Reverse, void, void, void, void, void, edge_values_t>;
+	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge, std::copyable Tag, typename Mapping, typename MapPath, typename MapPoint,
+			 typename Compose>
+	top_tree(edge_values_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge, Tag, Mapping, MapPath, MapPoint, Compose)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, void, Tag, Mapping, MapPath,
+					MapPoint, Compose, edge_values_t>;
+	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge, typename Reverse, std::copyable Tag, typename Mapping, typename MapPath,
+			 typename MapPoint, typename Compose>
+		requires detail::is_top_reverse_callable<Reverse>
+	top_tree(edge_values_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge, Reverse, Tag, Mapping, MapPath, MapPoint, Compose)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, Reverse, Tag, Mapping, MapPath,
+					MapPoint, Compose, edge_values_t>;
+	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge>
+	top_tree(edge_values_t, commutative_fold_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, commutative_fold_t, void, void, void, void, void, edge_values_t>;
+	/** @brief Deduce the forest algebra and value tier from the supplied constructor arguments. */
+	template<std::ranges::sized_range R, std::copyable Path, std::copyable Point, typename Compress, typename Rake,
+			 typename AddVertex, typename AddEdge, std::copyable Tag, typename Mapping, typename MapPath, typename MapPoint,
+			 typename Compose>
+	top_tree(edge_values_t, commutative_fold_t, R &&, Path, Point, Compress, Rake, AddVertex, AddEdge, Tag, Mapping, MapPath, MapPoint, Compose)
+		-> top_tree<std::ranges::range_value_t<R>, Path, Point, Compress, Rake, AddVertex, AddEdge, commutative_fold_t, Tag,
+					Mapping, MapPath, MapPoint, Compose, edge_values_t>;
 }

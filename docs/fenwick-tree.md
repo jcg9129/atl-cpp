@@ -41,7 +41,10 @@ Only **prefix** queries are provided. A box (range) query needs `op` to be inver
 | `binary_indexed_tree(Range&& values, T identity = T{}, Op op = Op{})` | build from a nested range whose nesting depth equals `Dim` (e.g. `vector<vector<T>>` for `Dim == 2`); extents read from the range, which must be rectangular | O(total) |
 | `binary_indexed_tree(std::array<std::size_t, Dim> sizes, Range&& values, T identity = T{}, Op op = Op{})` | build from values already laid out flat and row-major (`size == product of sizes`) | O(total) |
 
-`total` is the number of cells (the product of the extents). The range
+`total` is the number of cells (the product of the extents). Nested construction
+requires sized ranges at every layer. Layers above the scalar range must be
+forward ranges through both mutable and const access, because shape discovery
+revisits them; the scalar range may be single-pass. The range
 constructors move elements out of an owning rvalue range, along owning nested
 range chains, or out of prvalue elements yielded by any range; a borrowed range or a view
 (`std::span`, `views::transform`, …) is copied from and its source left intact.
