@@ -48,8 +48,9 @@ namespace atl {
 	 *        an integer.
 	 *
 	 * Checked on `Solve &`, so a solver that reuses buffers across calls is
-	 * accepted. Each price argument is a prvalue. An owned returned value is
-	 * moved; a borrowed pair or reference element is copied before another
+	 * accepted. Each price argument is an rvalue kept alive until its probe is
+	 * consumed. An owned returned value is moved; a borrowed pair or reference
+	 * element is copied before another
 	 * probe and must support assignment from a const reference.
 	 */
 	template<typename Solve, typename Price>
@@ -209,7 +210,8 @@ namespace atl {
 		bool has_answer = false;
 		while (lo < hi) {
 			Price const middle = atl::detail::floor_midpoint(lo, hi);
-			auto &&probe = std::invoke(solve, Price(middle));
+			Price argument = middle;
+			auto &&probe = std::invoke(solve, std::move(argument));
 			auto const found = std::get<1>(probe);
 			if (found <= count) {
 				hi = middle;
@@ -221,7 +223,8 @@ namespace atl {
 			}
 		}
 		if (!has_answer) {
-			auto &&probe = std::invoke(solve, Price(hi));
+			Price argument = hi;
+			auto &&probe = std::invoke(solve, std::move(argument));
 			auto const found = std::get<1>(probe);
 			atl_assert(found <= count);
 			reached = found;

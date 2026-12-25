@@ -72,19 +72,26 @@ namespace atl::detail {
 	template<typename T>
 	using dp_wide_t = typename dp_wide<std::remove_cv_t<T>>::type;
 
-	/** @brief Whether converting a numeric `Value` to `To` preserves its range. */
+	/** @brief Whether conversion to `To` preserves every numeric `Value` and its order exactly. */
 	template<typename To, typename Value>
 	inline constexpr bool contains_numeric_range_v = [] {
-		if constexpr (!std::is_arithmetic_v<To> || !std::is_arithmetic_v<Value>)
-			return false;
-		else if constexpr (std::is_integral_v<To> && std::is_integral_v<Value>)
+		constexpr bool to_integer = std::is_integral_v<To> || atl::integral<To>;
+		constexpr bool value_integer = std::is_integral_v<Value> || atl::integral<Value>;
+		if constexpr (to_integer && value_integer)
 			return std::numeric_limits<To>::digits >= std::numeric_limits<Value>::digits
 				&& (std::numeric_limits<To>::is_signed || !std::numeric_limits<Value>::is_signed);
+		else if constexpr (std::is_floating_point_v<To> && value_integer)
+			return std::numeric_limits<To>::radix == 2
+				&& std::numeric_limits<To>::digits >= std::numeric_limits<Value>::digits
+				&& std::numeric_limits<To>::max_exponent > std::numeric_limits<Value>::digits;
+		else if constexpr (std::is_floating_point_v<To> && std::is_floating_point_v<Value>)
+			return std::numeric_limits<To>::radix == std::numeric_limits<Value>::radix
+				&& std::numeric_limits<To>::digits >= std::numeric_limits<Value>::digits
+				&& std::numeric_limits<To>::min_exponent - std::numeric_limits<To>::digits
+					   <= std::numeric_limits<Value>::min_exponent - std::numeric_limits<Value>::digits
+				&& std::numeric_limits<To>::max_exponent >= std::numeric_limits<Value>::max_exponent;
 		else
-			return static_cast<long double>((std::numeric_limits<To>::lowest)())
-					<= static_cast<long double>((std::numeric_limits<Value>::lowest)())
-				&& static_cast<long double>((std::numeric_limits<To>::max)())
-					   >= static_cast<long double>((std::numeric_limits<Value>::max)());
+			return false;
 	}();
 
 	/** @brief Whether `Compare` is the numeric less order on `Value`. */
@@ -107,8 +114,10 @@ namespace atl::detail {
 	 * @brief The type the solvers form and compare candidate totals of a
 	 *        `Value` ordered by `Compare` in: `dp_wide_t` when `Compare` is
 	 *        a numeric order (`std::less`, `std::greater`, their `ranges`
-	 *        forms), whose meaning carries over to the wide type; `Value`
-	 *        itself for any other comparator, which is only known to order
+	 *        forms), whose meaning carries over to the wide type. A typed
+	 *        integral target must contain `Value`'s range (ATL 128-bit types
+	 *        included); a floating target must represent every integer `Value`
+	 *        exactly. `Value` itself for any other comparator, only known to order
 	 *        `Value`s.
 	 */
 	template<typename Value, typename Compare>
@@ -126,20 +135,30 @@ namespace atl::detail {
 		Compare const &comp; ///< The supplied order, used for unchanged generic values.
 
 		[[nodiscard]] constexpr bool operator()(total const &a, total const &b) const {
-			if constexpr (is_numeric_less_v<Compare, Value> && (!std::same_as<total, Value> || std::is_arithmetic_v<Value>))
+			if constexpr (is_numeric_less_v<Compare, Value> && (!std::same_as<total, Value> || (std::is_arithmetic_v<Value> || atl::integral<Value>)))
 				return a < b;
-			else if constexpr (is_numeric_greater_v<Compare, Value> && (!std::same_as<total, Value> || std::is_arithmetic_v<Value>))
+			else if constexpr (is_numeric_greater_v<Compare, Value> && (!std::same_as<total, Value> || (std::is_arithmetic_v<Value> || atl::integral<Value>)))
 				return a > b;
 			else
 				return std::invoke(comp, a, b);
 		}
 	};
 
-	/** @brief Add converted totals using the const lvalue operands checked by the cost concept. */
+	/** @brief Add const lvalue operands, converting each differing type once and reusing matching totals. */
 	template<typename Total, typename A, typename B>
 	[[nodiscard]] constexpr Total add_dp_totals(A const &a, B const &b) {
-		Total const left(a), right(b);
-		return Total(left + right);
+		if constexpr (std::same_as<A, Total> && std::same_as<B, Total>) {
+			return Total(a + b);
+		} else if constexpr (std::same_as<A, Total>) {
+			Total const right(b);
+			return Total(a + right);
+		} else if constexpr (std::same_as<B, Total>) {
+			Total const left(a);
+			return Total(left + b);
+		} else {
+			Total const left(a), right(b);
+			return Total(left + right);
+		}
 	}
 
 	/**

@@ -59,9 +59,9 @@ namespace atl {
 	};
 
 	namespace detail {
-		/** @brief Invoke a cost with the `uint32` prvalues checked by `matrix_cost`. */
+		/** @brief Invoke a cost on `uint32` prvalues, materializing its value before they expire. */
 		template<typename Cost>
-		constexpr decltype(auto) invoke_dp_cost(Cost &cost, uint32 row, uint32 column) {
+		constexpr cost_value_t<Cost> invoke_dp_cost(Cost &cost, uint32 row, uint32 column) {
 			return std::invoke(cost, uint32(row), uint32(column));
 		}
 	}

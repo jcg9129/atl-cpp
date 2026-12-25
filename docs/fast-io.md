@@ -145,7 +145,8 @@ Documented only:
 
 No error status is exposed. Read errors act like EOF; once a refill reaches
 EOF or fails, no later operation requests more input (buffered bytes remain
-readable). Write errors are ignored.
+readable). A pre-existing stdio error indicator does not terminate a successful
+refill; completion is determined by the refill's return value. Write errors are ignored.
 
 An integer read stops before the first non-digit. If there is no initial digit,
 it returns zero and consumes the malformed token, allowing EOF loops to advance.

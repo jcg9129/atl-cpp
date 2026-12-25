@@ -148,6 +148,8 @@ and only the minimum or `f(x)` is narrowed back. So `add_constant(INT64_MIN)`,
 floating `Value` has no wider type: there they must fit too. With a floating
 `Value`, offsets accumulate rounding like any running sum; an emptied side
 starts again from offset 0, and empty sides do not accumulate translations.
+Moving a function transfers both sides and its constant, leaving the source
+as the zero function with empty sides and zero offsets, ready for reuse.
 Exact minimizers and heap ordering additionally require exact breakpoint
 encoding and recovery (`position - offset + offset`). Fitting the floating
 range alone does not ensure this after rounding.

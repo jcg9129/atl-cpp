@@ -280,11 +280,52 @@ namespace atl {
 		struct side {
 			breakpoint_storage heap; ///< Active breakpoints in heap order.
 			Value offset{};			 ///< Lazy translation of the active breakpoints.
+
+			/** @brief An empty side with zero offset. */
+			constexpr side() = default;
+			/** @brief Copy storage and offset together. */
+			constexpr side(side const &) = default;
+			/** @brief Copy storage and offset together. */
+			constexpr side &operator=(side const &) = default;
+
+			/** @brief Move storage and offset, leaving the source empty with zero offset. */
+			constexpr side(side &&other) noexcept(std::is_nothrow_move_constructible_v<Value>
+												  && std::is_nothrow_default_constructible_v<Value> && std::is_nothrow_move_assignable_v<Value>)
+				: heap(std::move(other.heap)), offset(std::exchange(other.offset, Value{})) {}
+
+			/** @brief Move storage and offset together; self-assignment leaves the side unchanged. */
+			constexpr side &operator=(side &&other) noexcept(std::is_nothrow_move_constructible_v<Value>
+															 && std::is_nothrow_default_constructible_v<Value> && std::is_nothrow_move_assignable_v<Value>) {
+				if (this != &other) {
+					heap = std::move(other.heap);
+					offset = std::exchange(other.offset, Value{});
+				}
+				return *this;
+			}
 		};
 
 	public:
 		/** @brief The zero function. */
 		constexpr convex_piecewise_linear() = default;
+
+		/** @brief Copy the function and its breakpoint storage. */
+		constexpr convex_piecewise_linear(convex_piecewise_linear const &) = default;
+		/** @brief Copy the function and its breakpoint storage. */
+		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear const &) = default;
+
+		/** @brief Move the function, leaving the source as the zero function with empty sides. */
+		constexpr convex_piecewise_linear(convex_piecewise_linear &&other) noexcept(std::is_nothrow_move_constructible_v<side>)
+			: left_(std::move(other.left_)), right_(std::move(other.right_)), minimum_(std::exchange(other.minimum_, Value{})) {}
+
+		/** @brief Move the function, resetting the source to zero; self-assignment leaves it unchanged. */
+		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear &&other) noexcept(std::is_nothrow_move_assignable_v<side>) {
+			if (this != &other) {
+				left_ = std::move(other.left_);
+				right_ = std::move(other.right_);
+				minimum_ = std::exchange(other.minimum_, Value{});
+			}
+			return *this;
+		}
 
 		/** @brief Reserve room for `elements` stored breakpoints (the unit is breakpoints) on each side. */
 		constexpr void reserve(std::size_t elements) {

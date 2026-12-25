@@ -6,6 +6,7 @@
 #include <catch2/catch.hpp>
 #include <cerrno>
 #include <cstdio>
+#include <memory>
 #include <ranges>
 #include <string>
 
@@ -120,5 +121,30 @@ TEST_CASE("audit i1-F2: EOF and errors prevent all subsequent stdio refills", "[
 			std::fclose(file);
 		}
 	}
+}
+#endif
+
+#if defined(__linux__) && defined(__GLIBC__)
+TEST_CASE("audit review F6: a pre-existing FILE error does not terminate a successful refill", "[io][audit]") {
+	auto close_file = [](std::FILE *stream) { std::fclose(stream); };
+	std::unique_ptr<std::FILE, decltype(close_file)> file(std::fopen("/dev/full", "r+"), close_file);
+	REQUIRE(file != nullptr);
+	std::fputc('x', file.get());
+	CHECK(std::fflush(file.get()) == EOF);
+	REQUIRE(std::fseek(file.get(), 0, SEEK_SET) == 0);
+	REQUIRE(std::ferror(file.get()) != 0);
+	REQUIRE(std::ungetc('\n', file.get()) != EOF);
+	REQUIRE(std::ungetc('7', file.get()) != EOF);
+	bool pushed = true;
+	for (int i = 0; i < (1 << 18); ++i) {
+		if (std::ungetc(' ', file.get()) == EOF) {
+			pushed = false;
+			break;
+		}
+	}
+	REQUIRE(pushed);
+	REQUIRE(std::ferror(file.get()) != 0);
+	atl::io::reader reader(file.get());
+	CHECK(reader.read<int>() == 7);
 }
 #endif

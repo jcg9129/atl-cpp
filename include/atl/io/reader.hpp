@@ -108,7 +108,8 @@ namespace atl::io {
 	 *      stdio-buffered input before construction or while the reader exists.
 	 * @note Bytes <= space are delimiters. Numeric overflow is unchecked. At EOF,
 	 *       reads return zero, an empty string, or a modular zero; try_read leaves
-	 *       its argument unchanged. I/O errors are treated as EOF; both permanently stop further refills.
+	 *       its argument unchanged. A refill reaching EOF or an error permanently
+	 *       stops further refills. Pre-existing stdio error flags alone do not stop input.
 	 * @complexity Linear in bytes consumed plus values requested, with O(2^18) buffered storage or an
 	 *             O(file size) virtual mapping under ATL_USE_MMAP.
 	 * @note Not constexpr (reads a runtime FILE stream and may map a file).
@@ -147,8 +148,10 @@ namespace atl::io {
 			if (got < 0) got = 0; // a read error ends the input, like EOF
 			std::size_t const added = std::size_t(got);
 #else
-			std::size_t const added = std::fread(buffer_ + rem, 1, buffer_capacity - rem, source_);
-			is_terminal_ = added == 0 || std::feof(source_) != 0 || std::ferror(source_) != 0;
+			std::size_t const requested = buffer_capacity - rem;
+			std::size_t const added = std::fread(buffer_ + rem, 1, requested, source_);
+			// A short fread signals EOF/error; sticky flags may predate this reader.
+			is_terminal_ = requested != 0 && added < requested;
 #endif
 			cursor_ = buffer_;
 			end_ = buffer_ + rem + added;

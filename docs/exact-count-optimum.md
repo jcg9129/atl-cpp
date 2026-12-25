@@ -60,7 +60,8 @@ Let `f(c)` be the best value with exactly `c` items.
   ordering the values numerically works.
 - `solve` returns any pair-like value (`std::pair`, a two-element
   `std::tuple`) whose second element is an integer; it is called as an
-  lvalue, so it may reuse buffers, with each price passed as a prvalue.
+  lvalue, so it may reuse buffers, with each price passed as an rvalue kept
+  alive until its probe is consumed.
   `Price` is any integer type (`int128` included); `Value` must be default
   initializable, movable, constructible from `Price`, from the count type
   and from `int`, and support `+`, `-` and `*` (the `penalty_arithmetic`
