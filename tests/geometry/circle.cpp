@@ -221,6 +221,110 @@ TEST_CASE("circumcircle: exact shortest edge despite equal rounded squared lengt
 	REQUIRE(circumcircle(point{double(n), 0.0}, point{0.0, 1.0}, point{0.0, double(n) + 1}).center == expected);
 }
 
+TEST_CASE("circumcircle filters: certified decisions and exact fallback", "[geometry]") {
+	auto const circumcircle_fast_offset = [](auto const a, auto const b, auto const c, point<double> &offset) {
+		return atl::geometry::detail::circumcircle_rounded_triangle{a, b, c}.fast_offset(atl::geometry::to_float64(a), offset);
+	};
+	auto const circumcircle_shortest_filter = [](auto const a, auto const b, auto const c) {
+		return atl::geometry::detail::circumcircle_rounded_triangle{a, b, c}.shortest_filter();
+	};
+	REQUIRE(circumcircle_shortest_filter(pt{0, 0}, pt{10, 0}, pt{10, 1}) == 1);
+	REQUIRE(circumcircle_shortest_filter(point{0.0, 0.0}, point{1.0, 0.0}, point{0.0, 2.0}) == 0);
+	constexpr std::int64_t n = (std::int64_t(1) << 29) + 4;
+	REQUIRE(circumcircle_shortest_filter(pt{n, 0}, pt{0, 1}, pt{0, n + 1}) == -1);
+	REQUIRE(circumcircle_shortest_filter(point{double(n), 0.0}, point{0.0, 1.0}, point{0.0, double(n + 1)}) == -1);
+	point<double> offset;
+	REQUIRE(circumcircle_fast_offset(pt{1000, 1000}, pt{1006, 1000}, pt{1000, 1008}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	REQUIRE(circumcircle_fast_offset(point{1000.0, 1000.0}, point{1006.0, 1000.0}, point{1000.0, 1008.0}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	// This origin is too small for the semi-static test; the residual bound accepts.
+	REQUIRE(circumcircle_fast_offset(point{1.0, 1.0}, point{7.0, 1.0}, point{1.0, 9.0}, offset));
+	REQUIRE(offset == point{3.0, 4.0});
+	for (int const exponent : {-330, -300, -100, 100, 300}) {
+		double const scale = std::ldexp(1.0, exponent);
+		std::array const supports{point{1000 * scale, 1000 * scale}, point{1006 * scale, 1000 * scale}, point{1000 * scale, 1008 * scale}};
+		// At -330 the residual certificate underflows and must defer, although
+		// all products required by the exact expansion construction are normal.
+		REQUIRE(circumcircle_fast_offset(supports[0], supports[1], supports[2], offset) == (exponent != -330));
+		auto const got = circumcircle(supports[0], supports[1], supports[2]);
+		REQUIRE(got.center == point{1003 * scale, 1004 * scale});
+		for (auto const q : supports) REQUIRE(contains(got, q) != containment::outside);
+	}
+	// The exact determinant is -1 while its rounded products nearly cancel.
+	std::array const thin{pt{0, 0}, pt{n, n - 1}, pt{n - 1, n - 2}};
+	std::array order{0, 1, 2};
+	do {
+		auto a = thin[order[0]], b = thin[order[1]], c = thin[order[2]];
+		if (atl::geometry::detail::circumcenter_construction<std::int64_t>::opposite_edge_shortest(a, b, c))
+			std::swap(a, b);
+		REQUIRE_FALSE(circumcircle_fast_offset(a, b, c, offset));
+		REQUIRE_FALSE(circumcircle_fast_offset(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), offset));
+		// The integral exact path retains all its stored fields, including radius padding.
+		auto const exact_offset = atl::geometry::detail::circumcenter_construction<std::int64_t>::offset(a, b, c);
+		circle<double> expected{{double(a.x) + exact_offset.x, double(a.y) + exact_offset.y}, std::hypot(exact_offset.x, exact_offset.y)};
+		for (auto const q : {a, b, c})
+			atl::geometry::detail::circle_cover_support(expected, atl::geometry::to_float64(q));
+		REQUIRE(circumcircle(thin[order[0]], thin[order[1]], thin[order[2]]) == expected);
+	} while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("enclosing-circle filter: clear decisions and ulp-wide uncertain bands", "[geometry]") {
+	using atl::geometry::detail::enclosing_circle_filter;
+	std::array const support{point{-5.0, 0.0}, point{0.0, 5.0}, point{5.0, 0.0}};
+	for (auto const disk : {diametral_circle(support[0], support[2]), circumcircle(support[0], support[1], support[2])}) {
+		enclosing_circle_filter const filter{disk.center, support[0], 5};
+		REQUIRE(filter.classify(point{0.0, 0.0}) == 1);
+		REQUIRE(filter.classify(point{10.0, 0.0}) == -1);
+		for (double const y : {std::nextafter(-5.0, -6.0), -5.0, std::nextafter(-5.0, 0.0)}) {
+			point const q{0.0, y};
+			REQUIRE(filter.classify(q) == 0);
+			int const exact_sign = atl::geometry::detail::adaptive_incircle(support[0], support[1], support[2], q)
+								 * atl::geometry::orientation(support[0], support[1], support[2]);
+			REQUIRE((exact_sign >= 0) == (y >= -5));
+			// An acute triple keeps three boundary supports; no pair is a diameter.
+			std::array const quadruple{point{5.0, 0.0}, point{-3.0, 4.0}, point{-3.0, -4.0}, q};
+			auto const got = minimum_enclosing_circle(quadruple);
+			for (auto const p : quadruple) REQUIRE(contains(got, p) != containment::outside);
+		}
+		for (int x = -12; x <= 12; ++x)
+			for (int y = -12; y <= 12; ++y) {
+				point const q{double(x), double(y)};
+				int const decision = filter.classify(q);
+				if (decision != 0) REQUIRE((decision > 0) == (x * x + y * y < 25));
+			}
+	}
+}
+
+TEST_CASE("enclosing-circle filter: decisions match exact support predicates across scales", "[geometry]") {
+	std::mt19937_64 rng(0xc1cc1ef17eULL);
+	for (int const exponent : {-100, 0, 40}) {
+		double const scale = std::ldexp(1.0, exponent);
+		for (double const origin : {0.0, 0x1p40 * scale}) {
+			auto const sample = [&] {
+				return point{origin + double(int(rng() % 2001) - 1000) * scale,
+							 origin + double(int(rng() % 2001) - 1000) * scale};
+			};
+			for (int iteration = 0; iteration < 100; ++iteration) {
+				auto const a = sample(), b = sample(), c = sample();
+				int const direction = atl::geometry::orientation(a, b, c);
+				if (direction == 0) continue;
+				double const magnitude = (std::max)({std::abs(a.x), std::abs(a.y), std::abs(b.x), std::abs(b.y), std::abs(c.x), std::abs(c.y)});
+				atl::geometry::detail::enclosing_circle_filter const two{diametral_circle(a, b).center, a, magnitude};
+				atl::geometry::detail::enclosing_circle_filter const three{circumcircle(a, b, c).center, a, magnitude};
+				for (int query = 0; query < 20; ++query) {
+					auto const q = sample();
+					int const two_sign = two.classify(q), three_sign = three.classify(q);
+					if (two_sign != 0)
+						REQUIRE((two_sign > 0) == (atl::geometry::detail::dot_sign(q, a, q, b) <= 0));
+					if (three_sign != 0)
+						REQUIRE((three_sign > 0) == (direction * atl::geometry::detail::adaptive_incircle(a, b, c, q) >= 0));
+				}
+			}
+		}
+	}
+}
+
 TEST_CASE("circumcircle: geometric radius survives coincident converted int64 supports", "[geometry]") {
 	constexpr std::int64_t origin = std::int64_t(1) << 60;
 	std::array const supports{pt{origin - 3, origin - 4}, pt{origin + 3, origin - 4}, pt{origin - 3, origin + 4}};

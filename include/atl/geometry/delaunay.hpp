@@ -526,7 +526,14 @@ namespace atl::geometry {
 		voronoi_diagram out;
 		out.vertices.reserve(d.triangles.size());
 		for (auto const &t : d.triangles)
-			out.vertices.push_back(atl::geometry::circumcircle(first[t[0]], first[t[1]], first[t[2]]).center);
+			out.vertices.push_back(atl::geometry::detail::construct_circumcenter(first[t[0]], first[t[1]], first[t[2]]).center);
+		// Adjacency determines the exact output size: count each interior
+		// dual once and each hull ray once, avoiding repeated large copies.
+		std::size_t edge_count = 0;
+		for (uint32 t = 0; t < uint32(d.neighbors.size()); ++t)
+			for (auto const other : d.neighbors[t])
+				edge_count += other == delaunay_result::no_neighbor || t < other;
+		out.edges.reserve(edge_count);
 		for (uint32 t = 0; t < uint32(d.triangles.size()); ++t)
 			for (uint32 e = 0; e < 3; ++e) {
 				vertex_index const u = d.triangles[t][e];

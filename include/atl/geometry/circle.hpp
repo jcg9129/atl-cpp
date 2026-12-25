@@ -14,6 +14,44 @@
 
 namespace atl::geometry {
 	namespace detail {
+		/**
+		 * @brief Concentric inner/outer disks filtering exact support containment.
+		 * Use r=rounded_distance(center, one support), independently of the
+		 * public covering radius. With u=2^-53, the per-coordinate center
+		 * bound 16u*(R+M) and R<=|center-exact_center|+r/(1-4u) imply
+		 * center error in norm <=32u*(r+M). The diameter construction obeys
+		 * the same bound. The rounded support distance then gives
+		 * |r-R| <=40u*(r+M). Thus 128u*(r+M) safely bounds the sum of center
+		 * and radius errors, including rounding of this bound. Squared
+		 * distances have relative error <=gamma(4); the additional 16u factors
+		 * cover that error and all rounding of the cached endpoints. Queries
+		 * strictly between the endpoints must use the exact support predicate.
+		 */
+		struct enclosing_circle_filter {
+			point<float64> center{};								   ///< Rounded support-circle center.
+			float64 inner2{};										   ///< Strictly below this squared distance implies inside.
+			float64 outer2 = std::numeric_limits<float64>::infinity(); ///< Strictly above implies outside.
+
+			/** @brief Cache a constructed center, one support, and maximum support magnitude M. */
+			enclosing_circle_filter(point<float64> const rounded_center, point<float64> const support, float64 const magnitude) : center(rounded_center) {
+				float64 const radius = atl::geometry::distance(center, support);
+				float64 const error = 0x1p-46 * (radius + magnitude);
+				float64 const inner = (std::max)(0.0, radius - error), outer = radius + error;
+				float64 const upper = (outer * outer) * (1 + 0x1p-49);
+				if (std::isnormal(upper)) {
+					inner2 = (inner * inner) * (1 - 0x1p-49);
+					outer2 = upper;
+				}
+			}
+
+			/** @brief Return +1 inside, -1 outside, or zero when exact evaluation is needed. */
+			[[nodiscard]] int classify(point<float64> const q) const {
+				float64 const d2 = atl::geometry::squared_distance(center, q);
+				return d2 < inner2 ? 1 : d2 > outer2 ? -1
+													 : 0;
+			}
+		};
+
 		/** @brief Estimate an exact expansion from its most significant component down. */
 		constexpr float64 circumcircle_estimate(int const length, float64 const *expansion) {
 			float64 result = expansion[length - 1];
@@ -30,7 +68,7 @@ namespace atl::geometry {
 			requires std::floating_point<T>
 		struct circumcenter_construction<T> {
 			/** @brief Whether BC is uniquely shortest, comparing exact squared-length expansions. */
-			[[nodiscard]] static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
+			[[nodiscard]] ATL_COLD_NOINLINE static bool opposite_edge_shortest(point<T> const a, point<T> const b, point<T> const c) {
 				auto const length2 = [](point<T> const from, point<T> const to, float64 *out) {
 					float64 x[2]{}, y[2]{}, xx[8]{}, yy[8]{}, scratch[8]{}, scaled[4]{};
 					x[1] = atl::geometry::detail::two_diff(float64(to.x), float64(from.x), x[0]);
@@ -51,8 +89,8 @@ namespace atl::geometry {
 			}
 
 			/** @brief Floating center offset from exact expansions. */
-			[[nodiscard]] static point<float64> offset(point<T> const origin, point<T> const b,
-													   point<T> const c) {
+			[[nodiscard]] ATL_COLD_NOINLINE static point<float64> offset(point<T> const origin, point<T> const b,
+																		 point<T> const c) {
 				atl_assert(atl::geometry::orientation(origin, b, c) != 0);
 				auto const u = atl::geometry::detail::float64_difference(origin, b);
 				auto const v = atl::geometry::detail::float64_difference(origin, c);
@@ -103,8 +141,8 @@ namespace atl::geometry {
 	 *        nested loops uses exact support predicates. The returned radius is
 	 *        expanded about the rounded center so the returned circle contains
 	 *        every input converted to `double`, using the default policy of contains.
-	 *        Three-support centers use exact circumcircle expansions and have
-	 *        a few ulps of error on the scale of radius plus origin magnitude.
+	 *        Three-support centers use the filtered circumcircle construction
+	 *        with the same center accuracy bound as circumcircle.
 	 *        The center and covering radius remain rounded; converting large
 	 *        integers or rounding a center can dominate a small radius. No recursion.
 	 * @pre Floating intermediates must remain finite and nonzero products normal.
@@ -132,15 +170,24 @@ namespace atl::geometry {
 		// boundary witnesses, violation probability <= 3/i, expected O(n).
 		std::array<point<float64>, 3> support{pts[0], pts[0], pts[0]};
 		unsigned support_count = 1;
+		circle<float64> best{pts[0], 0};
+		atl::geometry::detail::enclosing_circle_filter filter{best.center, support[0], 0};
+		auto const cache_filter = [&] {
+			float64 magnitude = 0;
+			for (auto const q : support)
+				magnitude = (std::max)({magnitude, std::abs(q.x), std::abs(q.y)});
+			filter = atl::geometry::detail::enclosing_circle_filter{best.center, support[0], magnitude};
+		};
 		auto const covers = [&](point<float64> const q) {
 			if (support_count == 1) return q == support[0];
+			int const filtered = filter.classify(q);
+			if (filtered != 0) return filtered > 0;
 			if (support_count == 2)
 				return atl::geometry::detail::dot_sign(q, support[0], q, support[1]) <= 0;
 			return atl::geometry::detail::adaptive_incircle(support[0], support[1], support[2], q)
 					 * atl::geometry::orientation(support[0], support[1], support[2])
 				>= 0;
 		};
-		circle<float64> best{pts[0], 0};
 		for (std::size_t i = 1; i < pts.size(); ++i) {
 			if (covers(pts[i])) continue;
 			support = {pts[i], pts[i], pts[i]};
@@ -151,6 +198,7 @@ namespace atl::geometry {
 				support = {pts[i], pts[j], pts[j]};
 				support_count = 2;
 				best = atl::geometry::diametral_circle(pts[i], pts[j]);
+				cache_filter();
 				for (std::size_t k = 0; k < j; ++k) {
 					if (covers(pts[k])) continue;
 					// With exact containment a violating third point cannot be
@@ -159,14 +207,24 @@ namespace atl::geometry {
 					support = {pts[i], pts[j], pts[k]};
 					support_count = 3;
 					best = atl::geometry::circumcircle(pts[i], pts[j], pts[k]);
+					cache_filter();
 				}
 			}
 		}
 		// Rounding the center can also move nonsupport points outside. One
 		// final linear pass certifies coverage with the public contains predicate,
 		// without feeding rounding back into rebuilds.
+		// Reducing flags with a fixed circle permits vectorization. Only the
+		// rare case needing expansion makes another pass and computes roots.
+		unsigned needs_expansion = 0;
 		for (auto const q : pts)
-			atl::geometry::detail::circle_cover_support(best, q);
+			needs_expansion |= unsigned(atl::geometry::contains(best, q) == containment::outside);
+		if (needs_expansion != 0) {
+			for (auto const q : pts) {
+				if (atl::geometry::contains(best, q) != containment::outside) continue;
+				atl::geometry::detail::circle_cover_support(best, q);
+			}
+		}
 		return best;
 	}
 }
