@@ -679,23 +679,23 @@ namespace atl::geometry {
 	[[nodiscard]] std::array<point<float64>, 2> closest_points_between_convex_hulls(RA &&a_points, RB &&b_points,
 																					Policy const p = {}) {
 		using T = vertex_coordinate_t<RA>;
-		detail::check_operation_bounds(a_points);
-		detail::check_operation_bounds(b_points);
-		auto const d = detail::difference_of(a_points, b_points, p);
+		atl::geometry::detail::check_operation_bounds(a_points);
+		atl::geometry::detail::check_operation_bounds(b_points);
+		auto const d = atl::geometry::detail::difference_of(a_points, b_points, p);
 		point<T> const origin{};
-		if (d.boundary.size() >= 3 && contains(d.boundary, origin, p) == containment::inside) {
-			// properly overlapping hulls: any common point, twice — the
-			// intersection machinery provides one
-			auto const common = intersection_of_convex_polygons(a_points, b_points, p);
-			atl_assert(!common.empty());
-			return {common.front(), common.front()};
+		if (d.boundary.size() >= 3 && atl::geometry::contains(d.boundary, origin, p) == containment::inside) {
+			// A rounded Minkowski boundary can report overlap for disjoint
+			// floating hulls. Confirm it before returning a common point;
+			// otherwise recover the closest pair by projection below.
+			auto const common = atl::geometry::intersection_of_convex_polygons(a_points, b_points, p);
+			if (!common.empty()) return {common.front(), common.front()};
 		}
 		float64 best = std::numeric_limits<float64>::infinity();
 		std::size_t best_from = 0, best_to = 0;
 		float64 best_t = 0;
 		for (std::size_t i = 0, j = d.boundary.size() - 1; i < d.boundary.size(); j = i++) {
-			point<float64> const from = to_float64(d.boundary[j]);
-			point<float64> const step = detail::float64_difference(d.boundary[j], d.boundary[i]);
+			point<float64> const from = atl::geometry::to_float64(d.boundary[j]);
+			point<float64> const step = atl::geometry::detail::float64_difference(d.boundary[j], d.boundary[i]);
 			float64 const len2 = step.x * step.x + step.y * step.y;
 			float64 t = len2 == 0 ? 0 : -(from.x * step.x + from.y * step.y) / len2;
 			t = t < 0 ? 0 : t > 1 ? 1
@@ -712,7 +712,7 @@ namespace atl::geometry {
 		auto const &[pa_from, qb_from] = d.supports[best_from];
 		auto const &[pa_to, qb_to] = d.supports[best_to];
 		auto const lerp = [](point<T> const u, point<T> const v, float64 const t) {
-			auto const step = detail::float64_difference(u, v);
+			auto const step = atl::geometry::detail::float64_difference(u, v);
 			return point<float64>{float64(u.x) + t * step.x, float64(u.y) + t * step.y};
 		};
 		point<float64> const on_a = lerp(d.a_hull[pa_from], d.a_hull[pa_to], best_t);

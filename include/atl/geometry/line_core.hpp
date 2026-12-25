@@ -166,6 +166,9 @@ namespace atl::geometry {
 	 * Takes the array @ref atl::geometry::line_coefficients returns, so the two round-trip:
 	 * @p Coefficient may be any signed integer (`atl::int128` included) or
 	 * floating type, each coefficient converted to `double` once.
+	 * Endpoint rounding perturbs the tangent direction by O(2^-26) relative
+	 * error in Euclidean norm; the anchor and coefficient conversions are
+	 * rounded separately, so the round trip is a floating construction.
 	 * @pre All formed squares and pairwise products of converted coefficients
 	 *      are finite and normal, except products with a zero factor (asserted
 	 *      for the norm and anchor products); the norm and endpoints are finite.
@@ -177,15 +180,16 @@ namespace atl::geometry {
 		auto const [a, b, c] = coefficients;
 		atl_assert(a != Coefficient(0) || b != Coefficient(0));
 		float64 const af = float64(a), bf = float64(b), cf = float64(c);
-		atl_assert(detail::normal_product(af, af) && detail::normal_product(bf, bf));
-		atl_assert(detail::normal_product(af, cf) && detail::normal_product(bf, cf));
+		atl_assert(atl::geometry::detail::normal_product(af, af) && atl::geometry::detail::normal_product(bf, bf));
+		atl_assert(atl::geometry::detail::normal_product(af, cf) && atl::geometry::detail::normal_product(bf, cf));
 		float64 const n2 = af * af + bf * bf;
 		atl_assert(n2 <= (std::numeric_limits<float64>::max)());
 		point<float64> const anchor{-af * cf / n2, -bf * cf / n2};
-		// A tangent smaller than an ulp of the anchor would collapse the line.
+		// Keep the step far above an anchor ulp: a few ulps prevent collapse
+		// but can still rotate the direction substantially after rounding.
 		float64 const anchor_scale = (std::max)({1.0, anchor.x < 0 ? -anchor.x : anchor.x, anchor.y < 0 ? -anchor.y : anchor.y});
 		float64 const tangent_scale = (std::max)(af < 0 ? -af : af, bf < 0 ? -bf : bf);
-		float64 const displacement = (std::max)(tangent_scale, anchor_scale * 0x1p-51);
+		float64 const displacement = (std::max)(tangent_scale, anchor_scale * 0x1p-26);
 		point<float64> const endpoint = anchor + point<float64>{(bf / tangent_scale) * displacement, (-af / tangent_scale) * displacement};
 		atl_assert(anchor != endpoint);
 		atl_assert(endpoint.x <= (std::numeric_limits<float64>::max)() && endpoint.x >= -(std::numeric_limits<float64>::max)());

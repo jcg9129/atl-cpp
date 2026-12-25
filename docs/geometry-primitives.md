@@ -261,7 +261,10 @@ errors from differencing. Division amplifies it near parallel lines, and
 final coordinate cancellation can increase relative error. Their rounded denominator must be nonzero (asserted).
 Coefficient conversion requires finite, normal norm and anchor products, except
 zero-factor products; the norm and endpoints must be finite. The tangent step
-scales with the anchor magnitude so that the endpoints remain distinct.
+is at least `max(1, |anchor.x|, |anchor.y|) * 2^-26`, so the endpoints
+remain distinct and endpoint rounding perturbs the tangent direction by
+`O(2^-26)` relative error in Euclidean norm. Coefficient conversion and anchor
+rounding contribute separately; the round trip is a floating construction.
 
 ## Boxes: the area of a union
 

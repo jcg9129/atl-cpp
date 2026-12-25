@@ -10,6 +10,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <utility>
 #include <vector>
@@ -869,4 +870,50 @@ TEST_CASE("convex contact: combined difference direction exceeds 2^62", "[geomet
 		CHECK(std::ranges::any_of(want, [&](convex_rational const &v) {
 			return v.x == oracle_int(q.x) * v.d && v.y == oracle_int(q.y) * v.d;
 		}));
+}
+
+TEST_CASE("convex closest points: rounded Minkowski overlap with empty intersection", "[geometry]") {
+	auto const verify = []<std::floating_point T>(T const extent, int const x, int const gap) {
+		using P = point<T>;
+		int const top = 3 * x - gap;
+		std::vector<P> const a{{T(x), T(top - 120)}, {T(x), T(top)}};
+		std::vector<P> const b{{-extent, -3 * extent}, {extent, 3 * extent}, {0, extent}};
+		// Independently, every segment point has y < 3x, whereas all
+		// triangle vertices have y >= 3x, so their intersection is empty.
+		for (auto const v : a) REQUIRE(v.y < 3 * v.x);
+		for (auto const v : b) REQUIRE(v.y >= 3 * v.x);
+		REQUIRE(atl::geometry::intersection_of_convex_polygons(a, b).empty());
+		// The closest point is the upper endpoint (x, top), projected onto
+		// y = 3x. Its projection is (x - 3gap/10, top + gap/10), and the
+		// squared distance is gap^2/10. Large-coordinate constructions
+		// lose absolute accuracy in proportion to input epsilon * extent.
+		fpt const on_a{double(x), double(top)};
+		fpt const on_b{double(x) - 3 * double(gap) / 10, double(top) + double(gap) / 10};
+		double const tolerance = 8 * double(std::numeric_limits<T>::epsilon()) * double(extent);
+		for (bool const swapped : {false, true}) {
+			auto const pair = swapped ? atl::geometry::closest_points_between_convex_hulls(b, a)
+									  : atl::geometry::closest_points_between_convex_hulls(a, b);
+			auto const pa = pair[swapped ? 1 : 0], pb = pair[swapped ? 0 : 1];
+			REQUIRE(std::isfinite(pa.x));
+			REQUIRE(std::isfinite(pa.y));
+			REQUIRE(std::isfinite(pb.x));
+			REQUIRE(std::isfinite(pb.y));
+			CHECK(pa.x == double(x));
+			CHECK(pa.y >= double(top - 120));
+			CHECK(pa.y <= double(top));
+			CHECK(std::hypot(pa.x - on_a.x, pa.y - on_a.y) <= tolerance);
+			CHECK(std::hypot(pb.x - on_b.x, pb.y - on_b.y) <= tolerance);
+			CHECK(std::abs(std::hypot(pb.x - pa.x, pb.y - pa.y) - double(gap) / std::sqrt(10.0)) <= 2 * tolerance);
+		}
+	};
+	// Audit inputs: segment {(7,-100),(7,20)} and the large triangle.
+	verify(0x1p27f, 7, 1);
+	verify(0x1p56, 7, 1);
+
+	std::mt19937_64 rng(34504);
+	for (int trial = 0; trial < 80; ++trial) {
+		int const x = 1 + int(rng() % 16), gap = 1 + int(rng() % 16);
+		verify(std::ldexp(1.0f, 20 + int(rng() % 10)), x, gap);
+		verify(std::ldexp(1.0, 40 + int(rng() % 17)), x, gap);
+	}
 }

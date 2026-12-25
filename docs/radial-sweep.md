@@ -103,8 +103,10 @@ endpoints. Signed remainders of both original angles are taken before
 subtracting to find the span, so extreme finite angles neither lose the other
 endpoint nor overflow. A wrapping arc is counted open at angle 0. Rounding can carry such a wrapped exit to
 the arc's own entry, which would count it twice there, so it is clamped just
-below the entry. Entries and exits are sorted as two plain arrays and merged:
-before each entry, every exit strictly smaller closes (ties keep the arc open,
+below the entry. When both endpoints round to the same direction, the signed
+remainder difference distinguishes a tiny span (kept at that direction) from a
+nearly full turn (clamped below its entry). Entries and exits are sorted as two
+plain arrays and merged: before each entry, every exit strictly smaller closes (ties keep the arc open,
 since arcs are closed), then the entry opens; the best count is recorded at an
 entry, which is where a maximum is always reached.
 
