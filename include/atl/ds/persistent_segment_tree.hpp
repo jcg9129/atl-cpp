@@ -35,6 +35,11 @@ namespace atl {
 	 * over a version difference (k-th smallest in `a[l..r)` from prefix
 	 * versions, in a single O(log n) descent).
 	 *
+	 * Allocating time bounds amortize arena growth across all versions. A call
+	 * growing capacity can also relocate O(P) constructed slots, including old
+	 * history. New-node counts remain structural bounds. Final-owner release
+	 * destroys all retained slots, with O(P) additional cleanup.
+	 *
 	 * @note Not constexpr (versions own a std::shared_ptr pool). This applies to all members.
 	 * @pre The fold and identity form a monoid; user arithmetic must be representable.
 	 * @tparam T  The element type.
@@ -209,7 +214,7 @@ namespace atl {
 
 		/**
 		 * @brief The version with element @p i replaced by @p x.
-		 * @pre `i < size()` @complexity O(log n) time and new nodes
+		 * @pre `i < size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		[[nodiscard]] persistent_segment_tree set(std::size_t i, T x) const & { return set_in(pool_, root_, i, std::move(x)); }
 
@@ -221,7 +226,7 @@ namespace atl {
 		/**
 		 * @brief The version with element @p i replaced by `f(current)` — one
 		 *        descent where `set(i, f(at(i)))` would take two.
-		 * @pre `i < size()` @complexity O(log n) time and new nodes
+		 * @pre `i < size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		template<update_function<T> Update>
 		[[nodiscard]] persistent_segment_tree update(std::size_t i, Update &&f) const & { return update_in(pool_, root_, i, std::forward<Update>(f)); }
@@ -238,7 +243,7 @@ namespace atl {
 		 *        inside (or outside) are adopted whole, so this is O(log n).
 		 * @pre `l <= r <= size()`; a non-empty range requires both versions to
 		 *      share one arena (derived from the same origin).
-		 * @complexity O(log n) time and new nodes
+		 * @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		[[nodiscard]] persistent_segment_tree copy_range(persistent_segment_tree const &source, std::size_t l, std::size_t r) const & { return copy_range_in(pool_, root_, source, l, r); }
 
@@ -335,13 +340,14 @@ namespace atl {
 
 		/**
 		 * @brief Reserve arena capacity for @p ops further mutations, avoiding
-		 *        reallocation spikes mid-run (each mutation creates one node per
-		 *        level).
+		 *        reallocation spikes mid-run. Range copies can rebuild two boundary
+		 *        paths; point mutations rebuild one.
 		 */
 		void reserve(std::size_t ops) {
 			std::size_t const levels = size() > 1 ? std::size_t(std::bit_width(size() - 1)) : 1;
-			atl_assert(ops <= (std::numeric_limits<std::size_t>::max)() / (levels + 1));
-			pool_->nodes.reserve_extra(ops * (levels + 1));
+			std::size_t const per_operation = 2 * levels + 1;
+			atl_assert(ops <= (std::numeric_limits<std::size_t>::max)() / per_operation);
+			pool_->nodes.reserve_extra(ops * per_operation);
 		}
 	};
 

@@ -24,9 +24,9 @@ All operations are constexpr when the payload operations permit.
 | Signature | Meaning / complexity |
 |---|---|
 | `constexpr radix_heap()` | empty queue, entire key domain accepted; O(b) |
-| `constexpr void push(Key key, Value value)` | insert a key and payload; O(1) amortized |
-| `constexpr entry_type pop()` | remove and return a minimum; O(b) amortized |
-| `constexpr std::optional<entry_type> pop_valid(Predicate accepts)` | discard rejected entries and extract the next accepted minimum, or nullopt; O(b) amortized per removed entry plus predicate costs |
+| `constexpr void push(Key key, Value value)` | insert a key and payload; O(1) amortized insertion work, plus up to b future redistributions |
+| `constexpr entry_type pop()` | remove and return a minimum; aggregate accounting below |
+| `constexpr std::optional<entry_type> pop_valid(Predicate accepts)` | discard rejected entries and extract the next accepted minimum, or nullopt; aggregate accounting below, plus predicate costs |
 | `constexpr entry_type const &top() const` | observe a minimum without changing the insertion bound; O(b + k), k the first nonempty bucket's size |
 | `constexpr bool empty() const`, `constexpr std::size_t size() const` | emptiness / entry count; O(1) |
 | `constexpr void clear()` | empty and restore the entire key domain, retaining capacity; O(b + size()) |
@@ -36,6 +36,11 @@ All operations are constexpr when the payload operations permit.
 
 Here b is the unsigned key bit width. Each entry moves to a strictly lower
 bucket on redistribution, at most b times. For p pushes since construction,
+redistribution work is O(pb), even for a prefix that leaves entries in the
+queue. A push can add b units of bucket-index potential; charging all this
+work only to removed entries is valid for sequences that drain the queue.
+The familiar O(1) amortized push / O(b) amortized pop split uses that draining
+qualification. Bucket vector growth is amortized separately. For p pushes,
 retained bucket capacity is conservatively O((p + 1) b): cleared buckets keep
 allocations from their historical peaks. Clear/reset retain those allocations.
 Top scans without redistribution, so repeated top calls can cost linear time.

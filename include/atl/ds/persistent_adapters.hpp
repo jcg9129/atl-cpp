@@ -56,6 +56,10 @@ namespace atl {
 	 * Member names mirror `std::queue` (`push`/`pop`/`front`/`back`): read the oldest
 	 * element with `front()`, then drop it with `pop()`.
 	 *
+	 * Allocating time bounds inherit the backing's arena-growth amortization;
+	 * one call can also relocate O(P) constructed slots. Last-owner release
+	 * destroys all retained pool slots, with O(P) additional cleanup.
+	 *
 	 * @note Not constexpr (the backing owns a std::shared_ptr pool); this applies to all members.
 	 * @tparam T The element type.
 	 */
@@ -181,6 +185,10 @@ namespace atl {
 	 * concurrently regardless of total operations. Persistence is inherited from
 	 * `Backing`.
 	 *
+	 * Allocating time bounds inherit the backing's arena-growth amortization;
+	 * one call can also relocate O(P) constructed slots. Last-owner release
+	 * destroys all retained pool slots, with O(P) additional cleanup.
+	 *
 	 * @note Not constexpr (the backing owns a std::shared_ptr pool); this applies to all members.
 	 * @tparam T       The element type (default-constructible).
 	 * @tparam Backing The persistent array storing the elements.
@@ -275,7 +283,11 @@ namespace atl {
 		/**
 		 * @brief Make room in the backing's arena for @p pushes further pushes
 		 *        (each is one `set` on the backing), when the backing offers a
-		 *        `reserve`.
+		 *        `reserve`. This forwards the backing's own reservation units; room
+		 *        for pushes is guaranteed only if those units are point updates.
+		 *        `persistent_list::reserve` counts front pushes and gives no such guarantee.
+		 * @complexity The backing's reservation cost: with the default array, O(1)
+		 * if capacity suffices, otherwise linear in relocated node storage.
 		 */
 		void reserve(std::size_t pushes)
 			requires requires(Backing &b) { b.reserve(pushes); }

@@ -36,8 +36,8 @@ The following table covers both variants unless marked otherwise. Bounds assume 
 | `begin()` / `end()` | leaf-caching forward iterator (`persistent_vector` only): one root descent per leaf; `std::ranges::` algorithms apply; invalidated like `operator[]` | O(log_Radix n) at a leaf boundary, O(1) otherwise; full traversal O(n + ceil(n/Radix) log_Radix n) |
 | `a == b` | element-wise equality (`persistent_vector` only; O(1) for two handles of one version) | O(n + ceil(n/Radix) log_Radix n) |
 | `reserve(std::size_t pushes)` | pre-grow the arenas for that many further `push_back`s onto this version (`persistent_vector` only) | O(shared pool entries) if relocated |
-| `push_back(T value)` → `persistent_vector` | a new version with `value` appended | O(log n) worst case, O(Radix + log_Radix n) amortized for monotone strict growth |
-| `pop_back()` → `persistent_vector` | a new version with the last element removed (precond: non-empty) | O(log n) worst case |
+| `push_back(T value)` → `persistent_vector` | a new version with `value` appended | O(log n) structural work; O(Radix + log_Radix n) amortized for monotone strict growth |
+| `pop_back()` → `persistent_vector` | a new version with the last element removed (precond: non-empty) | O(log n) structural work; time amortizes arena growth |
 | `set(std::size_t i, T value)` → `persistent_vector` | a new version with `[i] = value` | O(log n) |
 | `emplace_back(Args&&...)` → `persistent_vector` | `push_back` of a `T` constructed in place from `args` | same as `push_back` |
 
@@ -62,6 +62,9 @@ are not transactional if allocation, element operations or callables throw.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 Write `m = Radix` and `h = O(log_m n)` for the trie height. Build takes
 O(n). Indexing takes O(1 + h), and a point update copies at most one
 O(m)-sized node per level. Shared-arena concat, slice and insertion examine
@@ -74,7 +77,9 @@ Full-vector tail changes copy O(m) values. In a run of strict pushes, one
 push in m also copies a path of O(1 + h) branches, giving O(m + h)
 amortized time. A relaxed spill or refill can require boundary redistribution.
 Fresh growth of the semi-persistent vector allocates O(1) amortized nodes
-per push. Both pools retain their allocated nodes until the arena dies.
+per push. A spill still descends the full trie path; unchanged child IDs do
+not consume modification slots, so node allocation does not grow with that
+traversal length. Both pools retain their allocated nodes until the arena dies.
 These bounds charge arena growth amortized over allocations.
 
 **Mixed pushes and pops can cost O(log n) per operation in both variants.**

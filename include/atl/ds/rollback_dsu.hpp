@@ -32,7 +32,8 @@ namespace atl {
 	 * Union by size with **no path compression** (compression rewrites nodes on a
 	 * read, and logging those writes would add rollback work), so the structure stays a plain pair
 	 * of arrays and every operation is cheap: `find`/`same`/`size` and `unite` are
-	 * O(log n), while `undo` is O(1). This is the mutable, single-history
+	 * O(log n), while `undo` is O(1). After copying, union amortizes history
+	 * growth; a growing call also moves O(n) undo records. This is the mutable, single-history
 	 * counterpart to @ref persistent_dsu — far smaller constants when a problem only
 	 * needs to walk one timeline (e.g. an offline DFS over a version tree, undoing
 	 * on the way back up), at the cost of not being able to branch off an old
@@ -54,10 +55,10 @@ namespace atl {
 		std::size_t count_ = 0;
 
 	public:
-		/** @brief Copy the container state. */
+		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_dsu(rollback_dsu const &) = default;
 
-		/** @brief Copy the container state. */
+		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_dsu &operator=(rollback_dsu const &) = default;
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
@@ -129,7 +130,7 @@ namespace atl {
 		 * @pre Both indices are less than `elements()` (asserted).
 		 * @return `true` if a merge happened, `false` if they were already together.
 		 *         Only true merges are recorded, so only they are undone by @ref undo.
-		 * @complexity O(log n)
+		 * @complexity O(log n) structural work; amortized time after copying, plus O(n) record moves on history growth.
 		 */
 		constexpr bool unite(std::size_t a, std::size_t b) {
 			std::size_t ra = find(a), rb = find(b);

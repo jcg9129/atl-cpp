@@ -106,6 +106,9 @@ Logarithmic bounds assume independent random priorities and inputs independent o
 
 `apply` takes one tag snapshot by value before splitting or modifying its range.
 
+See the [storage and allocation conventions](conventions.md#storage-and-allocation-costs)
+for retained capacity and last-owner cleanup, including through assignment.
+
 ## Preconditions
 
 Asserted with `ATL_ASSERT`: `i < size()` for an element, `i <= size()` for an

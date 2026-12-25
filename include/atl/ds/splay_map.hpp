@@ -709,7 +709,7 @@ namespace atl {
 				}
 			}
 
-			/** @brief A balanced copy of @p o's tree in this map's pool. @complexity O(n) */
+			/** @brief A balanced copy of @p o's tree in this map's pool. @complexity Amortized O(n), plus O(P) on growth */
 			uint32 clone_from(splay_map_impl const &o) {
 				std::vector<uint32> ids;
 				ids.reserve(o.size());
@@ -816,13 +816,13 @@ namespace atl {
 				build_sorted(std::forward<R>(entries));
 			}
 
-			/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity Amortized O(source size), plus O(P) on shared-pool growth @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl(splay_map_impl const &o) : pool_(o.pool_), root_(o.pool_ ? clone_from(o) : 0) {}
 
 			/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl(splay_map_impl &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
-			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity Amortized O(destination size + source size), plus O(P) on pool growth or last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl &operator=(splay_map_impl const &o) {
 				if (this != std::addressof(o)) {
 					splay_map_impl copy(o);
@@ -832,7 +832,7 @@ namespace atl {
 				return *this;
 			}
 
-			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size), plus O(P) on last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 			splay_map_impl &operator=(splay_map_impl &&o) noexcept {
 				if (this != std::addressof(o)) {
 					if (pool_) pool_->recycle(root_);
@@ -845,7 +845,7 @@ namespace atl {
 				return *this;
 			}
 
-			/** @brief Recycle this map's nodes into the shared pool. @note Not constexpr (uses a shared_ptr node pool). */
+			/** @brief Recycle this map's nodes into the shared pool. @complexity O(n), plus O(P) for the last owner. @note Not constexpr (uses a shared_ptr node pool). */
 			~splay_map_impl() {
 				// The last handle releases the entire pool, including recycled slots.
 				if (pool_.use_count() > 1) pool_->recycle(root_);
@@ -1209,6 +1209,10 @@ namespace atl {
 	 *       do) share one node array: a reference returned by `at`, `find`,
 	 *       `kth`, `next`, `prev` or `update` is invalidated by any
 	 *       node-allocating call on any of them, and by erasing its key.
+	 *
+	 * Allocating time bounds amortize shared-pool growth: one growing call can
+	 * also relocate O(P) constructed slots, including siblings and recycled slots.
+	 * Releasing the last owner, including through assignment, adds O(P) cleanup.
 	 *
 	 * @tparam Key     The key type.
 	 * @tparam Value   The mapped type, or `void` for a set.

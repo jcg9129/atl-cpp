@@ -78,10 +78,13 @@ frees individual nodes. Callable side effects are not rolled back.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 The bounds use the **logical** length n, including every occurrence of a
 shared subtree. For concat, n is the sum of the two input lengths. Every edit,
-split and concat takes **O(log n) time and new nodes in the worst case** for
-any version history. Construction and `compacted()` each take O(n) time and nodes.
+split and concat does **O(log n) structural work and creates O(log n) nodes**
+for any version history; time amortizes arena growth. Construction and `compacted()` each take O(n) time and nodes.
 These bounds count each element, tag, algebra operation and arena append as
 constant time. The arena uses a vector, so an append that grows capacity can
 also relocate existing nodes. Use `reserve` to provide headroom.
@@ -157,8 +160,10 @@ version of its source pool.
 
 ## How it works
 
-Each node stores one element, its subtree size and its height. Empty trees
-have height zero. The heights of a node's children differ by at most one.
+Each node stores one element, two `uint32` child IDs, a `uint32` subtree size
+and an `int32` height. The fold tier adds one `T` aggregate; the tagged tier
+adds one tag. Object size includes padding and depends on payload alignment.
+Empty trees have height zero. The heights of a node's children differ by at most one.
 This AVL invariant bounds depth by O(log n) even when a caller repeatedly
 selects whichever earlier version has the deepest path. Heights are checked
 before narrowing and stay independent of the capped size.

@@ -633,7 +633,7 @@ namespace atl {
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence(treap_sequence &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
-		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity amortized O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity amortized O(destination size + source size), plus O(P) for last-owner pool release @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence &operator=(treap_sequence const &o) {
 			if (this != std::addressof(o)) {
 				treap_sequence copy(o);
@@ -643,7 +643,7 @@ namespace atl {
 			return *this;
 		}
 
-		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size), plus O(P) for last-owner pool release @note Not constexpr (uses a shared_ptr node pool). */
 		treap_sequence &operator=(treap_sequence &&o) noexcept {
 			if (this != std::addressof(o)) {
 				if (pool_) pool_->recycle(root_);

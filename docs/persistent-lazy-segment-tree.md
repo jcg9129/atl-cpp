@@ -105,6 +105,9 @@ geometrically.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 The fill and range constructors take O(n) time. `apply`, `set` and `update`
 take O(log n) time and create O(log n) new nodes. `copy_range`, `fold(l, r)`
 and `at(i)` take O(log n) time; `fold()` takes O(1) time.
@@ -202,8 +205,9 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 - **Memory.** A mutation allocates at most 8 nodes per level (a default-mode
   `apply`; a commutative `apply` and any `copy_range` at most 4, `set`/`update`
   at most 3),
-  each node holding `sizeof(Value) + sizeof(Tag) + 8` bytes; `reserve` sizes for
-  that per mode.
+  each node holding `Value`, `Tag` and two `uint32` links. Their field sizes
+  total `sizeof(Value) + sizeof(Tag) + 2 * sizeof(uint32)`; alignment can add
+  padding to the object size. `reserve` sizes the node count for that mode.
 
 ## How it works
 

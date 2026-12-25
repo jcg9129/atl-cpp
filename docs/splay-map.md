@@ -77,13 +77,19 @@ are runtime-only because their ownership uses `std::shared_ptr`.
 
 Single-key operations, range folds and split take amortized O(log n).
 Whole-tree folds, size, emptiness and sibling take O(1); range erasure and
-visitation add O(number of selected keys). Full visitation, copying, clearing,
-destruction and sorted construction take O(n). Move construction takes O(1);
+visitation add O(number of selected keys). Copying and sorted construction
+take amortized O(n); clearing and full visitation take O(n). Destruction
+recycles O(n) live nodes, plus the final-owner cost below. Move construction takes O(1);
 move assignment first recycles the destination. A growing reserve takes O(pool
 size). Memory is O(allocated pool slots), including recycled slots and nodes
 owned by related handles. Costs assume constant-time payload operations.
 
 A single splay can take O(n); the logarithmic bound is amortized over accesses. Full traversal and recycling use parent pointers without recursion.
+
+Allocating operations, including copies, amortize pool growth. Copying n nodes
+can take O(P + n) in a growing call. Destruction and assignment recycle the
+handle's live nodes; releasing the last pool owner adds O(P). See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 ## Preconditions
 

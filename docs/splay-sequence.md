@@ -88,8 +88,9 @@ assignment and destruction recycle the destination nodes. The containers are run
 
 Single-element changes, indexed reads, range operations, split, concat and
 prefix search take amortized O(log n); range erasure additionally takes O(r-l)
-to recycle nodes. Construction, copies, full visitation, clear and destruction
-take O(n). Whole-tree fold, size, emptiness and sibling take O(1). Moves take
+to recycle nodes. Construction and copies take amortized O(n); full visitation
+and clear take O(n). Destruction recycles O(n) live nodes, plus the final-owner
+cost below. Whole-tree fold, size, emptiness and sibling take O(1). Moves take
 O(1), with assignment additionally recycling the destination. Memory is
 O(allocated pool slots), including recycled slots and related handles' nodes.
 Costs assume constant-time payload operations. Reversal stores a flag and,
@@ -98,6 +99,11 @@ with folds, one additional aggregate per node. Tags add one `F` per node.
 The logarithmic bound is amortized; one access can be linear. Traversal, copying, balanced construction and recycling use explicit stacks or parent pointers, avoiding recursive call-stack growth. Prepending is O(1) apart from amortized allocation; appending repeatedly is O(1) amortized per append.
 
 `apply` takes one tag snapshot by value before isolating or modifying its range.
+
+Allocating operations, including copies, amortize pool growth. Copying n nodes
+can take O(P + n) in a growing call. Destruction and assignment recycle the
+handle's live nodes; releasing the last pool owner adds O(P). See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 ## Preconditions
 

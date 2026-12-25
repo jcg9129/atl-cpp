@@ -61,12 +61,16 @@ concatenation, a matrix product) multiplies them.
 
 | operation | `aggregate_queue` | `aggregate_deque` |
 |---|---|---|
-| push | O(1) amortized, O(n) worst case (vector growth), one call | O(1) amortized, O(n) worst case (vector growth), one call |
+| push | O(1) amortized, O(n) worst case (vector growth), at most one call | O(1) amortized, O(n) worst case (vector growth), at most one call |
 | pop | O(1) amortized; O(n) worst case when the back stack is transferred | O(1) amortized; O(n) worst case when the other side is split |
 | `front`, `back`, `size`, `empty` | O(1) | O(1) |
 | `fold` | O(1), one call, allocates no container storage | O(1), one call, allocates no container storage |
 | `clear` | O(n) | O(n) |
 | `reserve(elements)` | O(n + elements) | O(n + elements) |
+
+A queue transfer of n values makes n−1 operation calls. A deque split of
+n >= 2 values makes n−2 calls; a direct singleton pop makes none. `fold()`
+always makes one call.
 
 Storage is O(n) live; the allocation retained after pops or `clear()` is O(H + reserved
 elements) for the largest occupancy H so far. Each live value is stored twice (raw and as a
@@ -122,7 +126,7 @@ width=16 xor end-to-end queue loses to DABA-lite ring (0.35/0.336 versus
 - Pick the queue for FIFO windows: its transfer moves each value once, while the deque's
   split can move a value several times.
 - The worst case is the bound for a single update: a pop that transfers or splits n values
-  makes n operation calls. A latency-sensitive FIFO can use the DABA Lite contenders below,
+  makes at most n operation calls. A latency-sensitive FIFO can use the DABA Lite contenders below,
   which bound the calls per update by a constant.
 - `fold()` returns by value; with a heavy `Value` read it once per step.
 - There is no iteration, indexed access, range constructor or automatic eviction: the caller
@@ -167,7 +171,7 @@ four-ended shapes. Deliberately absent alternatives:
 top is the first value, and each entry folds itself and everything below it in logical order
 (`op(value, below)`); the back stack's top is the last value, and each entry folds everything
 below it and then itself (`op(below, value)`). The container's fold is
-`op(front fold, back fold)`: one call, no container storage allocated. Pushes add one entry with one call.
+`op(front fold, back fold)`: one call, no container storage allocated. Pushes add one entry with at most one call (zero on an empty side).
 
 **Queue transfer.** A pop from an empty front stack first moves the whole back stack onto it,
 which reverses it and rebuilds every fold in the front direction. Each value crosses once, so

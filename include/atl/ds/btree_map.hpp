@@ -838,11 +838,25 @@ namespace atl {
 			}
 		}
 
-		/** @brief Reserve node space for n additional keys, including recycled nodes. */
+		/**
+		 * @brief Reserve node space for n additional keys, including splits of existing full nodes.
+		 * @param n Number of additional keys.
+		 * @complexity O(new pool slots); existing entries are not moved.
+		 * @pre `size() + n` fits `size_t`; required pool ids are representable (asserted).
+		 */
 		void reserve(std::size_t n) {
 			atl_assert(state_ && n < leaf_bit);
-			state_->leaves.ensure(n / minimum + (n != 0 ? 1 : 0));
-			state_->branches.ensure(n / (std::size_t(minimum) * minimum) + (n != 0 ? 64 : 0));
+			atl_assert(n <= (std::numeric_limits<std::size_t>::max)() - state_->size);
+			if (n == 0) return;
+			std::size_t const total = state_->size + n;
+			// Non-root leaves hold at least minimum keys; internal nodes have
+			// at least minimum + 1 children, except the root which has at least two.
+			std::size_t const leaf_limit = total / minimum + 1;
+			std::size_t const branch_limit = leaf_limit / minimum + 1;
+			std::size_t const live_leaves = state_->leaves.blocks.size() * block_size - state_->leaves.free_size;
+			std::size_t const live_branches = state_->branches.blocks.size() * block_size - state_->branches.free_size;
+			state_->leaves.ensure(leaf_limit > live_leaves ? leaf_limit - live_leaves : 0);
+			state_->branches.ensure(branch_limit > live_branches ? branch_limit - live_branches : 0);
 		}
 
 		/** @brief Test membership, without reading subtree counts. */

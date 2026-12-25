@@ -20,6 +20,9 @@ namespace atl::detail {
 	 * The value constructor reserves id 0 as a supplied null sentinel. The default
 	 * constructor reserves no sentinel; node payloads need not be default-constructible.
 	 *
+	 * Append cost is amortized O(1) node transfers; one growing append can
+	 * relocate O(P) constructed nodes. Capacity is retained until destruction.
+	 *
 	 * **Reallocation contract:** @ref make appends to a `std::vector`, so it may
 	 * reallocate — never hold a reference or pointer into the arena across a
 	 * `make` call. Copy the node's fields out first, or fully evaluate every

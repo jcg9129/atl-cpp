@@ -101,7 +101,8 @@ refer to a value returned by `fold()` or `at()`.
 Asserted with `ATL_ASSERT`: point indices, half-open range endpoints,
 `pred(identity)`, and a capacity whose doubled power-of-two layout fits
 `size_t`. Documented only: the two monoid laws,
-compatibility with composition, distributivity, and monotone search predicates.
+compatibility with composition, `mapping(tag_identity, x) == x`,
+distributivity, and monotone search predicates.
 Mapping need not preserve the element identity: valid updates never tag padding.
 `Value` and `Tag` are copyable; all three operations are const-callable.
 Arithmetic must fit the types chosen by the caller. Ranges copy lvalue elements
@@ -154,8 +155,9 @@ Minimum of the per-run means, milliseconds; 5 runs of 25 samples per row.
 ## Pitfalls and notes
 
 `fold(l, r)`, `at` and searches settle pending tags and are non-const.
-`fold()` reads the current root directly. Returned references reflect later
-changes; copy a result that must survive mutation. Initialization by size uses
+`fold()` reads the current root directly. `at()` returns the current leaf storage. A range update can leave that storage
+stale until tags propagate. Reacquire references after mutation; copy a result
+that must survive it. Initialization by size uses
 the element identity, so a width-carrying sum needs the range constructor with
 width-one leaves. Complexity assumes constant-time callables; exponentiating
 an assigned composite can add another logarithmic factor.

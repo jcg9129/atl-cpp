@@ -319,7 +319,8 @@ namespace atl::detail {
 		 * above the rebuilt subtree is pulled once.
 		 * @pre @p m is a root (parent 0) of another tree; v's root path is
 		 *      pushed
-		 * @complexity O(depth of v) plus the merges of the rebuilt subtree,
+		 * @complexity O(depth of v + traversed right spine of v's left subtree)
+		 *             plus the merges of the rebuilt subtree,
 		 *             expected O(log n)
 		 */
 		template<treap_parent_store S>

@@ -28,9 +28,9 @@ Costs assume constant-time algebra and fill calls.
 |---|---|---|
 | `constexpr dynamic_lazy_segment_tree()` | empty, value-initialized identities and callables; every type must be default-initializable | O(1) |
 | `constexpr dynamic_lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{}, Compose compose = Compose{}, Fill fill = Fill{})` | initialize implicit defaults with `fill` | O(1) |
-| `constexpr void apply(std::size_t l, std::size_t r, Tag f)` | tag every element in `[l, r)` | O(log n) time and new nodes |
-| `constexpr void apply(std::size_t i, Tag f)` | tag one element | O(log n) time and new nodes |
-| `constexpr void set(std::size_t i, Value x)` | assign one element | O(log n) time and new nodes |
+| `constexpr void apply(std::size_t l, std::size_t r, Tag f)` | tag every element in `[l, r)` | amortized O(log n) time; O(log n) new nodes worst case |
+| `constexpr void apply(std::size_t i, Tag f)` | tag one element | amortized O(log n) time; O(log n) new nodes worst case |
+| `constexpr void set(std::size_t i, Value x)` | assign one element | amortized O(log n) time; O(log n) new nodes worst case |
 | `constexpr Value fold(std::size_t l, std::size_t r) const` | ordered fold, identity if empty | O(log n), no allocation |
 | `constexpr Value const& fold() const` | whole-domain fold | O(1) |
 | `constexpr Value at(std::size_t i) const` | value under all pending tags | O(log n), no allocation |
@@ -39,6 +39,10 @@ Costs assume constant-time algebra and fill calls.
 | `constexpr std::size_t node_count() const noexcept` | pool entries including the null sentinel | O(1) |
 | `constexpr void reserve(std::size_t ops)` | conservative node-capacity hint for more mutations | O(current entries) if reallocated |
 | `constexpr void reserve_nodes(std::size_t count)` | reserve total capacity in pool entries | O(current entries) if reallocated |
+
+Mutation bounds amortize pool growth; a growing call also relocates O(P)
+constructed entries. Reads keep their worst-case bounds. See the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 Memory is O(q log n) after q mutations. Child ids are 32-bit. `fold()` returns
 a pool reference that may become invalid after mutation or assignment. All
@@ -57,7 +61,8 @@ endpoints, `pred(identity)`, available 32-bit ids, and reserve arithmetic that f
 
 Documented only: the element and tag operations are monoids;
 `compose(f, g)` applies `g` first, then `f`. Mapping respects
-composition and distributes over element folds. Carry width in the aggregate
+composition and distributes over element folds, and
+`mapping(tag_identity, x) == x`. Carry width in the aggregate
 when a tag needs it, as in the example. Mapping need not preserve element
 identity: tags apply only to nonempty domain intervals, and empty query pieces
 return the identity before mapping.

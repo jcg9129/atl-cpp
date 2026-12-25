@@ -40,7 +40,7 @@ a capturing-lambda comparator explicitly.
 
 ### `persistent_heap`
 
-| member | description | complexity (expected) |
+| member | description | complexity (expected; allocating time amortized) |
 |---|---|---|
 | `persistent_heap() requires std::default_initializable<Compare>` | empty, with a new pool | O(1) |
 | `explicit persistent_heap(Compare comp)` | empty, ordered by `comp`, with a new pool | O(1) |
@@ -80,7 +80,7 @@ A version is a `uint32` id, its root node; `empty_heap` (0) is the empty heap.
 Every id stays valid while the forest lives. Every subtree of a version is a
 version too, so `left` and `right` are the forest's `node_view`.
 
-| member | description | complexity (expected) |
+| member | description | complexity (expected; allocating time amortized) |
 |---|---|---|
 | `explicit persistent_heap_forest(Compare comp = {})` | an empty forest | O(1) |
 | `static constexpr uint32 empty_heap` | the id of the empty heap, 0 | |
@@ -150,16 +150,20 @@ or ids. The independent test oracle is a bounded-pop best-first graph search.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 Each `push`, `pop` and `meld` walks one coin-picked path and copies the nodes
 on it: expected length at most `log2(n_a + 1) + log2(n_b + 1)` for any heap
-shapes, so O(log n) expected time and new nodes per operation, for every
-version, old ones included (each operation flips fresh coins; there is no
-amortization to break). The bound is in expectation over the coins only, not
+shapes, so O(log n) expected structural work and new nodes per operation,
+for every version, old ones included. Each operation flips fresh coins. Time
+also amortizes arena growth. The structural bound averages over the coins, not
 over the input. `push_range` and the range constructor build their block in
 O(k) with no meld inside; `push_range` then melds it into the version,
 using O(k + log n) expected time and new nodes in total. Nodes are never freed while a version of the pool
 lives: memory is the total over all operations. A node holds `T` and two
-`uint32` links (16 bytes for `int64`, 24 for a 16-byte `T`).
+`uint32` links: `sizeof(T) + 2 * sizeof(uint32)` bytes of fields, plus any
+alignment padding. A payload's byte count alone does not determine node size.
 
 K shortest walks takes O(n + m log(m+2) + k log(k+2)) expected time and
 O(n + m log(m+2) + k) heap storage with the library randomized heap.

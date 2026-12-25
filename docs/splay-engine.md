@@ -167,7 +167,8 @@ parent's original links are still intact.
 A root descent splays top-down: a left and right side tree collect passed
 nodes, and the final node adopts both trees. Parent pointers allow bottom-up
 spine pulls without a recursion stack. A proper-subtree descent uses a pushed
-walk followed by bottom-up splaying. Join splays the left tree's last node,
+walk followed by bottom-up splaying. Join returns the other tree unchanged
+when either operand is empty. Otherwise it splays the left tree's last node,
 then attaches the right tree. Splits expose a rank or handle and detach one
 side. Balanced construction uses an explicit range stack and reverse-order
 pulls. Full visitation climbs by parent pointers.

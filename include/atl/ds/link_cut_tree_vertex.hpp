@@ -743,6 +743,9 @@ namespace atl {
 			/**
 			 * @brief Forget the already unlinked edge node @p y: its map entry goes and its
 			 *        id returns to the free list.
+			 * @complexity Expected O(1) hash erasure for inputs independent of the runtime
+			 * hash seed, plus amortized O(1) free-list append; O(n) worst case on growth
+			 * after copying or through a collision cluster.
 			 */
 			constexpr void release_edge(uint32 y) {
 				uint32 const e = y - n_ - 1;
@@ -1111,7 +1114,8 @@ namespace atl {
 			 * @brief Remove the edge u - v. The side that held the root keeps it;
 			 *        the other side is rooted at its endpoint.
 			 * @pre u - v is an edge (asserted)
-			 * @complexity amortized O(log n) (plus a hash lookup on the edge tier)
+			 * @complexity Amortized O(log n), plus expected O(1) hash lookup and erasure
+			 * on the edge tier for inputs independent of the runtime hash seed.
 			 */
 			constexpr void cut(uint32 u, uint32 v) {
 				check_vertex(u);
@@ -1130,7 +1134,9 @@ namespace atl {
 
 			/**
 			 * @brief Remove edge @p e (edge tier); its id becomes free.
-			 * @pre @p e is a live edge id (asserted) @complexity amortized O(log n)
+			 * @pre @p e is a live edge id (asserted)
+			 * @complexity Amortized O(log n) plus expected O(1) hash erasure
+			 * for inputs independent of the runtime hash seed; worst-case erasure is O(n).
 			 */
 			constexpr void cut(uint32 e)
 				requires has_edge_values
@@ -1141,7 +1147,9 @@ namespace atl {
 			/**
 			 * @brief Remove the edge from @p v to its parent under the current
 			 *        root; v becomes the root of its new tree.
-			 * @pre v is not a root (asserted) @complexity amortized O(log n)
+			 * @pre v is not a root (asserted)
+			 * @complexity Amortized O(log n) plus expected O(1) hash erasure on the
+			 * edge tier for inputs independent of the runtime hash seed.
 			 */
 			constexpr void cut_from_parent(uint32 v) {
 				check_vertex(v);

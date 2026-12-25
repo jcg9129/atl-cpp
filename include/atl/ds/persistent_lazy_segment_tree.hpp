@@ -49,6 +49,11 @@ namespace atl {
 	 *
 	 * @note Not constexpr (versions own a std::shared_ptr pool). This applies to all members.
 	 * @pre User arithmetic must be representable; at most 2^31 initial elements.
+	 * Allocating time bounds amortize arena growth across all versions. A call
+	 * growing capacity can also relocate O(P) constructed slots, including old
+	 * history. New-node counts remain structural bounds. Final-owner release
+	 * destroys all retained slots, with O(P) additional cleanup.
+	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
 	 * @tparam Op      Element fold: any `op(Value, Value)` convertible to `Value`.
@@ -317,7 +322,7 @@ namespace atl {
 
 		/**
 		 * @brief The version with tag @p f applied to every element of `[l, r)`.
-		 * @pre `l <= r <= size()` @complexity O(log n) time and new nodes
+		 * @pre `l <= r <= size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		[[nodiscard]] persistent_lazy_segment_tree apply(std::size_t l, std::size_t r, Tag const f) const & { return apply_in(pool_, root_, l, r, f); }
 
@@ -328,7 +333,7 @@ namespace atl {
 
 		/**
 		 * @brief The version with element `i` replaced by @p x.
-		 * @pre `i < size()` @complexity O(log n) time and new nodes
+		 * @pre `i < size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		[[nodiscard]] persistent_lazy_segment_tree set(std::size_t i, Value x) const & { return set_in(pool_, root_, i, std::move(x)); }
 
@@ -340,7 +345,7 @@ namespace atl {
 		/**
 		 * @brief The version with element @p i replaced by `f(current)` — one
 		 *        descent where `set(i, f(at(i)))` would take two.
-		 * @pre `i < size()` @complexity O(log n) time and new nodes
+		 * @pre `i < size()` @complexity Amortized O(log n) time; O(log n) new nodes worst case
 		 */
 		template<update_function<Value> Update>
 		[[nodiscard]] persistent_lazy_segment_tree update(std::size_t i, Update &&f) const & { return update_in(pool_, root_, i, std::forward<Update>(f)); }

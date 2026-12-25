@@ -788,7 +788,8 @@ namespace atl {
 			 * Each climb step: x's tree hangs from rake node y in z's rake tree;
 			 * splay y there and z in its own tree, then z's lower path takes y's
 			 * place as a light child (y is dropped when z has none) and x's path
-			 * becomes z's preferred continuation.
+			 * becomes z's preferred continuation. The algebra's decomposition law
+			 * keeps the hanging contribution identical across this exchange.
 			 */
 			constexpr exposure expose(uint32 x) {
 				push_chain(x);
@@ -2049,6 +2050,13 @@ namespace atl {
 	 *    correct), @ref atl::commutative_fold_t (clusters are symmetric: sum, max),
 	 *    or a callable swapping a cluster's ends in O(1) (diameter: swap the
 	 *    farthest-from-top and farthest-from-bottom entries).
+	 * Decomposition independence is required: for every realizable hanging set P,
+	 * vertex v and nonempty continuation C,
+	 * `add_edge(compress(add_vertex(P, v), C)) ==
+	 * add_edge(add_vertex(rake(P, add_edge(C)), v))`.
+	 * Moving a preferred continuation into the hanging set must preserve its
+	 * contribution; merge, identity and reversal laws alone do not ensure this.
+	 *
 	 * The lazy tier (a non-`void` `Tag`) adds `mapping(f, value)`,
 	 * `map_path(spine, light, path)` (tag `spine` on the spine's vertices,
 	 * `light` on everything hanging off), `map_point(f, point)` and

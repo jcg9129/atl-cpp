@@ -88,9 +88,12 @@ Class-template-argument deduction guides are also provided, so
 
 ## Complexity
 
-With fixed Dim, build and storage are O(total); counting dimensions, build
-is O(Dim * total). An update or prefix query takes the product of the
-logarithms of the extents. max_right takes O(log n).
+Shape/flat construction takes O(Dim * (1 + total)) time and O(Dim + total)
+storage. Nested construction also visits intermediate range elements: its time
+is O(Dim * (1 + total) + I), where I counts those elements, including empty
+rows. This applies with or without assertions; a shape [n, 0] visits n rows.
+An update or prefix query takes the product of the logarithms of the extents.
+max_right takes O(log n).
 
 ## Preconditions
 

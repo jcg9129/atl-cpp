@@ -103,19 +103,27 @@ two aggregates and the tag.
 trick inside the class: each edge is a hidden node between its endpoints,
 vertex nodes hold the identity, so a path fold is the fold of the path's edge
 values. Edge ids are dense, `[0, size() - 1)`, recycled from a free list (the
-most recently freed first); a flat hash map from the endpoint pair finds an
-edge by its endpoints.
+most recently freed first); a `detail::edge_id_table` with linear probing and backward-shift deletion
+finds an edge by its endpoints.
 
 | member (edge tier) | meaning | time (amortized) |
 |---|---|---|
 | `link(u, v, w) -> uint32` | add edge u - v holding w (u's tree below v), return its id | O(log n) + expected O(1) |
-| `cut(u, v)`, `cut(e)` | remove the edge by endpoints or by id; roots as in the vertex tier | O(log n) |
-| `cut_from_parent(v)` | remove v's parent edge | O(log n) |
+| `cut(u, v)`, `cut(e)` | remove the edge by endpoints or by id; roots as in the vertex tier | O(log n) + expected O(1) |
+| `cut_from_parent(v)` | remove v's parent edge | O(log n) + expected O(1) on the edge tier |
 | `at(e)`, `set(e, w)`, `update(e, f)` | edge values, by id | as above |
 | `fold(u, v)`, `apply(u, v, f)` | over the path's edges (the identity when u == v) | O(log n) |
 | `edge(u, v)` | the id of edge u - v, `none` if absent | expected O(1) |
 | `edge_count()` | live edges | O(1) |
 | `assign_parents(parents, weights)` | as above, edge v - parents[v] holding `weights[v]`; ids 0, 1, ... in increasing v | O(n) plus n expected O(1) hash insertions |
+
+Edge deletion always erases the endpoint key, including cuts by known id.
+Hash-table work is expected O(1) for operation sequences independent of the
+runtime hash seed; a collision cluster can make a single erasure O(n).
+Copies need not retain free-ID capacity, so a later edge release can also
+move O(n) IDs; this cost is amortized. The reusable registry's reset costs
+O(previous table capacity + slots), since it clears retained occupancy.
+See the [storage and allocation conventions](conventions.md#storage-and-allocation-costs).
 
 The rooted queries (`depth`, `distance`, `ancestor`, `path_vertex`, `parent`,
 `lca`) count vertices and edges of the forest, never the hidden nodes.

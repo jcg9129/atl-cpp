@@ -40,10 +40,14 @@ are not transactional if allocation, element operations or callables throw.
 
 ## Complexity
 
+Allocating operations amortize arena growth, and new-node counts exclude it; see the
+[storage and allocation conventions](conventions.md#storage-and-allocation-costs).
+
 Construction makes 2n-1 tree nodes plus a sentinel. Each point mutation copies
 one root-to-leaf path. Range copy rebuilds only boundary paths and shares fully
-covered subtrees. Storage is O(n + q log n) after q mutations; reserve can
-relocate the entire shared arena and is a capacity hint.
+covered subtrees. `reserve(ops)` budgets `2 * levels + 1` nodes per mutation
+to cover both range-copy boundaries; its checked product fits `size_t`.
+Storage is O(n + q log n) after q mutations; reserve can relocate the entire shared arena and is a capacity hint.
 
 ## Preconditions
 

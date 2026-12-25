@@ -25,7 +25,7 @@
 namespace atl {
 	/**
 	 * @brief Keyed treap: an ordered map with order statistics and value folds
-	 *        over key ranges, in expected O(log n).
+	 *        over key ranges, in expected O(log n) under unbiased independent priorities.
 	 *
 	 * The ordered-set workhorse for keys `hierarchical_bitset` cannot serve
 	 * (arbitrary ordered types, unbounded universes): insert/erase/lookup by key,
@@ -46,6 +46,15 @@ namespace atl {
 	 *       node array: a reference returned by `at`,
 	 *       `find`, `kth`, `next`, `prev` or `update` is invalidated by any
 	 *       node-allocating call on any of them.
+	 *
+	 * Expected bounds require unbiased priorities and seed-independent inputs.
+	 * Duplicate unions retain the larger priority, so depth is bounded as in a
+	 * treap of every element merged in, duplicates included: expected O(log N)
+	 * for N such elements. Worst-case depth is linear.
+	 *
+	 * Allocating time bounds amortize shared-pool growth: one growing call can
+	 * also relocate O(P) constructed slots, including siblings and recycled slots.
+	 * Releasing the last owner, including through assignment, adds O(P) cleanup.
 	 *
 	 * @tparam Key     The key type.
 	 * @tparam Value   The mapped type, or `void` for a set.
@@ -492,7 +501,7 @@ namespace atl {
 			build_sorted(std::forward<R>(entries));
 		}
 
-		/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity O(source size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Clone the source nodes into its shared pool. @param o Source handle. @complexity Amortized O(source size), plus O(P) on shared-pool growth @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map(treap_map const &o) : pool_(o.pool_) {
 			if (pool_) {
 				root_ = pool_->clone(o.root_);
@@ -502,7 +511,7 @@ namespace atl {
 		/** @brief Transfer the pool and tree root. @param o Source, empty on return. @complexity O(1) @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map(treap_map &&o) noexcept : pool_(o.pool_), root_(std::exchange(o.root_, 0)) {}
 
-		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity O(destination size + source size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Build a copy, then replace this handle. @param o Source tree. @return `*this`. @complexity Amortized O(destination size + source size), plus O(P) on pool growth or last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map &operator=(treap_map const &o) {
 			if (this != std::addressof(o)) {
 				treap_map copy(o);
@@ -512,7 +521,7 @@ namespace atl {
 			return *this;
 		}
 
-		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Recycle this tree, then transfer the source handle. @param o Source, empty on return. @return `*this`. @complexity O(destination size), plus O(P) on last-owner release @note Not constexpr (uses a shared_ptr node pool). */
 		treap_map &operator=(treap_map &&o) noexcept {
 			if (this != std::addressof(o)) {
 				if (pool_) pool_->recycle(root_);
@@ -525,7 +534,7 @@ namespace atl {
 			return *this;
 		}
 
-		/** @brief Recycle this handle's nodes into its shared pool. @complexity O(n) @note Not constexpr (uses a shared_ptr node pool). */
+		/** @brief Recycle this handle's nodes into its shared pool. @complexity O(n), plus O(P) for the last pool owner @note Not constexpr (uses a shared_ptr node pool). */
 		~treap_map() {
 			// The last handle releases the entire pool, including recycled slots.
 			if (pool_.use_count() > 1) pool_->recycle(root_);
@@ -556,7 +565,7 @@ namespace atl {
 
 		/**
 		 * @brief Insert @p key (set tier); returns true if newly added.
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		bool insert(Key key)
@@ -568,7 +577,7 @@ namespace atl {
 
 		/**
 		 * @brief Insert `{key, value}` (map tier); existing value kept. Returns true if
-		 * newly inserted. @complexity expected O(log n)
+		 * newly inserted. @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<typename V = Value>
@@ -580,7 +589,7 @@ namespace atl {
 
 		/**
 		 * @brief Insert or overwrite (map tier); returns true if newly inserted.
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		template<typename V = Value>
@@ -596,7 +605,7 @@ namespace atl {
 		 *        descent, with one pull-up of the path. Returns the new value.
 		 * @param key Key to update, or insert when absent.
 		 * @param f Invoked exactly once.
-		 * @complexity expected O(log n)
+		 * @complexity expected amortized O(log n)
 		 */
 		template<typename Update, typename V = Value>
 			requires(has_value && std::same_as<V, Value> && update_function<Update, V>)
@@ -861,7 +870,8 @@ namespace atl {
 		 * key sets, keeping **this** map's value on duplicate keys. Expected
 		 * O(m log(1 + n/m)) for sizes n >= m — asymptotically better than inserting
 		 * the smaller map element by element when the key ranges interleave
-		 * little. @complexity expected O(m log(1 + n/m))
+		 * little. @complexity expected O(m log(1 + n/m)) with independent unbiased priorities;
+		 * after duplicate unions, depth is expected O(log N) in all elements merged in.
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void merge_union(treap_map &&other) {

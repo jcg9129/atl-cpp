@@ -155,7 +155,8 @@ namespace atl {
 	 * @tparam Compare A const-callable strict weak order over `T` (default `<`);
 	 *                 "before" means ordered before under it. Its semantic laws are unchecked.
 	 * @note Algorithms reference the stored comparator without copying it; move-only comparators are supported.
-	 * @note Construction uses O(n) temporary storage; queries preserve references and iterators.
+	 * @note Construction can retain O(n) vector capacity even with m distinct values;
+	 *       duplicate erasure does not shrink the allocation. Queries preserve references and iterators.
 	 */
 	template<std::movable T, typename Compare = std::ranges::less>
 		requires std::strict_weak_order<Compare const &, T const &, T const &>
