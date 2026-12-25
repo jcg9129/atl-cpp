@@ -677,3 +677,20 @@ TEST_CASE("floating sweep: ulp grids at the asserted envelope edges", "[geometry
 		verify_floating(input, 0x1p-47, 0x1p100 - 0x1p53);
 	}
 }
+
+TEST_CASE("floating sweep: point segment on a line whose coefficient sum double-rounds on x87", "[geometry][floating-sweep]") {
+	// (0.75, 0.25) lies on x = 3y between the endpoints; the coefficient
+	// ax - bx = -(L + H) rounds twice under 80-bit intermediate evaluation.
+	using P = atl::geometry::point<double>;
+	using S = atl::geometry::segment<double>;
+	double const h = 1.0 + 5.0 * 0x1p-52;
+	double const l = 0x1p-53 - 5.0 * 0x1p-106;
+	P const p{0.75, 0.25};
+	std::array const segments{S{P{-l, -l / 3}, P{h, h / 3}}, S{p, p}};
+	auto const events = atl::geometry::segment_intersections(segments);
+	REQUIRE(events.size() == 1);
+	REQUIRE(events[0].passing.size() == 1);
+	CHECK(events[0].passing[0] == 0);
+	CHECK(events[0].starting.size() == 1);
+	CHECK(events[0].ending.size() == 1);
+}
