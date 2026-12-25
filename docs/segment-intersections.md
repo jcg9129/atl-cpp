@@ -8,6 +8,13 @@ polygon algorithms. Use pairwise `intersects` for just two segments.
 #include <atl/geometry/segment_intersections.hpp>
 ```
 
+Integer-only programs that need a smaller source can include
+`<atl/geometry/segment_intersections_core.hpp>`, which omits the adaptive
+floating kernels. `<atl/geometry/segment_intersections_floating.hpp>` adds the
+exact floating sweep to it; the full header includes both. Instantiating the
+floating sweep without it fails at compile time with a message naming the full
+header.
+
 \include segment-intersections/quick.cpp
 
 Expected stdout:

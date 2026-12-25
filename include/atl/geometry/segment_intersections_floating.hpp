@@ -73,6 +73,12 @@ namespace atl::geometry {
 		class sweep_expansion {
 			std::vector<float64> components_; ///< Non-overlapping components, least significant first.
 
+			/** @brief Tag for a result buffer of a given size, filled by an expansion primitive. */
+			struct sized {};
+
+			/** @brief A zero-filled buffer of @p n components, sized once (no regrowth). */
+			sweep_expansion(sized, std::size_t const n) : components_(n) {}
+
 		public:
 			/** @brief An exact input scalar. */
 			explicit sweep_expansion(float64 const v = 0) : components_{v} {}
@@ -93,8 +99,7 @@ namespace atl::geometry {
 
 			/** @brief Exact sum, dropping zero components. */
 			friend sweep_expansion operator+(sweep_expansion const &a, sweep_expansion const &b) {
-				sweep_expansion result;
-				result.components_.resize(a.components_.size() + b.components_.size());
+				sweep_expansion result(sized{}, a.components_.size() + b.components_.size());
 				int const size = atl::geometry::detail::expansion_sum(
 					static_cast<int>(a.components_.size()), a.components_.data(),
 					static_cast<int>(b.components_.size()), b.components_.data(), result.components_.data());
@@ -115,9 +120,8 @@ namespace atl::geometry {
 
 			/** @brief Exact product through scale_expansion and expansion_sum. */
 			friend sweep_expansion operator*(sweep_expansion const &a, sweep_expansion const &b) {
-				sweep_expansion result;
 				std::size_t const capacity = 2 * a.components_.size() * b.components_.size();
-				result.components_.resize(capacity);
+				sweep_expansion result(sized{}, capacity);
 				std::vector<float64> scratch(capacity), scaled(2 * a.components_.size());
 				int const size = atl::geometry::detail::expansion_product(
 					static_cast<int>(a.components_.size()), a.components_.data(),
@@ -168,7 +172,7 @@ namespace atl::geometry {
 
 		public:
 			/** @brief An exact rational triple; sweep endpoints use d = 1. @pre d > 0. */
-			floating_sweep_point(float64 const nx = 0, float64 const ny = 0, float64 const d = 1)
+			explicit floating_sweep_point(float64 const nx = 0, float64 const ny = 0, float64 const d = 1)
 				: source_{nx, ny, d}, filtered_{sweep_filter(nx), sweep_filter(ny), sweep_filter(d)} {}
 
 			/** @brief Symbolic crossing; parallel lines have denominator_sign() == 0. */
