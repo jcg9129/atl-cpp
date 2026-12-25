@@ -296,6 +296,15 @@ TEST_CASE("enclosing-circle filter: clear decisions and ulp-wide uncertain bands
 	}
 }
 
+TEST_CASE("enclosing-circle filter: point disks defer identity to the exact predicate", "[geometry]") {
+	point const support{1000.0, -1000.0};
+	atl::geometry::detail::enclosing_circle_filter const filter{support};
+	REQUIRE(filter.classify(support) == 0);
+	REQUIRE(filter.classify(point{std::nextafter(support.x, 2000.0), support.y}) == -1);
+	std::vector const repeated(100, support);
+	REQUIRE(minimum_enclosing_circle(repeated) == circle<double>{support, 0});
+}
+
 TEST_CASE("enclosing-circle filter: decisions match exact support predicates across scales", "[geometry]") {
 	std::mt19937_64 rng(0xc1cc1ef17eULL);
 	for (int const exponent : {-100, 0, 40}) {
@@ -1128,5 +1137,27 @@ TEST_CASE("minimum_enclosing_circle: floating clouds match small independent can
 		// Near-duplicate absolute centers can round by one input ulp.
 		double const tolerance = iteration % 4 == 1 ? 2e-13 : 1e-10;
 		REQUIRE(std::abs(got.radius - double(best)) <= tolerance);
+	}
+}
+
+TEST_CASE("minimum_enclosing_circle: final scan covers rounded rings across scales", "[geometry]") {
+	for (int const exponent : {-200, 0, 200}) {
+		double const scale = std::ldexp(1.0, exponent);
+		for (double const offset : {0.0, 1000.0, 0x1p40}) {
+			for (int const count : {3, 7, 16, 31}) {
+				std::vector<point<double>> points;
+				for (int i = 0; i < count; ++i) {
+					double const angle = 2 * std::numbers::pi * i / count;
+					points.push_back({scale * (offset + std::cos(angle)), scale * (offset + std::sin(angle))});
+				}
+				auto const got = minimum_enclosing_circle(points);
+				for (auto const q : points) {
+					REQUIRE(contains(got, q) != containment::outside);
+					// Check the stronger fused residual as well: caching radius^2
+					// must not overlook an outward rounding of that product.
+					REQUIRE(std::fma(got.radius, got.radius, -atl::geometry::squared_distance(got.center, q)) >= 0);
+				}
+			}
+		}
 	}
 }
