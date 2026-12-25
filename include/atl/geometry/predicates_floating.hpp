@@ -376,6 +376,7 @@ namespace atl::geometry::detail {
 			// left == 0 exactly: det == -right exactly, unless the product
 			// underflowed or a coordinate is NaN (the floating @pre)
 			atl_assert(b.x == a.x || d.y == c.y);
+			atl_assert(right != 0 || b.y == a.y || d.x == c.x); // a zero right product is not an underflow
 			return sign_of(det);
 		}
 		float64 const bound = orient_bound_a * magnitude_sum;
@@ -397,11 +398,11 @@ namespace atl::geometry::detail {
 		requires coordinate<T>
 	struct exact_predicates<T> {
 		static constexpr int orientation(point<T> o, point<T> a, point<T> b) {
-			return adaptive_orientation(to_float64(a), to_float64(b), to_float64(o));
+			return adaptive_orientation(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(o));
 		}
 
 		static constexpr int cross_sign(point<T> a, point<T> b, point<T> c, point<T> d) {
-			return adaptive_cross_sign(to_float64(a), to_float64(b), to_float64(c), to_float64(d));
+			return adaptive_cross_sign(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(d));
 		}
 	};
 }

@@ -46,7 +46,7 @@ namespace atl::geometry {
 		using T = vertex_coordinate_t<R>;
 		auto const begin = std::ranges::begin(poly);
 		auto const next = [&](std::size_t const i) { return i == n - 1 ? 0 : i + 1; };
-		auto const is_visible = [&](std::size_t const i) { return p.orientation(point<T>(begin[i]), point<T>(begin[next(i)]), q) < 0; };
+		auto const is_visible = [&](std::size_t const i) { return p.orientation(point<T>(detail::value_at(begin, i)), point<T>(detail::value_at(begin, next(i))), q) < 0; };
 		std::size_t const visible = location.first, hidden = location.last;
 		// Unwrap each arc between opposite visibility seeds. Each contains one
 		// transition, even when the visible chain crosses vertex zero.
@@ -86,6 +86,6 @@ namespace atl::geometry {
 			  && (sizeof(Query) <= sizeof(vertex_coordinate_t<R>))
 	[[nodiscard]] constexpr convex_tangents tangents_from(R &&poly, point<Query> const q, Policy const p = {}) {
 		using T = vertex_coordinate_t<R>;
-		return tangents_from(std::forward<R>(poly), point<T>{T(q.x), T(q.y)}, p);
+		return atl::geometry::tangents_from(std::forward<R>(poly), point<T>{T(q.x), T(q.y)}, p);
 	}
 }

@@ -156,7 +156,7 @@ namespace atl::geometry {
 						atl_assert(uint64(edge_direction.size()) + 1 < (uint64(1) << 31));
 						e = uint32(edge_direction.size());
 						edge_id.insert_entry(key, e);
-						edge_direction.push_back(forward_direction(s));
+						edge_direction.push_back(forward_direction(uint32{s})); // an rvalue, as the concept checks
 						out.origin.push_back(a);
 						out.origin.push_back(b);
 						out.supporting.emplace_back();
@@ -204,7 +204,7 @@ namespace atl::geometry {
 				uint32 low = out.origin[h0];
 				for (uint32 h = h0; cycle[h] == arrangement::none; h = out.next[h]) {
 					cycle[h] = id;
-					low = std::min(low, out.origin[h]);
+					low = (std::min)(low, out.origin[h]);
 				}
 
 				bool is_found = false, is_found_out = false;
@@ -241,7 +241,8 @@ namespace atl::geometry {
 			};
 			uint32 const outside = cycle_count; // the virtual unbounded node
 			auto const region_above = [&](uint32 const v) {
-				auto const [s, piece] = anchor_of(v);
+				std::pair<uint32, uint32> const anchor = anchor_of(uint32{v}); // the converted pair, not the raw result
+				auto const [s, piece] = anchor;
 				if (s == arrangement::none) return outside;
 				return cycle[2 * piece_edge[s][piece]];
 			};
@@ -350,7 +351,7 @@ namespace atl::geometry {
 		// (no sweep bound below 64 bits), int64 ones stay under 2^33
 		using Direction = std::conditional_t<std::floating_point<T>, T, int64>;
 		auto const forward_direction = [&](uint32 const s) {
-			auto const seg = std::ranges::begin(segments)[s];
+			segment<T> const seg = detail::value_at(std::ranges::begin(segments), s);
 			bool const is_forward = seg.a.x != seg.b.x ? seg.a.x < seg.b.x : seg.a.y <= seg.b.y;
 			point<Direction> const a{Direction(seg.a.x), Direction(seg.a.y)};
 			point<Direction> const b{Direction(seg.b.x), Direction(seg.b.y)};

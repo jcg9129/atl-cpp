@@ -91,22 +91,22 @@ namespace atl::geometry {
 		constexpr int incircle_sign(point<T> const a, point<T> const b, point<T> const c,
 									point<T> const q) {
 			if constexpr (std::floating_point<T>) {
-				return adaptive_incircle(to_float64(a),
-										 to_float64(b),
-										 to_float64(c),
-										 to_float64(q));
+				return adaptive_incircle(atl::geometry::to_float64(a),
+										 atl::geometry::to_float64(b),
+										 atl::geometry::to_float64(c),
+										 atl::geometry::to_float64(q));
 			} else {
 				if !consteval {
 					// Preserve the adaptive fast path for coordinates below 2^32.
 					if constexpr (sizeof(T) < 8) {
-						return adaptive_incircle(to_float64(a), to_float64(b), to_float64(c), to_float64(q));
+						return adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
 					} else {
 						constexpr int64 limit = int64(1) << 32;
 						auto const fits = [](point<T> const v) {
 							return -limit < v.x && v.x < limit && -limit < v.y && v.y < limit;
 						};
 						if (fits(a) && fits(b) && fits(c) && fits(q))
-							return adaptive_incircle(to_float64(a), to_float64(b), to_float64(c), to_float64(q));
+							return adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
 					}
 				}
 				return incircle_sign_int256(a, b, c, q);
@@ -146,12 +146,26 @@ namespace atl::geometry {
 			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
 				[[maybe_unused]] constexpr T bound = T(1) << 61;
 				constexpr T fast_bound = T(1) << 32;
-				for (point<T> const q : points) {
+				auto const last = std::ranges::end(points);
+				for (auto it = std::ranges::begin(points); it != last; ++it) {
+					point<T> const q = *it;
 					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
 					uses_wide |= q.x <= -fast_bound || q.x >= fast_bound || q.y <= -fast_bound || q.y >= fast_bound;
 				}
 			}
 			return uses_wide;
+		}
+
+		/**
+		 * @brief The entry checks of @ref atl::geometry::detail::check_delaunay_input where no
+		 *        arithmetic path depends on them: validation only, so without
+		 *        `ATL_ASSERT` it does not read the range.
+		 */
+		template<vertex_range R>
+		constexpr void assert_delaunay_input([[maybe_unused]] R &&points) {
+#ifdef ATL_ASSERT
+			static_cast<void>(check_delaunay_input(points));
+#endif
 		}
 	}
 
@@ -311,9 +325,9 @@ namespace atl::geometry {
 			bool in_circle(vid const a, vid const b, vid const c, vid const d) const {
 				if constexpr (std::signed_integral<T>) {
 					if (uses_wide_) return incircle_sign_int256(pts_[a], pts_[b], pts_[c], pts_[d]) > 0;
-					return adaptive_incircle(to_float64(pts_[a]), to_float64(pts_[b]), to_float64(pts_[c]), to_float64(pts_[d])) > 0;
+					return adaptive_incircle(atl::geometry::to_float64(pts_[a]), atl::geometry::to_float64(pts_[b]), atl::geometry::to_float64(pts_[c]), atl::geometry::to_float64(pts_[d])) > 0;
 				} else {
-					return incircle_sign(pts_[a], pts_[b], pts_[c], pts_[d]) > 0;
+					return atl::geometry::detail::incircle_sign(pts_[a], pts_[b], pts_[c], pts_[d]) > 0;
 				}
 			}
 
@@ -426,7 +440,7 @@ namespace atl::geometry {
 
 		std::vector<entry> order;
 		order.reserve(n);
-		for (uint32 i = 0; i < n; ++i) order.push_back({first[i], i});
+		for (uint32 i = 0; i < n; ++i) order.push_back({detail::value_at(first, i), i});
 		std::ranges::sort(order, [](entry const &l, entry const &r) {
 			return l.position != r.position ? l.position < r.position : l.index < r.index;
 		});
@@ -468,7 +482,7 @@ namespace atl::geometry {
 
 		std::vector<entry> order;
 		order.reserve(n);
-		for (uint32 i = 0; i < n; ++i) order.push_back({first[i], i});
+		for (uint32 i = 0; i < n; ++i) order.push_back({detail::value_at(first, i), i});
 		std::ranges::sort(order, [](entry const &l, entry const &r) {
 			return l.position != r.position ? l.position < r.position : l.index < r.index;
 		});
@@ -519,14 +533,14 @@ namespace atl::geometry {
 	template<vertex_range R>
 	[[nodiscard]] voronoi_diagram voronoi_from_delaunay(R &&points, delaunay_result const &d) {
 		using T = vertex_coordinate_t<R>;
-		detail::check_delaunay_input(points);
+		detail::assert_delaunay_input(points);
 		atl_assert(d.triangles.size() < std::size_t(delaunay_result::no_neighbor));
 		atl_assert(d.neighbors.size() == d.triangles.size());
 		auto const first = std::ranges::begin(points);
 		voronoi_diagram out;
 		out.vertices.reserve(d.triangles.size());
 		for (auto const &t : d.triangles)
-			out.vertices.push_back(atl::geometry::detail::construct_circumcenter(first[t[0]], first[t[1]], first[t[2]]).center);
+			out.vertices.push_back(atl::geometry::detail::construct_circumcenter(detail::value_at(first, t[0]), detail::value_at(first, t[1]), detail::value_at(first, t[2])).center);
 		// Adjacency determines the exact output size: count each interior
 		// dual once and each hull ray once, avoiding repeated large copies.
 		std::size_t edge_count = 0;
@@ -543,7 +557,7 @@ namespace atl::geometry {
 					// hull edge: ray outward (right of the CCW edge u -> v)
 					// the edge vector is subtracted in the widened type before rounding, so far-away sites
 					// that are close together keep their direction
-					auto const edge = detail::float64_difference(point<T>(first[u]), point<T>(first[v]));
+					auto const edge = detail::float64_difference(point<T>(detail::value_at(first, u)), point<T>(detail::value_at(first, v)));
 					out.edges.push_back({u, v, out.vertices[t], {}, {edge.y, -edge.x}, true});
 				} else if (t < o) {
 					out.edges.push_back(
@@ -570,7 +584,7 @@ namespace atl::geometry {
 	[[nodiscard]] std::vector<std::array<vertex_index, 2>> euclidean_mst(R &&points) {
 		using T = vertex_coordinate_t<R>;
 		atl_assert(std::ranges::size(points) >= 1);
-		detail::check_delaunay_input(points);
+		detail::assert_delaunay_input(points);
 		uint32 const n = uint32(std::ranges::size(points));
 		auto const first = std::ranges::begin(points);
 
@@ -583,9 +597,9 @@ namespace atl::geometry {
 
 		std::vector<keyed_edge> keyed;
 		{
-			auto const edges = delaunay_edges(points);
+			auto const edges = atl::geometry::delaunay_edges(points);
 			keyed.reserve(edges.size());
-			for (auto const &e : edges) keyed.push_back({squared_distance(first[e[0]], first[e[1]]), e});
+			for (auto const &e : edges) keyed.push_back({squared_distance(detail::value_at(first, e[0]), detail::value_at(first, e[1])), e});
 		}
 		std::ranges::sort(keyed, {}, &keyed_edge::key);
 		std::vector<std::array<vertex_index, 2>> out;
@@ -603,7 +617,7 @@ namespace atl::geometry {
 
 			std::vector<entry> order;
 			order.reserve(n);
-			for (uint32 i = 0; i < n; ++i) order.push_back({first[i], i});
+			for (uint32 i = 0; i < n; ++i) order.push_back({detail::value_at(first, i), i});
 			std::ranges::sort(order, [](entry const &l, entry const &r) {
 				return l.position != r.position ? l.position < r.position
 												: l.index < r.index;
@@ -635,16 +649,16 @@ namespace atl::geometry {
 		using T = vertex_coordinate_t<RA>;
 		atl_assert(std::ranges::size(a_points) >= 1 && std::ranges::size(b_points) >= 1);
 		atl_assert(uint64(std::ranges::size(a_points)) + uint64(std::ranges::size(b_points)) < (uint64(1) << 32));
-		detail::check_delaunay_input(a_points);
-		detail::check_delaunay_input(b_points);
+		detail::assert_delaunay_input(a_points);
+		detail::assert_delaunay_input(b_points);
 		uint32 const n = uint32(std::ranges::size(a_points));
 		uint32 const m = uint32(std::ranges::size(b_points));
 		auto const a_first = std::ranges::begin(a_points);
 		auto const b_first = std::ranges::begin(b_points);
 		std::vector<point<T>> merged;
 		merged.reserve(std::size_t(n) + m);
-		for (uint32 i = 0; i < n; ++i) merged.push_back(a_first[i]);
-		for (uint32 j = 0; j < m; ++j) merged.push_back(b_first[j]);
+		for (uint32 i = 0; i < n; ++i) merged.push_back(detail::value_at(a_first, i));
+		for (uint32 j = 0; j < m; ++j) merged.push_back(detail::value_at(b_first, j));
 		// shared positions dedupe away inside delaunay_edges, so cross-set
 		// duplicates must be caught FIRST (they are distance 0)
 		{
@@ -666,7 +680,7 @@ namespace atl::geometry {
 					&& order[k - 1].index < n && order[k].index >= n)
 					return {order[k - 1].index, order[k].index - n};
 		}
-		auto const edges = delaunay_edges(merged);
+		auto const edges = atl::geometry::delaunay_edges(merged);
 		auto best = std::array<vertex_index, 2>{~vertex_index(0), ~vertex_index(0)};
 		difference_product_t<T> best_gap{};
 		bool is_found = false;
@@ -693,8 +707,8 @@ namespace atl::geometry {
 		requires std::same_as<vertex_coordinate_t<RA>, vertex_coordinate_t<RB>>
 	[[nodiscard]] std::array<point<vertex_coordinate_t<RA>>, 2> closest_pair_between(RA &&a_points,
 																					 RB &&b_points) {
-		auto const [i, j] = closest_pair_between_indices(a_points, b_points);
-		return {std::ranges::begin(a_points)[i], std::ranges::begin(b_points)[j]};
+		auto const [i, j] = atl::geometry::closest_pair_between_indices(a_points, b_points);
+		return {detail::value_at(std::ranges::begin(a_points), i), detail::value_at(std::ranges::begin(b_points), j)};
 	}
 
 	/**
@@ -717,17 +731,18 @@ namespace atl::geometry {
 	[[nodiscard]] circle<float64> largest_empty_circle(R &&points) {
 		using T = vertex_coordinate_t<R>;
 		atl_assert(std::ranges::size(points) >= 1);
-		detail::check_delaunay_input(points);
+		detail::assert_delaunay_input(points);
 		auto const first = std::ranges::begin(points);
-		auto const hull = convex_hull(points);
+		auto const hull = atl::geometry::convex_hull(points);
 		if (hull.size() == 1)
-			return {to_float64(hull[0]), 0.0};
+			return {atl::geometry::to_float64(hull[0]), 0.0};
 		if (hull.size() == 2) { // collinear: the largest gap along the segment
 			std::vector<point<T>> sorted;
 			sorted.reserve(std::ranges::size(points));
-			for (auto const q : points) sorted.push_back(q);
+			auto const last = std::ranges::end(points);
+			for (auto it = std::ranges::begin(points); it != last; ++it) sorted.push_back(point<T>(*it));
 			std::ranges::sort(sorted);
-			point<float64> best_center = to_float64(sorted[0]);
+			point<float64> best_center = atl::geometry::to_float64(sorted[0]);
 			float64 best_radius = 0;
 			for (std::size_t k = 1; k < sorted.size(); ++k) {
 				point<float64> const mid{
@@ -741,24 +756,24 @@ namespace atl::geometry {
 			}
 			return {best_center, best_radius};
 		}
-		auto const d = delaunay(points);
-		auto const vor = voronoi_from_delaunay(points, d);
+		auto const d = atl::geometry::delaunay(points);
+		auto const vor = atl::geometry::voronoi_from_delaunay(points, d);
 		std::vector<point<float64>> hull_f;
 		hull_f.reserve(hull.size());
-		for (auto const q : hull) hull_f.push_back(to_float64(q));
-		circle<float64> best{to_float64(hull[0]), 0.0};
+		for (auto const q : hull) hull_f.push_back(atl::geometry::to_float64(q));
+		circle<float64> best{atl::geometry::to_float64(hull[0]), 0.0};
 		// every candidate's nearest site is known: a Voronoi vertex is
 		// equidistant to its triangle's corners, a point on a dual edge to
 		// the edge's two sites, and no site is closer (the empty circle)
 		auto const consider = [&](point<float64> const q, point<T> const nearest) {
-			float64 const r = distance(q, to_float64(nearest));
+			float64 const r = distance(q, atl::geometry::to_float64(nearest));
 			if (r > best.radius) best = {q, r};
 		};
 		auto const inside_hull = [&](point<float64> const q) {
-			return convex_contains(hull_f, q) != containment::outside;
+			return atl::geometry::convex_contains(hull_f, q) != containment::outside;
 		};
 		for (uint32 t = 0; t < uint32(vor.vertices.size()); ++t)
-			if (inside_hull(vor.vertices[t])) consider(vor.vertices[t], first[d.triangles[t][0]]);
+			if (inside_hull(vor.vertices[t])) consider(vor.vertices[t], detail::value_at(first, d.triangles[t][0]));
 
 		point<float64> box_low = hull_f[0], box_high = hull_f[0];
 		for (auto const q : hull_f) {
@@ -784,7 +799,7 @@ namespace atl::geometry {
 			}
 			auto const clipped = detail::segment_clipped_to_hull(
 				segment<float64>{e.from, to}, hull_f, exact{}, false);
-			for (auto const q : clipped) consider(q, first[e.site_a]);
+			for (auto const q : clipped) consider(q, detail::value_at(first, e.site_a));
 		}
 		return best;
 	}

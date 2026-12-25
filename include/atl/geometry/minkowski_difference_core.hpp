@@ -49,21 +49,23 @@ namespace atl::geometry {
 				atl_assert(std::ranges::all_of(a_points, fits) && std::ranges::all_of(b_points, fits));
 			}
 			minkowski_difference<T> d;
-			d.a_hull = convex_hull(a_points, p);
+			d.a_hull = atl::geometry::convex_hull(a_points, p);
 			std::vector<point<T>> b_negated;
-			for (auto const q : std::ranges::subrange(std::ranges::begin(b_points),
-													  std::ranges::end(b_points)))
-				b_negated.push_back(-point<T>(q));
-			d.negated_b_hull = convex_hull(b_negated, p);
+			for (auto const &q : std::ranges::subrange(std::ranges::begin(b_points),
+													   std::ranges::end(b_points))) {
+				point<T> const value = q; // converted once, from the reference itself
+				b_negated.push_back(-value);
+			}
+			d.negated_b_hull = atl::geometry::convex_hull(b_negated, p);
 			auto const &a = d.a_hull;
 			auto const &b = d.negated_b_hull;
 			atl_assert(a.size() < (uint64(1) << 32) && b.size() < (uint64(1) << 32));
 			atl_assert(a.size() < 3 || [&] {
-				auto const c = convexity_of(a, p);
+				auto const c = atl::geometry::convexity_of(a, p);
 				return c.is_convex && c.is_strict && c.direction == winding::counterclockwise;
 			}());
 			atl_assert(b.size() < 3 || [&] {
-				auto const c = convexity_of(b, p);
+				auto const c = atl::geometry::convexity_of(b, p);
 				return c.is_convex && c.is_strict && c.direction == winding::counterclockwise;
 			}());
 			atl_assert(a.size() != 2 || a[0] != a[1]);
@@ -83,7 +85,7 @@ namespace atl::geometry {
 				d.boundary.push_back(a[i] + b[j]);
 				d.supports.push_back({i, j});
 				// Separate equal directions, with A first, just as the support sweep.
-				if (ai < an && (bi == bn || !sweep_before(b[j], b[next(j, b.size())], a[i], a[next(i, a.size())], p))) {
+				if (ai < an && (bi == bn || !atl::geometry::detail::sweep_before(b[j], b[next(j, b.size())], a[i], a[next(i, a.size())], p))) {
 					i = next(i, a.size());
 					++ai;
 				} else {

@@ -28,7 +28,7 @@ namespace atl::geometry {
 			std::size_t const n = std::ranges::size(poly);
 			if (n == 0) return {containment::outside, 0, 0};
 			auto const begin = std::ranges::begin(poly);
-			auto const at = [&](std::size_t const i) -> point<T> { return begin[i]; };
+			auto const at = [&](std::size_t const i) -> point<T> { return detail::value_at(begin, i); };
 			auto const boundary = [&](std::size_t const i, std::size_t const j) -> convex_fan_location {
 				if (p.equal(at(i), q)) return {containment::boundary, i, i};
 				if (p.equal(at(j), q)) return {containment::boundary, j, j};
@@ -36,13 +36,13 @@ namespace atl::geometry {
 			};
 			if (n == 1) return {p.equal(at(0), q) ? containment::boundary : containment::outside, 0, 0};
 			if (n == 2) {
-				if (contains(segment<T>{at(0), at(1)}, q, p)) return boundary(0, 1);
+				if (atl::geometry::contains(segment<T>{at(0), at(1)}, q, p)) return boundary(0, 1);
 				if (p.orientation(at(0), at(1), q) != 0) return {containment::outside, 0, 1};
 				// Outside a collinear segment, ordering alone picks the nearer end.
 				std::size_t const i = at(0) < at(1) ? (q < at(0) ? 0 : 1) : (q < at(1) ? 1 : 0);
 				return {containment::outside, i, i};
 			}
-			atl_assert((convexity_of(poly, p) == convexity{true, true, winding::counterclockwise}));
+			atl_assert((atl::geometry::convexity_of(poly, p) == convexity{true, true, winding::counterclockwise}));
 			int const a = p.orientation(at(0), at(1), q);
 			int const b = p.orientation(at(n - 1), at(0), q);
 			if (a < 0 || b < 0) {
@@ -60,8 +60,8 @@ namespace atl::geometry {
 				}
 				return {containment::outside, 0, low};
 			}
-			if (a == 0 && contains(segment<T>{at(0), at(1)}, q, p)) return boundary(0, 1);
-			if (b == 0 && contains(segment<T>{at(n - 1), at(0)}, q, p)) return boundary(n - 1, 0);
+			if (a == 0 && atl::geometry::contains(segment<T>{at(0), at(1)}, q, p)) return boundary(0, 1);
+			if (b == 0 && atl::geometry::contains(segment<T>{at(n - 1), at(0)}, q, p)) return boundary(n - 1, 0);
 			// Last fan diagonal strictly before q; cap at n-2 so a query beyond
 			// either incident edge still tests the adjacent polygon edge.
 			std::size_t low = 1, high = n - 2;
@@ -108,6 +108,6 @@ namespace atl::geometry {
 			  && (sizeof(Query) <= sizeof(vertex_coordinate_t<R>))
 	[[nodiscard]] constexpr containment contains_convex(R &&poly, point<Query> const q, Policy const p = {}) {
 		using T = vertex_coordinate_t<R>;
-		return contains_convex(std::forward<R>(poly), point<T>{T(q.x), T(q.y)}, p);
+		return atl::geometry::contains_convex(std::forward<R>(poly), point<T>{T(q.x), T(q.y)}, p);
 	}
 }

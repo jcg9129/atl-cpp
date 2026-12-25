@@ -111,25 +111,6 @@ namespace atl::geometry {
 		return (doubled < 0 ? -doubled : doubled) / distance(s.a, s.b);
 	}
 
-	/**
-	 * @brief Distance between two CLOSED segments, a `double` construction:
-	 *        exactly 0 when they intersect (the exact predicate decides
-	 *        first). Disjoint segments attain their minimum at an endpoint
-	 *        of one of them, so the value is the least of the four
-	 *        endpoint-to-segment distances. Degenerate segments are points.
-	 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted); for
-	 *      floating ones the floating @ref atl::geometry::orientation precondition.
-	 * @note Not constexpr (`std::sqrt`).
-	 */
-	template<coordinate T>
-	[[nodiscard]] float64 distance(segment<T> const s, segment<T> const t) {
-		if (intersects(s, t)) return 0.0;
-		float64 best = distance(s, t.a);
-		best = (std::min)(best, distance(s, t.b));
-		best = (std::min)(best, distance(t, s.a));
-		return (std::min)(best, distance(t, s.b));
-	}
-
 	namespace detail {
 		/**
 		 * @brief Whether @p q lies in the closed bounding box of @p s, which for
@@ -193,5 +174,24 @@ namespace atl::geometry {
 		if (d1 * d2 < 0 && d3 * d4 < 0) return true; // proper crossing
 		return (d1 == 0 && detail::in_box(t, s.a, p)) || (d2 == 0 && detail::in_box(t, s.b, p))
 			|| (d3 == 0 && detail::in_box(s, t.a, p)) || (d4 == 0 && detail::in_box(s, t.b, p));
+	}
+
+	/**
+	 * @brief Distance between two CLOSED segments, a `double` construction:
+	 *        exactly 0 when they intersect (the exact predicate decides
+	 *        first). Disjoint segments attain their minimum at an endpoint
+	 *        of one of them, so the value is the least of the four
+	 *        endpoint-to-segment distances. Degenerate segments are points.
+	 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted); for
+	 *      floating ones the floating @ref atl::geometry::orientation precondition.
+	 * @note Not constexpr (`std::sqrt`).
+	 */
+	template<coordinate T>
+	[[nodiscard]] float64 distance(segment<T> const s, segment<T> const t) {
+		if (atl::geometry::intersects(s, t)) return 0.0;
+		float64 best = distance(s, t.a);
+		best = (std::min)(best, distance(s, t.b));
+		best = (std::min)(best, distance(t, s.a));
+		return (std::min)(best, distance(t, s.b));
 	}
 }

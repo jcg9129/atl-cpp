@@ -244,8 +244,10 @@ namespace atl::geometry {
 		auto const first = std::ranges::begin(points);
 		std::vector<point<float64>> pts;
 		pts.reserve(std::ranges::size(points));
-		for (auto const &q : std::ranges::subrange(first, std::ranges::end(points)))
-			pts.push_back(atl::geometry::to_float64(q));
+		for (auto const &q : std::ranges::subrange(first, std::ranges::end(points))) {
+			point<vertex_coordinate_t<R>> const value = q; // converted once, from the reference itself
+			pts.push_back(atl::geometry::to_float64(value));
+		}
 		std::mt19937_64 rng(atl::detail::hash_seed() ^ 0x0c1cc1e5eedULL);
 		std::ranges::shuffle(pts, rng);
 

@@ -138,7 +138,7 @@ namespace atl::geometry {
 				auto const [dead0, dead1] = std::ranges::unique(corners, {}, &hull_entry<T>::position);
 				corners.erase(dead0, dead1);
 				for (uint32 k = 0; k < uint32(corners.size()); ++k) corners[k].index = k;
-				auto const octagon = chain_hull<true>(corners, p);
+				auto const octagon = atl::geometry::detail::chain_hull<true>(corners, p);
 				poly.size = uint32(octagon.size());
 				for (uint32 k = 0; k < poly.size; ++k) poly.corner[k] = corners[octagon[k]].position;
 				poly.corner[poly.size] = poly.corner[0];
@@ -164,7 +164,7 @@ namespace atl::geometry {
 			// full pass would discard nothing and only pay its own cost, so
 			// probe a ~1k sample with the sample's own octagon first and bail
 			// out, before the full extremes scan, unless it discards half
-			uint32 const stride = std::max<uint32>(1, n / 1024);
+			uint32 const stride = (std::max<uint32>)(1, n / 1024);
 			auto const probe = polygon_of(extremes_of(stride));
 			if (probe.size < 3) return;
 			uint32 sampled = 0, discarded = 0;
@@ -194,11 +194,11 @@ namespace atl::geometry {
 			std::vector<hull_entry<T>> entries;
 			entries.reserve(n);
 			for (uint32 i = 0; i < n; ++i) {
-				point<T> const q = first[i];
+				point<T> const q = detail::value_at(first, i);
 				check_difference_bounds(q);
 				entries.push_back({q, i});
 			}
-			if (should_prune && n >= 256) prune_octagon(entries, p);
+			if (should_prune && n >= 256) atl::geometry::detail::prune_octagon(entries, p);
 			// exact lexicographic sort (raw comparisons are exact for both
 			// integral and floating coordinates), index as tiebreak so
 			// duplicates keep their smallest original index
@@ -209,7 +209,7 @@ namespace atl::geometry {
 			// transitive (approx), and then would merge only lex-adjacent pairs
 			auto const [dead0, dead1] = std::ranges::unique(entries, {}, &hull_entry<T>::position);
 			entries.erase(dead0, dead1);
-			return chain_hull<IsStrict>(entries, p);
+			return atl::geometry::detail::chain_hull<IsStrict>(entries, p);
 		}
 	}
 
@@ -263,7 +263,7 @@ namespace atl::geometry {
 	[[nodiscard]] constexpr std::vector<point<vertex_coordinate_t<R>>> convex_hull(R &&points, Policy const p = {}) {
 		auto const first = std::ranges::begin(points);
 		std::vector<point<vertex_coordinate_t<R>>> hull;
-		for (vertex_index const i : convex_hull_indices(points, p)) hull.push_back(first[i]);
+		for (vertex_index const i : atl::geometry::convex_hull_indices(points, p)) hull.push_back(detail::value_at(first, i));
 		return hull;
 	}
 
@@ -278,7 +278,7 @@ namespace atl::geometry {
 																				   Policy const p = {}) {
 		auto const first = std::ranges::begin(points);
 		std::vector<point<vertex_coordinate_t<R>>> hull;
-		for (vertex_index const i : convex_hull_indices(points, keep_collinear, p)) hull.push_back(first[i]);
+		for (vertex_index const i : atl::geometry::convex_hull_indices(points, keep_collinear, p)) hull.push_back(detail::value_at(first, i));
 		return hull;
 	}
 
@@ -308,10 +308,10 @@ namespace atl::geometry {
 		auto const n = std::ranges::size(hull);
 		atl_assert(n >= 1);
 		auto const first = std::ranges::begin(hull);
-		auto const at = [&](std::size_t const i) -> point<T> { return first[i]; };
+		auto const at = [&](std::size_t const i) -> point<T> { return detail::value_at(first, i); };
 		auto const on_edge = [&](point<T> const a, point<T> const b) {
-			return contains(segment<T>{a, b}, q, p) ? containment::boundary
-													: containment::outside;
+			return atl::geometry::contains(segment<T>{a, b}, q, p) ? containment::boundary
+																   : containment::outside;
 		};
 		if (n == 1) return p.equal(at(0), q) ? containment::boundary : containment::outside;
 		if (n == 2) return on_edge(at(0), at(1));
@@ -356,7 +356,7 @@ namespace atl::geometry {
 			using T = vertex_coordinate_t<R>;
 			std::size_t const n = std::ranges::size(hull);
 			auto const first = std::ranges::begin(hull);
-			auto const at = [&](std::size_t const i) -> point<T> { return first[i]; };
+			auto const at = [&](std::size_t const i) -> point<T> { return detail::value_at(first, i); };
 			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
 				constexpr T bound = T(1) << 62;
 				if (!std::ranges::all_of(hull, [](point<T> const q) {
@@ -399,7 +399,7 @@ namespace atl::geometry {
 
 			constexpr std::size_t size() const { return end - begin + is_closed; }
 
-			constexpr std::iter_value_t<It> operator[](std::size_t const k) const { return first[begin + k == end ? 0 : begin + k]; }
+			constexpr std::iter_value_t<It> operator[](std::size_t const k) const { return detail::value_at(first, begin + k == end ? 0 : begin + k); }
 		};
 
 		/**
@@ -486,7 +486,7 @@ namespace atl::geometry {
 			std::size_t low = 0, high = n - 1;
 			while (low < high) {
 				std::size_t const mid = low + (high - low) / 2;
-				if (std::iter_value_t<It>(first[mid]) < std::iter_value_t<It>(first[mid + 1]))
+				if (std::iter_value_t<It>(detail::value_at(first, mid)) < std::iter_value_t<It>(detail::value_at(first, mid + 1)))
 					low = mid + 1;
 				else
 					high = mid;
@@ -547,12 +547,12 @@ namespace atl::geometry {
 			std::size_t low = 0, high = y.size() - 1;
 			while (low < high) {
 				std::size_t const mid = low + (high - low) / 2;
-				if (p.orientation(x[chain_tangent_from_after(x, y[mid], p)], y[mid], y[mid + 1]) <= 0)
+				if (p.orientation(x[atl::geometry::detail::chain_tangent_from_after(x, y[mid], p)], y[mid], y[mid + 1]) <= 0)
 					low = mid + 1;
 				else
 					high = mid;
 			}
-			return {chain_tangent_from_after(x, y[low], p), low};
+			return {atl::geometry::detail::chain_tangent_from_after(x, y[low], p), low};
 		}
 
 		/**
@@ -636,8 +636,8 @@ namespace atl::geometry {
 		std::size_t const top_b = detail::lexicographic_top(first_b, nb);
 		if constexpr (std::integral<T> && std::same_as<Policy, exact>) {
 			if (na >= 1024 || nb >= 1024 || na + nb >= 1024) {
-				if (point<T>(first_a[top_a]) < point<T>(first_b[0])) return detail::merge_separated_hulls(first_a, na, top_a, first_b, nb, top_b, p);
-				if (point<T>(first_b[top_b]) < point<T>(first_a[0])) return detail::merge_separated_hulls(first_b, nb, top_b, first_a, na, top_a, p);
+				if (point<T>(detail::value_at(first_a, top_a)) < point<T>(detail::value_at(first_b, 0))) return detail::merge_separated_hulls(first_a, na, top_a, first_b, nb, top_b, p);
+				if (point<T>(detail::value_at(first_b, top_b)) < point<T>(detail::value_at(first_a, 0))) return detail::merge_separated_hulls(first_b, nb, top_b, first_a, na, top_a, p);
 			}
 		}
 		std::vector<point<T>> out;
@@ -692,8 +692,8 @@ namespace atl::geometry {
 	[[nodiscard]] constexpr std::vector<point<vertex_coordinate_t<RA>>>
 	minkowski_sum(RA &&a_points, RB &&b_points, Policy const p = {}) {
 		using T = vertex_coordinate_t<RA>;
-		auto a = normalized_polygon(a_points, p);
-		auto b = normalized_polygon(b_points, p);
+		auto a = atl::geometry::normalized_polygon(a_points, p);
+		auto b = atl::geometry::normalized_polygon(b_points, p);
 		atl_assert(!a.empty() && !b.empty());
 		if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
 			[[maybe_unused]] auto const fits = [](point<T> const q) {

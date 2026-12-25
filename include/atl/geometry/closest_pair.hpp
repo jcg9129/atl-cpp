@@ -88,9 +88,10 @@ namespace atl::geometry {
 		std::vector<detail::closest_entry<T>> order;
 		order.reserve(n);
 		for (uint32 i = 0; i < n; ++i) {
-			detail::check_difference_bounds(first[i]);
-			detail::check_floating_magnitude(point<T>(first[i])); // the x gaps of every point are squared
-			order.push_back({first[i], i});
+			point<T> const q = detail::value_at(first, i);
+			detail::check_difference_bounds(q);
+			detail::check_floating_magnitude(q); // the x gaps of every point are squared
+			order.push_back({q, i});
 		}
 		std::ranges::sort(order, [](auto const &l, auto const &r) {
 			return l.position.x != r.position.x ? l.position.x < r.position.x : l.position.y < r.position.y;
@@ -147,8 +148,8 @@ namespace atl::geometry {
 	 */
 	template<vertex_range R>
 	[[nodiscard]] std::array<point<vertex_coordinate_t<R>>, 2> closest_pair(R &&points) {
-		auto const [i, j] = closest_pair_indices(points);
+		auto const [i, j] = atl::geometry::closest_pair_indices(points);
 		auto const first = std::ranges::begin(points);
-		return {first[i], first[j]};
+		return {detail::value_at(first, i), detail::value_at(first, j)};
 	}
 }

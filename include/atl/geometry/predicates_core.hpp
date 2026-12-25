@@ -93,7 +93,7 @@ namespace atl::geometry {
 		/** @brief Exact sign of @p v: -1, 0 or +1. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		[[nodiscard]] constexpr int sign(V const v) const {
+		[[nodiscard]] constexpr int sign(V const &v) const {
 			return detail::sign_of(v);
 		}
 
@@ -122,7 +122,7 @@ namespace atl::geometry {
 		template<coordinate T>
 		[[nodiscard]] constexpr int orientation(point<T> const o, point<T> const a, point<T> const b) const {
 			if constexpr (std::floating_point<T>)
-				return detail::sign_of(cross(to_float64(o), to_float64(a), to_float64(b)));
+				return detail::sign_of(cross(atl::geometry::to_float64(o), atl::geometry::to_float64(a), atl::geometry::to_float64(b)));
 			else
 				return exact{}.orientation(o, a, b);
 		}
@@ -146,7 +146,7 @@ namespace atl::geometry {
 		/** @brief Exact sign of @p v: -1, 0 or +1. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		[[nodiscard]] constexpr int sign(V const v) const {
+		[[nodiscard]] constexpr int sign(V const &v) const {
 			return detail::sign_of(v);
 		}
 
@@ -177,6 +177,9 @@ namespace atl::geometry {
 	 */
 	struct approx {
 		float64 epsilon; ///< Half-width of the dead zone, in the units of the compared value.
+
+		/** @brief A policy with dead zone half-width @p e; there is no default tolerance. */
+		explicit constexpr approx(float64 const e) : epsilon(e) {}
 
 		/**
 		 * @brief Dead-zone sign of `(a - o) x (b - o)`, in cross-product units:
@@ -211,8 +214,8 @@ namespace atl::geometry {
 		 * compared as `double`.
 		 */
 		template<typename V>
-			requires std::constructible_from<float64, V>
-		[[nodiscard]] constexpr int sign(V const v) const {
+			requires std::constructible_from<float64, V const &>
+		[[nodiscard]] constexpr int sign(V const &v) const {
 			float64 const d = float64(v);
 			return int(d > epsilon) - int(d < -epsilon);
 		}

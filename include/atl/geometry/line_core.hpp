@@ -44,6 +44,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] constexpr point<T> direction(line<T> const l) {
+		atl_assert(l.a != l.b);
 		return l.b - l.a;
 	}
 
@@ -72,7 +73,7 @@ namespace atl::geometry {
 	/** @brief Whether @p q lies on the line. @pre As @ref atl::geometry::side_of. */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr bool contains(line<T> const l, point<T> const q, Policy const p = {}) {
-		return side_of(l, q, p) == side::on;
+		return atl::geometry::side_of(l, q, p) == side::on;
 	}
 
 	/**
@@ -93,7 +94,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr bool same_line(line<T> const l, line<T> const m, Policy const p = {}) {
-		return parallel(l, m, p) && side_of(l, m.a, p) == side::on;
+		return atl::geometry::parallel(l, m, p) && atl::geometry::side_of(l, m.a, p) == side::on;
 	}
 
 	/**
@@ -103,7 +104,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr bool intersects(line<T> const l, line<T> const m, Policy const p = {}) {
-		return !parallel(l, m, p) || side_of(l, m.a, p) == side::on;
+		return !atl::geometry::parallel(l, m, p) || atl::geometry::side_of(l, m.a, p) == side::on;
 	}
 
 	/**
@@ -114,14 +115,14 @@ namespace atl::geometry {
 	 */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr bool intersects(line<T> const l, segment<T> const s, Policy const p = {}) {
-		side const at_a = side_of(l, s.a, p), at_b = side_of(l, s.b, p);
+		side const at_a = atl::geometry::side_of(l, s.a, p), at_b = atl::geometry::side_of(l, s.b, p);
 		return at_a == side::on || at_b == side::on || at_a != at_b;
 	}
 
 	/** @brief `intersects(l, s, p)`, the segment-first argument order. */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr bool intersects(segment<T> const s, line<T> const l, Policy const p = {}) {
-		return intersects(l, s, p);
+		return atl::geometry::intersects(l, s, p);
 	}
 
 	/**
@@ -131,7 +132,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr side side_of(segment<T> const s, point<T> const q, Policy const p = {}) {
-		return side_of(line<T>{s.a, s.b}, q, p);
+		return atl::geometry::side_of(line<T>{s.a, s.b}, q, p);
 	}
 
 	/**
@@ -218,7 +219,7 @@ namespace atl::geometry {
 	/** @brief `line_from_coefficients({a, b, c})` for three coordinate values. */
 	template<coordinate T>
 	[[nodiscard]] constexpr line<float64> line_from_coefficients(T const a, T const b, T const c) {
-		return line_from_coefficients(std::array<T, 3>{a, b, c});
+		return atl::geometry::line_from_coefficients(std::array<T, 3>{a, b, c});
 	}
 
 	/**
@@ -230,7 +231,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] float64 distance(line<T> const l, line<T> const m) {
-		if (intersects(l, m)) return 0.0;
+		if (atl::geometry::intersects(l, m)) return 0.0;
 		return distance(l, m.a);
 	}
 
@@ -244,7 +245,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] float64 distance(line<T> const l, segment<T> const s) {
-		if (intersects(l, s)) return 0.0;
+		if (atl::geometry::intersects(l, s)) return 0.0;
 		return (std::min)(distance(l, s.a), distance(l, s.b));
 	}
 
@@ -293,145 +294,6 @@ namespace atl::geometry {
 	};
 
 	/**
-	 * @brief The intersection of two CLOSED segments: empty, one point (a
-	 *        proper crossing, constructed, or a touch at an input point,
-	 *        exact), or the exact collinear overlap segment. Degenerate
-	 *        segments are points.
-	 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted); for
-	 *      floating ones the floating @ref atl::geometry::orientation precondition.
-	 * @complexity O(1)
-	 */
-	template<coordinate T, sign_policy<T> Policy = exact>
-	[[nodiscard]] constexpr segment_intersection<T> intersection(segment<T> const s, segment<T> const t,
-																 Policy const p = {}) {
-		segment_intersection<T> out;
-		if (!intersects(s, t, p)) return out;
-		auto const as_single = [&](point<T> const q) {
-			out.kind = intersection_kind::at_point;
-			out.at = to_float64(q);
-		};
-		if (p.equal(s.a, s.b)) { // degenerate segments: the shared point
-			as_single(s.a);
-			return out;
-		}
-		if (p.equal(t.a, t.b)) {
-			as_single(t.a);
-			return out;
-		}
-		int const d1 = p.orientation(t.a, t.b, s.a), d2 = p.orientation(t.a, t.b, s.b);
-		int const d3 = p.orientation(s.a, s.b, t.a), d4 = p.orientation(s.a, s.b, t.b);
-		if (d1 * d2 < 0 && d3 * d4 < 0) { // proper crossing: a construction
-			out.kind = intersection_kind::at_point;
-			out.at = intersection(line<T>{s.a, s.b}, line<T>{t.a, t.b});
-			return out;
-		}
-		if (d3 == 0 && d4 == 0) {
-			// same line: overlap endpoints are input points; on a common
-			// line the lexicographic order IS the order along it
-			point<T> const s_lo = s.a < s.b ? s.a : s.b, s_hi = s.a < s.b ? s.b : s.a;
-			point<T> const t_lo = t.a < t.b ? t.a : t.b, t_hi = t.a < t.b ? t.b : t.a;
-			point<T> const lo = s_lo < t_lo ? t_lo : s_lo;
-			point<T> const hi = s_hi < t_hi ? s_hi : t_hi;
-			if (hi < lo) return out; // inflated boxes may meet across a gap
-			if (p.equal(lo, hi)) {
-				as_single(lo);
-				return out;
-			}
-			out.kind = intersection_kind::along_segment;
-			out.along = {lo, hi};
-			return out;
-		}
-		// endpoint touch: the unique common point is an input vertex
-		if (d1 == 0 && detail::in_box(t, s.a, p))
-			as_single(s.a);
-		else if (d2 == 0 && detail::in_box(t, s.b, p))
-			as_single(s.b);
-		else if (d3 == 0)
-			as_single(t.a);
-		else
-			as_single(t.b);
-		return out;
-	}
-
-	/**
-	 * @brief The intersection of a line and a CLOSED segment: empty, one
-	 *        point (an endpoint on the line, exact, or a crossing,
-	 *        constructed), or the whole segment when it lies on the line
-	 *        (exact, endpoints lexicographically ordered).
-	 * @pre As @ref atl::geometry::side_of.
-	 * @complexity O(1)
-	 */
-	template<coordinate T, sign_policy<T> Policy = exact>
-	[[nodiscard]] constexpr segment_intersection<T> intersection(line<T> const l, segment<T> const s,
-																 Policy const p = {}) {
-		segment_intersection<T> out;
-		side const at_a = side_of(l, s.a, p), at_b = side_of(l, s.b, p);
-		auto const as_single = [&](point<T> const q) {
-			out.kind = intersection_kind::at_point;
-			out.at = to_float64(q);
-		};
-		if (at_a == side::on && at_b == side::on) {
-			if (p.equal(s.a, s.b)) {
-				as_single(s.a);
-				return out;
-			}
-			out.kind = intersection_kind::along_segment;
-			out.along = s.a < s.b ? s : segment<T>{s.b, s.a};
-			return out;
-		}
-		if (at_a == side::on) {
-			as_single(s.a);
-			return out;
-		}
-		if (at_b == side::on) {
-			as_single(s.b);
-			return out;
-		}
-		if (at_a == at_b) return out; // strictly one side: empty
-		out.kind = intersection_kind::at_point;
-		out.at = intersection(l, line<T>{s.a, s.b});
-		return out;
-	}
-
-	/** @brief `intersection(l, s, p)`, the segment-first argument order. */
-	template<coordinate T, sign_policy<T> Policy = exact>
-	[[nodiscard]] constexpr segment_intersection<T> intersection(segment<T> const s, line<T> const l,
-																 Policy const p = {}) {
-		return intersection(l, s, p);
-	}
-
-	/**
-	 * @brief Distance from @p q to the line, a `double` construction: exactly
-	 * 0 for points on the line (exact predicate), else the cross value over
-	 * the rounded length.
-	 * @pre As @ref atl::geometry::side_of.
-	 * @note Not constexpr (`std::sqrt`).
-	 */
-	template<coordinate T>
-	[[nodiscard]] float64 distance(line<T> const l, point<T> const q) {
-		atl_assert(l.a != l.b);
-		// a rounded floating cross of collinear points need not be 0
-		if constexpr (std::floating_point<T>)
-			if (exact{}.orientation(l.a, l.b, q) == 0) return 0.0;
-		float64 const doubled = float64(cross(l.a, l.b, q));
-		return (doubled < 0 ? -doubled : doubled) / distance(l.a, l.b);
-	}
-
-	/**
-	 * @brief Foot of the perpendicular from @p q onto the line, a `double`
-	 * construction from exactly differenced coordinates.
-	 * @pre `l.a != l.b` (asserted).
-	 * @complexity O(1)
-	 */
-	template<coordinate T>
-	[[nodiscard]] constexpr point<float64> projection(line<T> const l, point<T> const q) {
-		atl_assert(l.a != l.b);
-		auto const d = detail::float64_difference(l.a, l.b), w = detail::float64_difference(l.a, q);
-		float64 const t = (w.x * d.x + w.y * d.y) / (d.x * d.x + d.y * d.y);
-		return {float64(l.a.x) + t * d.x, float64(l.a.y) + t * d.y};
-	}
-
-	/**
 	 * @brief The intersection point of two NON-PARALLEL lines, a `double`
 	 *        construction (integer-line intersections are rationals): the
 	 *        integer determinants are exact and converted only for the final
@@ -464,4 +326,150 @@ namespace atl::geometry {
 		}
 		return {float64(l.a.x) + t * u.x, float64(l.a.y) + t * u.y};
 	}
+
+	/**
+	 * @brief The intersection of two CLOSED segments: empty, one point (a
+	 *        proper crossing, constructed, or a touch at an input point,
+	 *        exact), or the exact collinear overlap segment. Degenerate
+	 *        segments are points.
+	 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted); for
+	 *      floating ones the floating @ref atl::geometry::orientation precondition.
+	 * @complexity O(1)
+	 */
+	template<coordinate T, sign_policy<T> Policy = exact>
+	[[nodiscard]] constexpr segment_intersection<T> intersection(segment<T> const s, segment<T> const t,
+																 Policy const p = {}) {
+		segment_intersection<T> out;
+		if (!atl::geometry::intersects(s, t, p)) return out;
+		auto const as_single = [&](point<T> const q) {
+			out.kind = intersection_kind::at_point;
+			out.at = atl::geometry::to_float64(q);
+		};
+		if (p.equal(s.a, s.b)) { // degenerate segments: the shared point
+			as_single(s.a);
+			return out;
+		}
+		if (p.equal(t.a, t.b)) {
+			as_single(t.a);
+			return out;
+		}
+		int const d1 = p.orientation(t.a, t.b, s.a), d2 = p.orientation(t.a, t.b, s.b);
+		int const d3 = p.orientation(s.a, s.b, t.a), d4 = p.orientation(s.a, s.b, t.b);
+		if (d1 * d2 < 0 && d3 * d4 < 0) { // proper crossing: a construction
+			out.kind = intersection_kind::at_point;
+			out.at = atl::geometry::intersection(line<T>{s.a, s.b}, line<T>{t.a, t.b});
+			return out;
+		}
+		if (d3 == 0 && d4 == 0) {
+			// same line: overlap endpoints are input points; on a common
+			// line the lexicographic order IS the order along it
+			point<T> const s_lo = s.a < s.b ? s.a : s.b, s_hi = s.a < s.b ? s.b : s.a;
+			point<T> const t_lo = t.a < t.b ? t.a : t.b, t_hi = t.a < t.b ? t.b : t.a;
+			point<T> const lo = s_lo < t_lo ? t_lo : s_lo;
+			point<T> const hi = s_hi < t_hi ? s_hi : t_hi;
+			if (hi < lo) return out; // inflated boxes may meet across a gap
+			// a tolerance policy can call segments collinear that are not: the
+			// overlap must lie in both, as `contains` sees them, else a witness
+			if (detail::in_box(s, lo, p) && detail::in_box(s, hi, p) && detail::in_box(t, lo, p)
+				&& detail::in_box(t, hi, p)) {
+				if (p.equal(lo, hi)) {
+					as_single(lo);
+					return out;
+				}
+				out.kind = intersection_kind::along_segment;
+				out.along = {lo, hi};
+				return out;
+			}
+		}
+		// endpoint touch: the unique common point is an input vertex
+		if (d1 == 0 && detail::in_box(t, s.a, p))
+			as_single(s.a);
+		else if (d2 == 0 && detail::in_box(t, s.b, p))
+			as_single(s.b);
+		else if (d3 == 0)
+			as_single(t.a);
+		else
+			as_single(t.b);
+		return out;
+	}
+
+	/**
+	 * @brief The intersection of a line and a CLOSED segment: empty, one
+	 *        point (an endpoint on the line, exact, or a crossing,
+	 *        constructed), or the whole segment when it lies on the line
+	 *        (exact, endpoints lexicographically ordered).
+	 * @pre As @ref atl::geometry::side_of.
+	 * @complexity O(1)
+	 */
+	template<coordinate T, sign_policy<T> Policy = exact>
+	[[nodiscard]] constexpr segment_intersection<T> intersection(line<T> const l, segment<T> const s,
+																 Policy const p = {}) {
+		segment_intersection<T> out;
+		side const at_a = atl::geometry::side_of(l, s.a, p), at_b = atl::geometry::side_of(l, s.b, p);
+		auto const as_single = [&](point<T> const q) {
+			out.kind = intersection_kind::at_point;
+			out.at = atl::geometry::to_float64(q);
+		};
+		if (at_a == side::on && at_b == side::on) {
+			if (p.equal(s.a, s.b)) {
+				as_single(s.a);
+				return out;
+			}
+			out.kind = intersection_kind::along_segment;
+			out.along = s.a < s.b ? s : segment<T>{s.b, s.a};
+			return out;
+		}
+		if (at_a == side::on) {
+			as_single(s.a);
+			return out;
+		}
+		if (at_b == side::on) {
+			as_single(s.b);
+			return out;
+		}
+		if (at_a == at_b) return out; // strictly one side: empty
+		out.kind = intersection_kind::at_point;
+		out.at = atl::geometry::intersection(l, line<T>{s.a, s.b});
+		return out;
+	}
+
+	/** @brief `intersection(l, s, p)`, the segment-first argument order. */
+	template<coordinate T, sign_policy<T> Policy = exact>
+	[[nodiscard]] constexpr segment_intersection<T> intersection(segment<T> const s, line<T> const l,
+																 Policy const p = {}) {
+		return atl::geometry::intersection(l, s, p);
+	}
+
+	/**
+	 * @brief Distance from @p q to the line, a `double` construction: exactly
+	 * 0 for points on the line (exact predicate), else the cross value over
+	 * the rounded length.
+	 * @pre As @ref atl::geometry::side_of.
+	 * @note Not constexpr (`std::sqrt`).
+	 */
+	template<coordinate T>
+	[[nodiscard]] float64 distance(line<T> const l, point<T> const q) {
+		atl_assert(l.a != l.b);
+		// a rounded floating cross of collinear points need not be 0
+		if constexpr (std::floating_point<T>)
+			if (exact{}.orientation(l.a, l.b, q) == 0) return 0.0;
+		float64 const doubled = float64(cross(l.a, l.b, q));
+		return (doubled < 0 ? -doubled : doubled) / distance(l.a, l.b);
+	}
+
+	/**
+	 * @brief Foot of the perpendicular from @p q onto the line, a `double`
+	 * construction from exactly differenced coordinates.
+	 * @pre `l.a != l.b` (asserted).
+	 * @complexity O(1)
+	 */
+	template<coordinate T>
+	[[nodiscard]] constexpr point<float64> projection(line<T> const l, point<T> const q) {
+		atl_assert(l.a != l.b);
+		detail::check_difference_bounds(l.a, l.b, q);
+		auto const d = detail::float64_difference(l.a, l.b), w = detail::float64_difference(l.a, q);
+		float64 const t = (w.x * d.x + w.y * d.y) / (d.x * d.x + d.y * d.y);
+		return {float64(l.a.x) + t * d.x, float64(l.a.y) + t * d.y};
+	}
+
 }

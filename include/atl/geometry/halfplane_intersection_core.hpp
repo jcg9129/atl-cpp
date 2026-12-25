@@ -521,7 +521,7 @@ namespace atl::geometry {
 		template<halfplane_coefficient Coefficient>
 		constexpr void sort_and_merge_by_comparator(std::vector<halfplane_constraint<Coefficient>> &constraints) {
 			using constraint = halfplane_constraint<Coefficient>;
-			std::ranges::sort(constraints, [](constraint const &a, constraint const &b) { return sweeps_before(a, b); });
+			std::ranges::sort(constraints, [](constraint const &a, constraint const &b) { return atl::geometry::detail::sweeps_before(a, b); });
 			merge_directions(constraints);
 		}
 
@@ -559,7 +559,7 @@ namespace atl::geometry {
 			std::size_t const n = constraints.size();
 			std::vector<constraint> sorted(n);
 			for (std::size_t i = 0; i < n; ++i) sorted[i] = constraints[keys[i].position];
-			auto const exact_order = [](constraint const &a, constraint const &b) { return sweeps_before(a, b); };
+			auto const exact_order = [](constraint const &a, constraint const &b) { return atl::geometry::detail::sweeps_before(a, b); };
 			for (std::size_t run = 0; run < n;) {
 				std::size_t end = run + 1;
 				while (end < n && keys[end].key == keys[run].key) ++end;
@@ -811,8 +811,9 @@ namespace atl::geometry {
 			std::vector<halfplane_constraint<Coefficient>> constraints;
 			constraints.reserve(n);
 			uint32 index = 0;
-			for (auto &&value : halfplanes) {
-				auto const h = materialize_halfplane<halfplane_coordinate_t<R>>(std::forward<decltype(value)>(value));
+			auto const last = std::ranges::end(halfplanes);
+			for (auto it = std::ranges::begin(halfplanes); it != last; ++it) {
+				auto const h = atl::geometry::detail::materialize_halfplane<halfplane_coordinate_t<R>>(*it);
 				atl_assert(is_valid_halfplane(h.p, h.q, h.r));
 				constraints.push_back({h.p, h.q, h.r, index++});
 			}

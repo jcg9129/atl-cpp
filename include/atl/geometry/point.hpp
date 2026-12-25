@@ -30,12 +30,14 @@ namespace atl::geometry {
 	 * x87 on x86 Linux, binary128 on AArch64 Linux, plain `double` on MSVC and
 	 * Apple), so no exactness argument would be portable; the exact `double`
 	 * predicates make it unnecessary. 128-bit integers are excluded: their
-	 * products have no wider type.
+	 * products have no wider type. cv-qualified types such as `const int` are
+	 * excluded: points hold, copy and assign plain coordinates.
 	 */
 	template<typename T>
 	concept coordinate =
-		(std::signed_integral<T> && sizeof(T) <= 8 && !detail::is_character<T>)
-		|| std::same_as<T, float> || std::same_as<T, double>;
+		std::same_as<T, std::remove_cv_t<T>>
+		&& ((std::signed_integral<T> && sizeof(T) <= 8 && !detail::is_character<T>) || std::same_as<T, float>
+			|| std::same_as<T, double>);
 
 	namespace detail {
 		/**
@@ -183,12 +185,14 @@ namespace atl::geometry {
 	 *        either orientation) and any other plain point sequence. A
 	 *        `std::vector<point<T>>` qualifies; there is no polygon class
 	 *        because a vertex list carries no invariant to protect. Hull functions and
-	 *        rotating-caliper views accept this same range vocabulary.
+	 *        rotating-caliper views accept this same range vocabulary. Elements may
+	 *        be proxy references: the library converts each read to `point<T>` once.
 	 */
 	template<typename R>
 	concept vertex_range =
 		std::ranges::random_access_range<R> && std::ranges::sized_range<R>
-		&& detail::is_point<std::remove_cvref_t<std::ranges::range_value_t<R>>>::value;
+		&& detail::is_point<std::remove_cvref_t<std::ranges::range_value_t<R>>>::value
+		&& std::convertible_to<std::ranges::range_reference_t<R>, std::remove_cvref_t<std::ranges::range_value_t<R>>>;
 
 	/**
 	 * @brief Index of a point within a @ref atl::geometry::vertex_range, the element type of
@@ -207,10 +211,21 @@ namespace atl::geometry {
 		typename std::remove_cvref_t<std::ranges::range_value_t<R>>::coordinate_type;
 
 	namespace detail {
+		/**
+		 * @brief Element @p i of a random-access iterator as its value type, read once.
+		 * The index is converted to the iterator's difference type (a standard
+		 * iterator guarantees `it[n]` only for that type), and a proxy reference
+		 * is converted to the value type.
+		 */
+		template<std::random_access_iterator It, std::integral I>
+		constexpr std::iter_value_t<It> value_at(It const &first, I const i) {
+			return first[static_cast<std::iter_difference_t<It>>(i)];
+		}
+
 		/** @brief -1, 0 or +1 by comparison with zero. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		constexpr int sign_of(V const v) {
+		constexpr int sign_of(V const &v) {
 			return int(v > V(0)) - int(v < V(0));
 		}
 
@@ -245,6 +260,41 @@ namespace atl::geometry {
 				atl_assert(normal_product(float64(p.x), float64(p.x)));
 				atl_assert(normal_product(float64(p.y), float64(p.y)));
 			}
+		}
+
+		/**
+		 * @brief Entry bounds check of every vertex of @p points (int64 difference bound,
+		 *        floating coordinate squares). A validation-only pass: without
+		 *        `ATL_ASSERT` it neither traverses nor reads the range.
+		 */
+		template<typename R>
+		constexpr void check_vertices([[maybe_unused]] R &&points) {
+#ifdef ATL_ASSERT
+			using P = std::remove_cvref_t<std::ranges::range_value_t<R>>;
+			auto const last = std::ranges::end(points);
+			for (auto it = std::ranges::begin(points); it != last; ++it) {
+				P const q = *it;
+				check_difference_bounds(q);
+				check_floating_magnitude(q);
+			}
+#endif
+		}
+
+		/**
+		 * @brief The int64 difference bound of every vertex of @p points, for the
+		 *        entry points that otherwise return before using all of them.
+		 *        Validation only: without `ATL_ASSERT` it does not read the range.
+		 */
+		template<typename R>
+		constexpr void check_vertex_bounds([[maybe_unused]] R &&points) {
+#ifdef ATL_ASSERT
+			using P = std::remove_cvref_t<std::ranges::range_value_t<R>>;
+			auto const last = std::ranges::end(points);
+			for (auto it = std::ranges::begin(points); it != last; ++it) {
+				P const q = *it;
+				check_difference_bounds(q);
+			}
+#endif
 		}
 
 		/** @brief `a - b` computed and stored in the wider type @p D. */

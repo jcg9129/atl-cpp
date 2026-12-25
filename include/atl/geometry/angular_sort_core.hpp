@@ -134,7 +134,7 @@ namespace atl::geometry {
 		};
 
 		std::vector<record> records(n);
-		for (uint32 i = 0; i < n; ++i) records[i] = {first[i], i};
+		for (uint32 i = 0; i < n; ++i) records[i] = {detail::value_at(first, i), i};
 		// the index breaks same-ray ties, which makes the order stable
 		std::ranges::sort(records, [&](record const &l, record const &r) {
 			int const gl = detail::polar_angle_group(l.position), gr = detail::polar_angle_group(r.position);

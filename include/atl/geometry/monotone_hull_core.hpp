@@ -32,10 +32,16 @@ namespace atl::geometry {
 		class monotone_polygon_view : public std::ranges::view_interface<monotone_polygon_view<Value>> {
 			struct state {
 				std::span<Value const> lower, upper;
+#ifdef ATL_ASSERT // the generation check is a diagnostic: no release-mode state or work
 				std::size_t const *generation = nullptr;
 				std::size_t expected = 0;
+#endif
 
-				constexpr void check() const { atl_assert(generation == nullptr || *generation == expected); }
+				constexpr void check() const {
+#ifdef ATL_ASSERT
+					atl_assert(generation == nullptr || *generation == expected);
+#endif
+				}
 
 				constexpr std::size_t size() const {
 					check();
@@ -52,10 +58,16 @@ namespace atl::geometry {
 		public:
 			constexpr monotone_polygon_view() = default;
 
-			constexpr monotone_polygon_view(std::span<Value const> lower, std::span<Value const> upper, std::size_t const &generation)
+			constexpr monotone_polygon_view(std::span<Value const> lower, std::span<Value const> upper,
+											[[maybe_unused]] std::size_t const &generation)
+#ifdef ATL_ASSERT
 				: state_{lower, upper, &generation, generation} {}
+#else
+				: state_{lower, upper} {
+			}
+#endif
 
-			class iterator {
+				  class iterator {
 				state state_;
 				std::ptrdiff_t position_ = 0;
 
@@ -155,7 +167,19 @@ namespace atl::geometry {
 		[[no_unique_address]]
 #endif
 		Policy policy_{};
-		std::size_t points_pushed_ = 0, generation_ = 0;
+		std::size_t points_pushed_ = 0;
+#ifdef ATL_ASSERT
+		std::size_t generation_ = 0;
+#else
+		static constexpr std::size_t generation_ = 0; // views keep no generation without ATL_ASSERT
+#endif
+
+		// Counts a mutation for the view diagnostics; nothing happens without ATL_ASSERT.
+		constexpr void invalidate_views() noexcept {
+#ifdef ATL_ASSERT
+			++generation_;
+#endif
+		}
 
 		// All four allocations precede chain edits. Geometric growth keeps
 		// repeated pushes amortized constant and point/id sizes synchronized.
@@ -183,7 +207,7 @@ namespace atl::geometry {
 
 		// Invalidate before moving a user policy, which itself may throw.
 		static constexpr Policy &&move_policy(monotone_hull &other) noexcept {
-			++other.generation_;
+			other.invalidate_views();
 			return std::move(other.policy_);
 		}
 
@@ -201,7 +225,11 @@ namespace atl::geometry {
 		template<vertex_range R>
 			requires std::same_as<vertex_coordinate_t<R>, T>
 		constexpr explicit monotone_hull(R &&points, Policy p = {}) : policy_(std::move(p)) {
-			for (point<T> const q : points) push(q);
+			auto const last = std::ranges::end(points);
+			for (auto it = std::ranges::begin(points); it != last; ++it) {
+				point<T> const q = *it; // each element is read once, as a point<T>
+				push(q);
+			}
 		}
 
 		/** @brief Copies the hull; source views remain valid. @complexity O(h). */
@@ -224,9 +252,9 @@ namespace atl::geometry {
 
 		/** @brief Moves and invalidates both owners' views/spans. @complexity O(h_destination). */
 		constexpr monotone_hull &operator=(monotone_hull &&other) noexcept(std::is_nothrow_move_assignable_v<Policy>) {
-			++generation_;
+			invalidate_views();
 			if (this != &other) {
-				++other.generation_;
+				other.invalidate_views();
 				policy_ = std::move(other.policy_);
 				lower_ = std::move(other.lower_);
 				upper_ = std::move(other.upper_);
@@ -254,7 +282,7 @@ namespace atl::geometry {
 			detail::check_floating_magnitude(q);
 			atl_assert(points_pushed_ + uint64(1) < (uint64(1) << 32));
 			atl_assert(empty() || q.x >= lower_.back().x);
-			++generation_;
+			invalidate_views();
 			uint32 const id = uint32(points_pushed_);
 			// Compute the surviving prefixes before mutating either chain;
 			// a throwing policy cannot leave only one chain updated.
@@ -313,7 +341,7 @@ namespace atl::geometry {
 		 * @param n Vertex capacity per chain. @complexity O(h + n) at most.
 		 */
 		constexpr void reserve(std::size_t const n) {
-			++generation_;
+			invalidate_views();
 			lower_.reserve(n);
 			upper_.reserve(n);
 			lower_ids_.reserve(n);
@@ -392,7 +420,7 @@ namespace atl::geometry {
 		[[nodiscard]] constexpr convex_tangents tangents(point<T> const q) const {
 			detail::check_difference_bounds(q);
 			detail::check_floating_magnitude(q);
-			return tangents_from(polygon(), q, policy_);
+			return atl::geometry::tangents_from(polygon(), q, policy_);
 		}
 
 		/** @brief Containment with contains_convex's degenerate and boundary rules.
@@ -402,7 +430,7 @@ namespace atl::geometry {
 		[[nodiscard]] constexpr containment contains(point<T> const q) const {
 			detail::check_difference_bounds(q);
 			detail::check_floating_magnitude(q);
-			return contains_convex(polygon(), q, policy_);
+			return atl::geometry::contains_convex(polygon(), q, policy_);
 		}
 	};
 }
