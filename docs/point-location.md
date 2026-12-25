@@ -18,9 +18,9 @@ Expected stdout:
 types. The example uses the reduced alternative
 `<atl/geometry/point_location_integral.hpp>` without adaptive floating kernels.
 To also use floating coordinates in that translation unit, include
-`<atl/geometry/predicates_floating.hpp>` before the first instantiation or
-constraint query involving floating predicates. Integral instantiations may
-precede the extension.
+`<atl/geometry/point_location.hpp>` before the first floating instantiation.
+Integral instantiations may precede the full header. Missing floating support
+fails at compile time with a diagnostic naming the full header.
 
 ## API
 
@@ -64,11 +64,18 @@ Integer boundary decisions are exact: vertex rationals are reconstructed
 from incident supporting lines, rather than comparing rounded positions.
 The degree-three factors and degree-five int256 comparisons obey the
 [sweep bounds](segment-intersections.md); a query's line-side expression
-has degree two. Float/double use rounded rational comparisons and best-effort
-topology, with finite input and finite intermediates required. No tolerance
-parameter repairs an inaccurately constructed subdivision. This family has
-no exact floating-input tier; use the primitive polygon predicate when that
-is the required guarantee.
+has degree two.
+
+Floating location is also exact on the input binary values. Vertices retain an
+original endpoint or the crossing of two original supporting segments;
+boundary grouping/order, query boundary selection, vertical and vertex hits,
+slab edge order and query sides use the sweep's certified filters and exact
+expansion fallbacks. Asserted for **endpoints and queries**: each coordinate is
+zero or has magnitude in **[2^-100, 2^100]**. The round-to-nearest, no unsafe
+reassociation and no flush-to-zero requirements and the degree-five filter and
+exponent bounds are the same as for the [floating sweep](segment-intersections.md).
+Arrangement output coordinates stay rounded; querying a rounded crossing does
+not necessarily hit the exact vertex.
 
 ## Measured performance
 
@@ -143,9 +150,11 @@ edges through saved insertion iterators, avoiding a redundant tree search.
 The integral include path also exposes `<atl/geometry/angular_sort_core.hpp>`,
 `<atl/geometry/segment_intersections_core.hpp>` and
 `<atl/geometry/arrangement_core.hpp>`. These policy-based layers share the
-same definitions as their general umbrellas; include the floating predicate
-extension before using exact floating predicates.
+same definitions as their general umbrellas; include the full point-location
+header before using floating location.
 
-Exact floating predicates through a reduced header require
-`<atl/geometry/predicates.hpp>` before their first instantiation; missing
-floating kernels fail at compile time with an include diagnostic.
+Floating location through the reduced header requires
+`<atl/geometry/point_location.hpp>` before its first instantiation.
+
+For floating primitive predicates, the shared policy layers use
+`<atl/geometry/predicates_floating.hpp>`.

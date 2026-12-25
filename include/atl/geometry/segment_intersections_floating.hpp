@@ -227,6 +227,16 @@ namespace atl::geometry {
 				});
 			}
 
+			/** @brief Exact order of one rational coordinate, independent of rounded outputs. */
+			template<std::size_t Axis>
+			[[nodiscard]] static int compare_axis(floating_sweep_point const &l, floating_sweep_point const &r) {
+				return atl::geometry::detail::sweep_sign([&]<typename Scalar> {
+					auto const a = l.values<Scalar>();
+					auto const b = r.values<Scalar>();
+					return a[Axis] * b[2] - b[Axis] * a[2];
+				});
+			}
+
 			/** @brief Exact lexicographic rational order, including all endpoint/crossing ties. */
 			friend bool operator<(floating_sweep_point const &l, floating_sweep_point const &r) {
 				if (!l.crossing_ && !r.crossing_ && l.source_[2] == 1 && r.source_[2] == 1)
@@ -250,6 +260,73 @@ namespace atl::geometry {
 				auto const exact = values<sweep_expansion>();
 				float64 const d = exact[2].estimate();
 				return {exact[0].estimate() / d, exact[1].estimate() / d};
+			}
+		};
+
+		/** @brief Exact floating slab decisions on original endpoints and symbolic crossings. */
+		template<coordinate T>
+			requires std::floating_point<T>
+		struct floating_point_location_kernel {
+			using W = float64;										 ///< Exact widening of a floating query coordinate.
+			using rat = atl::geometry::detail::floating_sweep_point; ///< Symbolic exact vertex.
+			using line = segment<T>;								 ///< Original segment, oriented to normalize its supporting line.
+
+			/** @brief Orient original endpoints so b > 0, or a > 0 for verticals. */
+			[[nodiscard]] static line make_line(segment<T> sg) {
+				if (sg.a.x < sg.b.x || (sg.a.x == sg.b.x && sg.b.y < sg.a.y)) std::swap(sg.a, sg.b);
+				return sg;
+			}
+
+			/** @brief Whether original supporting lines are exactly parallel. */
+			[[nodiscard]] static bool parallel(line const &a, line const &b) {
+				return rat(a, b).denominator_sign() == 0;
+			}
+
+			/** @brief Preserve both original segments as the symbolic crossing source. */
+			[[nodiscard]] static rat crossing(line const &a, line const &b) { return rat(a, b); }
+
+			/** @brief Endpoint outputs retain their original binary coordinates exactly. */
+			[[nodiscard]] static rat endpoint(point<float64> const p) { return rat(p.x, p.y); }
+
+			/** @brief Compare selected exact vertex coordinates. */
+			template<std::size_t Axis>
+			[[nodiscard]] static int compare_axis(rat const &a, rat const &b) {
+				return rat::template compare_axis<Axis>(a, b);
+			}
+
+			/** @brief Compare a selected symbolic coordinate with an exact query scalar. */
+			template<std::size_t Axis>
+			[[nodiscard]] static int compare_query(rat const &a, W const q) {
+				return rat::template compare_axis<Axis>(a, Axis == 0 ? rat(q, 0) : rat(0, q));
+			}
+
+			/** @brief Exact query side, positive above the normalized nonvertical line. */
+			[[nodiscard]] static int line_side(line const &s, W const qx, W const qy) {
+				return atl::geometry::detail::sweep_sign([&]<typename Scalar> {
+					auto const l = atl::geometry::detail::floating_sweep_line<Scalar>(s);
+					return l[0] * Scalar(qx) + l[1] * Scalar(qy) + l[2];
+				});
+			}
+
+			/** @brief Order supporting lines by their crossing relative to the exact left boundary. */
+			[[nodiscard]] static bool edge_less(line const &s, line const &t, rat const &left) {
+				rat const intersection(s, t);
+				int const d = intersection.denominator_sign();
+				if (d == 0) {
+					return atl::geometry::detail::sweep_sign([&]<typename Scalar> {
+							   auto const a = atl::geometry::detail::floating_sweep_line<Scalar>(s);
+							   auto const b = atl::geometry::detail::floating_sweep_line<Scalar>(t);
+							   return b[2] * a[1] - a[2] * b[1];
+						   })
+						 < 0;
+				}
+				return rat::compare_axis<0>(intersection, left) <= 0 ? d > 0 : d < 0;
+			}
+
+			/** @brief Assert the same expansion-safe envelope for endpoints and queries. */
+			static void check_query([[maybe_unused]] point<T> const q) {
+				atl_assert(atl::geometry::detail::sweep_coordinate_in_bounds(q.x)
+						   && atl::geometry::detail::sweep_coordinate_in_bounds(q.y));
 			}
 		};
 

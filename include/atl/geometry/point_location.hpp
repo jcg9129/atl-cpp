@@ -13,3 +13,10 @@
 #include <atl/types/detail/int256.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash.hpp>
+
+namespace atl::geometry::detail {
+	/** @brief Install symbolic exact floating slab arithmetic for the full point-location header. */
+	template<coordinate T>
+		requires std::floating_point<T>
+	struct point_location_kernel<T> : atl::geometry::detail::floating_point_location_kernel<T> {};
+}
