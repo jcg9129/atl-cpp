@@ -147,11 +147,19 @@ and only the minimum or `f(x)` is narrowed back. So `add_constant(INT64_MIN)`,
 `insert_segment(-INT64_MAX, 2)` on the constant `INT64_MAX`. An `int128` or
 floating `Value` has no wider type: there they must fit too. With a floating
 `Value`, offsets accumulate rounding like any running sum; an emptied side
-starts again from offset 0.
+starts again from offset 0, and empty sides do not accumulate translations.
+Exact minimizers and heap ordering additionally require exact breakpoint
+encoding and recovery (`position - offset + offset`). Fitting the floating
+range alone does not ensure this after rounding.
 
 Every coordinate argument is read before the function changes, so
 `f.add_rising_hinge(f.minimum())` and `f.add_absolute(f.minimum())` act on
 the minimum at the call, not on the value the first hinge leaves.
+
+Clearing a side or the insertion scratch changes a logical size and retains
+constructed slots. This keeps the advertised O(1) operations constant-time
+even for nontrivial value destructors. Slots are overwritten on reuse and
+destroyed with the function; storage follows the largest allocation so far.
 
 ## Performance comparisons
 

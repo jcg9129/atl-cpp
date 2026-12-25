@@ -77,7 +77,7 @@ Writer members:
 |---|---|
 | `explicit writer(std::FILE *sink = stdout)` | Borrow the sink |
 | `~writer()` | Flush and release storage; leave sink open |
-| `void put(char c)`, `void put(bool is_true)` | Emit a character or `0`/`1` |
+| `void put(C c)` (exactly `char`), `void put(B is_true)` (exactly `bool`) | Emit a character or `0`/`1` |
 | `void put(std::string_view s)`, `void put(char const *s)`, `void put(std::string const &s)` | Emit bytes verbatim; pointer overload requires a NUL terminator |
 | `void put(T x)` | Signed/unsigned atl integer: emit decimal, including signed minimum |
 | `void put(Z const &x)` | Modular model: emit `value()` |
@@ -105,8 +105,11 @@ template parameter.
 
 ## Complexity
 
-Reading and writing take O(bytes consumed/emitted), with a 256 KiB buffer per
-instance. Strings and `read_n` also allocate their returned storage.
+Reading and writing take O(values requested + bytes consumed/emitted),
+with a 256 KiB buffer per instance. Strings allocate their returned storage.
+`read_n<T>(n)` takes O(n + bytes consumed) time and O(n + total returned
+string bytes) result storage, or O(n) storage for fixed-size values.
+Requesting n values from empty input still takes Θ(n) time.
 `ATL_USE_MMAP` uses O(file size) virtual address space for a regular POSIX file;
 physical residency follows operating-system paging. Unsupported platforms,
 empty files, unrepresentable mapping sizes and mapping failures use the buffer.
@@ -123,7 +126,12 @@ Documented only:
 - Streams are nonnull and have the requested read/write mode. A source stays
   open during reads. A writer must be destroyed before `fclose`,
   even if it has already been flushed. Do not interleave reads through stdio or
-  other readers; interactive reads use the underlying descriptor directly.
+  other readers. Interactive reads require a valid underlying descriptor and
+  use it directly: there must be no unread stdio-buffered input before
+  construction or while the reader exists. Even earlier stdio reads followed
+  by `fseek` may leave buffered input, so use a fresh descriptor-backed stream
+  for interactive input. Descriptorless streams are supported only in the
+  default stdio mode.
 - Numeric tokens are at most 64 bytes and fit the destination. A signed
   minimum's unsigned magnitude is supported. Modular magnitudes fit uint64.
   No overflow check is performed. Strings may cross arbitrarily many refills.
@@ -135,7 +143,10 @@ Documented only:
 - A mapped file must not be truncated while the reader exists. Stream positions
   are not synchronized with the reader's buffered/mapped cursor.
 
-There is no error state. Read errors act like EOF; write errors are ignored.
+No error status is exposed. Read errors act like EOF; once a refill reaches
+EOF or fails, no later operation requests more input (buffered bytes remain
+readable). Write errors are ignored.
+
 An integer read stops before the first non-digit. If there is no initial digit,
 it returns zero and consumes the malformed token, allowing EOF loops to advance.
 A consumed minus sign is allowed before this check. Float conversion errors leave

@@ -29,6 +29,16 @@ namespace atl {
 			std::get<0>(t);
 			std::get<1>(t);
 		};
+
+		/** @brief Move an owned value; copy a borrowed pair or reference element before another probe. */
+		template<typename Result, typename Pair>
+		constexpr decltype(auto) take_penalized_value(Pair &pair) {
+			if constexpr (std::is_reference_v<Result> || std::is_reference_v<std::tuple_element_t<0, std::remove_cvref_t<Result>>>)
+				return std::as_const(std::get<0>(pair));
+			else
+				return std::move(std::get<0>(pair));
+		}
+
 	}
 
 	/**
@@ -38,12 +48,14 @@ namespace atl {
 	 *        an integer.
 	 *
 	 * Checked on `Solve &`, so a solver that reuses buffers across calls is
-	 * accepted. Each price argument is a prvalue.
+	 * accepted. Each price argument is a prvalue. An owned returned value is
+	 * moved; a borrowed pair or reference element is copied before another
+	 * probe and must support assignment from a const reference.
 	 */
 	template<typename Solve, typename Price>
 	concept penalized_solver =
 		integral<Price> && std::invocable<Solve &, Price>
-		&& detail::pair_like<std::remove_cvref_t<std::invoke_result_t<Solve &, Price>>>
+		&& atl::detail::pair_like<std::remove_cvref_t<std::invoke_result_t<Solve &, Price>>>
 		&& integral<std::remove_cvref_t<std::tuple_element_t<1, std::remove_cvref_t<std::invoke_result_t<Solve &, Price>>>>>;
 
 	/** @brief The value type a @ref atl::penalized_solver returns (the pair's first element). */
@@ -173,7 +185,8 @@ namespace atl {
 	 *      its slopes are integers and integer prices reach every one (not
 	 *      checkable; documented). Among the solutions tied for the penalized
 	 *      optimum, `solve` reports the one with the FEWEST items, e.g. by
-	 *      comparing `(penalized value, count)` lexicographically. `Value`
+	 *      minimizing `(penalized value, count)` lexicographically. For
+	 *      maximization, maximize the value but still minimize count on ties. `Value`
 	 *      holds the solver's penalized value at every probed price and the
 	 *      answer `f(count)`, and, without a wider type (see Overflow),
 	 *      `price * count` at the final price. `Price` itself never
@@ -183,12 +196,11 @@ namespace atl {
 	 */
 	template<typename Price, typename Solve, typename Compare = std::less<>>
 		requires penalized_solver<Solve, Price>
-			  && detail::penalty_arithmetic<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>>
-			  && std::strict_weak_order<Compare const &, penalized_value_t<Solve, Price> const &,
-										penalized_value_t<Solve, Price> const &>
-	[[nodiscard]] constexpr exact_count_result<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>>
-	exact_count_optimum(std::type_identity_t<penalized_count_t<Solve, Price>> count, Price lo, Price hi, Solve &&solve,
-						Compare comp = {}) {
+			  && atl::detail::penalty_arithmetic<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>>
+			  && requires(penalized_value_t<Solve, Price> &dst, std::remove_reference_t<std::invoke_result_t<Solve &, Price>> &probe) {
+					 dst = atl::detail::take_penalized_value<std::invoke_result_t<Solve &, Price>>(probe);
+				 } && std::strict_weak_order<Compare const &, penalized_value_t<Solve, Price> const &, penalized_value_t<Solve, Price> const &>
+	[[nodiscard]] constexpr exact_count_result<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>> exact_count_optimum(std::type_identity_t<penalized_count_t<Solve, Price>> count, Price lo, Price hi, Solve &&solve, Compare comp = {}) {
 		using value_type = penalized_value_t<Solve, Price>;
 		atl_assert(lo <= hi);
 		Price const first = lo;
@@ -196,32 +208,37 @@ namespace atl {
 		penalized_count_t<Solve, Price> reached{};
 		bool has_answer = false;
 		while (lo < hi) {
-			Price const middle = detail::floor_midpoint(lo, hi);
-			auto [value, found] = std::invoke(solve, Price(middle));
+			Price const middle = atl::detail::floor_midpoint(lo, hi);
+			auto &&probe = std::invoke(solve, Price(middle));
+			auto const found = std::get<1>(probe);
 			if (found <= count) {
 				hi = middle;
-				penalized = std::move(value);
 				reached = found;
+				penalized = atl::detail::take_penalized_value<decltype(std::invoke(solve, Price(middle)))>(probe);
 				has_answer = true;
 			} else {
 				lo = Price(middle + 1);
 			}
 		}
 		if (!has_answer) {
-			auto [value, found] = std::invoke(solve, Price(hi));
+			auto &&probe = std::invoke(solve, Price(hi));
+			auto const found = std::get<1>(probe);
 			atl_assert(found <= count);
-			penalized = std::move(value);
 			reached = found;
+			penalized = atl::detail::take_penalized_value<decltype(std::invoke(solve, Price(hi)))>(probe);
 		}
 		// a search ending at the range's first price has no probe below it
 		// that reported more than `count`, so the answer there is the only
 		// evidence that `count` is optimal: it must be `count` exactly
 		if (hi == first) atl_assert(reached == count);
-		bool const is_maximizing = std::invoke(comp, value_type(1), value_type(0));
+		value_type const one(1), zero(0);
+		bool const is_maximizing = std::invoke(std::as_const(comp), one, zero);
 		// the product and the sum are wide: only the answer has to fit `Value`
-		using wide = detail::dp_wide_t<value_type>;
-		auto const total = wide(wide(hi) * wide(count));
-		auto answer = is_maximizing ? wide(wide(std::move(penalized)) + total) : wide(wide(std::move(penalized)) - total);
+		using wide = atl::detail::dp_wide_t<value_type>;
+		wide const price_value = wide(Price(hi));
+		wide const count_value = wide(penalized_count_t<Solve, Price>(count));
+		wide const total(price_value * count_value), saved(std::move(penalized));
+		auto answer = is_maximizing ? wide(saved + total) : wide(saved - total);
 		return {value_type(std::move(answer)), hi, reached};
 	}
 }

@@ -678,7 +678,8 @@ namespace atl::io {
 		 * @param c Character to emit.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		void put(char c) {
+		template<std::same_as<char> C>
+		void put(C c) {
 			if (cursor_ == end_) spill();
 			*cursor_++ = c;
 		}
@@ -688,7 +689,8 @@ namespace atl::io {
 		 * @param is_true Boolean value to emit as 0 or 1.
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
-		void put(bool is_true) { put(char('0' + is_true)); }
+		template<std::same_as<bool> B>
+		void put(B is_true) { put(char('0' + is_true)); }
 
 		/**
 		 * @brief Write a string verbatim.
@@ -900,7 +902,10 @@ namespace atl::io {
 				  && requires(Self &w, std::ranges::range_reference_t<R const> x) { w.put(x); }
 		void writeln(R const &r) {
 			bool is_first = true;
-			for (auto &&x : r) {
+			auto it = std::ranges::begin(r);
+			auto const last = std::ranges::end(r);
+			for (; it != last; ++it) {
+				auto &&x = *it;
 				if (!is_first) put(' ');
 				put(x);
 				is_first = false;

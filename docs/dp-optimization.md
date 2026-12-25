@@ -43,7 +43,7 @@ concept additive_cost = matrix_cost<Cost, Compare> && requires(cost_value_t<Cost
 ```
 
 - **The cost is a callable** `cost(i, j)` on two `uint32` indices, called as
-  an lvalue: a stateful cost (a two-pointer window, a memo), a mutable lambda,
+  an lvalue with `uint32` prvalue indices: a stateful cost (a two-pointer window, a memo), a mutable lambda,
   a function or a `std::reference_wrapper` is accepted. Each function states
   the order it queries entries in.
 - **`Value` is whatever the cost returns** (`cost_value_t<Cost>`). The DP
@@ -56,7 +56,8 @@ concept additive_cost = matrix_cost<Cost, Compare> && requires(cost_value_t<Cost
   `optimal_partition`, `optimal_partition_cuts`, `optimal_interval_merge`):
   `std::vector<bool>` has no `data()`.
 - **Candidate totals are formed wide.** For an integral `Value` ordered by
-  `std::less` or `std::greater` (the `std::ranges` forms included), every
+  `std::less` or `std::greater` (transparent forms, `Value` specializations,
+  arithmetic specializations whose range contains `Value`'s, and the `std::ranges` forms), every
   candidate `dp[j] + cost(j, i)` (and the interval merge's child sums) is
   formed and compared in a wider integer: `int32` for `int8` and `int16`,
   `int64` for `int32`, `int128` (software on MSVC and 32-bit targets) for
@@ -64,7 +65,7 @@ concept additive_cost = matrix_cost<Cost, Compare> && requires(cost_value_t<Cost
   candidate may overflow it. A 128-bit `Value`, a floating `Value` or any
   other comparator has no wider type, and there every candidate must fit.
 - **`Compare` picks min or max**, default `std::less<>`; `comp(a, b)` reads
-  "a is better than b", called through `std::invoke` (a member-function
+  "a is better than b", called on const value references through `std::invoke` (a member-function
   pointer `&V::less` works). `std::greater<>` maximizes, and every
   precondition below flips with it (Monge becomes inverse Monge).
 - **Ties go to the smallest index** (strict comparisons throughout), so
@@ -274,10 +275,10 @@ the library plain (44.5 versus 47.5 ms) and SMAWK blocks native
 
 ### Pitfalls and notes
 
-- It is **online**: `dp[i]` is final before any boundary past `i` is asked
-  about, which the recurrence needs (row `j` of the matrix exists only once
-  `dp[j]` is known). That is why the 1D/1D DP cannot simply call
-  `monotone_row_minima`.
+- It finalizes `dp[j]` before introducing candidate `j`, which the
+  recurrence needs. Takeover searches can query `cost(j, i)` at arbitrarily
+  distant future endpoints `i`, so those costs must already be queryable.
+  This is online in the DP states, without an increasing endpoint query order.
 - Each comparison evaluates the cost twice, so make it cheap (prefix sums,
   a precomputed table).
 
@@ -286,7 +287,11 @@ the library plain (44.5 versus 47.5 ms) and SMAWK blocks native
 Element `k - 1` of the result is the best cost of cutting `[0, n)` into
 exactly `k` non-empty segments, for every `k = 1 .. segments`; the whole
 curve comes out of one run. `optimal_partition_cuts` returns one optimum's
-boundaries for one `k`.
+boundaries for one `k`. Collecting the curve adds negligible work to the
+unrestricted layered computation. A solver targeting one count can restrict
+feasible prefixes and sometimes save asymptotically significant work: at
+`segments == n`, the cuts API makes O(n) cost calls while the curve API
+computes at least quadratically many prefix states.
 
 \include dp-optimization/partition.cpp
 
@@ -340,6 +345,12 @@ inequality, which gives both monotonicities the engines rest on; a cost that
 only has monotone layer argmins (enough for divide and conquer alone) is not
 enough. `Value` holds every `dp_k[i]` (and, without a wider type, every
 candidate `dp_{k-1}[j] + cost(j, i)`); not `bool` (rejected).
+
+For floating costs, every intermediate sum must be exact, or both leftmost
+argmin monotonicities must hold under the actual rounded arithmetic.
+Quadrangle inequalities on costs alone do not ensure this: rounding can
+change ties even when all optimal DP states are exactly representable.
+This requirement applies to both partition APIs.
 
 ### Measured performance
 
@@ -423,7 +434,7 @@ struct interval_merge_result {
 	std::vector<Value> table; // row l holds r = l+1 .. items
 	Compare comp{};           // the order the table was built with
 	[[nodiscard]] constexpr std::size_t index(std::size_t l, std::size_t r) const;
-	[[nodiscard]] constexpr Value const &value(std::size_t l, std::size_t r) const; // best cost of [l, r)
+	[[nodiscard]] constexpr typename std::vector<Value>::const_reference value(std::size_t l, std::size_t r) const; // best cost of [l, r)
 };
 
 template<typename Cost, typename Compare = std::less<>>
@@ -474,6 +485,11 @@ non-optimal table. `Value` holds every segment's best cost; the child sums
 merge costs `-30000`, `0`, `30000` for two, three and four `int16` items the
 balanced tree's `-60000` is seen and the answer is `-30000`. Without a wider
 type every candidate total must fit `Value`.
+
+For floating costs, all child sums and merge totals must be exact, or the
+actual rounded DP must preserve `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]`
+for its leftmost splits. The cost conditions alone do not ensure this after
+rounding, even when the optimal totals are exactly representable.
 
 ### Measured performance
 
@@ -565,8 +581,9 @@ together (the quadrangle inequality on `p_{t-1} < q_t < q_{t+1} <= p_t`). If
 `b = opt_k[i] < a = opt_{k-1}[i]`, optimality and leftmost ties sum to the
 opposite strict inequality.
 
-**The engine switch.** Row `i` of layer `k` scans `opt_k[i+1] - opt_{k-1}[i] + 1` candidates. Along a diagonal `i - k` these telescope to at
-most `n`, so Knuth's bound costs O(n² + k n) over all layers, but on balanced
+**The engine switch.** Row `i` of layer `k` scans `opt_k[i+1] - opt_{k-1}[i] + 1` candidates. Along a diagonal `i - k` the differences telescope to at
+most `n`; the inclusive widths also add one per window. Their sum is O(n)
+per diagonal, so Knuth's bound costs O(n² + k n) over all layers, but on balanced
 costs layer `k` alone takes about `n² / (2 k²)`: Θ(n²) for any `k >= 3`.
 After each layer the solver adds up its Knuth windows (stopping the count
 once past the threshold, so early layers pay only a few rows for it) and
@@ -591,7 +608,8 @@ Yao, 1980, "Efficient dynamic programming using quadrangle inequalities".
 ### Interval merges
 
 Under both conditions the leftmost best split is monotone, `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]` (Knuth, 1971; Yao, 1980), and the windows
-telescope to O(n) per left end. Rows are filled from `l = items - 1` down
+telescope to O(n) over intervals of each fixed length, including one per
+inclusive window, hence O(n²) over the complete triangular table. Rows are filled from `l = items - 1` down
 with `r` increasing, so only the split rows of `l` and `l + 1` are kept
 (`opt[l][l+1] = l` makes the `r = l + 2` window the single split `l + 1`),
 and the window is never empty by construction (`opt[l][r-1] <= opt[l+1][r-1] <= opt[l+1][r]`). The table is stored row by row,

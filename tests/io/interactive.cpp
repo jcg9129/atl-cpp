@@ -24,8 +24,10 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -269,3 +271,54 @@ TEST_CASE("io: the interactive reader still parses ordinary input", "[io]") {
 	}
 	std::fclose(fp);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("audit i1-F2: an interactive read error is terminal", "[io][audit]") {
+	int descriptors[2];
+	REQUIRE(::pipe(descriptors) == 0);
+	int const flags = ::fcntl(descriptors[0], F_GETFL);
+	REQUIRE(flags >= 0);
+	REQUIRE(::fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK) == 0);
+	std::FILE *source = ::fdopen(descriptors[0], "r");
+	REQUIRE(source != nullptr);
+	{
+		atl::io::reader in(source);
+		CHECK(in.read<int>() == 0); // EAGAIN from an empty, open pipe.
+		REQUIRE(::write(descriptors[1], "7\n", 2) == 2);
+		CHECK(in.read<int>() == 0);
+		CHECK(in.read<std::string>().empty());
+		CHECK(in.eof());
+	}
+	::close(descriptors[1]);
+	std::fclose(source);
+}
+
+TEST_CASE("audit i1-F2: an interactive EOF does not read a later canonical input record", "[io][audit]") {
+	int const master = ::posix_openpt(O_RDWR | O_NOCTTY);
+	REQUIRE(master >= 0);
+	REQUIRE(::grantpt(master) == 0);
+	REQUIRE(::unlockpt(master) == 0);
+	char const *const name = ::ptsname(master);
+	REQUIRE(name != nullptr);
+	int const slave = ::open(name, O_RDONLY | O_NOCTTY);
+	REQUIRE(slave >= 0);
+	::termios settings{};
+	REQUIRE(::tcgetattr(slave, &settings) == 0);
+	settings.c_lflag |= ICANON;
+	settings.c_lflag &= static_cast<tcflag_t>(~static_cast<tcflag_t>(ECHO));
+	settings.c_cc[VEOF] = 4;
+	REQUIRE(::tcsetattr(slave, TCSANOW, &settings) == 0);
+	std::FILE *source = ::fdopen(slave, "r");
+	REQUIRE(source != nullptr);
+	{
+		atl::io::reader in(source);
+		// An empty canonical record returns zero once, followed by readable data.
+		REQUIRE(::write(master, "\0047\n", 3) == 3);
+		CHECK(in.read<int>() == 0);
+		CHECK(in.read<int>() == 0);
+		CHECK(in.eof());
+	}
+	std::fclose(source);
+	::close(master);
+}
+#endif

@@ -66,9 +66,9 @@ namespace atl {
 	 * the run of future boundaries where it is best; a new candidate pops
 	 * the runs it wins outright from the back and binary-searches its
 	 * takeover point inside the next one. Unlike divide and conquer this is
-	 * ONLINE: `dp[i]` is final before any boundary past `i` is asked about,
-	 * which the recurrence needs (row `j` of the matrix exists only once
-	 * `dp[j]` is known).
+	 * ONLINE in its DP states: `dp[j]` is final before candidate `j` is
+	 * introduced. Takeover searches may query `cost(j, i)` at arbitrarily
+	 * distant future endpoints `i`, so the cost must already be queryable there.
 	 *
 	 * Ties go to the smallest `j` (strict comparisons throughout), so
 	 * `decision` is deterministic: `decision[i]` is the smallest `j`
@@ -115,14 +115,14 @@ namespace atl {
 	[[nodiscard]] constexpr segmentation_result<cost_value_t<Cost>> optimal_segmentation(std::size_t n, Cost &&cost,
 																						 Compare comp = {}) {
 		using value_type = cost_value_t<Cost>;
-		using total = detail::dp_total_t<value_type, Compare>;
-		atl_assert(detail::fits_index(n) && detail::fits_index(n + 1));
+		using total = atl::detail::dp_total_t<value_type, Compare>;
+		atl_assert(atl::detail::fits_index(n) && atl::detail::fits_index(n + 1));
 		segmentation_result<value_type> r;
 		r.value.assign(n + 1, value_type{});
 		r.decision.assign(n + 1, 0);
 		if (n == 0) return r;
-		detail::total_order<value_type, Compare> const better{comp};
-		auto const at = [&](uint32 j, uint32 i) -> total { return total(total(r.value[j]) + total(cost(j, i))); };
+		atl::detail::total_order<value_type, Compare> const better{comp};
+		auto const at = [&](uint32 j, uint32 i) -> total { return atl::detail::add_dp_totals<total>(r.value[j], atl::detail::invoke_dp_cost(cost, j, i)); };
 		uint32 const last = uint32(n);
 		// the queue: candidate[k] owns boundaries [start[k], start[k + 1])
 		std::vector<uint32> candidate(n + 1), start(n + 1);

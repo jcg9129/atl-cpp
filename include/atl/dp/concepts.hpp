@@ -16,6 +16,7 @@
 
 #include <atl/types/alias.hpp>
 #include <concepts>
+#include <functional>
 #include <type_traits>
 
 namespace atl {
@@ -56,4 +57,12 @@ namespace atl {
 	concept additive_cost = matrix_cost<Cost, Compare> && requires(cost_value_t<Cost> const a) {
 		{ a + a } -> std::convertible_to<cost_value_t<Cost>>;
 	};
+
+	namespace detail {
+		/** @brief Invoke a cost with the `uint32` prvalues checked by `matrix_cost`. */
+		template<typename Cost>
+		constexpr decltype(auto) invoke_dp_cost(Cost &cost, uint32 row, uint32 column) {
+			return std::invoke(cost, uint32(row), uint32(column));
+		}
+	}
 }

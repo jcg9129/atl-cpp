@@ -94,13 +94,15 @@ the vocabulary types of `convex_piecewise_linear`. The concept
 const &, Slope const &>`) constrains the callbacks that receive eaten or
 visited breakpoints inside the pool; the public vocabulary takes none.
 
-Ties. Where `f` has a piece of slope exactly `slope`, `insert_segment` (and
-so `take_window_minimum`) returns its right end when it moves the right side
-(`rightmost_slope() - slope <= slope - leftmost_slope()`) and its left end
-otherwise; both are optimal. The sentinel rule `slope <= leftmost_slope()`
-takes precedence, including when both end slopes equal `slope`: the return
-value is none. A prefix minimum removes `max(r, 0)` units of breakpoint
-weight from the right, including a partial boundary breakpoint, where `r`
+Ties. `insert_segment` (and hence `take_window_minimum`) applies these
+rules in order: when `slope <= leftmost_slope()`, return none, including
+when both end slopes equal `slope`. When `slope == rightmost_slope()` and
+`slope > leftmost_slope()`, return the largest breakpoint, the left end of
+the unbounded right ray. For an interior slope, return the right end of an
+equal-slope stretch when moving the right side
+(`rightmost_slope() - slope <= slope - leftmost_slope()`), and its left end
+otherwise; both are optimal. A prefix minimum removes `max(r, 0)` units
+of breakpoint weight from the right, including a partial boundary breakpoint, where `r`
 is the slope at plus infinity before the call. It removes nothing when
 `r <= 0`.
 A clip's range ends are the breakpoints where
@@ -160,9 +162,9 @@ Asserted (under `ATL_ASSERT`):
   bound 127. Weight 64 for an absolute hinge is invalid.
 - `merge(into, from)` requires distinct ids.
 - `forest.id(i)`, `forest[f]` and `merge` check that the index is in range;
-  fewer than `2^32 - 1` functions and breakpoint records over the forest's
-  life: every hinge is a record, and so is every piece `insert_segment`
-  moves.
+  fewer than `2^32 - 1` functions and at most `2^32 - 1` breakpoint
+  records over the forest's life: every hinge is a record, and so is every
+  piece `insert_segment` moves.
 
 Numeric coordinates: **every live or stale stored coordinate, every
 intermediate coordinate, every translation and every accumulated lazy tag
@@ -321,8 +323,8 @@ All asserted:
 - `balance_leaf_paths`: spans of one size `n >= 1` forming a tree rooted at
   0 (a cycle or an unreachable vertex is caught), weights `>= 0`, the sum of
   weights at most `max(int64) / 2`; with `min_cost`, costs `>= min_cost`
-  and `4 n (sum of weights)` within int64 (the domain walls); fewer than
-  `2^32 - 1` breakpoint records over the run, `2n + M` for `M` the moved
+  and `4 n (sum of weights)` within int64 (the domain walls);
+  at most `2^32 - 1` breakpoint records over the run, `2n + M` for `M` the moved
   pieces (checked by the pool; the bounded path above exceeds it at `n =
   1e5`). Path totals, translated breakpoints and the total cost must fit
   int64 (documented; the free-cost worst case at n = 2e5 with weights and
@@ -466,8 +468,10 @@ to 1.27x); its minima alone do not establish a stable engine ranking.
 - **What needs the minimum is not O(1) here.** The forest keeps no split at
   the minimum, so `minimizers()` walks from the end carrying less weight to
   where the slope crosses 0, popping and pushing the walked entries back. It
-  is `const` on the reference, and on a const forest's read-only view, but
-  not on the pool (it drops stale entries; the function is unchanged). `take_window_minimum` moves the lighter side of
+  is `const` on a `function_reference` obtained from a mutable forest.
+  A const forest's `const_function_reference` exposes only the id and end
+  slopes; it cannot query minimizers because the pool walk mutates storage
+  (it drops stale entries; the function is unchanged). `take_window_minimum` moves the lighter side of
   slope 0 and pushes those breakpoints again, NOT the O(1) of the single
   class: a window DP belongs on `convex_piecewise_linear`.
 - **Eat the final minimizer from the lighter end.** `clip_slopes(0, 0)`

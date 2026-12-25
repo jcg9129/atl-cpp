@@ -129,7 +129,9 @@ namespace atl {
 	 * those right of it in a min-heap, each with a lazy offset, so the
 	 * minimum is between the two tops. A hinge that lands across the minimum
 	 * moves one breakpoint from one top to the other; the window and the
-	 * prefix / suffix minimum touch only offsets or drop a heap.
+	 * prefix / suffix minimum touch only offsets or drop a heap. Inactive breakpoint slots are retained and
+	 * overwritten on reuse, so dropping a heap is O(1) even for values with
+	 * nontrivial destructors; retained slots are destroyed with the function.
 	 *
 	 * Every hinge has weight one. Breakpoints are bare positions, with a
 	 * breakpoint of multiplicity `m` stored `m` times. For weighted hinges,
@@ -164,6 +166,11 @@ namespace atl {
 	 * function's own state (`add_rising_hinge(f.minimum())`) is the value
 	 * at the call.
 	 *
+	 * Floating coordinates need exact breakpoint encoding and recovery
+	 * (`position - offset + offset`) to preserve the heap ordering and exact
+	 * minimizers. Range fit alone does not guarantee this after rounding.
+	 * Empty sides do not accumulate offsets.
+	 *
 	 * @tparam Value The coordinate and value type (`int64`, `int128`,
 	 *         `double`); a breakpoint, an offset, a stored breakpoint (its
 	 *         position minus its side's offset: the translations since the
@@ -187,15 +194,92 @@ namespace atl {
 
 	private:
 		/** @brief The type intermediate distances, products and sums are formed in (see Overflow). */
-		using wide = detail::dp_wide_t<Value>;
+		using wide = atl::detail::dp_wide_t<Value>;
 
 		/** @brief A stored breakpoint: its position minus the side's offset. */
 		using entry = Value;
 
+		/** @brief Reusable storage with a logical size: clearing defers destruction until reuse or destruction. */
+		class breakpoint_storage {
+			std::vector<Value> values_; ///< Constructed slots, including inactive storage.
+			std::size_t size_ = 0;		///< Number of active slots.
+		public:
+			/** @brief Empty storage. */
+			constexpr breakpoint_storage() = default;
+			/** @brief Copy the stored slots and active size. */
+			constexpr breakpoint_storage(breakpoint_storage const &) = default;
+			/** @brief Copy the stored slots and active size. */
+			constexpr breakpoint_storage &operator=(breakpoint_storage const &) = default;
+
+			/** @brief Move storage, leaving the source empty. */
+			constexpr breakpoint_storage(breakpoint_storage &&other) noexcept
+				: values_(std::move(other.values_)), size_(std::exchange(other.size_, 0)) {}
+
+			/** @brief Move storage, leaving the source empty. */
+			constexpr breakpoint_storage &operator=(breakpoint_storage &&other) noexcept {
+				if (this != &other) {
+					values_ = std::move(other.values_);
+					size_ = std::exchange(other.size_, 0);
+				}
+				return *this;
+			}
+
+			/** @brief First active slot. */
+			constexpr auto begin() { return values_.begin(); }
+
+			/** @brief First active slot. */
+			constexpr auto begin() const { return values_.begin(); }
+
+			/** @brief Past the active slots. */
+			constexpr auto end() { return begin() + std::ptrdiff_t(size_); }
+
+			/** @brief Past the active slots. */
+			constexpr auto end() const { return begin() + std::ptrdiff_t(size_); }
+
+			/** @brief Number of active slots. */
+			constexpr std::size_t size() const { return size_; }
+
+			/** @brief Whether there are no active slots. */
+			constexpr bool empty() const { return size_ == 0; }
+
+			/** @brief Access an active slot. */
+			constexpr Value &operator[](std::size_t i) { return values_[i]; }
+
+			/** @brief Access an active slot. */
+			constexpr Value const &operator[](std::size_t i) const { return values_[i]; }
+
+			/** @brief First active slot. */
+			constexpr Value &front() { return values_.front(); }
+
+			/** @brief First active slot. */
+			constexpr Value const &front() const { return values_.front(); }
+
+			/** @brief Last active slot. */
+			constexpr Value &back() { return values_[size_ - 1]; }
+
+			/** @brief Reserve slots without changing the active size. */
+			constexpr void reserve(std::size_t n) { values_.reserve(n); }
+
+			/** @brief Empty the active range in O(1), retaining constructed slots. */
+			constexpr void clear() { size_ = 0; }
+
+			/** @brief Remove one active slot, retaining its storage. */
+			constexpr void pop_back() { --size_; }
+
+			/** @brief Append a value, reusing an inactive slot when available. */
+			constexpr void push_back(Value value) {
+				if (size_ == values_.size())
+					values_.push_back(std::move(value));
+				else
+					values_[size_] = std::move(value);
+				++size_;
+			}
+		};
+
 		/** @brief One side of the minimum: a heap of stored breakpoints and the lazy offset. */
 		struct side {
-			std::vector<entry> heap;
-			Value offset{};
+			breakpoint_storage heap; ///< Active breakpoints in heap order.
+			Value offset{};			 ///< Lazy translation of the active breakpoints.
 		};
 
 	public:
@@ -240,8 +324,8 @@ namespace atl {
 
 		/** @brief `f(x) := f(x - d)`: the graph moves `d` to the right. O(1). */
 		constexpr void translate(Value const &d) {
-			left_.offset = Value(left_.offset + d);
-			right_.offset = Value(right_.offset + d);
+			if (!left_.heap.empty()) left_.offset = Value(left_.offset + d);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + d);
 		}
 
 		/**
@@ -324,8 +408,8 @@ namespace atl {
 			atl_assert(!(hi < lo));
 			std::optional<Value> crossing;
 			if (!left_.heap.empty()) crossing = top_position(left_);
-			left_.offset = Value(left_.offset + lo);
-			right_.offset = Value(right_.offset + hi);
+			if (!left_.heap.empty()) left_.offset = Value(left_.offset + lo);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + hi);
 			return crossing;
 		}
 
@@ -363,7 +447,7 @@ namespace atl {
 				return std::nullopt;
 			}
 			if (slope == 0) {
-				right_.offset = Value(right_.offset + length);
+				if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 				return top_position(left_);
 			}
 			if (slope == total(right_)) {
@@ -381,13 +465,13 @@ namespace atl {
 			if (slope > 0) {
 				// the pieces up to slope `slope` stay; the offset moves the rest
 				Value const crossing = eat_near<false>(right_, slope);
-				right_.offset = Value(right_.offset + length);
+				if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 				for (Value const &position : moved_) push<false>(right_, position);
 				return crossing;
 			}
 			Value const crossing = eat_near<true>(left_, slope_type(-slope));
 			for (Value const &position : moved_) push<true>(left_, Value(position + length));
-			right_.offset = Value(right_.offset + length);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 			add_to_minimum(slope, wide(length));
 			return crossing;
 		}
@@ -418,7 +502,7 @@ namespace atl {
 				for (entry const &e : s->heap) {
 					Value const position = Value(e + s->offset);
 					if (!breakpoints.empty() && !(breakpoints.back().position < position)) {
-						atl_assert(slope_type{1} <= std::numeric_limits<slope_type>::max() - breakpoints.back().weight);
+						atl_assert(slope_type{1} <= (std::numeric_limits<slope_type>::max)() - breakpoints.back().weight);
 						breakpoints.back().weight = slope_type(breakpoints.back().weight + slope_type{1});
 					} else
 						breakpoints.push_back({position, slope_type{1}});
@@ -436,7 +520,7 @@ namespace atl {
 		 *         `Value`. Intermediates must fit the wide type.
 		 * @complexity O(n) for the left side's entries
 		 */
-		[[nodiscard]] constexpr detail::dp_wide_t<Value> constant_term() const {
+		[[nodiscard]] constexpr atl::detail::dp_wide_t<Value> constant_term() const {
 			wide result = wide(minimum_);
 			for (entry const &e : left_.heap)
 				result = wide(result + wide(Value(e + left_.offset)));
@@ -478,7 +562,7 @@ namespace atl {
 	private:
 		/** @brief Check the only possible cross-side combined weight, before extraction mutates either side. */
 		[[nodiscard]] constexpr bool combined_weights_fit() const {
-			if (total(left_) <= std::numeric_limits<slope_type>::max() - total(right_)) return true;
+			if (total(left_) <= (std::numeric_limits<slope_type>::max)() - total(right_)) return true;
 			if (left_.heap.empty() || right_.heap.empty()) return true;
 			Value const boundary = top_position(left_);
 			if (boundary < top_position(right_)) return true;
@@ -486,7 +570,7 @@ namespace atl {
 			for (side const *s : {&left_, &right_})
 				for (entry const &e : s->heap)
 					if (Value const at = Value(e + s->offset); !(at < boundary) && !(boundary < at)) {
-						if (slope_type{1} > std::numeric_limits<slope_type>::max() - combined) return false;
+						if (slope_type{1} > (std::numeric_limits<slope_type>::max)() - combined) return false;
 						combined = slope_type(combined + slope_type{1});
 					}
 			return true;
@@ -543,7 +627,7 @@ namespace atl {
 		 */
 		template<bool IsLeft>
 		static constexpr void replace_top(side &s, entry value) {
-			std::vector<entry> &heap = s.heap;
+			auto &heap = s.heap;
 			order<IsLeft> const comp;
 			std::size_t const n = heap.size();
 			std::size_t hole = 0;
@@ -573,7 +657,7 @@ namespace atl {
 		constexpr void add_unit_hinge(Value const a) { // by value: the caller's `a` may be the minimum
 			side &from = IsRising ? left_ : right_;
 			side &to = IsRising ? right_ : left_;
-			atl_assert(std::cmp_less(to.heap.size(), std::numeric_limits<slope_type>::max())
+			atl_assert(std::cmp_less(to.heap.size(), (std::numeric_limits<slope_type>::max)())
 					   && "hinge: the resulting side count must fit slope_type");
 			if (!from.heap.empty()) {
 				Value const top = Value(from.heap.front() + from.offset);
@@ -624,7 +708,7 @@ namespace atl {
 		 */
 		template<bool IsLeft>
 		static constexpr Value eat_far(side &s, slope_type amount) {
-			std::vector<entry> &heap = s.heap;
+			auto &heap = s.heap;
 			order<IsLeft> const is_farther_entry;
 			// a clip after a hinge or two eats one or two entries: the farthest
 			// is a leaf, so scan the leaves and remove it by one sift-up
@@ -659,6 +743,6 @@ namespace atl {
 		side left_, right_;
 		Value minimum_{};
 		/** @brief Scratch for the pieces @ref insert_segment moves. */
-		std::vector<Value> moved_;
+		breakpoint_storage moved_;
 	};
 }
