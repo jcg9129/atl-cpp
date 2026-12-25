@@ -120,19 +120,23 @@ namespace atl::geometry {
 	}
 
 	/** @brief The circle with segment `a b` as diameter — a `double` construction.
+	 * The radius covers both converted supports about the rounded center.
 	 * @note Not constexpr (uses runtime math or seeded random state).
 	 */
 	template<coordinate T>
 	[[nodiscard]] circle<float64> diametral_circle(point<T> const a, point<T> const b) {
 		point<float64> const center{(float64(a.x) + float64(b.x)) / 2,
 									(float64(a.y) + float64(b.y)) / 2};
-		return {center, distance(a, b) / 2};
+		return {center, (std::max)(atl::geometry::distance(center, atl::geometry::to_float64(a)),
+								   atl::geometry::distance(center, atl::geometry::to_float64(b)))};
 	}
 
 	/**
 	 * @brief The circle through three non-collinear points — a `double`
 	 *        construction (the true circumcenter is rational; certified
-	 *        against a rational test oracle).
+	 *        against a rational test oracle). The radius is computed from the
+	 *        relative center offset; absolute-center rounding can move supports
+	 *        outside it. Enclosing-circle construction expands it explicitly.
 	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
 	 *
 	 * @note Not constexpr (uses runtime math or seeded random state).
@@ -140,13 +144,14 @@ namespace atl::geometry {
 	template<coordinate T>
 	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
 		atl_assert(exact{}.orientation(a, b, c) != 0);
-		auto const u = detail::float64_difference(a, b), v = detail::float64_difference(a, c);
+		auto const u = atl::geometry::detail::float64_difference(a, b);
+		auto const v = atl::geometry::detail::float64_difference(a, c);
 		float64 const u2 = u.x * u.x + u.y * u.y, v2 = v.x * v.x + v.y * v.y;
 		float64 const d = 2 * (u.x * v.y - u.y * v.x);
-		// the center's offset from a; the radius is its length, taken before
-		// the offset is absorbed into a large absolute coordinate
+		// Compute the offset relative to a before rounding the absolute center.
 		float64 const ox = (v.y * u2 - u.y * v2) / d, oy = (u.x * v2 - v.x * u2) / d;
-		return {{float64(a.x) + ox, float64(a.y) + oy}, std::sqrt(ox * ox + oy * oy)};
+		point<float64> const center{float64(a.x) + ox, float64(a.y) + oy};
+		return {center, std::sqrt(ox * ox + oy * oy)};
 	}
 
 	/** @brief How a circle and a line relate. */

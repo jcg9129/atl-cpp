@@ -17,8 +17,8 @@ extensions produce a compile-time include diagnostic. The `_core` suffix
 matches the existing shared policy layers (`segment_core.hpp` and
 `angular_sort_core.hpp`).
 
-`minimum_enclosing_circle` predicates on constructed doubles and still needs
-the full umbrella for integer inputs too.
+`minimum_enclosing_circle` uses exact predicates on the input points converted
+to double and needs the full umbrella for integer inputs too.
 
 For rays, use `<atl/geometry/ray.hpp>` normally and
 `<atl/geometry/ray_core.hpp>` for the reduced shared implementation.
@@ -80,7 +80,7 @@ return the segment between their origins, a point, or nothing.
 | `static_vector<point<float64>, 2> tangent_points(circle<T> const c, point<T> const q, Policy const p = {})` | None inside, `q` on the boundary, two outside, left first; a point circle can give repeated touch points |
 | `static_vector<line<float64>, 4> common_tangents(circle<T> const a, circle<T> const b)` | Outer tangents then inner: 4/3/2/1/0 for disjoint/external touch/overlap/internal touch/nested; coincident gives empty |
 | `float64 intersection_area(circle<T> const c, R &&poly)` | Disk intersected with a simple polygon, either winding; reverse order also provided |
-| `circle<float64> minimum_enclosing_circle(R &&points)` | Best-effort enclosing disk of a nonempty set |
+| `circle<float64> minimum_enclosing_circle(R &&points)` | Enclosing disk of a nonempty set; rounded center and radius |
 
 Point-circle common tangents suppress duplicate sign choices: two distinct
 point circles give their single connecting line. An infinite tangent family
@@ -106,8 +106,15 @@ is represented by an empty result, so classify coincident circles first.
 ## Complexity
 
 Constant time and space except disk-polygon area, O(n) time/O(1) space, and
-minimum enclosing circle, expected O(n) with a random permutation, O(n^3)
-worst-case time and O(n) heap storage. Its three nested loops never recurse.
+minimum enclosing circle, expected O(n) for every input with a random
+permutation, O(n^3) worst-case time over permutations and O(n) heap storage.
+Its three nested loops never recurse. Exact support predicates preserve the
+randomized incremental invariant independently of rounded constructions:
+a prefix disk has at most three boundary witnesses, so a randomly last point
+violates it with probability at most 3/i (at most two/one in the constrained
+inner problems). Backwards analysis gives expected linear total work.
+Duplicates and cocircular points count as covered, including every support.
+A final coverage pass adds O(n) work.
 Ray queries use O(1) stack. Predicate and ray classification functions are
 `constexpr`; runtime constructions use square roots, trigonometry or seeded
 random state and are not `constexpr`.
@@ -139,9 +146,20 @@ within these bounds. Floating circle expressions are rounded even with
 `exact` (unlike adaptive-exact ray orientations); `fast` also rounds, and
 `approx{eps}` applies its dead zone in squared-distance or discriminant units.
 Constructed outputs require an application tolerance. The enclosing-circle
-coverage check allows `1e-12 * radius^2 + 1e-30` squared slack: very tiny
-clouds can return radius zero. `set_hash_seed` pins the shuffle; a seed does
-not promise identical permutations across standard libraries.
+coverage guarantee allows `1e-12 * radius^2 + 1e-30` squared slack for
+all input points after conversion to double. Rebuild decisions instead use
+exact diameter-dot and circumdisk-incircle predicates of the supports.
+Diametral circles, and circumcircles rebuilt inside the enclosing-circle
+algorithm, set their radius to the maximum distance from the rounded center
+to every converted support. Standalone `circumcircle` retains the radius
+from its relative center offset for accuracy at large absolute coordinates.
+The enclosing circle then expands its radius in one final scan to the maximum
+distance from its returned center to every converted input. This ensures coverage
+even when rounding the absolute center moves a nonsupport outside. The
+radius remains a rounded construction with no uniform relative accuracy
+bound near degeneracy; conversion of large integers can lose bits.
+`set_hash_seed` pins the shuffle; a seed does not promise identical permutations
+across standard libraries.
 
 ## Measured performance
 

@@ -674,7 +674,10 @@ TEST_CASE("circle precision tiers at their magnitude bounds", "[geometry]") {
 
 TEST_CASE("enclosing-circle absolute slack at tiny floating scales", "[geometry]") {
 	std::array const points{point{0.0, 0.0}, point{0x1p-200, 0.0}, point{0.0, 0x1p-200}};
-	REQUIRE(minimum_enclosing_circle(points).radius == 0.0);
+	auto const result = minimum_enclosing_circle(points);
+	REQUIRE(result.radius > 0);
+	for (auto const q : points)
+		REQUIRE(atl::geometry::distance(result.center, q) <= result.radius);
 }
 
 TEST_CASE("disk polygon area: tangent edges contribute sectors", "[geometry]") {
@@ -684,4 +687,88 @@ TEST_CASE("disk polygon area: tangent edges contribute sectors", "[geometry]") {
 	auto reversed = square;
 	std::ranges::reverse(reversed);
 	REQUIRE(std::abs(atl::geometry::intersection_area(disk, reversed) - std::numbers::pi) < 1e-12);
+}
+
+TEST_CASE("minimum_enclosing_circle: rounded centers cover supports without repeated rebuilds", "[geometry]") {
+	auto const check = [](auto const &points) {
+		auto const result = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) {
+			double const dx = double(q.x) - result.center.x;
+			double const dy = double(q.y) - result.center.y;
+			REQUIRE(dx * dx + dy * dy <= result.radius * result.radius * (1 + 1e-12) + 1e-30);
+		}
+	};
+	// The cubic regression cannot complete this case within the binary's
+	// generous external timeout, independent of fine timing measurements.
+	std::vector<point<double>> floating;
+	std::vector<pt> integral;
+	constexpr std::int64_t large = std::int64_t(1) << 52;
+	for (int i = 0; i < 20'000; ++i) {
+		floating.push_back({i % 2 == 0 ? 1000.0 : std::nextafter(1000.0, 2000.0), 0});
+		integral.push_back({large + i % 2, 0});
+	}
+	check(floating);
+	check(integral);
+	for (auto const &points : {std::vector<point<double>>{{1000, 1000}, {std::nextafter(1000.0, 2000.0), 1000}, {1000, std::nextafter(1000.0, 2000.0)}},
+							   std::vector<point<double>>{{0, 0}, {6, 0}, {0, 8}}}) {
+		auto const c = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) REQUIRE(atl::geometry::distance(c.center, q) <= c.radius);
+		check(points);
+	}
+}
+
+TEST_CASE("minimum_enclosing_circle: floating clouds match small independent candidate oracle", "[geometry]") {
+	std::mt19937_64 rng(592634);
+	for (int iteration = 0; iteration < 300; ++iteration) {
+		std::vector<point<double>> points;
+		std::size_t const n = 1 + std::size_t(rng() % 9);
+		for (std::size_t i = 0; i < n; ++i) {
+			double x = double(int(rng() % 41) - 20) / 8;
+			double y = double(int(rng() % 41) - 20) / 8;
+			if (iteration % 4 == 0) y = 2 * x;
+			if (iteration % 4 == 1) {
+				x = 1000 + x * 0x1p-42;
+				y = 1000 + y * 0x1p-42;
+			}
+			if (iteration % 4 == 2) {
+				constexpr std::array<point<double>, 8> ring{{{5, 0}, {3, 4}, {0, 5}, {-3, 4}, {-5, 0}, {-3, -4}, {0, -5}, {3, -4}}};
+				auto const q = ring[std::size_t(rng() % ring.size())];
+				x = q.x;
+				y = q.y;
+			}
+			points.push_back({x, y});
+		}
+		long double best = (std::numeric_limits<long double>::max)();
+		auto const consider = [&](long double const cx, long double const cy) {
+			long double radius = 0;
+			for (auto const q : points)
+				radius = (std::max)(radius, std::hypot(static_cast<long double>(q.x) - cx, static_cast<long double>(q.y) - cy));
+			best = (std::min)(best, radius);
+		};
+		for (std::size_t i = 0; i < n; ++i) {
+			consider(points[i].x, points[i].y);
+			for (std::size_t j = 0; j < i; ++j) {
+				long double const ax = points[i].x, ay = points[i].y;
+				long double const bx = static_cast<long double>(points[j].x) - ax;
+				long double const by = static_cast<long double>(points[j].y) - ay;
+				consider(ax + bx / 2, ay + by / 2);
+				for (std::size_t k = 0; k < j; ++k) {
+					long double const cx = static_cast<long double>(points[k].x) - ax;
+					long double const cy = static_cast<long double>(points[k].y) - ay;
+					long double const den = 2 * (bx * cy - by * cx);
+					if (den == 0) continue;
+					long double const b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+					consider(ax + (cy * b2 - by * c2) / den, ay + (bx * c2 - cx * b2) / den);
+				}
+			}
+		}
+		auto const got = atl::geometry::minimum_enclosing_circle(points);
+		for (auto const q : points) {
+			double const dx = q.x - got.center.x, dy = q.y - got.center.y;
+			REQUIRE(dx * dx + dy * dy <= got.radius * got.radius * (1 + 1e-12) + 1e-30);
+		}
+		// Near-duplicate absolute centers can round by one input ulp.
+		double const tolerance = iteration % 4 == 1 ? 2e-13 : 1e-10;
+		REQUIRE(std::abs(got.radius - double(best)) <= tolerance);
+	}
 }

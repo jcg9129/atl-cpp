@@ -2,6 +2,7 @@
 
 #include <atl/ds/static_vector.hpp>
 #include <atl/geometry/circle_core.hpp>
+#include <atl/geometry/detail/incircle_floating.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -17,9 +18,11 @@ namespace atl::geometry {
 	 *        Randomized incremental construction, expected O(n) with a
 	 *        deterministic seeded shuffle (`atl::set_hash_seed` pins it).
 	 *        The result is a `double` construction; containment in the
-	 *        nested loops uses squared-distance slack `1e-12 * radius^2 + 1e-30`.
-	 *        This is best effort: there is no uniform relative error bound for
-	 *        ill-conditioned inputs or scales near the absolute slack. No recursion.
+	 *        nested loops uses exact support predicates. The returned radius is
+	 *        expanded about the rounded center to cover every converted input
+	 *        within squared-distance slack `1e-12 * radius^2 + 1e-30`.
+	 *        Radius accuracy has no uniform relative error bound for
+	 *        ill-conditioned inputs. No recursion.
 	 * @pre Floating intermediates must remain finite and nonzero products normal.
 	 *      Integer inputs are converted to `double` first; differences may lose bits.
 	 * @pre `size(points) >= 1` (asserted).
@@ -35,41 +38,54 @@ namespace atl::geometry {
 		std::vector<point<float64>> pts;
 		pts.reserve(std::ranges::size(points));
 		for (auto const &q : std::ranges::subrange(first, std::ranges::end(points)))
-			pts.push_back(to_float64(q));
+			pts.push_back(atl::geometry::to_float64(q));
 		std::mt19937_64 rng(atl::detail::hash_seed() ^ 0x0c1cc1e5eedULL);
 		std::ranges::shuffle(pts, rng);
 
-		auto const covers = [](circle<float64> const &c, point<float64> const q) {
-			float64 const dx = q.x - c.center.x, dy = q.y - c.center.y;
-			return dx * dx + dy * dy <= c.radius * c.radius * (1 + 1e-12) + 1e-30;
+		// Rebuild decisions use the exact disk defined by its supports, never
+		// its rounded center/radius. Thus a support is always covered and the
+		// usual backwards analysis applies to every input: at most three
+		// boundary witnesses, violation probability <= 3/i, expected O(n).
+		std::array<point<float64>, 3> support{pts[0], pts[0], pts[0]};
+		unsigned support_count = 1;
+		auto const covers = [&](point<float64> const q) {
+			if (support_count == 1) return q == support[0];
+			if (support_count == 2)
+				return atl::geometry::detail::dot_sign(q, support[0], q, support[1]) <= 0;
+			return atl::geometry::detail::adaptive_incircle(support[0], support[1], support[2], q)
+					 * atl::geometry::orientation(support[0], support[1], support[2])
+				>= 0;
 		};
 		circle<float64> best{pts[0], 0};
 		for (std::size_t i = 1; i < pts.size(); ++i) {
-			if (covers(best, pts[i])) continue;
+			if (covers(pts[i])) continue;
+			support = {pts[i], pts[i], pts[i]};
+			support_count = 1;
 			best = {pts[i], 0};
 			for (std::size_t j = 0; j < i; ++j) {
-				if (covers(best, pts[j])) continue;
-				best = diametral_circle(pts[i], pts[j]);
+				if (covers(pts[j])) continue;
+				support = {pts[i], pts[j], pts[j]};
+				support_count = 2;
+				best = atl::geometry::diametral_circle(pts[i], pts[j]);
 				for (std::size_t k = 0; k < j; ++k) {
-					if (covers(best, pts[k])) continue;
-					if (exact{}.orientation(pts[i], pts[j], pts[k]) == 0) {
-						// exactly collinear boundary triple (possible only at
-						// the slack boundary): the farthest pair's diametral
-						// circle covers the third
-						auto const dij = squared_distance(pts[i], pts[j]);
-						auto const dik = squared_distance(pts[i], pts[k]);
-						auto const djk = squared_distance(pts[j], pts[k]);
-						if (dij >= dik && dij >= djk)
-							best = diametral_circle(pts[i], pts[j]);
-						else if (dik >= djk)
-							best = diametral_circle(pts[i], pts[k]);
-						else
-							best = diametral_circle(pts[j], pts[k]);
-					} else
-						best = circumcircle(pts[i], pts[j], pts[k]);
+					if (covers(pts[k])) continue;
+					// With exact containment a violating third point cannot be
+					// collinear: the two fixed boundary points are extremes.
+					atl_assert(atl::geometry::orientation(pts[i], pts[j], pts[k]) != 0);
+					support = {pts[i], pts[j], pts[k]};
+					support_count = 3;
+					best = atl::geometry::circumcircle(pts[i], pts[j], pts[k]);
+					best.radius = (std::max)({atl::geometry::distance(best.center, pts[i]),
+											  atl::geometry::distance(best.center, pts[j]),
+											  atl::geometry::distance(best.center, pts[k])});
 				}
 			}
 		}
+		// Rounding the center can also move nonsupport points outside. One
+		// final linear pass certifies coverage using the same distance as the
+		// support constructions, without feeding rounding back into rebuilds.
+		for (auto const q : pts)
+			best.radius = (std::max)(best.radius, atl::geometry::distance(best.center, q));
 		return best;
 	}
 }
