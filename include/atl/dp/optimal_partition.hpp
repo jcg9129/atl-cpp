@@ -75,9 +75,9 @@ namespace atl {
 				knuth_window const window(k, i, below, below_top, upper);
 				evaluations += window.hi - window.lo + 1;
 				uint32 best = window.lo;
-				auto best_value = atl::detail::add_dp_totals<total>(previous[best], atl::detail::invoke_dp_cost(cost, best, i));
+				auto best_value = atl::detail::add_dp_cost<total>(previous[best], cost, best, i);
 				for (uint32 j = window.lo + 1; j <= window.hi; ++j) {
-					auto v = atl::detail::add_dp_totals<total>(previous[j], atl::detail::invoke_dp_cost(cost, j, i));
+					auto v = atl::detail::add_dp_cost<total>(previous[j], cost, j, i);
 					if (better(v, best_value)) {
 						best_value = std::move(v);
 						best = j;
@@ -103,7 +103,7 @@ namespace atl {
 			using value_type = cost_value_t<Cost>;
 			using total = dp_total_t<value_type, Compare>;
 			total_order<value_type, Compare> const better{comp};
-			auto layer = [&](uint32 i, uint32 j) -> total { return atl::detail::add_dp_totals<total>(previous[j], atl::detail::invoke_dp_cost(cost, j, i)); };
+			auto layer = [&](uint32 i, uint32 j) -> total { return atl::detail::add_dp_cost<total>(previous[j], cost, j, i); };
 			auto store = [current, argmin](uint32 i, uint32 j, total &&value) {
 				current[i] = value_type(std::move(value));
 				argmin[i] = j;
@@ -306,7 +306,7 @@ namespace atl {
 		if (segments == 0) return best;
 		uint32 const last = uint32(n);
 		std::vector<value_type> previous(n + 1), current(n + 1);
-		for (uint32 i = 1; i <= last; ++i) previous[i] = atl::detail::invoke_dp_cost(cost, 0, i);
+		for (uint32 i = 1; i <= last; ++i) atl::detail::assign_dp_cost(previous[i], cost, 0, i);
 		best.push_back(previous[last]);
 		// two rolling argmin rows: layer k writes the one layer k - 1 did not
 		std::vector<uint32> argmins(2 * (n + 1));
@@ -372,7 +372,7 @@ namespace atl {
 		std::size_t const window = n - segments + 1;
 		atl_assert(segments - 1 <= ((std::numeric_limits<std::size_t>::max)() - segments) / window);
 		std::vector<uint32> choice((segments - 1) * window + segments);
-		for (uint32 i = 1; i <= last - (count - 1); ++i) previous[i] = atl::detail::invoke_dp_cost(cost, 0, i);
+		for (uint32 i = 1; i <= last - (count - 1); ++i) atl::detail::assign_dp_cost(previous[i], cost, 0, i);
 		auto argmin_row = [&choice, window](uint32 k) { return choice.data() + (k - 2) * window; };
 		auto after_layer = [](std::vector<value_type> const &) {};
 		atl::detail::partition_layers(last, count, false, cost, comp, previous, current, argmin_row, after_layer,

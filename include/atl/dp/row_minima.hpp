@@ -183,7 +183,7 @@ namespace atl {
 							--top;
 						}
 						if (top < count) {
-							stack_values_[top] = atl::detail::invoke_dp_cost(eval_, first + uint32(top) * step, c);
+							atl::detail::assign_dp_cost(stack_values_[top], eval_, first + uint32(top) * step, c);
 							columns_.push_back(c);
 						}
 					}

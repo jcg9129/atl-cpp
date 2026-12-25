@@ -122,7 +122,7 @@ namespace atl {
 		r.decision.assign(n + 1, 0);
 		if (n == 0) return r;
 		atl::detail::total_order<value_type, Compare> const better{comp};
-		auto const at = [&](uint32 j, uint32 i) -> total { return atl::detail::add_dp_totals<total>(r.value[j], atl::detail::invoke_dp_cost(cost, j, i)); };
+		auto const at = [&](uint32 j, uint32 i) -> total { return atl::detail::add_dp_cost<total>(r.value[j], cost, j, i); };
 		uint32 const last = uint32(n);
 		// the queue: candidate[k] owns boundaries [start[k], start[k + 1])
 		std::vector<uint32> candidate(n + 1), start(n + 1);

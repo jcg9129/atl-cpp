@@ -481,8 +481,15 @@ needed for the search. Floating values also retain `items (items + 1) / 2`
 for other values it costs O(sum of the tree's segment lengths): O(n log n)
 for a balanced tree, O(n²) at worst, with an explicit stack.
 
-Asserted: `items < 2^32 - 2`; the table's size fits `std::size_t` (binds on
-32-bit targets, from about `n = 65000`); `value(l, r)` needs `l < r <= items`.
+Asserted: `items < 2^32 - 2`; the triangular entry count
+`items * (items + 1) / 2`, calculated in `uint64` before conversion, fits
+`std::size_t`. On a 32-bit target this arithmetic check allows at most
+92,681 items (4,294,930,221 entries); 92,682 items need 4,295,022,903 entries
+and exceed the limit. `vector::max_size()` and available memory can limit
+allocation substantially earlier. With assertions disabled, invalid dimensions
+can still truncate the allocation count on a 32-bit target: the widened
+calculation prevents intermediate overflow for valid dimensions, but does not
+provide unconditional runtime validation. `value(l, r)` needs `l < r <= items`.
 Documented only: for `a <= b < c <= d`, the quadrangle inequality and
 monotonicity on inclusion, `cost(b, c)` no worse than `cost(a, d)` (with the
 unqueried single-item costs chosen to fit). A cost that breaks them is not
@@ -618,8 +625,9 @@ Yao, 1980, "Efficient dynamic programming using quadrangle inequalities".
 Under both conditions the leftmost best split is monotone, `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]` (Knuth, 1971; Yao, 1980), and the windows
 telescope to O(n) over intervals of each fixed length, including one per
 inclusive window, hence O(n²) over the complete triangular table. Rows are filled from `l = items - 1` down
-with `r` increasing, so only the split rows of `l` and `l + 1` are kept
-(`opt[l][l+1] = l` makes the `r = l + 2` window the single split `l + 1`),
+with `r` increasing, so search working storage keeps only the split rows of
+`l` and `l + 1`; floating results additionally retain every winning split
+for reconstruction (`opt[l][l+1] = l` makes the `r = l + 2` window the single split `l + 1`),
 and the window is never empty by construction (`opt[l][r-1] <= opt[l+1][r-1] <= opt[l+1][r]`). The table is stored row by row,
 `[l, r)` at `l (2 items - l + 1) / 2 + (r - l - 1)`.
 `optimal_merge_order` walks the tree in preorder from `[0, items)` with an

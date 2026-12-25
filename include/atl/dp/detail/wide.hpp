@@ -96,19 +96,27 @@ namespace atl::detail {
 
 	/** @brief Whether `Compare` is the numeric less order on `Value`. */
 	template<typename Compare, typename Value>
-	inline constexpr bool is_numeric_less_v = std::same_as<Compare, std::ranges::less>;
+	inline constexpr bool is_numeric_less_impl_v = std::same_as<Compare, std::ranges::less>;
 
 	template<typename To, typename Value>
-	inline constexpr bool is_numeric_less_v<std::less<To>, Value> = std::same_as<To, void>
-																 || std::same_as<To, Value> || contains_numeric_range_v<To, Value>;
+	inline constexpr bool is_numeric_less_impl_v<std::less<To>, Value> = std::same_as<To, void>
+																	  || std::same_as<To, Value> || contains_numeric_range_v<To, Value>;
+
+	/** @brief Classify a comparator independently of its cv-qualifiers and reference category. */
+	template<typename Compare, typename Value>
+	inline constexpr bool is_numeric_less_v = is_numeric_less_impl_v<std::remove_cvref_t<Compare>, Value>;
 
 	/** @brief Whether `Compare` is the numeric greater order on `Value`. */
 	template<typename Compare, typename Value>
-	inline constexpr bool is_numeric_greater_v = std::same_as<Compare, std::ranges::greater>;
+	inline constexpr bool is_numeric_greater_impl_v = std::same_as<Compare, std::ranges::greater>;
 
 	template<typename To, typename Value>
-	inline constexpr bool is_numeric_greater_v<std::greater<To>, Value> = std::same_as<To, void>
-																	   || std::same_as<To, Value> || contains_numeric_range_v<To, Value>;
+	inline constexpr bool is_numeric_greater_impl_v<std::greater<To>, Value> = std::same_as<To, void>
+																			|| std::same_as<To, Value> || contains_numeric_range_v<To, Value>;
+
+	/** @brief Classify a comparator independently of its cv-qualifiers and reference category. */
+	template<typename Compare, typename Value>
+	inline constexpr bool is_numeric_greater_v = is_numeric_greater_impl_v<std::remove_cvref_t<Compare>, Value>;
 
 	/**
 	 * @brief The type the solvers form and compare candidate totals of a
@@ -158,6 +166,35 @@ namespace atl::detail {
 		} else {
 			Total const left(a), right(b);
 			return Total(left + right);
+		}
+	}
+
+	/**
+	 * @brief Materialize a transition directly as a const total prvalue while
+	 *        its index arguments are alive. Const prevents selection of
+	 *        mutable rvalue arithmetic; a by-value operand still benefits
+	 *        from guaranteed copy elision.
+	 */
+	template<typename Total, typename Cost>
+	[[nodiscard]] constexpr Total const invoke_dp_total(Cost &cost, uint32 row, uint32 column) {
+		return Total(std::invoke(cost, uint32(row), uint32(column)));
+	}
+
+	/**
+	 * @brief Add a borrowed DP state and an owned transition, preserving
+	 *        elision into a by-value right operand. If arithmetic rejects
+	 *        const rvalues, use its required const-lvalue interface instead.
+	 */
+	template<typename Total, typename A, typename Cost>
+	[[nodiscard]] constexpr Total add_dp_cost(A const &a, Cost &cost, uint32 row, uint32 column) {
+		if constexpr (!std::same_as<A, Total>) {
+			Total const left(a);
+			return atl::detail::add_dp_cost<Total>(left, cost, row, column);
+		} else if constexpr (requires { Total(a + atl::detail::invoke_dp_total<Total>(cost, row, column)); }) {
+			return Total(a + atl::detail::invoke_dp_total<Total>(cost, row, column));
+		} else {
+			Total const right(atl::detail::invoke_dp_total<Total>(cost, row, column));
+			return Total(a + right);
 		}
 	}
 

@@ -206,10 +206,19 @@ namespace atl {
 		public:
 			/** @brief Empty storage. */
 			constexpr breakpoint_storage() = default;
-			/** @brief Copy the stored slots and active size. */
-			constexpr breakpoint_storage(breakpoint_storage const &) = default;
-			/** @brief Copy the stored slots and active size. */
-			constexpr breakpoint_storage &operator=(breakpoint_storage const &) = default;
+
+			/** @brief Copy only active breakpoints, omitting inactive historical slots. */
+			constexpr breakpoint_storage(breakpoint_storage const &other)
+				: values_(other.begin(), other.end()), size_(other.size_) {}
+
+			/** @brief Assign only active breakpoints, reusing destination capacity. */
+			constexpr breakpoint_storage &operator=(breakpoint_storage const &other) {
+				if (this != &other) {
+					values_.assign(other.begin(), other.end());
+					size_ = other.size_;
+				}
+				return *this;
+			}
 
 			/** @brief Move storage, leaving the source empty. */
 			constexpr breakpoint_storage(breakpoint_storage &&other) noexcept
@@ -308,10 +317,19 @@ namespace atl {
 		/** @brief The zero function. */
 		constexpr convex_piecewise_linear() = default;
 
-		/** @brief Copy the function and its breakpoint storage. */
-		constexpr convex_piecewise_linear(convex_piecewise_linear const &) = default;
-		/** @brief Copy the function and its breakpoint storage. */
-		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear const &) = default;
+		/** @brief Copy the function's active breakpoints and minimum, leaving insertion scratch empty. */
+		constexpr convex_piecewise_linear(convex_piecewise_linear const &other)
+			: left_(other.left_), right_(other.right_), minimum_(other.minimum_) {}
+
+		/** @brief Assign the function's active breakpoints and minimum, retaining destination scratch. */
+		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear const &other) {
+			if (this != &other) {
+				left_ = other.left_;
+				right_ = other.right_;
+				minimum_ = other.minimum_;
+			}
+			return *this;
+		}
 
 		/** @brief Move the function, leaving the source as the zero function with empty sides. */
 		constexpr convex_piecewise_linear(convex_piecewise_linear &&other) noexcept(std::is_nothrow_move_constructible_v<side>)

@@ -184,7 +184,7 @@ namespace atl {
 						}
 					}
 					lower[r] = best;
-					table[row + (r - l - 1)] = value_type(atl::detail::add_dp_totals<total>(best_value, atl::detail::invoke_dp_cost(cost, l, r)));
+					table[row + (r - l - 1)] = value_type(atl::detail::add_dp_cost<total>(best_value, cost, l, r));
 				}
 			}
 			std::swap(upper, lower);

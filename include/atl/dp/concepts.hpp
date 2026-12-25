@@ -64,5 +64,11 @@ namespace atl {
 		constexpr cost_value_t<Cost> invoke_dp_cost(Cost &cost, uint32 row, uint32 column) {
 			return std::invoke(cost, uint32(row), uint32(column));
 		}
+
+		/** @brief Assign an invocation result before its index temporaries expire, reusing destination storage. */
+		template<typename Value, typename Cost>
+		constexpr void assign_dp_cost(Value &destination, Cost &cost, uint32 row, uint32 column) {
+			destination = std::invoke(cost, uint32(row), uint32(column));
+		}
 	}
 }
