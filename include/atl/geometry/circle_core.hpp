@@ -30,7 +30,8 @@ namespace atl::geometry {
 	/**
 	 * @defgroup circle_geometry Circle geometry
 	 * @brief Integral circle predicates are exact within their asserted bounds;
-	 * floating circle predicates evaluate rounded expressions, even with `exact`.
+	 * floating circle predicates generally evaluate rounded expressions, even with `exact`.
+	 * Disk-polygon area instead uses exact floating clipping decisions.
 	 * Intersection and tangent constructions have no uniform error bound near
 	 * tangency or collinearity.
 	 * @pre Floating inputs are finite, nonzero products normal, and sums finite.
@@ -691,47 +692,91 @@ namespace atl::geometry {
 	}
 
 	namespace detail {
+		/** @brief Exact clipping decisions and rounded points in the disk's local frame. */
+		struct disk_edge_frame {
+			point<float64> a{}, b{};		 ///< Endpoints relative to the center, rounded after subtraction.
+			point<float64> enter{}, leave{}; ///< Clipped endpoints, constructed about the perpendicular foot.
+			float64 determinant{}, dot{};	 ///< Exact endpoint cross and dot products, rounded once.
+			bool inside_a{}, inside_b{};	 ///< Exact closed-disk endpoint classifications.
+			bool clipped{};					 ///< Whether crossing endpoints are needed to clip the edge.
+		};
+
+		/** @brief Optional disk-edge kernel; circle.hpp installs the floating implementation. */
+		template<coordinate T>
+		struct disk_edge_construction {
+			static_assert(sizeof(T) == 0, "Include <atl/geometry/circle.hpp> before using floating intersection_area");
+		};
+
+		/** @brief Integral disk clipping with exact quadratic and quartic expressions. */
+		template<coordinate T>
+			requires std::signed_integral<T>
+		struct disk_edge_construction<T> {
+			/**
+			 * @brief Classify the chord exactly and construct crossings without subtracting large positions.
+			 * @pre For int64, all coordinate magnitudes and radius are below 2^62 (asserted).
+			 * Differences are below 2^63; dot products, lifts and determinants below 2^127
+			 * fit int128. Quartic terms are below 2^254, their difference fits int256;
+			 * perpendicular-foot numerators are below 2^190. Smaller integers need no bound.
+			 */
+			[[nodiscard]] static disk_edge_frame make(circle<T> const c, point<T> const from, point<T> const to) {
+				atl::geometry::detail::check_radius(c.radius);
+				atl::geometry::detail::check_difference_bounds(c.center, from, to);
+				using D = product_t<T>;
+				using W = atl::int128;
+				using Wide = atl::detail::int256;
+				W const ax = W(D(from.x) - D(c.center.x)), ay = W(D(from.y) - D(c.center.y));
+				W const bx = W(D(to.x) - D(c.center.x)), by = W(D(to.y) - D(c.center.y));
+				W const dx = W(D(to.x) - D(from.x)), dy = W(D(to.y) - D(from.y));
+				W const length2 = dx * dx + dy * dy, radius2 = W(c.radius) * W(c.radius);
+				// cross(a,b) = cross(a,d), without a rounded subtraction.
+				W const determinant = ax * by - ay * bx, dot = ax * bx + ay * by;
+				W const start_dot = ax * dx + ay * dy, end_dot = bx * dx + by * dy;
+				W const start_gap = ax * ax + ay * ay - radius2, end_gap = bx * bx + by * by - radius2;
+				auto const rounded = [](W const value) {
+					return atl::geometry::detail::circumcircle_round_int256(Wide::product(value, 1));
+				};
+				disk_edge_frame out{{rounded(ax), rounded(ay)}, {rounded(bx), rounded(by)}, {}, {}, rounded(determinant), rounded(dot), start_gap <= 0, end_gap <= 0, false};
+				if (length2 == 0) return out;
+				if (out.inside_a && out.inside_b) return out;
+				Wide const discriminant = Wide::product(radius2, length2) - Wide::product(determinant, determinant);
+				// With positive discriminant the interior interval is (-sqrt(D),sqrt(D))
+				// in dot-product coordinates. An outside start must precede the foot;
+				// an outside end must follow it. Gaps include boundary endpoints exactly.
+				if (discriminant.sign() <= 0 || (start_gap >= 0 && start_dot >= 0) || (end_gap >= 0 && end_dot <= 0))
+					return out;
+				float64 const denominator = rounded(length2);
+				point<float64> const foot{
+					atl::geometry::detail::circumcircle_round_int256(Wide::product(determinant, dy)) / denominator,
+					-atl::geometry::detail::circumcircle_round_int256(Wide::product(determinant, dx)) / denominator};
+				float64 const half = std::sqrt(atl::geometry::detail::circumcircle_round_int256(discriminant)) / denominator;
+				point<float64> const offset{half * rounded(dx), half * rounded(dy)};
+				out.enter = out.inside_a ? out.a : point<float64>{foot.x - offset.x, foot.y - offset.y};
+				out.leave = out.inside_b ? out.b : point<float64>{foot.x + offset.x, foot.y + offset.y};
+				out.clipped = true;
+				return out;
+			}
+		};
+
 		/**
-		 * @brief Signed area of the intersection of triangle (origin, a, b) with
-		 * the disk of radius @p r about the origin: split the chord a-b at
-		 * its circle crossings; pieces whose midpoint is inside contribute
-		 * plain triangles, pieces outside contribute circular SECTORS
-		 * (half r^2 times the signed subtended angle — always below pi,
-		 * since a triangle's apex angle is).
+		 * @brief Signed disk-triangle area using exact clipping and local crossing constructions.
+		 * Unsplit endpoint cross/dot products are rounded from exact values. Partial
+		 * sectors use the exact orientation to preserve the angle's branch at pi.
 		 */
-		inline float64 disk_triangle_area(point<float64> const a, point<float64> const b,
-										  float64 const r) {
-			auto const inside = [&](point<float64> const p) {
-				return p.x * p.x + p.y * p.y < r * r;
-			};
+		template<coordinate T>
+		[[nodiscard]] float64 disk_triangle_area(circle<T> const c, point<T> const a, point<T> const b) {
+			auto const edge = atl::geometry::detail::disk_edge_construction<T>::make(c, a, b);
+			if (edge.determinant == 0) return 0;
+			if (edge.inside_a && edge.inside_b) return edge.determinant / 2;
+			float64 const radius2 = float64(c.radius) * float64(c.radius);
+			if (!edge.clipped) return radius2 * std::atan2(edge.determinant, edge.dot) / 2;
 			auto const sector = [&](point<float64> const u, point<float64> const v) {
-				return r * r * std::atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y)
-					 / 2;
+				float64 const determinant = u.x * v.y - u.y * v.x;
+				float64 const dot = u.x * v.x + u.y * v.y;
+				return radius2 * std::copysign(std::atan2(std::abs(determinant), dot), edge.determinant) / 2;
 			};
-			point<float64> const d{b.x - a.x, b.y - a.y};
-			float64 const qa = d.x * d.x + d.y * d.y;
-			float64 const qb = a.x * d.x + a.y * d.y; // halved linear term
-			float64 const qc = a.x * a.x + a.y * a.y - r * r;
-			float64 ts[2]{};
-			int crossings = 0;
-			if (float64 const disc = qb * qb - qa * qc; disc > 0 && qa > 0) {
-				float64 const sq = std::sqrt(disc);
-				for (float64 const t : {(-qb - sq) / qa, (-qb + sq) / qa})
-					if (t > 0 && t < 1) ts[crossings++] = t;
-			}
-			float64 total = 0, t_prev = 0;
-			point<float64> prev = a;
-			for (int k = 0; k <= crossings; ++k) {
-				float64 const t = k < crossings ? ts[k] : 1;
-				point<float64> const cur =
-					k < crossings ? point<float64>{a.x + t * d.x, a.y + t * d.y} : b;
-				float64 const tm = (t_prev + t) / 2;
-				point<float64> const mid{a.x + tm * d.x, a.y + tm * d.y};
-				total += inside(mid) ? (prev.x * cur.y - prev.y * cur.x) / 2
-									 : sector(prev, cur);
-				prev = cur;
-				t_prev = t;
-			}
+			float64 total = (edge.enter.x * edge.leave.y - edge.enter.y * edge.leave.x) / 2;
+			if (!edge.inside_a) total += sector(edge.a, edge.enter);
+			if (!edge.inside_b) total += sector(edge.leave, edge.b);
 			return total;
 		}
 	}
@@ -741,9 +786,20 @@ namespace atl::geometry {
 	 *        either winding — a rounded `float64` construction: the
 	 *        polygon's signed triangle fan about the circle's center, each
 	 *        triangle clipped against the disk into straight and sector
-	 *        pieces.
+	 *        pieces. Crossing and endpoint decisions are exact: widened integers
+	 *        for integral T, exact expansions installed by circle.hpp for floating T.
+	 *        Crossings are constructed about the perpendicular foot from exact
+	 *        numerators, avoiding cancellation from large edge coordinates.
+	 *        Fan pieces are summed with compensation.
+	 *        Binary64 arithmetic and transcendental functions still round the area;
+	 *        absolute error is on the scale of n * epsilon * radius^2 (with usual
+	 *        libm rounding). There is no uniform relative bound for tiny overlap
+	 *        areas because signed pieces can cancel. Exactly representable common
+	 *        translations do not introduce error proportional to the center's magnitude.
 	 * @pre A simple polygon (documented only); `radius >= 0` (asserted). Fewer than 3
-	 *      vertices or a zero radius give 0.
+	 *      vertices or a zero radius give 0. For int64, every coordinate magnitude
+	 *      and radius is below 2^62 (asserted); smaller integral T has no extra bound.
+	 *      Floating expansion products must be normal unless zero, and sums finite.
 	 * @complexity O(n)
 	 *
 	 * @note Not constexpr (uses runtime math or seeded random state).
@@ -751,16 +807,20 @@ namespace atl::geometry {
 	template<coordinate T, vertex_range R>
 		requires std::same_as<vertex_coordinate_t<R>, T>
 	[[nodiscard]] float64 intersection_area(circle<T> const c, R &&poly) {
-		detail::check_radius(c.radius);
+		atl::geometry::detail::check_radius(c.radius);
+		atl::geometry::detail::check_difference_bounds(c.center);
 		auto const n = std::ranges::size(poly);
 		if (n < 3 || c.radius == T(0)) return 0;
 		auto const first = std::ranges::begin(poly);
-		auto const rel = [&](point<T> const p) { return detail::float64_difference(c.center, p); };
-		float64 sum = 0;
-		for (std::size_t i = 0; i < n; ++i)
-			sum += detail::disk_triangle_area(rel(first[i]), rel(first[(i + 1) % n]),
-											  float64(c.radius));
-		return std::abs(sum);
+		float64 sum = 0, correction = 0;
+		for (std::size_t i = 0; i < n; ++i) {
+			float64 const piece = atl::geometry::detail::disk_triangle_area(c, first[i], first[(i + 1) % n]);
+			float64 const next = sum + piece;
+			// Neumaier summation preserves small fan pieces when sectors cancel.
+			correction += std::abs(sum) >= std::abs(piece) ? (sum - next) + piece : (piece - next) + sum;
+			sum = next;
+		}
+		return std::abs(sum + correction);
 	}
 
 	/** @brief Symmetric polygon-disk intersection area; same simple-polygon precondition.
@@ -769,7 +829,7 @@ namespace atl::geometry {
 	template<coordinate T, vertex_range R>
 		requires std::same_as<vertex_coordinate_t<R>, T>
 	[[nodiscard]] float64 intersection_area(R &&poly, circle<T> const c) {
-		return intersection_area(c, std::forward<R>(poly));
+		return atl::geometry::intersection_area(c, std::forward<R>(poly));
 	}
 
 	/** @} */

@@ -92,6 +92,11 @@ def main():
                   'int main() { '
                   '(void)atl::geometry::circumcircle(atl::geometry::point{0.,0.}, '
                   'atl::geometry::point{6.,0.}, atl::geometry::point{0.,8.}); }'))
+    cases.append(('atl/geometry/circle_core.hpp', 'atl/geometry/circle.hpp',
+                  '#include <array>\nint main() { '
+                  'std::array points{atl::geometry::point{0.,0.}, '
+                  'atl::geometry::point{6.,0.}, atl::geometry::point{0.,8.}}; '
+                  '(void)atl::geometry::intersection_area(atl::geometry::circle<double>{{0.,0.},2.}, points); }'))
     with tempfile.TemporaryDirectory(dir=args.build_dir) as directory:
         scratch = Path(directory)
         env = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
@@ -176,6 +181,41 @@ def main():
             if result.returncode != 0:
                 parser.exit(1, f'Integral circumcircle includes {headers} failed:\n{result.stdout}{result.stderr}')
             subprocess.run([str(executable)], check=True, timeout=60, cwd=scratch, env=env)
+        # Disk area also keeps its floating expansion hook out of the core,
+        # even if a different umbrella has already installed exact predicates.
+        area_body = ('#include <array>\nint main() { '
+                     'auto check = []<typename T>() { '
+                     'using P=atl::geometry::point<T>; '
+                     'std::array points{P{-1073741824,-1}, P{1073741824,-1}, '
+                     'P{1073741824,1}, P{-1073741824,1}}; '
+                     'double area=atl::geometry::intersection_area(atl::geometry::circle<T>{{0,0},2},points); '
+                     'return std::abs(area-(2*std::sqrt(3.)+8*std::asin(.5))) < 1e-12; }; '
+                     'return check.operator()<SCALAR>() ? 0 : 1; }')
+        for scalar in ('atl::int32', 'atl::int64', 'double'):
+            orders = ((core,), (core, extension), (extension, core), (extension,))
+            if scalar == 'double':
+                orders += ((core, 'atl/geometry/predicates_floating.hpp'),)
+            for index, headers in enumerate(orders):
+                succeeds = scalar != 'double' or extension in headers
+                source = scratch / f'disk-area-{index}.cpp'
+                source.write_text(''.join(f'#include <{header}>\n' for header in headers) +
+                                  area_body.replace('SCALAR', scalar))
+                executable = scratch / 'disk-area.exe'
+                if args.compiler_id == 'MSVC':
+                    options = ['/nologo', '/std:c++latest', '/I' + str(ROOT / 'include')]
+                    options += [f'/Fe:{executable}', f'/Fo:{scratch}/'] if succeeds else ['/Zs']
+                else:
+                    options = ['-std=c++23', '-I' + str(ROOT / 'include')]
+                    options += ['-o', str(executable)] if succeeds else ['-fsyntax-only']
+                result = subprocess.run([args.compiler, *options, str(source)], cwd=scratch, env=env,
+                                        capture_output=True, text=True, timeout=60)
+                output = result.stdout + result.stderr
+                if succeeds:
+                    if result.returncode != 0:
+                        parser.exit(1, f'Disk area {scalar} includes {headers} failed:\n{output}')
+                    subprocess.run([str(executable)], check=True, timeout=60, cwd=scratch, env=env)
+                elif result.returncode == 0 or f'Include <{extension}>' not in output:
+                    parser.exit(1, f'Disk area core did not give its include diagnostic:\n{output}')
         core = 'atl/nt/series_composition_ntt_core.hpp'
         extension = 'atl/nt/series_composition_ntt.hpp'
         for modulus in (7, 65537):
@@ -212,10 +252,10 @@ def main():
                     subprocess.run([str(executable)], check=True, timeout=60, cwd=scratch, env=env)
                 elif result.returncode == 0 or f'Include <{extension}>' not in output:
                     parser.exit(1, f'Composition inverse core did not give its include diagnostic:\n{output}')
-    print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
+    print(f'Header hooks: {len(cases) + 4} core failures, {len(cases)} extension successes, '
           f'{2 * len(kernel_cases) + 2} kernel/location core failures, {4 * len(kernel_cases)} kernel/location successes '
           '(integral-only, both include orders and full-only), '
-          '4 integral circumcircle executions and 6 composition inverse executions '
+          '4 integral circumcircle, 11 disk area and 6 composition inverse executions '
           '(both include orders and full-only) verified.')
 
 

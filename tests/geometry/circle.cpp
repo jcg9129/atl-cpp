@@ -12,6 +12,7 @@ namespace {
 
 #include <atl/geometry/angular_sort.hpp>
 #include <atl/geometry/circle.hpp>
+#include <atl/geometry/convex_hull.hpp>
 #include <atl/geometry/line.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon.hpp>
@@ -116,6 +117,77 @@ namespace {
 			REQUIRE(got.radius >= radius);
 			REQUIRE(got.radius - radius <= 8 * std::numeric_limits<double>::epsilon() * got.radius);
 		} while (std::next_permutation(order.begin(), order.end()));
+	}
+
+	/**
+	 * @brief Independent area oracle: integrate polygon vertical slices clipped to the disk.
+	 * Gauss quadrature uses x=cx+r*sin(t) to smooth the disk's endpoint square roots;
+	 * splitting at polygon vertex abscissae handles concave polygons and vertical sides.
+	 */
+	long double integrated_disk_polygon(circle<atl::int64> const disk, std::vector<pt> const &poly) {
+		long double const radius = static_cast<long double>(disk.radius);
+		auto const slice = [&](long double const angle) {
+			long double const x = static_cast<long double>(disk.center.x) + radius * std::sin(angle);
+			long double const half = radius * std::cos(angle);
+			std::vector<long double> crossings;
+			for (std::size_t i = 0; i < poly.size(); ++i) {
+				auto const a = poly[i], b = poly[(i + 1) % poly.size()];
+				long double const ax = static_cast<long double>(a.x), ay = static_cast<long double>(a.y);
+				long double const bx = static_cast<long double>(b.x), by = static_cast<long double>(b.y);
+				if ((ax < x && x < bx) || (bx < x && x < ax))
+					crossings.push_back(ay + (x - ax) * (by - ay) / (bx - ax));
+			}
+			std::ranges::sort(crossings);
+			long double height = 0;
+			for (std::size_t i = 0; i + 1 < crossings.size(); i += 2) {
+				long double const lo = (std::max)(crossings[i], static_cast<long double>(disk.center.y) - half);
+				long double const hi = (std::min)(crossings[i + 1], static_cast<long double>(disk.center.y) + half);
+				height += (std::max)(0.0L, hi - lo);
+			}
+			return height * half;
+		};
+		auto const quadrature = [&](long double const lo, long double const hi) {
+			constexpr std::array nodes{0.18343464249564980494L, 0.52553240991632898582L, 0.79666647741362673959L, 0.96028985649753623168L};
+			constexpr std::array weights{0.36268378337836198297L, 0.31370664587788728734L, 0.22238103445337447054L, 0.10122853629037625915L};
+			long double const mid = (lo + hi) / 2, half = (hi - lo) / 2;
+			long double sum = 0;
+			for (std::size_t i = 0; i < nodes.size(); ++i)
+				sum += weights[i] * (slice(mid - half * nodes[i]) + slice(mid + half * nodes[i]));
+			return sum * half;
+		};
+		auto const integrate = [&](auto const &self, long double const lo, long double const hi,
+								   long double const whole, long double const tolerance, int const depth) -> long double {
+			long double const mid = (lo + hi) / 2;
+			long double const left = quadrature(lo, mid), right = quadrature(mid, hi);
+			if (depth == 0 || std::abs(left + right - whole) < tolerance) return left + right;
+			return self(self, lo, mid, left, tolerance / 2, depth - 1) + self(self, mid, hi, right, tolerance / 2, depth - 1);
+		};
+		std::vector<long double> cuts{-std::numbers::pi_v<long double> / 2, std::numbers::pi_v<long double> / 2};
+		for (auto const q : poly) {
+			long double const relative = (static_cast<long double>(q.x) - static_cast<long double>(disk.center.x)) / radius;
+			if (-1 < relative && relative < 1) cuts.push_back(std::asin(relative));
+		}
+		// Independently solve the small-coordinate quadratics in long double to
+		// split every change between polygon and circle slice boundaries.
+		for (std::size_t i = 0; i < poly.size(); ++i) {
+			auto const a = poly[i], b = poly[(i + 1) % poly.size()];
+			long double const ax = static_cast<long double>(a.x - disk.center.x), ay = static_cast<long double>(a.y - disk.center.y);
+			long double const dx = static_cast<long double>(b.x - a.x), dy = static_cast<long double>(b.y - a.y);
+			long double const qa = dx * dx + dy * dy, qb = ax * dx + ay * dy, qc = ax * ax + ay * ay - radius * radius;
+			long double const discriminant = qb * qb - qa * qc;
+			if (qa == 0 || discriminant <= 0) continue;
+			for (long double const t : {(-qb - std::sqrt(discriminant)) / qa, (-qb + std::sqrt(discriminant)) / qa}) {
+				long double const x = (ax + t * dx) / radius;
+				if (0 < t && t < 1 && -1 < x && x < 1) cuts.push_back(std::asin(x));
+			}
+		}
+
+		std::ranges::sort(cuts);
+		cuts.erase(std::ranges::unique(cuts).begin(), cuts.end());
+		long double sum = 0;
+		for (std::size_t i = 1; i < cuts.size(); ++i)
+			sum += integrate(integrate, cuts[i - 1], cuts[i], quadrature(cuts[i - 1], cuts[i]), 1e-11L, 20);
+		return sum;
 	}
 
 }
@@ -985,6 +1057,180 @@ TEST_CASE("intersection_area: circle vs polygon", "[geometry]") {
 			3 * pitch * (2 * pi * r + 8 * 30); // circumference + perimeter bound
 		REQUIRE(std::abs(got - covered) <= boundary_slack);
 	}
+}
+
+TEST_CASE("intersection_area: large thin rectangles and exact translations", "[geometry]") {
+	double const expected = 2 * std::sqrt(3.0) + 8 * std::asin(0.5);
+	auto const check = [&]<typename T>() {
+		for (T const extent : {T(100000000), T(1000000000), T(1073741824)}) {
+			for (point<T> const offset : {point<T>{0, 0}, point<T>{T(-1073741824), T(1073741824)}}) {
+				std::array<point<T>, 4> poly{{{T(offset.x - extent), T(offset.y - 1)}, {T(offset.x + extent), T(offset.y - 1)}, {T(offset.x + extent), T(offset.y + 1)}, {T(offset.x - extent), T(offset.y + 1)}}};
+				// At extent=2^30 the negative int32 endpoint is exactly INT32_MIN.
+				double const got = atl::geometry::intersection_area(circle<T>{offset, T(2)}, poly);
+				REQUIRE(std::abs(got - expected) < 2e-14);
+				std::ranges::reverse(poly);
+				REQUIRE(std::abs(atl::geometry::intersection_area(poly, circle<T>{offset, T(2)}) - expected) < 2e-14);
+			}
+		}
+	};
+	check.operator()<atl::int32>();
+	check.operator()<atl::int64>();
+	check.operator()<double>();
+	for (double const offset : {-0x1p40, 0x1p40}) {
+		std::array<point<double>, 4> const poly{{{offset - 0x1p30, offset - 1}, {offset + 0x1p30, offset - 1}, {offset + 0x1p30, offset + 1}, {offset - 0x1p30, offset + 1}}};
+		REQUIRE(std::abs(atl::geometry::intersection_area(circle<double>{{offset, offset}, 2}, poly) - expected) < 2e-14);
+	}
+}
+
+TEST_CASE("intersection_area: oblique long strips construct both coordinates locally", "[geometry]") {
+	double const expected = 25 * (2 * std::sqrt(3.0) + 8 * std::asin(0.5));
+	auto const check = [&]<typename T>() {
+		T const extent = T(1 << 28);
+		for (T const offset : {T(0), T(1 << 29)}) {
+			std::array<point<T>, 4> const poly{{{T(offset - 3 * extent + 4), T(offset - 4 * extent - 3)},
+												{T(offset + 3 * extent + 4), T(offset + 4 * extent - 3)},
+												{T(offset + 3 * extent - 4), T(offset + 4 * extent + 3)},
+												{T(offset - 3 * extent - 4), T(offset - 4 * extent + 3)}}};
+			REQUIRE(std::abs(atl::geometry::intersection_area(circle<T>{{offset, offset}, T(10)}, poly) - expected) < 5e-13);
+		}
+	};
+	check.operator()<atl::int32>();
+	check.operator()<atl::int64>();
+	check.operator()<double>();
+}
+
+TEST_CASE("intersection_area: exact clipping at tangencies and endpoints", "[geometry]") {
+	auto const check = []<typename T>() {
+		T const shift = T(1073741824);
+		for (T const offset : {T(0), shift}) {
+			circle<T> const disk{{offset, offset}, T(5)};
+			auto const area = [&](std::vector<point<T>> poly) {
+				for (auto &q : poly) {
+					q.x += offset;
+					q.y += offset;
+				}
+				return atl::geometry::intersection_area(disk, poly);
+			};
+			REQUIRE(area({{0, 0}, {3, 4}, {-3, 4}}) == Catch::Approx(12).margin(1e-13));
+			REQUIRE(area({{-5, 0}, {5, 0}, {5, 8}, {-5, 8}}) == Catch::Approx(12.5 * std::numbers::pi).margin(2e-13));
+			REQUIRE(area({{-8, 5}, {8, 5}, {8, 9}, {-8, 9}}) == Catch::Approx(0).margin(1e-13));
+			REQUIRE(area({{-5, -5}, {5, -5}, {5, 5}, {-5, 5}}) == Catch::Approx(25 * std::numbers::pi).margin(2e-13));
+			REQUIRE(area({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) == 4);
+			// Duplicate vertices and boundary endpoints must not introduce tiny false pieces.
+			REQUIRE(area({{-3, 4}, {-3, 4}, {3, 4}, {0, 0}}) == Catch::Approx(12).margin(1e-13));
+			std::array<point<T>, 3> const triangle{{{offset, offset}, {T(offset + 1), offset}, {offset, T(offset + 1)}}};
+			REQUIRE(atl::geometry::intersection_area(circle<T>{{offset, offset}, T(0)}, triangle) == 0);
+		}
+	};
+	check.operator()<atl::int32>();
+	check.operator()<atl::int64>();
+	check.operator()<double>();
+}
+
+TEST_CASE("intersection_area: widened arithmetic at the integral coordinate bounds", "[geometry]") {
+	using atl::geometry::intersection_area;
+	constexpr atl::int64 bound = atl::int64(1) << 62;
+	constexpr atl::int64 offset = -bound + 10;
+	std::array<pt, 4> const strip{{{-bound + 1, offset - 1}, {bound - 1, offset - 1}, {bound - 1, offset + 1}, {-bound + 1, offset + 1}}};
+	double const expected = 2 * std::sqrt(3.0) + 8 * std::asin(0.5);
+	REQUIRE(intersection_area(ci{{offset, offset}, 2}, strip) == Catch::Approx(expected).margin(2e-14));
+	std::array<point<atl::int32>, 4> const full_int32{{{(std::numeric_limits<atl::int32>::min)(), -1},
+													   {(std::numeric_limits<atl::int32>::max)(), -1},
+													   {(std::numeric_limits<atl::int32>::max)(), 1},
+													   {(std::numeric_limits<atl::int32>::min)(), 1}}};
+	REQUIRE(intersection_area(circle<atl::int32>{{0, 0}, 2}, full_int32) == Catch::Approx(expected).margin(2e-14));
+
+	// Homogeneous scaling keeps the geometry unchanged while exercising near-limit quartics.
+	constexpr atl::int64 scale = atl::int64(1) << 56;
+	std::vector<pt> const small_poly{{-20, -18}, {24, -18}, {24, 21}, {3, 5}, {-20, 21}};
+	ci const small_disk{{1, -2}, 12};
+	double const small_area = intersection_area(small_disk, small_poly);
+	std::vector<pt> large_poly;
+	for (auto const q : small_poly) large_poly.push_back({q.x * scale, q.y * scale});
+	REQUIRE(intersection_area(ci{{scale, -2 * scale}, 12 * scale}, large_poly)
+			== Catch::Approx(std::ldexp(small_area, 112)).epsilon(2e-15));
+	std::array<pt, 4> const square{{{-bound + 1, -bound + 1}, {bound - 1, -bound + 1}, {bound - 1, bound - 1}, {-bound + 1, bound - 1}}};
+	REQUIRE(intersection_area(ci{{0, 0}, bound - 1}, square)
+			== Catch::Approx(std::numbers::pi * double(bound - 1) * double(bound - 1)).epsilon(2e-15));
+	REQUIRE(atl_test::aborts([&] { (void)intersection_area(ci{{bound, 0}, 2}, strip); }));
+	REQUIRE(atl_test::aborts([&] { (void)intersection_area(ci{{0, 0}, bound}, strip); }));
+	REQUIRE(atl_test::aborts([&] {
+		auto invalid = strip;
+		invalid[0].x = -bound;
+		(void)intersection_area(ci{{0, 0}, 2}, invalid);
+	}));
+}
+
+TEST_CASE("intersection_area: exact floating clipping retains subtraction tails", "[geometry]") {
+	using kernel = atl::geometry::detail::disk_edge_construction<double>;
+	circle<double> const disk{{0, 0}, 2};
+	for (double const height : {std::nextafter(2.0, 0.0), 2.0, std::nextafter(2.0, 3.0)}) {
+		auto const edge = kernel::make(disk, {-0x1p30, height}, {0x1p30, height});
+		REQUIRE(edge.clipped == (height < 2));
+		if (height < 2) {
+			double const half_chord = std::sqrt((2 - height) * (2 + height));
+			REQUIRE(edge.enter.x == Catch::Approx(-half_chord).epsilon(2e-15));
+			REQUIRE(edge.leave.x == Catch::Approx(half_chord).epsilon(2e-15));
+			REQUIRE(edge.enter.y == height);
+		}
+	}
+	// Subtracting this tiny center from the right endpoint needs a nonzero tail.
+	// The exact local chord y=x+center.x has its foot near the origin despite huge endpoints.
+	double const tiny = 0x1p-30;
+	auto const edge = kernel::make(circle<double>{{tiny, 0}, 2}, {-0x1p30, -0x1p30}, {0x1p30, 0x1p30});
+	REQUIRE(edge.clipped);
+	REQUIRE(edge.enter.y - edge.enter.x == Catch::Approx(tiny).margin(3e-16));
+	REQUIRE(edge.leave.y - edge.leave.x == Catch::Approx(tiny).margin(3e-16));
+	REQUIRE(edge.determinant == -2);
+	// Endpoint classification must retain an x^2 contribution invisible in y^2+x^2.
+	auto const boundary = kernel::make(disk, {0, 2}, {tiny, 2});
+	REQUIRE(boundary.inside_a);
+	REQUIRE_FALSE(boundary.inside_b);
+	REQUIRE_FALSE(boundary.clipped);
+}
+
+TEST_CASE("intersection_area: random convex and concave polygons against independent integration", "[geometry]") {
+	std::mt19937_64 rng(0x5d15c);
+	int convex_count = 0, concave_count = 0;
+	for (int trial = 0; trial < 80; ++trial) {
+		std::vector<pt> raw;
+		for (int i = 0; i < 14; ++i) raw.push_back({atl::int64(rng() % 41) - 20, atl::int64(rng() % 41) - 20});
+		std::vector<pt> poly;
+		if (trial % 2 == 0) {
+			poly = atl::geometry::convex_hull(raw);
+			++convex_count;
+		} else {
+			std::erase_if(raw, [](pt const p) { return p.x == 0 && p.y == 0; });
+			std::ranges::sort(raw, atl::geometry::polar_angle_less{});
+			for (auto const q : raw)
+				if (poly.empty() || q != poly.back()) poly.push_back(q);
+			if (poly.size() < 3 || !::is_simple(poly) || atl::geometry::convexity_of(poly).is_convex) continue;
+			++concave_count;
+		}
+		ci const disk{{atl::int64(rng() % 17) - 8, atl::int64(rng() % 17) - 8}, atl::int64(rng() % 10) + 2};
+		long double const expected = integrated_disk_polygon(disk, poly);
+		auto const check = [&]<typename T>(T const offset, T const scale = T(1)) {
+			std::vector<point<T>> translated;
+			for (auto const q : poly) translated.push_back({T(T(q.x) * scale + offset), T(T(q.y) * scale - offset)});
+			circle<T> const c{{T(T(disk.center.x) * scale + offset), T(T(disk.center.y) * scale - offset)}, T(T(disk.radius) * scale)};
+			double const got = atl::geometry::intersection_area(c, translated);
+			CAPTURE(trial, offset, scale, expected, got);
+			long double const scaled_expected = expected * static_cast<long double>(scale) * static_cast<long double>(scale);
+			REQUIRE(std::abs(static_cast<long double>(got) - scaled_expected) < 2e-8L);
+			std::ranges::reverse(translated);
+			REQUIRE(std::abs(atl::geometry::intersection_area(c, translated) - got) < 2e-12);
+			return got;
+		};
+		double const base = check(atl::int32(0));
+		REQUIRE(check(atl::int32(1) << 30) == base);
+		REQUIRE(check(atl::int64(1) << 30) == base);
+		REQUIRE(check(0.0) == Catch::Approx(base).margin(2e-12));
+		REQUIRE(check(0x1p40) == check(0.0));
+		REQUIRE(check(-0x1p40, 0.125) == check(0.0, 0.125));
+		REQUIRE(check(0x1p40, 0.375) == check(0.0, 0.375));
+	}
+	REQUIRE(convex_count == 40);
+	REQUIRE(concave_count >= 30);
 }
 
 TEST_CASE("circle constructions keep their accuracy distant from the origin", "[geometry]") {
