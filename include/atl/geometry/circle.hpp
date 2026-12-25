@@ -13,6 +13,106 @@
 #include <atl/utils/hash.hpp>
 
 namespace atl::geometry {
+	namespace detail {
+		/** @brief Estimate an exact expansion from its most significant component down. */
+		constexpr float64 circumcircle_estimate(int const length, float64 const *expansion) {
+			float64 result = expansion[length - 1];
+			for (int i = length - 2; i >= 0; --i)
+				result = atl::geometry::detail::rounded_binary64(result + expansion[i]);
+			return result;
+		}
+
+		/**
+		 * @brief Circumcenter offset with exact difference, determinant and numerator expansions.
+		 * @pre Non-collinear supports; expansion products normal unless zero and sums finite.
+		 */
+		template<coordinate T>
+		[[nodiscard]] point<float64> circumcenter_offset(point<T> const origin, point<T> const b,
+														 point<T> const c) {
+			auto const u = atl::geometry::detail::float64_difference(origin, b);
+			auto const v = atl::geometry::detail::float64_difference(origin, c);
+			float64 ux[2]{0, u.x}, uy[2]{0, u.y}, vx[2]{0, v.x}, vy[2]{0, v.y};
+			if constexpr (std::floating_point<T>) {
+				ux[1] = atl::geometry::detail::two_diff(float64(b.x), float64(origin.x), ux[0]);
+				uy[1] = atl::geometry::detail::two_diff(float64(b.y), float64(origin.y), uy[0]);
+				vx[1] = atl::geometry::detail::two_diff(float64(c.x), float64(origin.x), vx[0]);
+				vy[1] = atl::geometry::detail::two_diff(float64(c.y), float64(origin.y), vy[0]);
+			} else {
+				// Preserve subtraction before conversion, including any bits lost
+				// when a widened integral difference itself exceeds 53 bits.
+				using D = product_t<T>;
+				ux[0] = float64(D(D(b.x) - D(origin.x)) - D(u.x));
+				uy[0] = float64(D(D(b.y) - D(origin.y)) - D(u.y));
+				vx[0] = float64(D(D(c.x) - D(origin.x)) - D(v.x));
+				vy[0] = float64(D(D(c.y) - D(origin.y)) - D(v.y));
+			}
+			float64 scratch[64]{}, scaled[32]{};
+			auto const product = [&](int const en, float64 const *e, int const fn,
+									 float64 const *f, float64 *out) {
+				return atl::geometry::detail::expansion_product(en, e, fn, f, out, scratch, scaled);
+			};
+			auto const lift = [&](float64 const *x, float64 const *y, float64 *out) {
+				float64 xx[8]{}, yy[8]{};
+				int const xn = product(2, x, 2, x, xx);
+				int const yn = product(2, y, 2, y, yy);
+				return atl::geometry::detail::expansion_sum(xn, xx, yn, yy, out);
+			};
+			auto const difference = [](int const ln, float64 const *left, int const rn,
+									   float64 *right, float64 *out) {
+				for (int i = 0; i < rn; ++i) right[i] = -right[i];
+				return atl::geometry::detail::expansion_sum(ln, left, rn, right, out);
+			};
+			float64 left[64]{}, right[64]{}, determinant[16]{}, numerator[128]{};
+			int const ln = product(2, ux, 2, vy, left);
+			int const rn = product(2, uy, 2, vx, right);
+			int const dn = difference(ln, left, rn, right, determinant);
+			float64 const denominator = 2 * atl::geometry::detail::circumcircle_estimate(dn, determinant);
+			float64 u2[16]{}, v2[16]{};
+			int const un = lift(ux, uy, u2), vn = lift(vx, vy, v2);
+			auto const quotient = [&](float64 const *p, float64 const *q) {
+				int const pn = product(un, u2, 2, p, left);
+				int const qn = product(vn, v2, 2, q, right);
+				int const nn = difference(pn, left, qn, right, numerator);
+				return atl::geometry::detail::circumcircle_estimate(nn, numerator) / denominator;
+			};
+			return {quotient(vy, uy), -quotient(vx, ux)};
+		}
+	}
+
+	/**
+	 * @brief The circle through three non-collinear points, constructed in `double`.
+	 *        A vertex of the shortest edge is the origin. Coordinate differences,
+	 *        the determinant and both center numerators are evaluated exactly with
+	 *        expansions, then rounded before division and addition of the origin.
+	 *        The center error is a few ulps on the scale of the circumradius plus
+	 *        the origin magnitude, including near-collinear triples. The radius is
+	 *        the maximum rounded distance from that center to the converted supports.
+	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
+	 * @pre Expansion intermediates finite, nonzero products normal; center and
+	 *      divisions representable in `double`. Round-to-nearest, no unsafe reassociation.
+	 * @note Center, distances and radius remain rounded constructions. Include
+	 *       `circle.hpp` for this construction, including integral coordinates.
+	 * @note Not constexpr (uses runtime math).
+	 * @ingroup circle_geometry
+	 */
+	template<coordinate T>
+	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
+		atl_assert(atl::geometry::orientation(a, b, c) != 0);
+		std::array vertices{a, b, c};
+		auto const length2 = [](point<T> const from, point<T> const to) {
+			auto const d = atl::geometry::detail::float64_difference(from, to);
+			return d.x * d.x + d.y * d.y;
+		};
+		float64 const bc = length2(b, c);
+		if (bc < length2(a, b) && bc < length2(a, c))
+			std::swap(vertices[0], vertices[1]);
+		auto const offset = atl::geometry::detail::circumcenter_offset(vertices[0], vertices[1], vertices[2]);
+		point<float64> const center{float64(vertices[0].x) + offset.x, float64(vertices[0].y) + offset.y};
+		return {center, (std::max)({atl::geometry::distance(center, atl::geometry::to_float64(a)),
+									atl::geometry::distance(center, atl::geometry::to_float64(b)),
+									atl::geometry::distance(center, atl::geometry::to_float64(c))})};
+	}
+
 	/**
 	 * @brief The minimum enclosing circle of a non-empty point set —
 	 *        Randomized incremental construction, expected O(n) with a
@@ -21,8 +121,10 @@ namespace atl::geometry {
 	 *        nested loops uses exact support predicates. The returned radius is
 	 *        expanded about the rounded center to cover every converted input
 	 *        within squared-distance slack `1e-12 * radius^2 + 1e-30`.
-	 *        Radius accuracy has no uniform relative error bound for
-	 *        ill-conditioned inputs. No recursion.
+	 *        Three-support centers use exact circumcircle expansions and have
+	 *        a few ulps of error on the scale of radius plus origin magnitude.
+	 *        The center and covering radius remain rounded; converting large
+	 *        integers or rounding a center can dominate a small radius. No recursion.
 	 * @pre Floating intermediates must remain finite and nonzero products normal.
 	 *      Integer inputs are converted to `double` first; differences may lose bits.
 	 * @pre `size(points) >= 1` (asserted).

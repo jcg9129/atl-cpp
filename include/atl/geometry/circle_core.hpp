@@ -27,7 +27,8 @@ namespace atl::geometry {
 	 * @defgroup circle_geometry Circle geometry
 	 * @brief Integral circle predicates are exact within their asserted bounds;
 	 * floating circle predicates evaluate rounded expressions, even with `exact`.
-	 * Constructions have no uniform error bound near tangency or collinearity.
+	 * Intersection and tangent constructions have no uniform error bound near
+	 * tangency or collinearity.
 	 * @pre Floating inputs are finite, nonzero products normal, and sums finite.
 	 * @complexity O(1) time and space unless stated otherwise.
 	 * @{
@@ -129,29 +130,6 @@ namespace atl::geometry {
 									(float64(a.y) + float64(b.y)) / 2};
 		return {center, (std::max)(atl::geometry::distance(center, atl::geometry::to_float64(a)),
 								   atl::geometry::distance(center, atl::geometry::to_float64(b)))};
-	}
-
-	/**
-	 * @brief The circle through three non-collinear points — a `double`
-	 *        construction (the true circumcenter is rational; certified
-	 *        against a rational test oracle). The radius is computed from the
-	 *        relative center offset; absolute-center rounding can move supports
-	 *        outside it. Enclosing-circle construction expands it explicitly.
-	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
-	 *
-	 * @note Not constexpr (uses runtime math or seeded random state).
-	 */
-	template<coordinate T>
-	[[nodiscard]] circle<float64> circumcircle(point<T> const a, point<T> const b, point<T> const c) {
-		atl_assert(exact{}.orientation(a, b, c) != 0);
-		auto const u = atl::geometry::detail::float64_difference(a, b);
-		auto const v = atl::geometry::detail::float64_difference(a, c);
-		float64 const u2 = u.x * u.x + u.y * u.y, v2 = v.x * v.x + v.y * v.y;
-		float64 const d = 2 * (u.x * v.y - u.y * v.x);
-		// Compute the offset relative to a before rounding the absolute center.
-		float64 const ox = (v.y * u2 - u.y * v2) / d, oy = (u.x * v2 - v.x * u2) / d;
-		point<float64> const center{float64(a.x) + ox, float64(a.y) + oy};
-		return {center, std::sqrt(ox * ox + oy * oy)};
 	}
 
 	/** @brief How a circle and a line relate. */

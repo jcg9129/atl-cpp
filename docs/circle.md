@@ -136,10 +136,11 @@ Ray predicates without circles accept full int16/int32 and int64 `< 2^62`.
 
 Documented only: polygons simple; all floating intermediates finite, nonzero
 products normal, round-to-nearest and no unsafe reassociation. Cheap radius,
-coordinate and orientation magnitude checks are asserted. Constructions do
-not rescale and require representable divisions and nonzero rounded
-denominators. There is no universal accuracy bound near collinearity,
-tangency, or coordinates whose conversion loses a small displacement.
+coordinate and orientation magnitude checks are asserted. Constructions require
+representable divisions and finite centers. Circumcircle expansions additionally require finite sums and normal nonzero products through
+the cubic center numerators. Its exact determinant cannot spuriously become zero
+for a noncollinear triple. Other constructions still have no universal accuracy
+bound near tangency or coordinates whose conversion loses a small displacement.
 
 Precision tiers: integral classifications and crossing **counts** are exact
 within these bounds. Floating circle expressions are rounded even with
@@ -149,15 +150,26 @@ Constructed outputs require an application tolerance. The enclosing-circle
 coverage guarantee allows `1e-12 * radius^2 + 1e-30` squared slack for
 all input points after conversion to double. Rebuild decisions instead use
 exact diameter-dot and circumdisk-incircle predicates of the supports.
-Diametral circles, and circumcircles rebuilt inside the enclosing-circle
-algorithm, set their radius to the maximum distance from the rounded center
-to every converted support. Standalone `circumcircle` retains the radius
-from its relative center offset for accuracy at large absolute coordinates.
-The enclosing circle then expands its radius in one final scan to the maximum
-distance from its returned center to every converted input. This ensures coverage
-even when rounding the absolute center moves a nonsupport outside. The
-radius remains a rounded construction with no uniform relative accuracy
-bound near degeneracy; conversion of large integers can lose bits.
+`circumcircle` is provided by the full `circle.hpp`, including for integral
+coordinates, so `circle_core.hpp` keeps its reduced include closure. It uses a
+vertex of the shortest edge as origin. Differences (including subtraction tails),
+the determinant and both center numerators are evaluated exactly with floating
+expansions. Integral differences are widened before conversion, with their
+rounding tails preserved as well. Each expansion is estimated from its most
+significant component before division; the origin is then added back. The center
+has a few ulps of error on the scale of the true circumradius plus origin
+magnitude, even for near-collinear supports, under the magnitude preconditions.
+Division, adding the origin, distances and the returned circle remain rounded.
+
+Diametral circles and standalone circumcircles set their radius to the maximum
+rounded distance from the rounded center to every converted support. The enclosing
+circle preserves exact rebuild decisions and support coverage, then expands its
+radius in one final scan to the maximum distance to every converted input.
+This covers nonsupport points moved outside by center rounding. Three-support
+centers now have the circumcircle accuracy above. Relative radius accuracy can
+still be limited when the center's magnitude dominates the radius; conversion of
+large integers can also lose small offsets. For example, a small integral triangle
+near `2^60` can have distinct exact supports that all convert to the same double.
 `set_hash_seed` pins the shuffle; a seed does not promise identical permutations
 across standard libraries.
 
