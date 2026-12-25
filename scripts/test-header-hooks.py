@@ -65,11 +65,23 @@ def main():
                       'atl::geometry::point<double> p{0.,0.}; '
                       'std::array points{p,atl::geometry::point{1.,0.},atl::geometry::point{0.,1.}}; '
                       + operation + ' }', f'atl/geometry/{diagnostic}.hpp'))
+    for operation in (
+            'atl::geometry::point_location index(arr, segments); (void)index.location_of(p);',
+            '(void)atl::geometry::locations_of(arr, segments, std::array{p});'):
+        cases.append(('atl/geometry/point_location_integral.hpp', 'atl/geometry/point_location.hpp',
+                      '#include <array>\nint main() { '
+                      'atl::geometry::arrangement arr; atl::geometry::point<double> p{0.,0.}; '
+                      'std::array segments{atl::geometry::segment<double>{p,p}}; '
+                      + operation + ' }'))
     sweep_cases = (
         ('segment_intersections_core', 'segment_intersections',
          'atl::geometry::detail::segment_sweep<T> sweep(segments); (void)sweep.advance();'),
         ('arrangement_core', 'arrangement', '(void)atl::geometry::arrangement_of(segments);'),
         ('polygon_overlay_integral', 'polygon_overlay', '(void)atl::geometry::overlay_of(points,points);'),
+        ('point_location_integral', 'point_location',
+         'atl::geometry::arrangement arr; atl::geometry::point_location index(arr,segments); (void)index.location_of(points[0]);'),
+        ('point_location_integral', 'point_location',
+         'atl::geometry::arrangement arr; (void)atl::geometry::locations_of(arr,segments,points);'),
     )
     with tempfile.TemporaryDirectory(dir=args.build_dir) as directory:
         scratch = Path(directory)
@@ -111,6 +123,9 @@ def main():
                 (full_include + core_include + integral + floating, True),
                 (full_include + floating, True),
             )
+            if core == 'point_location_integral':
+                sources += ((core_include + '#include <atl/geometry/segment_intersections_floating.hpp>\n' + floating, False),)
+            diagnostic = 'point_location' if core == 'point_location_integral' else 'segment_intersections'
             for index, (body, succeeds) in enumerate(sources):
                 source = scratch / f'{core}-{index}.cpp'
                 source.write_text('#include <array>\n' + body)
@@ -124,7 +139,7 @@ def main():
                 if succeeds and result.returncode != 0:
                     parser.exit(1, f'Sweep case {core}/{index} failed:\n{output}')
                 if not succeeds and (result.returncode == 0 or
-                                     'Include <atl/geometry/segment_intersections.hpp>' not in output):
+                                     f'Include <atl/geometry/{diagnostic}.hpp>' not in output):
                     parser.exit(1, f'Sweep case {core}/{index} did not give its include diagnostic:\n{output}')
         core = 'atl/nt/series_composition_ntt_core.hpp'
         extension = 'atl/nt/series_composition_ntt.hpp'
@@ -163,7 +178,8 @@ def main():
                 elif result.returncode == 0 or f'Include <{extension}>' not in output:
                     parser.exit(1, f'Composition inverse core did not give its include diagnostic:\n{output}')
     print(f'Header hooks: {len(cases) + 2} core failures, {len(cases)} extension successes, '
-          '6 sweep core failures, 12 sweep successes (integral-only, both include orders and full-only), '
+          f'{2 * len(sweep_cases) + 2} sweep/location core failures, {4 * len(sweep_cases)} sweep/location successes '
+          '(integral-only, both include orders and full-only), '
           'and 6 composition inverse executions (both include orders and full-only) verified.')
 
 

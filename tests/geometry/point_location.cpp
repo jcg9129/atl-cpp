@@ -77,10 +77,9 @@ namespace {
 		return vertices;
 	}
 
-	location brute(arrangement const &a, std::vector<sg> const &segs, pt const q) {
+	location brute_rational(arrangement const &a, std::vector<sg> const &segs, oracle_point const query) {
 		auto const vertices = oracle_vertices(segs);
 		REQUIRE(vertices.size() == a.vertices.size());
-		oracle_point const query{q.x, q.y, 1};
 		for (std::size_t v = 0; v < vertices.size(); ++v)
 			if (!oracle_less(vertices[v], query) && !oracle_less(query, vertices[v]))
 				return {location_kind::vertex, std::uint32_t(v)};
@@ -95,13 +94,13 @@ namespace {
 				B = -B;
 				C = -C;
 			}
-			int128 const val = A * q.x + B * q.y + C;
+			int128 const val = A * query.x + B * query.y + C * query.d;
 			auto const &left = vertices[a.origin[2 * std::size_t(e)]];
 			auto const &right = vertices[a.origin[2 * std::size_t(e) + 1]];
 			if (val == 0 && !oracle_less(query, left) && !oracle_less(right, query))
 				return {location_kind::edge, e};
 			if (B == 0 || val <= 0 || !oracle_less(left, query) || !oracle_less(query, right)) continue;
-			int128 const n = -(A * q.x + C), d = B;
+			int128 const n = -(A * query.x + C * query.d), d = B * query.d;
 			int const versus = best == arrangement::none ? 1 : oracle_compare(n, best_d, best_n, d);
 			if (versus > 0 || (versus == 0 && oracle_compare(-A, best_b, -best_a, B) > 0)) {
 				best = e;
@@ -112,6 +111,15 @@ namespace {
 			}
 		}
 		return {location_kind::face, best == arrangement::none ? arrangement::unbounded_face : a.face[2 * std::size_t(best)]};
+	}
+
+	/** @brief Exact dyadic query for doubles in the differential test's coordinate range. */
+	oracle_point binary_query(double const x, double const y) {
+		return {int128(std::ldexp(x, 64)), int128(std::ldexp(y, 64)), int128(1) << 64};
+	}
+
+	location brute(arrangement const &a, std::vector<sg> const &segs, pt const q) {
+		return brute_rational(a, segs, {q.x, q.y, 1});
 	}
 
 	std::vector<sg> random_grid(std::mt19937_64 &rng, std::int64_t &span_out) {
@@ -383,4 +391,218 @@ TEST_CASE("point location: floating small grids agree with exact rational classi
 		check.template operator()<float>();
 		check.template operator()<double>();
 	}
+}
+
+TEST_CASE("point location: exact floating reviewer regressions", "[geometry][floating-location]") {
+	using sd = segment<double>;
+	using pd = point<double>;
+	SECTION("ulp-close slopes sharing an endpoint") {
+		std::vector<sd> const segments{{{1, 1}, {0, 0}}, {{1, 1}, {0, 0x1p-55}}};
+		auto const arr = arrangement_of(segments);
+		point_location const index(arr, segments);
+		REQUIRE(locations_of(arr, segments, std::vector<pd>{}).empty());
+		std::vector<pd> const queries{{0, 0}, {0, 0x1p-55}, {1, 1}, {0.5, 0.5}, {0.5, 0.5 + 0x1p-53}};
+		auto const batch = locations_of(arr, segments, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) REQUIRE(batch[i] == index.location_of(queries[i]));
+		REQUIRE(batch[0].kind == location_kind::vertex);
+		REQUIRE(batch[1].kind == location_kind::vertex);
+		REQUIRE(batch[2].kind == location_kind::vertex);
+		REQUIRE(batch[3].kind == location_kind::edge);
+		REQUIRE(arr.supporting[batch[3].index] == std::vector<atl::uint32>{0});
+	}
+	SECTION("rounded crossing x partitions queries by the exact boundary") {
+		std::vector<sd> const segments{{{0, -1}, {1, 2}}, {{0, 1}, {1, -2}}};
+		auto const arr = arrangement_of(segments);
+		point_location const index(arr, segments);
+		REQUIRE(locations_of(arr, segments, std::vector<pd>{}).empty());
+		double const x = 1.0 / 3.0;
+		std::vector<pd> const queries{{x, -0x1p-54}, {x, 0x1p-54}, {x, 0}, {std::nextafter(x, 1.0), 0}};
+		auto const batch = locations_of(arr, segments, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) REQUIRE(batch[i] == index.location_of(queries[i]));
+		REQUIRE(batch[0].kind == location_kind::edge);
+		REQUIRE(batch[1].kind == location_kind::edge);
+		REQUIRE(arr.supporting[batch[0].index] == std::vector<atl::uint32>{0});
+		REQUIRE(arr.supporting[batch[1].index] == std::vector<atl::uint32>{1});
+		REQUIRE(batch[2].kind == location_kind::face);
+		REQUIRE(batch[3].kind == location_kind::face);
+	}
+	SECTION("distinct crossings have identical rounded positions") {
+		std::vector<sd> const segments{{{0, 0}, {1, 0}}, {{0, -1}, {1, 2}}, {{0, -1 + 0x1p-53}, {1, 2}}, {{0.5, -2}, {0.5, 3}}};
+		auto const arr = arrangement_of(segments);
+		point_location const index(arr, segments);
+		bool duplicate_output = false;
+		for (std::size_t i = 1; i < arr.vertices.size(); ++i)
+			duplicate_output = duplicate_output || arr.vertices[i - 1] == arr.vertices[i];
+		REQUIRE(duplicate_output);
+		REQUIRE(locations_of(arr, segments, std::vector<pd>{}).empty());
+		std::vector<pd> const queries{{1.0 / 3.0, 0}, {0.5, 0}, {0.5, 0.25}, {0.5, -1}, {1, 2}};
+		auto const batch = locations_of(arr, segments, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) REQUIRE(batch[i] == index.location_of(queries[i]));
+		REQUIRE(batch[0].kind == location_kind::edge);
+		REQUIRE(arr.supporting[batch[0].index] == std::vector<atl::uint32>{0});
+		REQUIRE(batch[1].kind == location_kind::vertex);
+		REQUIRE(batch[2].kind == location_kind::edge);
+		REQUIRE(batch[3].kind == location_kind::edge);
+		REQUIRE(batch[4].kind == location_kind::vertex);
+	}
+}
+
+TEST_CASE("point location: floating dyadic transforms match the integral rational oracle", "[geometry][floating-location]") {
+	std::mt19937_64 rng(0x814203);
+	for (int iteration = 0; iteration < 35; ++iteration) {
+		std::int64_t span = 0;
+		auto base_segments = random_grid(rng, span);
+		// Close a box so edge-order errors can change face ids as well as edge hits.
+		base_segments.insert(base_segments.end(), {{{-1, -1}, {span + 1, -1}}, {{span + 1, -1}, {span + 1, span + 1}}, {{span + 1, span + 1}, {-1, span + 1}}, {{-1, span + 1}, {-1, -1}}});
+		for (std::int64_t const offset : {std::int64_t(0), std::int64_t(1) << 30}) {
+			std::vector<sg> integer_segments;
+			for (auto const &s : base_segments) integer_segments.push_back({{s.a.x + offset, s.a.y - offset}, {s.b.x + offset, s.b.y - offset}});
+			auto const integer_arr = arrangement_of(integer_segments);
+			point_location const integer_index(integer_arr, integer_segments);
+			std::vector<oracle_point> rational_queries;
+			for (auto const &s : integer_segments) {
+				rational_queries.push_back({s.a.x, s.a.y, 1});
+				rational_queries.push_back({s.b.x, s.b.y, 1});
+				rational_queries.push_back({int128(s.a.x) + s.b.x, int128(s.a.y) + s.b.y, 2});
+			}
+			for (auto const v : oracle_vertices(integer_segments)) {
+				// Use the rounded x as an exact binary query, independently of the vertex.
+				double const x = double(v.x) / double(v.d);
+				double const y = double(v.y) / double(v.d);
+				rational_queries.push_back(binary_query(x, y));
+				for (double const direction : {-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()}) {
+					double const nearby = y == 0 ? std::copysign(0x1p-53, direction) : std::nextafter(y, direction);
+					rational_queries.push_back(binary_query(x, nearby));
+				}
+			}
+			for (int i = 0; i < 30; ++i) {
+				std::int64_t const x = std::int64_t(rng() % std::uint64_t(4 * (span + 3))) - 4;
+				std::int64_t const y = std::int64_t(rng() % std::uint64_t(4 * (span + 3))) - 4;
+				rational_queries.push_back({int128(offset) * 4 + x, -int128(offset) * 4 + y, 4});
+			}
+			for (auto const &s : integer_segments) {
+				double const x = (double(s.a.x) + double(s.b.x)) / 2;
+				double const y = (double(s.a.y) + double(s.b.y)) / 2;
+				for (double const direction : {-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()}) {
+					double const nearby = y == 0 ? std::copysign(0x1p-53, direction) : std::nextafter(y, direction);
+					rational_queries.push_back(binary_query(x, nearby));
+				}
+			}
+			std::vector<location> expected;
+			for (auto const q : rational_queries) {
+				expected.push_back(brute_rational(integer_arr, integer_segments, q));
+				if (q.d == 1) REQUIRE(expected.back() == integer_index.location_of({std::int64_t(q.x), std::int64_t(q.y)}));
+			}
+			for (int const exponent : {-40, 0, 40}) {
+				double const scale = std::ldexp(1.0, exponent);
+				// Source offsets are exact translations by +/-2^30; scaling preserves every query bit.
+				std::vector<segment<double>> segments;
+				for (auto const &s : integer_segments) segments.push_back({{double(s.a.x) * scale, double(s.a.y) * scale},
+																		   {double(s.b.x) * scale, double(s.b.y) * scale}});
+				auto const arr = arrangement_of(segments);
+				REQUIRE(arr.origin == integer_arr.origin);
+				REQUIRE(arr.face == integer_arr.face);
+				point_location const index(arr, segments);
+				std::vector<point<double>> queries;
+				for (auto const q : rational_queries) queries.push_back({double(q.x) / double(q.d) * scale, double(q.y) / double(q.d) * scale});
+				auto const batch = locations_of(arr, segments, queries);
+				for (std::size_t i = 0; i < queries.size(); ++i) {
+					CAPTURE(iteration, offset, exponent, i, queries[i].x, queries[i].y);
+					auto const exact_query = binary_query(queries[i].x / scale, queries[i].y / scale);
+					// Assert the transform preserved the dyadic query exactly.
+					REQUIRE(oracle_compare(exact_query.x, rational_queries[i].d, rational_queries[i].x, exact_query.d) == 0);
+					REQUIRE(oracle_compare(exact_query.y, rational_queries[i].d, rational_queries[i].y, exact_query.d) == 0);
+					REQUIRE(batch[i] == expected[i]);
+					REQUIRE(index.location_of(queries[i]) == expected[i]);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("point location: floating envelope endpoints and query assertions", "[geometry][floating-location]") {
+	for (double const magnitude : {0x1p-100, 0x1p100}) {
+		std::vector<segment<double>> const segments{{{-magnitude, -magnitude}, {magnitude, magnitude}},
+													{{-magnitude, magnitude}, {magnitude, -magnitude}},
+													{{0, -magnitude}, {0, magnitude}}};
+		auto const arr = arrangement_of(segments);
+		point_location const index(arr, segments);
+		std::vector<point<double>> const queries{{0, 0}, {-magnitude, -magnitude}, {0, magnitude}, {magnitude, 0}};
+		auto const batch = locations_of(arr, segments, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) REQUIRE(batch[i] == index.location_of(queries[i]));
+		REQUIRE(batch[0].kind == location_kind::vertex);
+		REQUIRE(batch[1].kind == location_kind::vertex);
+		REQUIRE(batch[2].kind == location_kind::vertex);
+		REQUIRE(batch[3].kind == location_kind::face);
+	}
+	std::vector<segment<double>> const segments{{{0, 0}, {1, 1}}};
+	auto const arr = arrangement_of(segments);
+	point_location const index(arr, segments);
+	for (double const outside : {0x1p-101, 0x1p101, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+		REQUIRE(atl_test::aborts([&] { (void)index.location_of({outside, 0}); }));
+		REQUIRE(atl_test::aborts([&] { (void)locations_of(arr, segments, std::vector<point<double>>{{0, outside}}); }));
+		REQUIRE(atl_test::aborts([&] {
+			std::vector<segment<double>> const invalid{{{outside, 0}, {1, 1}}};
+			point_location const invalid_index(arr, invalid);
+		}));
+	}
+}
+
+TEST_CASE("point location: long floating chords match the int64 subdivision", "[geometry][floating-location]") {
+	std::mt19937_64 rng(0x935210);
+	std::int64_t const extent = std::int64_t(1) << 30;
+	for (int iteration = 0; iteration < 12; ++iteration) {
+		auto const coordinate = [&] { return std::int64_t(rng() % std::uint64_t(2 * extent)) - extent; };
+		std::vector<sg> integer_segments;
+		for (int i = 0; i < 10; ++i) integer_segments.push_back({{coordinate(), coordinate()}, {coordinate(), coordinate()}});
+		integer_segments.push_back({{-extent, -extent}, {extent, -extent}});
+		integer_segments.push_back({{extent, -extent}, {extent, extent}});
+		integer_segments.push_back({{extent, extent}, {-extent, extent}});
+		integer_segments.push_back({{-extent, extent}, {-extent, -extent}});
+		auto const integer_arr = arrangement_of(integer_segments);
+		point_location const integer_index(integer_arr, integer_segments);
+		std::vector<segment<double>> segments;
+		for (auto const &s : integer_segments) segments.push_back({{double(s.a.x), double(s.a.y)}, {double(s.b.x), double(s.b.y)}});
+		auto const arr = arrangement_of(segments);
+		REQUIRE(arr.origin == integer_arr.origin);
+		REQUIRE(arr.face == integer_arr.face);
+		point_location const index(arr, segments);
+		std::vector<point<double>> queries;
+		for (auto const &s : segments) {
+			queries.push_back(s.a);
+			queries.push_back(s.b);
+			double const x = (s.a.x + s.b.x) / 2, y = (s.a.y + s.b.y) / 2;
+			queries.push_back({x, y});
+			queries.push_back({x, y == 0 ? -0x1p-53 : std::nextafter(y, -std::numeric_limits<double>::infinity())});
+			queries.push_back({x, y == 0 ? 0x1p-53 : std::nextafter(y, std::numeric_limits<double>::infinity())});
+		}
+		for (auto const v : oracle_vertices(integer_segments)) queries.push_back({double(v.x) / double(v.d), double(v.y) / double(v.d)});
+		for (int i = 0; i < 50; ++i) {
+			pt const q{coordinate(), coordinate()};
+			queries.push_back({double(q.x), double(q.y)});
+			REQUIRE(index.location_of(queries.back()) == integer_index.location_of(q));
+		}
+		auto const batch = locations_of(arr, segments, queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			CAPTURE(iteration, i, queries[i].x, queries[i].y);
+			auto const expected = brute_rational(integer_arr, integer_segments, binary_query(queries[i].x, queries[i].y));
+			REQUIRE(batch[i] == expected);
+			REQUIRE(index.location_of(queries[i]) == expected);
+		}
+	}
+}
+
+TEST_CASE("point location: mixed envelope scales retain exact crossing sides", "[geometry][floating-location]") {
+	double const width = 0x1p-98, height = 0x1p99;
+	std::vector<segment<double>> const segments{{{0, -height}, {width, 2 * height}}, {{0, height}, {width, -2 * height}}};
+	auto const arr = arrangement_of(segments);
+	point_location const index(arr, segments);
+	double const x = width / 3;
+	std::vector<point<double>> const queries{{x, -height * 0x1p-54}, {x, height * 0x1p-54}};
+	auto const batch = locations_of(arr, segments, queries);
+	REQUIRE(batch[0].kind == location_kind::edge);
+	REQUIRE(batch[1].kind == location_kind::edge);
+	REQUIRE(arr.supporting[batch[0].index] == std::vector<atl::uint32>{0});
+	REQUIRE(arr.supporting[batch[1].index] == std::vector<atl::uint32>{1});
+	for (std::size_t i = 0; i < queries.size(); ++i) REQUIRE(batch[i] == index.location_of(queries[i]));
 }

@@ -120,7 +120,9 @@ independent points), `sign(v) -> int` for both `product_t<T>` and
    with round-to-nearest and no fast-math reassociation or flush-to-zero. See the
    [expansion and filter proof](segment-intersections.md). Arrangement and overlay
    inherit that exact sweep; later direction/area constructions retain the
-   qualifications on their family pages. Point location has its own bounds.
+   qualifications on their family pages. [Point location](point-location.md) uses
+   exact symbolic vertices, slab order and query sides under the same envelope,
+   including queries. Arrangement output coordinates stay rounded.
    `float` coordinates convert to `double` exactly. Reported sweep coordinates
    (`at`, `conflict`) remain rounded constructions. For the other orientation-based
    primitives, the precondition is finite coordinates and finite, normal squares and pairwise

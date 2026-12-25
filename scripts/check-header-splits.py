@@ -209,7 +209,7 @@ def main():
         "two_diff", "two_diff_tail", "two_product", "two_one_diff",
         "two_two_diff", "fast_two_sum",
         "floating_sweep_point", "sweep_filter", "sweep_expansion", "sweep_sign",
-        "floating_sweep_line", "sweep_coordinate_in_bounds",
+        "floating_sweep_line", "sweep_coordinate_in_bounds", "floating_point_location_kernel",
     )
     for name in ("convex_polygon_contains", "convex_polygon_tangents", "monotone_hull"):
         check(f"include/atl/geometry/{name}_core.hpp", floating_headers, floating_names)

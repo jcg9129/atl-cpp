@@ -46,6 +46,109 @@ namespace atl::geometry {
 	};
 
 	namespace detail {
+		/** @brief Optional point-location arithmetic; the full header installs floating support. */
+		template<coordinate T>
+		struct point_location_kernel {
+			static_assert(sizeof(T) == 0,
+						  "Include <atl/geometry/point_location.hpp> before using floating point location");
+		};
+
+		/** @brief Exact widened arithmetic for integral slab decisions. */
+		template<coordinate T>
+			requires std::signed_integral<T>
+		struct point_location_kernel<T> {
+			using W = int128; ///< Widened integral coordinate.
+
+			/** @brief Exact homogeneous position with positive denominator. */
+			struct rat {
+				W nx, ny, d; ///< Coordinate numerators and positive denominator.
+			};
+
+			/** @brief Supporting line normalized to b > 0 for nonverticals. */
+			struct line {
+				W a, b, c; ///< Coefficients of a*x + b*y + c.
+			};
+
+			/** @brief Sign of a widened scalar. */
+			[[nodiscard]] static int sign_of(W const v) {
+				return v > 0 ? 1 : v < 0 ? -1
+										 : 0;
+			}
+
+			/** @brief Original supporting line, computed without rounding. */
+			[[nodiscard]] static line make_line(segment<T> const sg) {
+				W a = W(sg.b.y) - W(sg.a.y), b = W(sg.a.x) - W(sg.b.x);
+				W c = -(a * W(sg.a.x) + b * W(sg.a.y));
+				if (b < 0 || (b == 0 && a < 0)) {
+					a = -a;
+					b = -b;
+					c = -c;
+				}
+				return {a, b, c};
+			}
+
+			/** @brief Whether two supporting lines are parallel. */
+			[[nodiscard]] static bool parallel(line const &a, line const &b) {
+				return a.a * b.b == b.a * a.b;
+			}
+
+			/** @brief Exact intersection of two nonparallel supporting lines. */
+			[[nodiscard]] static rat crossing(line const &l0, line const &l1) {
+				W d = l0.a * l1.b - l1.a * l0.b;
+				W nx = l0.b * l1.c - l1.b * l0.c;
+				W ny = l0.c * l1.a - l1.c * l0.a;
+				if (d < 0) {
+					d = -d;
+					nx = -nx;
+					ny = -ny;
+				}
+				return {nx, ny, d};
+			}
+
+			/** @brief An endpoint output, exact within the integral sweep bound. */
+			[[nodiscard]] static rat endpoint(point<float64> const p) { return {W(T(p.x)), W(T(p.y)), W(1)}; }
+
+			/** @brief Exact comparison of a selected coordinate of two vertices. */
+			template<std::size_t Axis>
+			[[nodiscard]] static int compare_axis(rat const &a, rat const &b) {
+				return atl::detail::compare_products(Axis == 0 ? a.nx : a.ny, b.d, Axis == 0 ? b.nx : b.ny, a.d);
+			}
+
+			/** @brief Exact comparison of a selected vertex coordinate with a query scalar. */
+			template<std::size_t Axis>
+			[[nodiscard]] static int compare_query(rat const &a, W const q) {
+				return atl::detail::compare_products(Axis == 0 ? a.nx : a.ny, W(1), q, a.d);
+			}
+
+			/** @brief Positive when the query lies above the normalized supporting line. */
+			[[nodiscard]] static int line_side(line const &l, W const qx, W const qy) {
+				return atl::geometry::detail::point_location_kernel<T>::sign_of(l.a * qx + l.b * qy + l.c);
+			}
+
+			/** @brief Strict height order immediately right of the exact slab boundary. */
+			[[nodiscard]] static bool edge_less(line const &l1, line const &l2, rat const &left) {
+				W const d = l1.a * l2.b - l2.a * l1.b;
+				if (d == 0) return l2.c * l1.b - l1.c * l2.b < 0;
+				W nx = l1.b * l2.c - l2.b * l1.c, dd = d;
+				if (dd < 0) {
+					dd = -dd;
+					nx = -nx;
+				}
+				if (atl::detail::compare_products(nx, left.d, left.nx, dd) <= 0) return d > 0;
+				return d < 0;
+			}
+
+			/** @brief Assert the int64 coordinate envelope; narrower coordinates use their full range. */
+			static void check_query(point<T> const q) {
+				if constexpr (sizeof(T) == 8) {
+					[[maybe_unused]] constexpr T bound = T(1) << 32;
+					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
+				} else {
+					(void)q;
+				}
+			}
+		};
+
 		/**
 		 * @brief The slab decomposition both point-location modes share:
 		 *        normalized supporting lines, EXACT vertex rationals
@@ -59,21 +162,10 @@ namespace atl::geometry {
 		 */
 		template<coordinate T>
 		struct slab_frame {
-			using W = std::conditional_t<std::floating_point<T>, float64, int128>;
-
-			/** @brief (nx/d, ny/d), d > 0 — exact position (floating: rounded). */
-			struct rat {
-				W nx, ny, d;
-			};
-
-			/**
-			 * @brief `a x + b y + c = 0` with `b > 0` for non-verticals, so the
-			 * sign of the evaluation at a point is the sign of
-			 * (point y - line y).
-			 */
-			struct line {
-				W a, b, c;
-			};
+			using kernel = atl::geometry::detail::point_location_kernel<T>; ///< Exact decision kernel.
+			using W = typename kernel::W;									///< Widened query coordinate.
+			using rat = typename kernel::rat;								///< Exact vertex representation.
+			using line = typename kernel::line;								///< Original supporting line representation.
 
 			/**
 			 * @brief One slab boundary (a distinct vertex x): its y-sorted
@@ -93,19 +185,6 @@ namespace atl::geometry {
 			/** @brief per boundary group: the non-vertical edges entering / leaving there */
 			std::vector<std::vector<uint32>> add_at;	///< Edges entering at each boundary.
 			std::vector<std::vector<uint32>> remove_at; ///< Edges leaving at each boundary.
-
-			[[nodiscard]] static int sign_of(W const v) {
-				return v > 0 ? 1 : v < 0 ? -1
-										 : 0;
-			}
-
-			/** @brief Sign of `l*r - a*b`, exact for the integral W. */
-			[[nodiscard]] static int product_compare(W const l, W const r, W const a, W const b) {
-				if constexpr (std::same_as<W, int128>)
-					return atl::detail::compare_products(l, r, a, b);
-				else
-					return sign_of(l * r - a * b);
-			}
 
 			/**
 			 * @brief Builds the frame of @p arrangement_in, keeping a pointer to
@@ -127,20 +206,13 @@ namespace atl::geometry {
 					auto const sg = std::ranges::begin(segments)[s];
 					check_query(sg.a);
 					check_query(sg.b);
-					W a = W(sg.b.y) - W(sg.a.y), b = W(sg.a.x) - W(sg.b.x);
-					W c = -(a * W(sg.a.x) + b * W(sg.a.y));
-					if (b < 0 || (b == 0 && a < 0)) {
-						a = -a;
-						b = -b;
-						c = -c;
-					}
-					lines.push_back({a, b, c});
+					lines.push_back(kernel::make_line(sg));
 				}
 				uint32 const vertex_count = uint32(arr->vertices.size());
 				uint32 const edge_count = arr->edge_count();
 
 				// A non-endpoint vertex has incident nonparallel supporting lines.
-				// Other integral vertices are endpoints, converted exactly within the bound.
+				// Other vertices are original endpoints, whose output coordinates are exact.
 				std::vector<std::array<uint32, 2>> support(
 					vertex_count, {arrangement::none, arrangement::none});
 				for (uint32 h = 0; h < 2 * edge_count; ++h) {
@@ -151,27 +223,16 @@ namespace atl::geometry {
 					if (sup[0] == arrangement::none)
 						sup[0] = s;
 					else if (sup[1] == arrangement::none && sup[0] != s
-							 && lines[sup[0]].a * lines[s].b
-									!= lines[s].a * lines[sup[0]].b)
+							 && !kernel::parallel(lines[sup[0]], lines[s]))
 						sup[1] = s;
 				}
 				rats.reserve(vertex_count);
 				for (uint32 v = 0; v < vertex_count; ++v) {
 					if (support[v][1] != arrangement::none) {
-						auto const &l0 = lines[support[v][0]];
-						auto const &l1 = lines[support[v][1]];
-						W d = l0.a * l1.b - l1.a * l0.b;
-						W nx = l0.b * l1.c - l1.b * l0.c;
-						W ny = l0.c * l1.a - l1.c * l0.a;
-						if (d < 0) {
-							d = -d;
-							nx = -nx;
-							ny = -ny;
-						}
-						rats.push_back({nx, ny, d});
+						rats.push_back(kernel::crossing(lines[support[v][0]], lines[support[v][1]]));
 					} else {
 						auto const p = arr->vertices[v];
-						rats.push_back({W(T(p.x)), W(T(p.y)), W(1)});
+						rats.push_back(kernel::endpoint(p));
 					}
 				}
 
@@ -180,8 +241,7 @@ namespace atl::geometry {
 				group_of.resize(vertex_count);
 				for (uint32 v = 0; v < vertex_count; ++v) {
 					if (v > 0
-						&& product_compare(rats[v - 1].nx, rats[v].d, rats[v].nx,
-										   rats[v - 1].d)
+						&& kernel::template compare_axis<0>(rats[v - 1], rats[v])
 							   == 0)
 						group_of[v] = group_of[v - 1];
 					else {
@@ -215,16 +275,8 @@ namespace atl::geometry {
 					});
 			}
 
-			static void check_query(point<T> const q) {
-				if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
-					[[maybe_unused]] constexpr T bound = T(1) << 32;
-					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
-				} else if constexpr (std::floating_point<T>) {
-					atl_assert(geometry::detail::is_finite(q.x) && geometry::detail::is_finite(q.y));
-				} else {
-					(void)q;
-				}
-			}
+			/** @brief Assert the segment/query coordinate envelope. */
+			static void check_query(point<T> const q) { kernel::check_query(q); }
 
 			/**
 			 * @brief Sign of the supporting-line value at the query — positive
@@ -232,7 +284,7 @@ namespace atl::geometry {
 			 */
 			[[nodiscard]] int line_side(uint32 const e, W const qx, W const qy) const {
 				auto const &l = lines[arr->supporting[e][0]];
-				return sign_of(l.a * qx + l.b * qy + l.c);
+				return kernel::line_side(l, qx, qy);
 			}
 
 			[[nodiscard]] uint32 left_group(uint32 const e) const {
@@ -261,18 +313,7 @@ namespace atl::geometry {
 			[[nodiscard]] bool edge_less_in(uint32 const e1, uint32 const e2, uint32 const g) const {
 				auto const &l1 = lines[arr->supporting[e1][0]];
 				auto const &l2 = lines[arr->supporting[e2][0]];
-				W const d = l1.a * l2.b - l2.a * l1.b;
-				if (d == 0) return l2.c * l1.b - l1.c * l2.b < 0;
-				// crossing x of the two lines vs the slab's left boundary
-				W nx = l1.b * l2.c - l2.b * l1.c, dd = d;
-				if (dd < 0) {
-					dd = -dd;
-					nx = -nx;
-				}
-				rat const &left = rats[boundaries[g].first_vertex];
-				if (product_compare(nx, left.d, left.nx, dd) <= 0)
-					return d > 0; // slab right of the crossing: slope order
-				return d < 0;	  // slab left of it: reversed
+				return kernel::edge_less(l1, l2, rats[boundaries[g].first_vertex]);
 			}
 
 			/**
@@ -284,7 +325,7 @@ namespace atl::geometry {
 				while (lo < hi) {
 					uint32 const mid = lo + (hi - lo) / 2;
 					rat const &r = rats[boundaries[mid].first_vertex];
-					if (product_compare(r.nx, W(1), qx, r.d) <= 0)
+					if (kernel::template compare_query<0>(r, qx) <= 0)
 						lo = mid + 1;
 					else
 						hi = mid;
@@ -301,14 +342,14 @@ namespace atl::geometry {
 															  W const qy) const {
 				auto const &boundary = boundaries[g];
 				rat const &bx = rats[boundary.first_vertex];
-				if (product_compare(bx.nx, W(1), qx, bx.d) != 0) return {};
+				if (kernel::template compare_query<0>(bx, qx) != 0) return {};
 				// vertices first (the group's id range is y-sorted)
 				uint32 vlo = boundary.first_vertex, vhi = boundary.last_vertex + 1;
 				while (vlo < vhi) {
 					uint32 const mid = vlo + (vhi - vlo) / 2;
-					int const c = product_compare(rats[mid].ny, W(1), qy, rats[mid].d);
+					int const c = kernel::template compare_query<1>(rats[mid], qy);
 					if (c == 0) {
-						if (product_compare(rats[mid].nx, W(1), qx, rats[mid].d) == 0)
+						if (kernel::template compare_query<0>(rats[mid], qx) == 0)
 							return location{location_kind::vertex, mid};
 						break; // same y, different x cannot happen in a group
 					}
@@ -322,7 +363,7 @@ namespace atl::geometry {
 				while (elo < ehi) { // last vertical whose lower end y <= qy
 					uint32 const mid = elo + (ehi - elo) / 2;
 					rat const &r = rats[arr->origin[2 * std::size_t(vs[mid])]];
-					if (product_compare(r.ny, W(1), qy, r.d) <= 0)
+					if (kernel::template compare_query<1>(r, qy) <= 0)
 						elo = mid + 1;
 					else
 						ehi = mid;
@@ -330,7 +371,7 @@ namespace atl::geometry {
 				if (elo > 0) {
 					uint32 const e = vs[elo - 1];
 					rat const &top = rats[arr->origin[2 * std::size_t(e) + 1]];
-					if (product_compare(qy, top.d, top.ny, W(1)) <= 0)
+					if (kernel::template compare_query<1>(top, qy) >= 0)
 						return location{location_kind::edge, e};
 				}
 				return {};
@@ -348,7 +389,7 @@ namespace atl::geometry {
 	 *        keeps one root per slab. A query binary-searches its slab by
 	 *        exact rational-x comparison, then descends the slab's version
 	 *        comparing the query against each edge through its SUPPORTING
-	 *        input segment's line — integral inputs get exact answers,
+	 *        input segment's line — both integral and floating inputs get exact answers,
 	 *        including ON-boundary ones: each slab boundary keeps its
 	 *        y-sorted vertex range and vertical edges, and orientation zero
 	 *        during the descent identifies a point on an edge's interior.
@@ -364,8 +405,8 @@ namespace atl::geometry {
 	 *      @p segments handed to the constructor, and outlives this object
 	 *      (it is referenced, not copied — never pass a temporary).
 	 * @pre Integral coordinates: `|x|, |y| < 2^32` (the arrangement's own
-	 *      bound). Floating inputs run the same code over rounded `float64`
-	 *      (best-effort, like the sweep).
+	 *      bound). Floating endpoints and queries are zero or have magnitude in
+	 *      [2^-100, 2^100]; decisions are exact on their binary values.
 	 * @complexity Expected build O(n + V + E log(E + 2)) time and storage,
 	 * including n original input segments;
 	 * expected query O(log(V + 1) + log(E + 1)); treap height is not a worst-case guarantee.
@@ -504,7 +545,10 @@ namespace atl::geometry {
 
 		uint32 inserted(uint32 const root, uint32 const e) {
 			auto goes_left = [&](pool &p, uint32 const t) {
-				return frame_.edge_less(p.nodes[t].edge, e);
+				uint32 const other = p.nodes[t].edge;
+				bool const below = frame_.edge_less(other, e);
+				atl_assert(below || frame_.edge_less(e, other));
+				return below;
 			};
 			auto [below, above] = split(root, goes_left);
 			node nd{0, 0, 1, e};
@@ -621,12 +665,21 @@ namespace atl::geometry {
 		status_set status(status_less{&f});
 		// each edge's node, kept from its insertion: erasing through it skips
 		// a descent of exact comparisons
-		std::vector<typename status_set::iterator> node_of(arr.origin.size() / 2);
+		std::vector<typename status_set::iterator> node_of(arr.origin.size() / 2, status.end());
 		for (uint32 g = 0; g < group_count; ++g) {
 			// leaving edges FIRST: they never coexist with the entering ones,
 			// so no comparison between the two groups may happen
-			for (uint32 const e : f.remove_at[g]) status.erase(node_of[e]);
-			for (uint32 const e : f.add_at[g]) node_of[e] = status.insert(e).first;
+			for (uint32 const e : f.remove_at[g]) {
+				atl_assert(node_of[e] != status.end());
+				status.erase(node_of[e]);
+				node_of[e] = status.end();
+			}
+			for (uint32 const e : f.add_at[g]) {
+				auto const [it, inserted] = status.insert(e);
+				(void)inserted;
+				atl_assert(inserted);
+				node_of[e] = it;
+			}
 			for (uint32 const i : bucket[g]) {
 				auto const q = std::ranges::begin(queries)[i];
 				frame::check_query(q);
