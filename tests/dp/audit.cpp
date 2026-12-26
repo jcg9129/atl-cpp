@@ -257,7 +257,9 @@ TEST_CASE("audit d1-F6/F11: boolean access and large triangular indices are safe
 	atl::interval_merge_result<bool> bits;
 	bits.items = 1;
 	bits.table.push_back(true);
-	static_assert(std::same_as<decltype(bits.value(0, 1)), bool>);
+	// libstdc++ returns bool, libc++ a const bit proxy: both are values, never a dangling reference.
+	static_assert(!std::is_reference_v<decltype(bits.value(0, 1))>);
+	static_assert(std::convertible_to<decltype(bits.value(0, 1)), bool>);
 	CHECK(bits.value(0, 1));
 	constexpr atl::uint32 n = 65536;
 	atl::interval_merge_result<unsigned char> table;
