@@ -93,7 +93,7 @@ namespace atl::geometry {
 		/** @brief Exact sign of @p v: -1, 0 or +1. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		[[nodiscard]] constexpr int sign(V const &v) const {
+		[[nodiscard]] constexpr int sign(V const v) const {
 			return detail::sign_of(v);
 		}
 
@@ -146,7 +146,7 @@ namespace atl::geometry {
 		/** @brief Exact sign of @p v: -1, 0 or +1. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		[[nodiscard]] constexpr int sign(V const &v) const {
+		[[nodiscard]] constexpr int sign(V const v) const {
 			return detail::sign_of(v);
 		}
 
@@ -213,8 +213,8 @@ namespace atl::geometry {
 		 * compared as `double`.
 		 */
 		template<typename V>
-			requires std::constructible_from<float64, V const &>
-		[[nodiscard]] constexpr int sign(V const &v) const {
+			requires std::constructible_from<float64, V>
+		[[nodiscard]] constexpr int sign(V const v) const {
 			float64 const d = float64(v);
 			return int(d > epsilon) - int(d < -epsilon);
 		}

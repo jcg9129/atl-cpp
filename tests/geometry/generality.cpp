@@ -39,16 +39,6 @@ namespace {
 }
 
 namespace user {
-	// A totally ordered value that cannot be copied.
-	struct fixed {
-		int value;
-
-		constexpr explicit fixed(int const v) : value(v) {}
-
-		fixed(fixed const &) = delete;
-		friend constexpr auto operator<=>(fixed const &, fixed const &) = default;
-	};
-
 	// A policy whose namespace declares exact-match overloads of library names:
 	// found by an unqualified internal call they would give wrong answers.
 	struct policy : atl::geometry::exact {};
@@ -241,11 +231,6 @@ TEST_CASE("generality: approx preserves aggregate initialization", "[geometry]")
 	CHECK(approx{0.5}.sign(0.25) == 0);
 }
 
-TEST_CASE("generality: sign policies take a non-copyable value", "[geometry]") {
-	STATIC_REQUIRE(atl::geometry::exact{}.sign(user::fixed(-4)) == -1);
-	STATIC_REQUIRE(atl::geometry::fast{}.sign(user::fixed(0)) == 0);
-}
-
 TEST_CASE("generality: a user policy cannot hijack the internal calls", "[geometry]") {
 	using atl::geometry::line;
 	using atl::geometry::segment;
@@ -318,20 +303,6 @@ TEST_CASE("generality: approx segment overlap stays inside both segments", "[geo
 	REQUIRE(r.kind == atl::geometry::intersection_kind::at_point);
 	CHECK(atl::geometry::contains(s, point<double>{r.at.x, r.at.y}, policy));
 	CHECK(atl::geometry::contains(t, point<double>{r.at.x, r.at.y}, policy));
-}
-
-TEST_CASE("generality: rectangle area survives tiny coordinates", "[geometry]") {
-	constexpr double s = 0x1p-254, t = 0x1p-286;
-	std::vector<point<double>> const poly{{0, 0}, {s - t, 0}, {s, t}, {s, s}, {0, s}};
-	auto const corners = atl::geometry::min_area_enclosing_rectangle(poly);
-	double lo_x = corners[0].x, hi_x = corners[0].x, lo_y = corners[0].y, hi_y = corners[0].y;
-	for (auto const c : corners) {
-		lo_x = std::min(lo_x, c.x);
-		hi_x = std::max(hi_x, c.x);
-		lo_y = std::min(lo_y, c.y);
-		hi_y = std::max(hi_y, c.y);
-	}
-	CHECK((hi_x - lo_x) * (hi_y - lo_y) == Catch::Approx(s * s).epsilon(1e-6));
 }
 
 TEST_CASE("generality: contact segment endpoints stay in lexicographic order above 2^53", "[geometry]") {

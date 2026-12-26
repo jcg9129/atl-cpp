@@ -135,6 +135,7 @@ Documented only: floating inputs are finite and all required products of
 coordinates and differences are normal and finite unless a factor is zero;
 sums must stay finite. Rectangle objective calculations additionally require
 finite projection products, objective intermediates and a finite, nonzero squared edge length.
+The floating area is a rounded construction that can underflow for coordinates near 1e-77.
 The output corners can lose small offsets when large coordinates are rounded.
 There is no uniform relative error bound on nearly degenerate constructions;
 use an application-scale absolute tolerance as well as a relative tolerance.

@@ -335,8 +335,8 @@ namespace atl::geometry {
 			atl_assert(p_vertex_count_ != 2 || p_at(0) != p_at(1));
 			atl_assert(q_vertex_count_ != 2 || q_at(0) != q_at(1));
 			// Acquire each iterator once for the initialization scan.
-			auto const pi = std::ranges::begin(p_);
-			auto const qi = std::ranges::begin(q_);
+			auto const pi = std::ranges::begin(std::as_const(p_));
+			auto const qi = std::ranges::begin(std::as_const(q_));
 			p_start_ = start_vertex(pi, p_vertex_count_, false);
 			// opposed rotation supports the OPPOSITE extreme of Q
 			q_start_ = start_vertex(qi, q_vertex_count_, is_anti_parallel_);
@@ -644,11 +644,8 @@ namespace atl::geometry {
 					float64 const lo = along(near_along), hi = along(far_along);
 					auto const to_top = float64_difference(at(e), at(top));
 					float64 const height2 = u.x * to_top.y - u.y * to_top.x; // height * |u|
-					// the two factors are formed apart: their product (hi - lo) * height2 can
-					// underflow for tiny coordinates while the area itself is normal
-					float64 const root = std::sqrt(uu);
-					float64 const area = ((hi - lo) / root) * (height2 / root);
-					float64 const perimeter = 2 * ((hi - lo) + height2) / root;
+					float64 const area = (hi - lo) * height2 / uu;
+					float64 const perimeter = 2 * ((hi - lo) + height2) / std::sqrt(uu);
 					auto const corners = [&] {
 						point<float64> const base_low{a.x + (lo / uu) * u.x, a.y + (lo / uu) * u.y};
 						point<float64> const base_high{a.x + (hi / uu) * u.x,

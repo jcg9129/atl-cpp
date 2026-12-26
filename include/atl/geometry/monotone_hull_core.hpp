@@ -32,10 +32,8 @@ namespace atl::geometry {
 		class monotone_polygon_view : public std::ranges::view_interface<monotone_polygon_view<Value>> {
 			struct state {
 				std::span<Value const> lower, upper;
-#ifdef ATL_ASSERT // the generation check is a diagnostic: no release-mode state or work
 				std::size_t const *generation = nullptr;
 				std::size_t expected = 0;
-#endif
 
 				constexpr void check() const {
 #ifdef ATL_ASSERT
@@ -58,16 +56,10 @@ namespace atl::geometry {
 		public:
 			constexpr monotone_polygon_view() = default;
 
-			constexpr monotone_polygon_view(std::span<Value const> lower, std::span<Value const> upper,
-											[[maybe_unused]] std::size_t const &generation)
-#ifdef ATL_ASSERT
+			constexpr monotone_polygon_view(std::span<Value const> lower, std::span<Value const> upper, std::size_t const &generation)
 				: state_{lower, upper, &generation, generation} {}
-#else
-				: state_{lower, upper} {
-			}
-#endif
 
-				  class iterator {
+			class iterator {
 				state state_;
 				std::ptrdiff_t position_ = 0;
 
@@ -167,21 +159,10 @@ namespace atl::geometry {
 		[[no_unique_address]]
 #endif
 		Policy policy_{};
-		std::size_t points_pushed_ = 0;
-#ifdef ATL_ASSERT
-		std::size_t generation_ = 0;
-#else
-		static constexpr std::size_t unchecked_generation = 0; // views keep no generation without ATL_ASSERT
-#endif
+		std::size_t points_pushed_ = 0, generation_ = 0;
 
-		/** @brief The checked generation counter, or the release-mode constant. */
-		[[nodiscard]] constexpr std::size_t const &view_generation() const noexcept {
-#ifdef ATL_ASSERT
-			return generation_;
-#else
-			return unchecked_generation;
-#endif
-		}
+		/** @brief The generation counter retained in every build for a stable layout. */
+		[[nodiscard]] constexpr std::size_t const &view_generation() const noexcept { return generation_; }
 
 		// Counts a mutation for the view diagnostics; nothing happens without ATL_ASSERT.
 		constexpr void invalidate_views() noexcept {

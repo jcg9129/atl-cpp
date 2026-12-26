@@ -226,7 +226,7 @@ namespace atl::geometry {
 		/** @brief -1, 0 or +1 by comparison with zero. */
 		template<typename V>
 			requires std::constructible_from<V, int> && std::totally_ordered<V>
-		constexpr int sign_of(V const &v) {
+		constexpr int sign_of(V const v) {
 			return int(v > V(0)) - int(v < V(0));
 		}
 

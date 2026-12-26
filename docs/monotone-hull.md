@@ -92,9 +92,9 @@ No measurements are published yet.
 
 `push`, `reserve`, assignment, moving and destruction invalidate polygon views,
 their iterators, and chain spans, even when a push is a duplicate or reserve does
-not grow. Checked generation counters (kept only under `ATL_ASSERT`; a release
-build stores and updates nothing) diagnose view and iterator use after
-push/reserve/assignment/move. They cannot detect use after owner destruction;
+not grow. Generation counters are stored in every build to keep object layouts
+independent of `ATL_ASSERT`; only checked builds update them and diagnose view
+and iterator use after push/reserve/assignment/move. They cannot detect use after owner destruction;
 spans have no generation checks. Failed push/reserve calls also invalidate.
 Copying a hull leaves source views valid. Keep the owner alive while using its
 views. Const members hold no mutable state; concurrent const queries are safe.
