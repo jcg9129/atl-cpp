@@ -463,7 +463,9 @@ Here rounded values means built-in floating types, plus types for which
 A rounded class type opts in by specializing `std::numeric_limits` accordingly.
 Integral types, exact specializations, and unspecialized class types keep the
 child-sum path without retained splits; adding a common merge cost must
-preserve strict comparisons for that path.
+preserve the comparator's order exactly for that path: strict comparisons stay
+strict and equivalent child sums stay equivalent (an order that ties distinct
+sums, such as comparing `max(sum, 1)`, can lose the optimum).
 
 - `cost(l, r)` is queried once for every `0 <= l`, `l + 2 <= r <= n`, `l`
   descending and `r` ascending within an `l`. Single items cost `Value{}`.

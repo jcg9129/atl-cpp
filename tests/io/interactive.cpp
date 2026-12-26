@@ -321,49 +321,4 @@ TEST_CASE("audit i1-F2: an interactive EOF does not read a later canonical input
 	std::fclose(source);
 	::close(master);
 }
-
-TEST_CASE("io: noncanonical terminal timeouts preserve delayed and partial input", "[io]") {
-	int const master = ::posix_openpt(O_RDWR | O_NOCTTY);
-	REQUIRE(master >= 0);
-	REQUIRE(::grantpt(master) == 0);
-	REQUIRE(::unlockpt(master) == 0);
-	char const *const name = ::ptsname(master);
-	REQUIRE(name != nullptr);
-	int const slave = ::open(name, O_RDONLY | O_NOCTTY);
-	REQUIRE(slave >= 0);
-	::termios settings{};
-	REQUIRE(::tcgetattr(slave, &settings) == 0);
-	settings.c_lflag &= static_cast<tcflag_t>(~static_cast<tcflag_t>(ICANON | ECHO));
-	settings.c_cc[VMIN] = 0;
-	settings.c_cc[VTIME] = 1; // Each idle read returns zero after 100 ms.
-	REQUIRE(::tcsetattr(slave, TCSANOW, &settings) == 0);
-	std::FILE *source = ::fdopen(slave, "r");
-	REQUIRE(source != nullptr);
-	pipe_pair ready;
-	REQUIRE(ready.open());
-	peer_process peer;
-	std::fflush(nullptr);
-	peer.process = ::fork();
-	if (peer.process == 0) {
-		::close(master);
-		::close(ready.read);
-		::alarm(20);
-		atl::io::reader in(source);
-		if (!write_bytes(ready.write, "!", 1)) std::_Exit(1);
-		int value = -1;
-		std::_Exit(in.try_read(value) && value == 42 ? 0 : 1);
-	}
-	REQUIRE(peer.process > 0);
-	char marker = 0;
-	REQUIRE(read_byte(ready.read, marker));
-	REQUIRE(marker == '!');
-	// Timeout both before the token and while waiting for the rest of it.
-	std::this_thread::sleep_for(std::chrono::milliseconds(350));
-	REQUIRE(write_bytes(master, "4", 1));
-	std::this_thread::sleep_for(std::chrono::milliseconds(250));
-	REQUIRE(write_bytes(master, "2\n", 2));
-	CHECK(peer.succeeded());
-	std::fclose(source);
-	::close(master);
-}
 #endif

@@ -111,7 +111,8 @@ namespace atl {
 	 * Rounded costs: built-in floating types and types with specialized
 	 * `std::numeric_limits<Value>` declaring `is_exact == false` compare complete
 	 * totals and retain their splits. Other types use child sums without retained
-	 * splits; their addition of a common merge cost must preserve strict order.
+	 * splits; their addition of a common merge cost must preserve the order exactly
+	 * (strict comparisons stay strict and equivalent sums stay equivalent).
 	 * Specialize numeric_limits for a rounded class type to select rounded treatment.
 	 * For rounded costs, every child sum and merge total must be exact,
 	 * or the actual rounded DP must preserve the leftmost split inequalities

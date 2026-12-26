@@ -61,10 +61,6 @@
 #if __has_include(<unistd.h>)
 #define ATL_HAS_INTERACTIVE_READ 1
 #include <unistd.h>
-#if __has_include(<termios.h>)
-#define ATL_HAS_INTERACTIVE_TERMIOS 1
-#include <termios.h>
-#endif
 #endif
 #endif
 #ifndef ATL_HAS_INTERACTIVE_READ
@@ -72,18 +68,11 @@
 #endif
 #endif
 /**
- * @brief 1 when `ATL_IO_INTERACTIVE` is defined and refills use short descriptor reads (POSIX `read`,
+ * @brief 1 when `ATL_IO_INTERACTIVE` is defined and refills use one short descriptor read (POSIX `read`,
  *        Windows `_read`); else 0 (refills fill the whole buffer with `fread`).
  */
 #ifndef ATL_HAS_INTERACTIVE_READ
 #define ATL_HAS_INTERACTIVE_READ 0
-#endif
-
-/**
- * @brief 1 when interactive POSIX reads can identify noncanonical terminal timeouts with termios; else 0.
- */
-#ifndef ATL_HAS_INTERACTIVE_TERMIOS
-#define ATL_HAS_INTERACTIVE_TERMIOS 0
 #endif
 
 namespace atl::io {
@@ -121,10 +110,6 @@ namespace atl::io {
 	 *       reads return zero, an empty string, or a modular zero; try_read leaves
 	 *       its argument unchanged. A refill reaching EOF or an error permanently
 	 *       stops further refills. Pre-existing stdio error flags alone do not stop input.
-	 *       In interactive POSIX mode with termios available, a zero-byte read is
-	 *       retried when tcgetattr identifies noncanonical mode with VMIN == 0 and VTIME > 0
-	 *       (an input timer expired); polling mode (VTIME == 0) keeps zero as EOF.
-	 *       Otherwise zero means EOF, including on Windows or without termios.
 	 * @complexity Linear in bytes consumed plus values requested, with O(2^18) buffered storage or an
 	 *             O(file size) virtual mapping under ATL_USE_MMAP.
 	 * @note Not constexpr (reads a runtime FILE stream and may map a file).
@@ -144,7 +129,7 @@ namespace atl::io {
 
 		/**
 		 * @brief Preserve unread bytes contiguously; interactive refills must return
-		 *        after one positive short descriptor read so a waiting peer can receive a reply.
+		 *        after one short descriptor read so a waiting peer can receive a reply.
 		 */
 		void refill() {
 			if (is_mmapped_ || is_terminal_) return;
@@ -154,27 +139,11 @@ namespace atl::io {
 #ifdef _WIN32
 			int got;
 			do got = ::_read(::_fileno(source_), buffer_ + rem, static_cast<unsigned>(buffer_capacity - rem));
-			while (got < 0 && errno == EINTR);
 #else
 			::ssize_t got;
-			int const descriptor = ::fileno(source_);
-			for (;;) {
-				got = ::read(descriptor, buffer_ + rem, buffer_capacity - rem);
-				if (got < 0 && errno == EINTR) continue;
-#if ATL_HAS_INTERACTIVE_TERMIOS
-				if (got == 0) {
-					::termios settings{};
-					// tcgetattr succeeds only for terminals; query after each zero in case the mode changed.
-					int status;
-					do status = ::tcgetattr(descriptor, &settings);
-					while (status < 0 && errno == EINTR);
-					// VTIME > 0: the input timer expired; VTIME == 0 is polling, where zero stays end of input.
-					if (status == 0 && (settings.c_lflag & ICANON) == 0 && settings.c_cc[VMIN] == 0 && settings.c_cc[VTIME] > 0) continue;
-				}
+			do got = ::read(::fileno(source_), buffer_ + rem, buffer_capacity - rem);
 #endif
-				break;
-			}
-#endif
+			while (got < 0 && errno == EINTR);
 			if (got <= 0) is_terminal_ = true;
 			if (got < 0) got = 0; // a read error ends the input, like EOF
 			std::size_t const added = std::size_t(got);
