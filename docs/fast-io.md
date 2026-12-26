@@ -213,11 +213,12 @@ use binary pipe streams when byte-exact behavior is required. Unsupported
 short-read platforms diagnose the opt-in macro at compile time.
 
 On POSIX with `<termios.h>` available, a zero-byte interactive read is retried
-if `tcgetattr` identifies a terminal in noncanonical mode with `VMIN == 0`.
-Such a read can mean a `VTIME` timeout rather than EOF; the call continues
-waiting for input, including while a token is incomplete. With `VTIME == 0`,
-retries may busy-wait. Other zero-byte reads (including canonical terminal EOF)
-permanently end input. On Windows, without termios support, or if `tcgetattr`
+if `tcgetattr` identifies a terminal in noncanonical mode with `VMIN == 0`
+and `VTIME > 0`. Such a read means the `VTIME` timer expired rather than EOF;
+the call continues waiting for input, including while a token is incomplete.
+Polling mode (`VTIME == 0`) is not retried, so it never busy-waits; there, and
+for every other zero-byte read (including canonical terminal EOF), zero
+permanently ends input. On Windows, without termios support, or if `tcgetattr`
 fails, zero is always treated as EOF; those backends cannot distinguish a
 terminal timeout from EOF. The batch and mmap paths keep their existing EOF
 semantics.
