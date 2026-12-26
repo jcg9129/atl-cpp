@@ -43,12 +43,16 @@ namespace atl::geometry {
 			using T = vertex_coordinate_t<RA>;
 			atl_assert(std::ranges::size(a_points) >= 1 && std::ranges::size(b_points) >= 1);
 			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
-				[[maybe_unused]] auto const fits = [](auto &&reference) {
-					point<T> const q = static_cast<point<T>>(std::forward<decltype(reference)>(reference));
+				[[maybe_unused]] auto const fits = [](auto &&range) {
 					constexpr T bound = T(1) << 61;
-					return -bound < q.x && q.x < bound && -bound < q.y && q.y < bound;
+					auto const last = std::ranges::end(range);
+					for (auto it = std::ranges::begin(range); it != last; ++it) {
+						point<T> const q = static_cast<point<T>>(*it); // prvalue proxies convert as rvalues
+						if (!(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound)) return false;
+					}
+					return true;
 				};
-				atl_assert(std::ranges::all_of(a_points, fits) && std::ranges::all_of(b_points, fits));
+				atl_assert(fits(a_points) && fits(b_points));
 			}
 			minkowski_difference<T> d;
 			d.a_hull = atl::geometry::convex_hull(a_points, p);
