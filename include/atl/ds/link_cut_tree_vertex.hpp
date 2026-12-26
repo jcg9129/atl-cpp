@@ -1302,6 +1302,9 @@ namespace atl {
 			 * @brief The value of vertex @p id (edge @p id on the edge tier).
 			 *        O(1) without tags; with tags, by value after settling the tags
 			 *        above it (amortized O(log n)).
+			 * @note Untagged member pointers are const-qualified. A non-const overload
+			 * would make untyped `auto getter = &Tree::at` ambiguous, so the const
+			 * signature is retained; explicitly typed getters must include const.
 			 */
 			[[nodiscard]] constexpr value_type const &at(uint32 id) const
 				requires(has_value && !has_tags)

@@ -1019,6 +1019,7 @@ namespace atl {
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires
 		 * `pred` monotone in `r` and `pred(identity)`. @pre `l <= size()`
+		 * @note Predicates see const lvalue summaries; by-value parameters copy them.
 		 * @complexity O(log n)
 		 */
 		template<typename Pred>

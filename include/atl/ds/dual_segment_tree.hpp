@@ -41,6 +41,11 @@ namespace atl {
 	 * order on a path is irrelevant, so both applies skip those pushes and only
 	 * compose onto the canonical nodes (or the leaf).
 	 *
+	 * @note A range implicitly convertible to size_t can match count constructors
+	 * or count deduction guides, bypassing a narrowing range guide. Pass a range
+	 * view without that conversion to force range deduction. Count parameters keep
+	 * their fixed size_t type to preserve braced counts.
+	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
 	 * @tparam Mapping Tag application: any `mapping(Tag, Value)` convertible to `Value`.

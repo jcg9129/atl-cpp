@@ -34,6 +34,11 @@ namespace atl {
 	 *
 	 * Iterative implementation over the shared `detail::segment_tree_base`.
 	 *
+	 * @note A range implicitly convertible to size_t can match count constructors
+	 * or count deduction guides, bypassing a narrowing range guide. Pass a range
+	 * view without that conversion to force range deduction. Count parameters keep
+	 * their fixed size_t type to preserve braced counts.
+	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
 	 * @tparam Op      Element fold: any `op(Value, Value)` convertible to `Value`.
@@ -241,6 +246,7 @@ namespace atl {
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires
 		 * `pred` monotone in `r` and `pred(identity)`. @pre `l <= size()`
+		 * @note Predicates see const lvalue summaries; by-value parameters copy them.
 		 * @complexity O(log n)
 		 */
 		template<typename Pred>

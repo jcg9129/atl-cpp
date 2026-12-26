@@ -47,6 +47,21 @@ compile error; spell the class arguments explicitly if intended). Owned rvalue r
 | `lazy_segment_tree(std::size_t n, Value identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{}, Compose compose = Compose{})` | `n` elements, all equal to `identity` | O(n) |
 | `lazy_segment_tree(R&& values, std::type_identity_t<Value> identity, Tag tag_identity, Op op = Op{}, Mapping mapping = Mapping{}, Compose compose = Compose{})` | built from a sized range of initial values; Elements are moved in only from an rvalue range that owns them (`std::move(vec)`); an lvalue, a borrowed range (`std::span`, `string_view`) or a view (`views::transform`, …) is copied from, so the caller's container is never gutted through a view over it. | O(n) |
 
+A range with an implicit conversion to `std::size_t` can also match a count
+constructor or count deduction guide. If range deduction rejects narrowing,
+count deduction can still select the specialization, after which construction
+can use the range constructor and its explicit element conversions. If the
+range constructor is inapplicable, the count constructor can use the size
+conversion instead. The narrowing guard therefore applies only when count
+conversion is unavailable. For an lvalue range, use
+`std::ranges::ref_view{values}` to remove the count conversion and require range
+deduction, or spell the class arguments when element conversion is intended.
+`std::views::all(values)` is not sufficient: it can preserve a view's implicit
+count conversion. Count parameters remain
+`std::size_t` to preserve ordinary counts and braced counts such as
+`Tree({4}, 0, 0)` (element and tag identities); replacing them with deduced constrained parameters changes
+which existing calls compile.
+
 ## Operations
 
 | function | description | complexity |
@@ -95,6 +110,11 @@ tree's folds become order-dependent.
 
 `apply` takes its tag by value before propagation or mutation, so a tag may
 refer to a value returned by `fold()` or `at()`.
+
+Search predicates receive const lvalue summaries; a by-value predicate copies
+each tested summary. Prefer a const-reference parameter for expensive summaries.
+See the [segment-tree callable rules](segment-tree.md) for reference-result
+lifetimes and why exact-type references and predicate categories are preserved.
 
 ## Preconditions
 

@@ -1141,6 +1141,11 @@ namespace atl {
 	 * also relocate O(P) constructed slots, including siblings and recycled slots.
 	 * Releasing the last owner, including through assignment, adds O(P) cleanup.
 	 *
+	 * @note A range implicitly convertible to size_t can match count constructors
+	 * or count deduction guides, bypassing a narrowing range guide. Pass a range
+	 * view without that conversion to force range deduction. Count parameters keep
+	 * their fixed size_t type to preserve braced counts.
+	 *
 	 * @tparam T            The element type.
 	 * @tparam Op           Optional element fold: any `op(T, T)` convertible to `T`.
 	 * @tparam F            Optional tag type applied to ranges (requires `Op`).

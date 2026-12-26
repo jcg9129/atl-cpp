@@ -97,6 +97,11 @@ Parent-array integers are checked in their original width before conversion:
 entries must be in `[0, size())`, exactly `graph::none`, or signed `-1`.
 Both sentinels and self-parents denote roots. Other integers whose low 32 bits
 look like a valid id or sentinel are rejected with `ATL_ASSERT`.
+This includes native `atl::int128` / `atl::uint128` in strict language modes and
+`std::reference_wrapper<T>`, whose referenced parent is checked recursively.
+Other integer-convertible proxies must already
+represent a valid id before conversion; an opaque conversion cannot expose
+its original width to the checks.
 
 Asserted (`-DATL_ASSERT`): ids in range; `link`: u and v in different trees
 (an O(log n) `connected` check); `cut(u, v)`, `subtree_*(v, parent)`: the

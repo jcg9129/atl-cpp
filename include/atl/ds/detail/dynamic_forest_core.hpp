@@ -1,10 +1,12 @@
 #pragma once
 #include <atl/types/alias.hpp>
+#include <atl/types/concepts.hpp>
 #include <atl/types/vertex.hpp>
 #include <atl/utils/assert.hpp>
 #include <atl/utils/hash_seed.hpp> // Preserve process seed initialization for vertex-only forest users.
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -38,13 +40,15 @@ namespace atl::detail {
 	/** @brief Whether an original parent is a vertex, graph::none, or signed -1, before narrowing. */
 	template<typename Parent>
 	[[nodiscard]] constexpr bool is_parent_id(Parent const &parent, std::size_t n) {
-		if constexpr (std::integral<Parent>)
+		if constexpr (!std::same_as<std::unwrap_reference_t<std::remove_cv_t<Parent>>, std::remove_cv_t<Parent>>)
+			return ::atl::detail::is_parent_id(parent.get(), n);
+		else if constexpr (atl::signed_integral<Parent>)
+			return int128(parent) == int128(-1) || int128(parent) == int128(graph::none) || (int128(parent) >= int128(0) && uint128(parent) < uint128(n));
+		else if constexpr (atl::unsigned_integral<Parent>)
+			return uint128(parent) == uint128(graph::none) || uint128(parent) < uint128(n);
+		else if constexpr (std::integral<Parent>)
 			return std::cmp_equal(+parent, graph::none) || std::cmp_equal(+parent, -1)
 				|| (std::cmp_greater_equal(+parent, 0) && std::cmp_less(+parent, n));
-		else if constexpr (std::same_as<std::remove_cv_t<Parent>, int128>)
-			return parent == int128(-1) || parent == int128(graph::none) || (parent >= int128(0) && parent < int128(n));
-		else if constexpr (std::same_as<std::remove_cv_t<Parent>, uint128>)
-			return parent == uint128(graph::none) || parent < uint128(n);
 		else if constexpr (std::is_enum_v<Parent>)
 			return ::atl::detail::is_parent_id(static_cast<std::underlying_type_t<Parent>>(parent), n);
 		else

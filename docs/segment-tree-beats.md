@@ -259,6 +259,11 @@ about 31 MB, and the engine on clamp-add a 24-byte tag, about 36 MB.
 Point and range `apply` take the tag by value before propagation or mutation,
 so the argument may alias a summary returned by `fold()` or `at()`.
 
+Search predicates receive const lvalue summaries; a by-value predicate copies
+each tested summary. Prefer a const-reference parameter for expensive summaries.
+See the [segment-tree callable rules](segment-tree.md) for reference-result
+lifetimes and why exact-type references and predicate categories are preserved.
+
 ## Preconditions
 
 Asserted (`-DATL_ASSERT`): indices and ranges; `n < 2^32 - 1` and a doubled power-of-two layout that fits `size_t`; the engine's

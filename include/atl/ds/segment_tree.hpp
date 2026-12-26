@@ -91,7 +91,10 @@ namespace atl {
 			requires std::default_initializable<T> && std::default_initializable<Op>
 			: segment_tree(0, T{}) {}
 
-		/** @brief @p n elements, all equal to @p identity. @complexity O(n) */
+		/** @brief @p n elements, all equal to @p identity. @complexity O(n)
+		 * @note A size-convertible range can match this count form if range construction
+		 * is inapplicable, or enable count deduction despite a narrowing range guide.
+		 * The size_t parameter preserves braced counts; use a range view to force range deduction. */
 		constexpr segment_tree(std::size_t n, T identity, Op op = Op{}) : op_(atl::detail::move_or_copy(op)), identity_(std::move(identity)) {
 			reset(n, identity_);
 		}
@@ -100,7 +103,8 @@ namespace atl {
 		 * @brief From initial values. Elements are moved out only of an rvalue range that
 		 * owns them (not a borrowed range or a view), copied otherwise — see
 		 * `detail::forward_element`. `T` is non-deduced here so class deduction
-		 * goes through the guide below, which rejects narrowing. @complexity O(n)
+		 * goes through the range guide below, which rejects narrowing unless a
+		 * count guide also matches through an implicit size conversion. @complexity O(n)
 		 */
 		template<std::ranges::sized_range R>
 			requires requires { static_cast<T>(std::declval<detail::forwarded_element_t<R>>()); }
@@ -142,6 +146,7 @@ namespace atl {
 
 		/**
 		 * @brief Fold of `[l, r)`, or @p identity if empty. @pre `l <= r <= size()`
+		 * @note Predicates see const lvalue summaries; by-value parameters copy them.
 		 * @complexity O(log n)
 		 */
 		[[nodiscard]] constexpr T fold(std::size_t l, std::size_t r) const {
