@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -265,6 +266,32 @@ static_assert([] {
 	atl::flat_hash_set<atl::uint32, atl::identity_hash> s(keys);
 	s.insert(keys);
 	return is_first_kept && is_emplaced && m.size() == 4 && m.at(3) == 4 && m.at(4) == 6 && s.size() == 3;
+}());
+static_assert([] {
+	atl::flat_hash_map<atl::uint32, atl::uint32, atl::identity_hash> values(3);
+	for (atl::uint32 key = 0; key < 5; ++key) values.try_emplace(key, key + 10);
+	values.try_emplace(5, values.at(0));
+	values[values.at(1)] = 42;
+	values.insert(values);
+	auto copy = values;
+	copy.clear();
+	copy = values;
+	return values.at(5) == 10 && values.at(11) == 42 && values.size() == 7 && copy.at(5) == 10;
+}());
+static_assert([] {
+	atl::flat_hash_map<atl::uint32, int, atl::identity_hash> values(3);
+	atl::flat_hash_set<atl::uint32, atl::identity_hash> keys(3);
+	for (atl::uint32 key = 0; key < 5; ++key) {
+		values.try_emplace(key, int(key));
+		keys.insert(key);
+	}
+	auto const source_values = values;
+	auto const source_keys = keys;
+	auto entries = source_values | std::views::transform([](auto const &entry) { return std::pair(entry.first + 100, entry.second); }) | std::views::filter([](auto const &) { return true; });
+	values.insert(entries);
+	auto shifted = source_keys | std::views::transform([](auto key) { return key + 100; }) | std::views::filter([](auto) { return true; });
+	keys.insert(shifted);
+	return values.size() == 10 && values.at(104) == 4 && keys.size() == 10 && keys.contains(104);
 }());
 static_assert([] {
 	atl::hierarchical_bitset t(4097);

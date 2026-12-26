@@ -81,6 +81,11 @@ namespace atl::detail {
 									 { std::size_t((uint64(std::invoke(h, k)) * 0x9E3779B97F4A7C15ull) >> std::countl_zero(uint64(m))) } noexcept;
 								 }));
 
+	/** @brief Default insertion hook performs no work. */
+	struct hash_insertion_noop {
+		constexpr void operator()(auto &) const noexcept {}
+	};
+
 	/** @brief A deleted slot keeps its probe chain reachable. */
 	enum slot_state : uint8 { slot_empty = 0,
 							  slot_full = 1,
@@ -114,8 +119,16 @@ namespace atl::detail {
 		/** @brief Copy the container state. */
 		constexpr hash_table(hash_table const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr hash_table &operator=(hash_table const &) = default;
+		/** @brief Copy the container state; all-or-nothing when the functors assign without throwing. */
+		constexpr hash_table &operator=(hash_table const &other)
+			requires(atl::detail::keep_assignable<Hash> && atl::detail::keep_assignable<Eq> && atl::detail::keep_assignable<KeyOf>)
+		{
+			if (this != std::addressof(other)) {
+				hash_table copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr hash_table(hash_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::hash_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::eq_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&hash_table::key_of_>>)
@@ -180,14 +193,12 @@ namespace atl::detail {
 			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { std::invoke(eq, stored, key) } -> std::convertible_to<bool>; }
 		constexpr bool contains(K const &key) const { return find(key) != npos; }
 
-		/**
-		 * @brief Locate @p key, or reserve a slot and write the key into it. Returns
-		 * `(index, inserted)`; the caller fills any mapped value when `inserted`.
-		 */
-		constexpr std::pair<std::size_t, bool> find_or_prepare(Key const &key) { return find_or_prepare_impl(key); }
-
-		/** @brief As above, but the key is moved into the slot when newly inserted. */
-		constexpr std::pair<std::size_t, bool> find_or_prepare(Key &&key) { return find_or_prepare_impl(std::move(key)); }
+		/** @brief Locate a key, or store its payload before publishing the new slot. */
+		template<bool StoreOnHit = false, typename K, typename Store = hash_insertion_noop>
+			requires std::same_as<std::remove_cvref_t<K>, Key> && std::invocable<Store &, Slot &>
+		constexpr std::pair<std::size_t, bool> find_or_prepare(K &&key, Store store = {}) {
+			return find_or_prepare_impl<StoreOnHit>(std::forward<K>(key), store);
+		}
 
 		template<typename K>
 			requires nothrow_hasher_for<Hash, K> && requires(Eq const &eq, Key const &stored, K const &key) { { std::invoke(eq, stored, key) } -> std::convertible_to<bool>; }
@@ -269,18 +280,18 @@ namespace atl::detail {
 		[[no_unique_address]] KeyOf key_of_;
 
 		/**
-		 * @brief Shared body of both @ref find_or_prepare overloads: probe for
-		 *        @p key, reusing the first tombstone on the path when inserting.
+		 * @brief Probe for @p key, reusing the first tombstone on the path when inserting.
 		 *
 		 * The key is only forwarded at the single insertion write, after every
 		 * probe comparison on the path has already read it.
 		 */
-		template<typename K>
-			requires std::same_as<std::remove_cvref_t<K>, Key>
-		constexpr std::pair<std::size_t, bool> find_or_prepare_impl(K &&key) {
+		template<bool StoreOnHit, typename K, typename Store>
+			requires std::same_as<std::remove_cvref_t<K>, Key> && std::invocable<Store &, Slot &>
+		constexpr std::pair<std::size_t, bool> find_or_prepare_impl(K &&key, Store &store) {
 			// probe before any growth check: a hit never rehashes, and reusing a tombstone
 			// does not raise the load, so only a fresh slot can trigger a grow
 			std::size_t at = npos;
+			bool is_tombstone = false;
 			if (!slots_.empty()) {
 				std::size_t const m = mask();
 				std::size_t reuse = npos;
@@ -288,24 +299,33 @@ namespace atl::detail {
 					uint8 const st = control_[i];
 					if (st == slot_empty) {
 						at = reuse != npos ? reuse : i;
+						is_tombstone = reuse != npos;
 						break;
 					}
 					if (st == slot_full) {
-						if (std::invoke(std::as_const(eq_), std::invoke(std::as_const(key_of_), std::as_const(slots_[i])), std::as_const(key))) return {i, false};
+						if (std::invoke(std::as_const(eq_), std::invoke(std::as_const(key_of_), std::as_const(slots_[i])), std::as_const(key))) {
+							if constexpr (StoreOnHit) std::invoke(store, slots_[i]);
+							return {i, false};
+						}
 					} else if (reuse == npos) {
 						reuse = i;
 					}
 				}
-				if (reuse != npos)
-					--tombstones_;
-				else if (size_ + tombstones_ + 1 >= slots_.size() - slots_.size() / 4)
+				if (reuse == npos && size_ + tombstones_ + 1 >= slots_.size() - slots_.size() / 4)
 					at = npos;
 			}
 			if (at == npos) {
+				Slot pending{};
+				std::invoke(std::as_const(key_of_), pending) = std::forward<K>(key);
+				std::invoke(store, pending);
 				grow();
-				at = empty_slot_for(key);
+				at = empty_slot_for(std::invoke(std::as_const(key_of_), std::as_const(pending)));
+				slots_[at] = std::move(pending);
+			} else {
+				std::invoke(std::as_const(key_of_), slots_[at]) = std::forward<K>(key);
+				std::invoke(store, slots_[at]);
 			}
-			std::invoke(std::as_const(key_of_), slots_[at]) = std::forward<K>(key);
+			if (is_tombstone) --tombstones_;
 			control_[at] = slot_full;
 			++size_;
 			return {at, true};
@@ -346,13 +366,10 @@ namespace atl::detail {
 
 		/** @brief Rebuild into @p new_cap slots (a power of two), dropping tombstones. */
 		constexpr void rehash(std::size_t new_cap) {
-			std::vector<Slot> old_slots = std::move(slots_);
-			std::vector<uint8> old_ctrl = std::move(control_);
-			// resize, not assign: default-constructs in place, so a move-only Slot
-			// (e.g. a unique_ptr mapped value) works — Slot is movable, not copyable
-			slots_.clear();
-			slots_.resize(new_cap);
-			control_.assign(new_cap, uint8(slot_empty));
+			std::vector<Slot> old_slots(new_cap);
+			std::vector<uint8> old_ctrl(new_cap, uint8(slot_empty));
+			slots_.swap(old_slots);
+			control_.swap(old_ctrl);
 			size_ = 0;
 			tombstones_ = 0;
 			for (std::size_t i = 0; i < old_slots.size(); ++i)

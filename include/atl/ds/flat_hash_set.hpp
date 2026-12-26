@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -27,8 +28,18 @@ namespace atl {
 	 * or later, after static seed initialization; set_hash_seed must precede use.
 	 * Custom constexpr hash/equality functors permit constant evaluation.
 	 * Hash invocation and home-slot conversion/mixing are constrained to be noexcept.
-	 * No exception guarantee is provided for throwing element operations during mutation.
-	 * Key arguments must remain valid across any rehash performed by insertion.
+	 * Throwing key construction leaves no new key; other throwing element operations
+	 * during relocation may discard elements.
+	 * Arguments may refer to elements, but keys holding views or pointers into element
+	 * storage must keep it valid across rehash, as with any element reference.
+	 * Element operations, conversions and hash/equality calls must not insert into or
+	 * erase from this container during an operation.
+	 * @note If storage allocation fails, reserve and growth leave table contents unchanged;
+	 * a failed insertion leaves the table valid without the new key, but rvalue arguments
+	 * may already have been moved from.
+	 * Range insertion is a no-op for otherwise well-formed self-insertion, requires the
+	 * same resulting-size bound as reserve, and retains earlier insertions if element
+	 * construction throws.
 	 * Capacity arithmetic must fit size_t and its next power of two; backing
 	 * allocations must be addressable. See reserve for its element-count bound.
 	 *
@@ -85,12 +96,18 @@ namespace atl {
 		 * @brief Insert every element of @p keys. Reserves up front when the range
 		 *        is sized; elements are moved out of an owning rvalue range and
 		 *        copied otherwise.
+		 * @pre The range must not refer to elements of this container
+		 *      (inserting the container into itself is a no-op when otherwise well-formed).
+		 * @pre The resulting size must satisfy the same bound as reserve.
 		 * @complexity Expected amortized O(n), plus a scan of old capacity if reservation grows.
 		 */
 		template<std::ranges::input_range R>
 			requires(!std::same_as<std::remove_cvref_t<R>, Key>
 					 && std::convertible_to<detail::forwarded_element_t<R>, Key>)
 		constexpr void insert(R &&keys) {
+			if constexpr (std::same_as<std::remove_cvref_t<R>, flat_hash_set>) {
+				if (this == std::addressof(keys)) return;
+			}
 			if constexpr (std::ranges::sized_range<R>) {
 				atl_assert(std::ranges::size(keys) <= (std::numeric_limits<std::size_t>::max)() - table_.size());
 				table_.reserve(table_.size() + std::ranges::size(keys));
@@ -100,8 +117,7 @@ namespace atl {
 
 		/**
 		 * @brief Build a `Key` from @p args and insert it by move; returns true if it
-		 * was newly added. The key is built (and then moved) even when it is
-		 * already present.
+		 * was newly added. On a duplicate, the temporary key is only destroyed.
 		 */
 		template<typename... Args>
 			requires std::constructible_from<Key, Args...>
