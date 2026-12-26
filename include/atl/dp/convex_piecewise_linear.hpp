@@ -129,9 +129,9 @@ namespace atl {
 	 * those right of it in a min-heap, each with a lazy offset, so the
 	 * minimum is between the two tops. A hinge that lands across the minimum
 	 * moves one breakpoint from one top to the other; the window and the
-	 * prefix / suffix minimum touch only offsets or drop a heap. Inactive breakpoint slots are retained and
-	 * overwritten on reuse, so dropping a heap is O(1) even for values with
-	 * nontrivial destructors; retained slots are destroyed with the function.
+	 * prefix / suffix minimum touch only offsets or drop a heap. Dropping a
+	 * side is O(1) for trivially destructible `Value`; otherwise it performs
+	 * O(m) element destructions for that side's `m` breakpoints.
 	 *
 	 * Every hinge has weight one. Breakpoints are bare positions, with a
 	 * breakpoint of multiplicity `m` stored `m` times. For weighted hinges,
@@ -199,96 +199,10 @@ namespace atl {
 		/** @brief A stored breakpoint: its position minus the side's offset. */
 		using entry = Value;
 
-		/** @brief Reusable storage with a logical size: clearing defers destruction until reuse or destruction. */
-		class breakpoint_storage {
-			std::vector<Value> values_; ///< Constructed slots, including inactive storage.
-			std::size_t size_ = 0;		///< Number of active slots.
-		public:
-			/** @brief Empty storage. */
-			constexpr breakpoint_storage() = default;
-
-			/** @brief Copy only active breakpoints, omitting inactive historical slots. */
-			constexpr breakpoint_storage(breakpoint_storage const &other)
-				: values_(other.begin(), other.end()), size_(other.size_) {}
-
-			/** @brief Assign only active breakpoints, reusing destination capacity. */
-			constexpr breakpoint_storage &operator=(breakpoint_storage const &other) {
-				if (this != &other) {
-					values_.assign(other.begin(), other.end());
-					size_ = other.size_;
-				}
-				return *this;
-			}
-
-			/** @brief Move storage, leaving the source empty. */
-			constexpr breakpoint_storage(breakpoint_storage &&other) noexcept
-				: values_(std::move(other.values_)), size_(std::exchange(other.size_, 0)) {}
-
-			/** @brief Move storage, leaving the source empty. */
-			constexpr breakpoint_storage &operator=(breakpoint_storage &&other) noexcept {
-				if (this != &other) {
-					values_ = std::move(other.values_);
-					size_ = std::exchange(other.size_, 0);
-				}
-				return *this;
-			}
-
-			/** @brief First active slot. */
-			constexpr auto begin() { return values_.begin(); }
-
-			/** @brief First active slot. */
-			constexpr auto begin() const { return values_.begin(); }
-
-			/** @brief Past the active slots. */
-			constexpr auto end() { return begin() + std::ptrdiff_t(size_); }
-
-			/** @brief Past the active slots. */
-			constexpr auto end() const { return begin() + std::ptrdiff_t(size_); }
-
-			/** @brief Number of active slots. */
-			constexpr std::size_t size() const { return size_; }
-
-			/** @brief Whether there are no active slots. */
-			constexpr bool empty() const { return size_ == 0; }
-
-			/** @brief Access an active slot. */
-			constexpr Value &operator[](std::size_t i) { return values_[i]; }
-
-			/** @brief Access an active slot. */
-			constexpr Value const &operator[](std::size_t i) const { return values_[i]; }
-
-			/** @brief First active slot. */
-			constexpr Value &front() { return values_.front(); }
-
-			/** @brief First active slot. */
-			constexpr Value const &front() const { return values_.front(); }
-
-			/** @brief Last active slot. */
-			constexpr Value &back() { return values_[size_ - 1]; }
-
-			/** @brief Reserve slots without changing the active size. */
-			constexpr void reserve(std::size_t n) { values_.reserve(n); }
-
-			/** @brief Empty the active range in O(1), retaining constructed slots. */
-			constexpr void clear() { size_ = 0; }
-
-			/** @brief Remove one active slot, retaining its storage. */
-			constexpr void pop_back() { --size_; }
-
-			/** @brief Append a value, reusing an inactive slot when available. */
-			constexpr void push_back(Value value) {
-				if (size_ == values_.size())
-					values_.push_back(std::move(value));
-				else
-					values_[size_] = std::move(value);
-				++size_;
-			}
-		};
-
 		/** @brief One side of the minimum: a heap of stored breakpoints and the lazy offset. */
 		struct side {
-			breakpoint_storage heap; ///< Active breakpoints in heap order.
-			Value offset{};			 ///< Lazy translation of the active breakpoints.
+			std::vector<entry> heap; ///< Breakpoints in heap order.
+			Value offset{};			 ///< Lazy translation of the breakpoints.
 
 			/** @brief An empty side with zero offset. */
 			constexpr side() = default;
@@ -401,8 +315,9 @@ namespace atl {
 		 * `clip_slopes(0, 0)` returns the minimizers (and flattens `f`).
 		 *
 		 * @pre `min_slope <= 0 <= max_slope` (asserted): `f` keeps a minimum
-		 * @complexity O(1) for a side clipped to slope 0 or not at all; else,
-		 *      for the `m` entries of that side, O(m) per entry eaten for the
+		 * @complexity O(1) for a side not clipped; dropping a side at slope 0
+		 *      is O(1) for trivially destructible `Value`, otherwise O(m) element
+		 *      destructions. For other clips of a side with `m` entries, O(m) per entry eaten for the
 		 *      first four, then one O(m log m) sort
 		 */
 		constexpr slope_clip_interval<Value> clip_slopes(slope_type min_slope, slope_type max_slope) {
@@ -427,7 +342,8 @@ namespace atl {
 		 * @return `{none, upper}`: `upper` the largest minimizer before the
 		 *         call (none if `f` was already nonincreasing), so `clamp(x)`
 		 *         is an optimal `y`.
-		 * @complexity O(1)
+		 * @complexity O(1) for trivially destructible `Value`; otherwise O(m)
+		 *      element destructions for the dropped side's `m` breakpoints
 		 */
 		constexpr slope_clip_interval<Value> take_prefix_minimum() {
 			slope_clip_interval<Value> range;
@@ -441,7 +357,8 @@ namespace atl {
 		 *        minimum becomes 0 (`clip_slopes(0, rightmost_slope())`).
 		 * @return `{lower, none}`: `lower` the smallest minimizer before the
 		 *         call (none if `f` was already nondecreasing).
-		 * @complexity O(1)
+		 * @complexity O(1) for trivially destructible `Value`; otherwise O(m)
+		 *      element destructions for the dropped side's `m` breakpoints
 		 */
 		constexpr slope_clip_interval<Value> take_suffix_minimum() {
 			slope_clip_interval<Value> range;
@@ -494,7 +411,9 @@ namespace atl {
 		 * @complexity O(1) for `slope == 0` or `slope <= leftmost_slope()`;
 		 *      O((k + 1) log n) for the `k` breakpoints between the minimum and
 		 *      `p`; O(m) for `slope == rightmost_slope()` (a scan of the leaves
-		 *      of the `m` entries right of the minimum for the farthest)
+		 *      of the `m` entries right of the minimum for the farthest). Reusing
+		 *      insertion scratch additionally destroys its previous entries for
+		 *      nontrivially destructible `Value`.
 		 */
 		constexpr std::optional<Value> insert_segment(slope_type slope, Value const &segment_length) {
 			Value const length = segment_length;
@@ -686,7 +605,7 @@ namespace atl {
 		 */
 		template<bool IsLeft>
 		static constexpr void replace_top(side &s, entry value) {
-			auto &heap = s.heap;
+			std::vector<entry> &heap = s.heap;
 			order<IsLeft> const comp;
 			std::size_t const n = heap.size();
 			std::size_t hole = 0;
@@ -767,7 +686,7 @@ namespace atl {
 		 */
 		template<bool IsLeft>
 		static constexpr Value eat_far(side &s, slope_type amount) {
-			auto &heap = s.heap;
+			std::vector<entry> &heap = s.heap;
 			order<IsLeft> const is_farther_entry;
 			// a clip after a hinge or two eats one or two entries: the farthest
 			// is a leaf, so scan the leaves and remove it by one sift-up
@@ -802,6 +721,6 @@ namespace atl {
 		side left_, right_;
 		Value minimum_{};
 		/** @brief Scratch for the pieces @ref insert_segment moves. */
-		breakpoint_storage moved_;
+		std::vector<Value> moved_;
 	};
 }

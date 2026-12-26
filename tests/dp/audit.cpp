@@ -351,20 +351,37 @@ TEST_CASE("audit d2-F6: breakpoint callbacks receive const references via invoke
 	member_pool.visit(0, &member_position::receive);
 }
 
-TEST_CASE("audit d2-F8: clearing nontrivial breakpoint storage has constant destruction cost", "[dp][audit]") {
-	auto cost = [](int n) {
-		atl::convex_piecewise_linear<counted_value> f;
-		for (int i = 0; i < n; ++i) f.add_rising_hinge(i);
-		counted_value::destroyed = 0;
-		f.take_prefix_minimum();
-		int const destroyed = counted_value::destroyed;
-		CHECK(f.rightmost_slope() == 0);
-		f.add_absolute(3);
-		CHECK(f(3).n == 0);
-		CHECK(f(5).n == 2);
-		return destroyed;
-	};
-	CHECK(cost(4096) == cost(16));
+TEST_CASE("audit d2-F8: dropping a side destroys its nontrivial breakpoints", "[dp][audit]") {
+	for (bool is_falling : {false, true}) {
+		for (bool should_clip : {false, true}) {
+			auto cost = [&](int n) {
+				atl::convex_piecewise_linear<counted_value> f;
+				for (int i = 0; i < n; ++i) {
+					if (is_falling)
+						f.add_falling_hinge(i);
+					else
+						f.add_rising_hinge(i);
+				}
+				counted_value::destroyed = 0;
+				if (should_clip)
+					f.clip_slopes(0, 0);
+				else if (is_falling)
+					f.take_suffix_minimum();
+				else
+					f.take_prefix_minimum();
+				int const destroyed = counted_value::destroyed;
+				CHECK(destroyed >= n);
+				CHECK(f.leftmost_slope() == 0);
+				CHECK(f.rightmost_slope() == 0);
+				f.add_absolute(3);
+				CHECK(f(3).n == 0);
+				CHECK(f(5).n == 2);
+				return destroyed;
+			};
+			// Temporary values contribute a fixed cost; every removed entry is destroyed now.
+			CHECK(cost(4096) - cost(16) == 4096 - 16);
+		}
+	}
 }
 
 namespace {

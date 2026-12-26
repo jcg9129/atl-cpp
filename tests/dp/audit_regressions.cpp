@@ -205,7 +205,7 @@ TEST_CASE("audit last F3: borrowed costs assign directly into reusable storage",
 	}());
 }
 
-TEST_CASE("audit last F5: copying cleared functions omits historical slots and insertion scratch", "[dp][audit]") {
+TEST_CASE("audit last F5: copying functions omits cleared breakpoints and insertion scratch", "[dp][audit]") {
 	atl::convex_piecewise_linear<double> f;
 	for (int i = 0; i < 4096; ++i) f.add_rising_hinge(double(i));
 	(void)f.clip_slopes(0, 0);
@@ -221,7 +221,7 @@ TEST_CASE("audit last F5: copying cleared functions omits historical slots and i
 	g.add_rising_hinge(2.0);
 	CHECK(g(7.0) == 5.0);
 
-	// Populate insertion scratch without changing the number of logical breakpoints.
+	// Populate insertion scratch without changing the number of breakpoints.
 	atl::convex_piecewise_linear<double> active;
 	for (int i = 0; i < 4096; ++i) active.add_rising_hinge(double(i));
 	(void)active.insert_segment(2048, 2.0);
