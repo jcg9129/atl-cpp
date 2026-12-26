@@ -491,12 +491,12 @@ TEST_CASE("audit review F2: typed floating comparators retain integer equivalenc
 		auto cost = [=](atl::uint32 j, atl::uint32 i) { return i == 1 ? Value{} : (j == 0 ? direct : split_cost); };
 		auto less = std::less<To>{};
 		auto minimum = atl::optimal_segmentation(2, cost, less);
-		atl::uint32 const expected_min = less(split_cost, direct) ? 1u : 0u;
+		atl::uint32 const expected_min = less(static_cast<To>(split_cost), static_cast<To>(direct)) ? 1u : 0u;
 		CHECK(minimum.decision[2] == expected_min);
 		CHECK(minimum.value[2] == (expected_min ? split_cost : direct));
 		auto greater = std::greater<To>{};
 		auto maximum = atl::optimal_segmentation(2, cost, greater);
-		atl::uint32 const expected_max = greater(split_cost, direct) ? 1u : 0u;
+		atl::uint32 const expected_max = greater(static_cast<To>(split_cost), static_cast<To>(direct)) ? 1u : 0u;
 		CHECK(maximum.decision[2] == expected_max);
 		CHECK(maximum.value[2] == (expected_max ? split_cost : direct));
 	};

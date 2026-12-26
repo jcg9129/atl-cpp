@@ -72,15 +72,17 @@ namespace atl::detail {
 	template<typename T>
 	using dp_wide_t = typename dp_wide<std::remove_cv_t<T>>::type;
 
+	/** @brief Whether `T` is a standard or atl integer type. */
+	template<typename T>
+	inline constexpr bool is_dp_integer_v = std::is_integral_v<T> || atl::integral<T>;
+
 	/** @brief Whether conversion to `To` preserves every numeric `Value` and its order exactly. */
 	template<typename To, typename Value>
 	inline constexpr bool contains_numeric_range_v = [] {
-		constexpr bool to_integer = std::is_integral_v<To> || atl::integral<To>;
-		constexpr bool value_integer = std::is_integral_v<Value> || atl::integral<Value>;
-		if constexpr (to_integer && value_integer)
+		if constexpr (is_dp_integer_v<To> && is_dp_integer_v<Value>)
 			return std::numeric_limits<To>::digits >= std::numeric_limits<Value>::digits
 				&& (std::numeric_limits<To>::is_signed || !std::numeric_limits<Value>::is_signed);
-		else if constexpr (std::is_floating_point_v<To> && value_integer)
+		else if constexpr (std::is_floating_point_v<To> && is_dp_integer_v<Value>)
 			return std::numeric_limits<To>::radix == 2
 				&& std::numeric_limits<To>::digits >= std::numeric_limits<Value>::digits
 				&& std::numeric_limits<To>::max_exponent > std::numeric_limits<Value>::digits;
