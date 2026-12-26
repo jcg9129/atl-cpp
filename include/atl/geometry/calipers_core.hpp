@@ -293,9 +293,9 @@ namespace atl::geometry {
 		uint32 p_vertex_count_ = 0, q_vertex_count_ = 0, p_start_ = 0, q_start_ = 0;
 		bool is_anti_parallel_ = false;
 
-		constexpr point<T> p_at(uint32 const i) const { return detail::value_at(std::ranges::begin(p_), i); }
+		constexpr point<T> p_at(uint32 const i) const { return point<T>(std::ranges::begin(p_)[i]); }
 
-		constexpr point<T> q_at(uint32 const i) const { return detail::value_at(std::ranges::begin(q_), i); }
+		constexpr point<T> q_at(uint32 const i) const { return point<T>(std::ranges::begin(q_)[i]); }
 
 		constexpr uint32 p_next_index(uint32 const i) const { return i + 1 == p_vertex_count_ ? 0 : i + 1; }
 
