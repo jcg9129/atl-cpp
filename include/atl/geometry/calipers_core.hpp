@@ -306,11 +306,11 @@ namespace atl::geometry {
 		 * sweep begins: the minimum for the parallel co-rotation, the
 		 * maximum for a polygon rotated in opposition.
 		 */
-		template<typename At>
-		constexpr vertex_index start_vertex(uint32 const count, At const &at, bool const picks_maximum) const {
+		template<std::random_access_iterator It>
+		constexpr vertex_index start_vertex(It const vertex, uint32 const count, bool const picks_maximum) const {
 			vertex_index extreme = 0;
 			for (vertex_index candidate = 1; candidate < count; ++candidate) {
-				point<T> const c = at(candidate), e = at(extreme);
+				point<T> const c = point<T>(vertex[candidate]), e = point<T>(vertex[extreme]);
 				bool const is_below = c.y != e.y ? c.y < e.y : c.x < e.x;
 				if (is_below != picks_maximum) extreme = candidate;
 			}
@@ -337,9 +337,9 @@ namespace atl::geometry {
 			// Acquire each iterator once for the initialization scan.
 			auto const pi = std::ranges::begin(p_);
 			auto const qi = std::ranges::begin(q_);
-			p_start_ = start_vertex(p_vertex_count_, [&](uint32 const i) { return detail::value_at(pi, i); }, false);
+			p_start_ = start_vertex(pi, p_vertex_count_, false);
 			// opposed rotation supports the OPPOSITE extreme of Q
-			q_start_ = start_vertex(q_vertex_count_, [&](uint32 const i) { return detail::value_at(qi, i); }, is_anti_parallel_);
+			q_start_ = start_vertex(qi, q_vertex_count_, is_anti_parallel_);
 		}
 
 	public:
