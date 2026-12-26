@@ -624,7 +624,7 @@ TEST_CASE("generality: overlay and circle coverage acquire endpoints once", "[ge
 	CHECK(ring.end_calls <= 1);
 	for (double const radius : {0.0, 4.0}) {
 		ring.end_calls = 0;
-		CHECK(atl::geometry::max_points_in_circle(ring, radius).count == (radius == 0 ? 1 : 3));
+		CHECK(atl::geometry::max_points_in_circle(ring, radius).count == (radius == 0 ? 1u : 3u));
 		CHECK(ring.end_calls <= 1);
 	}
 
@@ -638,7 +638,7 @@ TEST_CASE("generality: overlay and circle coverage acquire endpoints once", "[ge
 	CHECK(proxies.end_calls == 1);
 	for (double const radius : {0.0, 4.0}) {
 		proxies.end_calls = 0;
-		CHECK(atl::geometry::max_points_in_circle(proxies, radius).count == (radius == 0 ? 1 : 3));
+		CHECK(atl::geometry::max_points_in_circle(proxies, radius).count == (radius == 0 ? 1u : 3u));
 		CHECK(proxies.end_calls == 1);
 	}
 }
