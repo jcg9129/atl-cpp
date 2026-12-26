@@ -76,12 +76,19 @@ namespace atl::geometry {
 
 		/**
 		 * @brief Floating disk clipping using exact difference and degree-four expansions.
-		 * @pre Expansion products are normal unless zero, and all sums finite.
+		 * @pre Finite intermediates with representable exact residuals, including
+		 *      subtraction tails and degree-four products; see geometry.md,
+		 *      "Floating expansion bounds", for a sufficient lower bound and input
+		 *      envelope. Normal principal products alone are insufficient.
 		 */
 		template<coordinate T>
 			requires std::floating_point<T>
 		struct disk_edge_construction<T> {
-			/** @brief Make exact clipping decisions, then estimate exact foot numerators before division. */
+			/**
+			 * @brief Make exact clipping decisions, then use foot numerators rounded
+			 * from exact values, within a few ulps, before division. Expansion estimates
+			 * are not guaranteed correctly rounded.
+			 */
 			[[nodiscard]] static disk_edge_frame make(circle<T> const c, point<T> const from, point<T> const to) {
 				float64 ax[2]{}, ay[2]{}, bx[2]{}, by[2]{}, dx[2]{}, dy[2]{};
 				ax[1] = atl::geometry::detail::two_diff(float64(from.x), float64(c.center.x), ax[0]);
@@ -145,7 +152,8 @@ namespace atl::geometry {
 
 		/**
 		 * @brief Circumcenter offset with exact difference, determinant and numerator expansions.
-		 * @pre Non-collinear supports; expansion products normal unless zero and sums finite.
+		 * @pre Non-collinear supports; finite expansion intermediates with
+		 *      representable residuals, as in geometry.md, "Floating expansion bounds".
 		 */
 		template<coordinate T>
 			requires std::floating_point<T>
@@ -230,7 +238,9 @@ namespace atl::geometry {
 	 *        with the same center accuracy bound as circumcircle.
 	 *        The center and covering radius remain rounded; converting large
 	 *        integers or rounding a center can dominate a small radius. No recursion.
-	 * @pre Floating intermediates must remain finite and nonzero products normal.
+	 * @pre Floating intermediates must remain finite with representable exact
+	 *      residuals, including the support predicates' degree-four products;
+	 *      see geometry.md, "Floating expansion bounds".
 	 *      Integer inputs are converted to `double` first; differences may lose bits.
 	 * @pre `size(points) >= 1` (asserted).
 	 * @complexity Expected O(n) time with random order, O(n^3) worst case, O(n) heap storage.

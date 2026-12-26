@@ -28,8 +28,10 @@ namespace atl::geometry::detail {
 	/**
 	 * @brief EXACT incircle sign for `double` points, `pd` the query —
 	 *        the staged evaluation described at the incircle sign evaluation.
-	 * @pre Finite coordinates with no overflow/underflow in the products
-	 *      (the expansion-arithmetic precondition).
+	 * @pre Finite intermediates with representable exact residuals, including
+	 *      subtraction tails and degree-four products. Normal principal products
+	 *      alone are insufficient; see geometry.md, "Floating expansion bounds",
+	 *      for a sufficient lower product bound and input envelope.
 	 */
 	inline int adaptive_incircle(point<float64> const pa, point<float64> const pb,
 								 point<float64> const pc, point<float64> const pd) {

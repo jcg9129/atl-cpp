@@ -21,6 +21,8 @@ namespace atl::geometry {
 	 *        reduced into `[0, 2 pi)`, so `from == to` is a single direction
 	 *        and a full circle is NOT representable (count elements that
 	 *        cover every direction outside the sweep instead).
+	 *        Reduction uses binary64 `2 * std::numbers::pi`; error relative to
+	 *        reduction modulo mathematical 2 pi grows with the input magnitude.
 	 */
 	struct arc {
 		float64 from{}; ///< Start angle in radians.
@@ -107,7 +109,10 @@ namespace atl::geometry {
 	 *
 	 * Angles are rounded `float64` values and compare as such, like every
 	 * angular quantity in the library: an arc ending within rounding of
-	 * another's start may or may not meet it. An empty range gives
+	 * another's start may or may not meet it. Endpoints of different arcs that
+	 * reduce to the same double compare tied, even if their mathematical
+	 * directions differ; wrapped-exit clamping can also separate them.
+	 * An empty range gives
 	 * `{0, 0.0}`.
 	 * @pre `size(arcs) < 2^32` (asserted: the counts are `uint32`); finite
 	 *      angles.

@@ -162,8 +162,10 @@ in widened integers, squared lengths in int128, and the determinant and both
 center numerators in int256. Each exact integer is correctly rounded to double
 once (nearest, ties to even), before division and addition of the origin.
 Floating differences (including subtraction tails), determinant and numerators
-use exact expansions, estimated from their most significant component before
-division; the origin is then added back. Both paths use the same definition
+use exact expansions under the shared
+[floating expansion bounds](geometry.md#floating-expansion-bounds), estimated from
+their most significant component before division; the origin is then added back.
+Both paths use the same definition
 regardless of include order. The center has a few ulps of error on the scale of
 the true circumradius plus origin magnitude, even for near-collinear supports,
 under the magnitude preconditions.
@@ -196,12 +198,17 @@ from the stricter bound on circle-line relations. Differences fit the widened
 perpendicular discriminant `radius^2 * |d|^2 - cross(a,d)^2` fits signed int256:
 differences are below `2^63`, degree-two values below `2^127`, and quartic
 terms below `2^254`. Floating inputs use exact expansions including subtraction
-tails; expansion products must be normal unless zero, and sums must stay finite.
+tails; the [floating expansion bounds](geometry.md#floating-expansion-bounds)
+apply, including the lower bound protecting residuals in degree-four products.
+Normal principal products alone are insufficient, and sums must stay finite.
 The floating kernel is installed by `circle.hpp`; the integral kernel also works
 with `circle_core.hpp` alone, regardless of include order.
 
 Crossings are constructed in coordinates relative to the disk center around
-the perpendicular foot, using exact numerators rounded before division.
+the perpendicular foot, using numerators rounded from exact values, within a
+few ulps, before division for floating inputs. These expansion estimates are
+not guaranteed correctly rounded; integral numerators are correctly rounded
+before division.
 They avoid the cancellation in `a + t*d`, even for edges much longer than the
 radius. For example, the rectangle `(+-2^30, +-1)` clipped by the radius-2 disk
 has area `2*sqrt(3) + 8*asin(1/2)`, approximately `7.652891819924146`.

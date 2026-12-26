@@ -91,8 +91,10 @@ Details per function:
   collinear reversals (which covers every zero-area sequence) and sequences
   that wind more than once, the gap of a bare same-turn test (a pentagram
   turns left everywhere).
-- `normalized_polygon` keeps the boundary as a point set, so the area, and is
-  idempotent. Equality of vertices goes through `policy.equal`. With fewer
+- Under an exact-sign policy, `normalized_polygon` keeps the boundary as a
+  point set, so the area, and is idempotent. With `approx` or inexact floating
+  signs, removing a vertex can change later decisions, so neither guarantee
+  holds. Equality of vertices goes through `policy.equal`. With fewer
   than 3 distinct consecutive vertices (an empty input, one point, `{p, q, q,
   p}`) the deduplicated sequence is returned unchanged.
 
@@ -192,8 +194,9 @@ native). For int64 both policies use the same arithmetic.
 - Feeding a self-intersecting sequence to a simple-polygon function is a
   precondition break, not a defined result: `winding_of` then reports its
   corner's turn, `contains` an even-odd parity.
-- `normalized_polygon` is the canonical form for comparing polygons as point
-  sets: same start vertex rule, counterclockwise, strict corners only.
+- Under an exact-sign policy, `normalized_polygon` is the canonical form for
+  comparing polygons as point sets: same start vertex rule, counterclockwise,
+  strict corners only.
 - `polygon_centroid` is the lamina's center; for the average of the vertices,
   average them.
 
@@ -235,8 +238,10 @@ strictly between them, so no removal straightens a survivor. A clockwise
 result is reversed behind its first vertex.
 
 **Centroid and lattice points.** The centroid sums each fan triangle's doubled
-area times the sum of its vertex offsets from the anchor (`u + v`, differences
-taken exactly before rounding), divided by three times the total doubled area.
+area (exact for integral coordinates before conversion to double, rounded for
+floating coordinates) times the sum of its vertex offsets from the anchor
+(`u + v`, differences taken exactly before rounding), divided by three times
+the total doubled area.
 `lattice_count_of` adds `gcd(|dx|, |dy|)` per edge (the lattice points on the
 edge with one endpoint counted) and solves Pick's theorem `A = I + B/2 - 1`
 (Pick, 1899) as `I = (2A - B + 2) / 2` on the exact doubled area.

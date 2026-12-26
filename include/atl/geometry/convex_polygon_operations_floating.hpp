@@ -16,7 +16,13 @@
 #include <vector>
 
 namespace atl::geometry::detail {
-	/** @brief Exact polynomial scalar built from the shared error-free expansion primitives. */
+	/**
+	 * @brief Exact polynomial scalar built from the shared error-free expansion primitives.
+	 * @pre Finite intermediates with representable exact residuals, including
+	 * subtraction-tail products; see geometry.md, "Floating expansion bounds".
+	 * closest_floating selects this path within its sufficient input envelope
+	 * and exact dyadic arithmetic outside it.
+	 */
 	class closest_expansion {
 		std::vector<float64> components_; ///< Non-overlapping components, least significant first.
 

@@ -22,10 +22,14 @@ namespace atl::geometry::detail {
 	 *        rounding error, so (result, err) sums to the true real
 	 *        value; an "expansion" is a sum of such non-overlapping
 	 *        components, least significant first.
-	 * @pre Round-to-nearest and no overflow/underflow in intermediates —
-	 *      coordinates of "reasonable" magnitude (|c| = 0 or roughly
-	 *      1e-146 < |c| < 1e153), a documented precondition of the
-	 *      floating predicates.
+	 * @pre Round-to-nearest and finite intermediates, including splitting steps,
+	 *      with representable exact residuals. A sufficient local lower bound
+	 *      for every product of nonzero factors is 2^-916 = 2^(-1022 + 106),
+	 *      including products of subtraction tails and expansion components.
+	 *      Normal rounded products alone do not prevent residual underflow.
+	 *      See geometry.md, "Floating expansion bounds", for a sufficient input
+	 *      envelope shared by the higher-degree kernels. No flush-to-zero or
+	 *      unsafe floating reassociation.
 	 * @{
 	 */
 

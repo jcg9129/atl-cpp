@@ -130,14 +130,38 @@ independent points), `sign(v) -> int` for both `product_t<T>` and
    (`at`, `conflict`) remain rounded constructions. For the other orientation-based
    primitives, the precondition is finite coordinates and finite, normal squares and pairwise
    products of the coordinates and differences formed by the function, with
-   zero-factor products allowed. Sums must remain finite too; centroid moments
-   and coefficient anchors have additional product bounds documented at their
-   declarations. There is no rescaling. Cheap magnitude checks are asserted.
+   zero-factor products allowed. Normal products alone do not suffice: exact
+   product residuals must also avoid underflow. A sufficient local lower bound
+   for each product of nonzero factors, including subtraction tails, is
+   `2^-916 = 2^(-1022 + 106)` in magnitude; see the
+   [floating expansion bounds](#floating-expansion-bounds) below. Sums must
+   remain finite too; centroid moments and coefficient anchors have additional
+   product bounds documented at their declarations. There is no rescaling.
+   Cheap magnitude checks are asserted.
    The exact policy asserts overflow, NaN and a zero product of nonzero factors.
 3. **Constructed values.** Rounding has already happened: compare them through
    one `approx{eps}` chosen from the application's tolerance, and shape the
    algorithm so that a misclassified tie stays local instead of corrupting a
    structure.
+
+### Floating expansion bounds
+
+Exact floating kernels require finite intermediates, normal principal products
+unless a factor is zero, and representable expansion residuals, including
+products of subtraction tails and expansion components.
+The sufficient lower product bound in tier 2 applies to every such multiplication;
+merely requiring the rounded product to be normal does not protect its FMA residual.
+This applies to orientation and to the higher-degree incircle, circumcircle,
+disk-polygon clipping and closest-points expansions. There is no automatic rescaling. Assertions on
+principal products do not check every residual or enforce this lower bound.
+
+A conservative sufficient input envelope for these kernels' polynomial
+expansions through degree six is zero or `2^-100 <= |c| <= 2^100`, including
+radii where present; divisions and returned constructions must still be finite.
+Closest points use this envelope to select expansions and otherwise use exact
+dyadic arithmetic for support recovery; their input orientation predicates
+still require the orientation bounds. See the family pages for stricter
+contracts or additional construction bounds.
 
 On targets with `FLT_EVAL_METHOD != 0`, runtime error-free transforms force
 binary64 rounding through a store barrier. On 32-bit x86 with x87 arithmetic

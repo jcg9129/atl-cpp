@@ -156,6 +156,9 @@ namespace atl::geometry {
 	 *        reduce to an endpoint lying on the other segment. Exact under the
 	 *        default policy for integral and floating coordinates; degenerate
 	 *        (point) segments are handled.
+	 *        With approx, a crossing in the orientation dead zone can read as
+	 *        touching or disjoint: after losing strict straddling, an endpoint
+	 *        must lie in the other segment's inflated box to report contact.
 	 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted); for
 	 *      floating ones the floating @ref atl::geometry::orientation precondition.
 	 * @complexity O(1)

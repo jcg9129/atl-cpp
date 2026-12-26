@@ -215,8 +215,9 @@ namespace atl::geometry {
 	 *        construction. Not the vertex average: a dense run of vertices
 	 *        does not move it.
 	 *
-	 * The triangles of a fan from the first vertex contribute their exact
-	 * doubled areas (rounded once to `double`) and their centroids from
+	 * The triangles of a fan from the first vertex contribute their doubled
+	 * areas (exact for integral coordinates before conversion to `double`,
+	 * rounded for floating coordinates) and their centroids from
 	 * coordinate differences to that vertex, so a polygon far from the
 	 * origin keeps its precision.
 	 * @see atl::geometry::triangulation_of in `atl/geometry/triangulation.hpp` for
@@ -297,14 +298,15 @@ namespace atl::geometry {
 	 *        straight vertices removed (a vertex collinear with its cyclic
 	 *        neighbors, whole collinear runs included), oriented
 	 *        COUNTERCLOCKWISE. The first surviving input vertex stays first;
-	 *        the boundary as a point set, and so the area, is unchanged; the
-	 *        operation is idempotent.
+	 *        under exact-sign policies the boundary as a point set, and so the
+	 *        area, is unchanged and the operation is idempotent. Approximate or
+	 *        inexact floating signs provide neither guarantee.
 	 *
 	 * Duplicates (consecutive vertices `policy.equal` to each other, the
 	 * cyclic wrap included) go first: a duplicated corner makes the neighbor
 	 * triples of both copies degenerate, so testing collinearity directly
-	 * would delete the corner. No cascade is needed afterwards: in a simple
-	 * polygon a straight vertex lies strictly between its neighbors (a spike
+	 * would delete the corner. With exact signs no cascade is needed afterwards:
+	 * in a simple polygon a straight vertex lies strictly between its neighbors (a spike
 	 * would overlap itself), so removing one never straightens a survivor.
 	 *
 	 * Degenerate inputs, with fewer than 3 distinct consecutive vertices

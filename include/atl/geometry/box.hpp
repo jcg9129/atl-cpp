@@ -130,9 +130,9 @@ namespace atl::geometry {
 	 *      2^29 boxes (asserted): the at most 2n compressed y values index a
 	 *      tree of at most 8n nodes with `uint32`.
 	 * @complexity O(n log n) time, O(n) memory
-	 * @note The recursive top-down tree it was raced against took 27-40%
-	 *       longer on every measured shape (Xeon Platinum 8358, GCC 15.2,
-	 *       `-O2` and `-march=native`; tables on the guide page).
+	 * @note The recursive top-down tree it was raced against took 31.91-42.28%
+	 *       longer plain and 29.52-43.33% longer native on the measured shapes
+	 *       (EPYC-Milan, GCC 15.2.0; tables on the guide page).
 	 */
 	template<box_range R>
 	[[nodiscard]] constexpr difference_product_t<

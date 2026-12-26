@@ -47,6 +47,10 @@ The larger remainder magnitude has an exactly representable complement
 to one turn (Sterbenz's lemma); comparing the smaller magnitude with that
 complement preserves the residual sign. Equal rounded reduced endpoints therefore do not
 by themselves imply a single direction.
+Reduction uses the binary64 value `2 * std::numbers::pi`, rather than the
+mathematical turn; the angular error relative to reduction modulo true `2 pi`
+grows with the magnitude of the original angle, so large angles can lose
+geometric phase accuracy.
 
 `max_points_in_circle` counts points at equal positions separately (all of
 them), and `radius == 0` gives the size of the largest group of equal points.
@@ -97,7 +101,10 @@ plain (229/5 = 45.80 native): all n - 1 arcs per anchor against a handful.
 ## Pitfalls and notes
 
 - Angles compare as rounded `float64` values: an arc ending within rounding
-  of another's start may or may not meet it. Where an exact angular order is
+  of another's start may or may not meet it. Endpoints of different arcs that
+  reduce to the same double are treated as tied, even if the mathematical
+  directions differ; wrapped-exit clamping can also separate such endpoints.
+  Where an exact angular order is
   needed, use the polar-angle comparator of the
   [primitives](geometry-primitives.md) on direction vectors instead.
 - Many coincident points make every anchor scan its whole group: an input of

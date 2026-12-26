@@ -66,8 +66,10 @@ using triangle_index = uint32; // index of a triangle in a triangulation result
 Predicates take the policy as their last parameter, `Policy const p = {}`,
 constrained as `sign_policy<T> Policy = exact`. Every `int64` operation on
 coordinate differences asserts `|x|, |y| < 2^62`; floating predicates require
-finite values whose products neither overflow nor underflow (the
-[precision tiers](geometry.md)).
+finite values and products with representable exact residuals (the
+[floating expansion bounds](geometry.md#floating-expansion-bounds)). A sufficient
+lower bound for nonzero products is `2^-916`, including products involving
+subtraction tails; normal rounded products alone do not suffice.
 
 ## Points and vectors
 
@@ -114,7 +116,7 @@ predicate is O(1). Exactness per coordinate type under `exact`:
 | `int16`, `int32` | exact: differences in `product_t`, products in `difference_product_t` | none |
 | `int64` | exact: differences and products in `int128` | coordinates below `2^62` in magnitude, asserted |
 | `float` | exact: converted to `double` without rounding, then as `double` | as `double` |
-| `double` | exact: the static filter certifies the common case, adaptive stages the rest | finite, no overflow or underflow in products |
+| `double` | exact: the static filter certifies the common case, adaptive stages the rest | finite intermediates and representable residuals; sufficient nonzero-product lower bound `2^-916` |
 
 Under `fast`, integer coordinates are exact as above and floating ones are
 the rounded determinant. Under `approx{eps}`, integer coordinates compute the
@@ -175,7 +177,8 @@ The dead zone of `approx` is in the units of the value it signs: an
 orientation compares a product of two coordinate differences, so
 `approx{1e-9}` on coordinates near 1e6 is far tighter than the rounding error
 of the determinant. Use `approx` only for constructed values; for input data,
-`exact` is both correct and, in generic position, within 3x of `fast`.
+`exact` is correct within its magnitude preconditions; the table's generic-position
+rows take about 12x the `fast` throughput time and about 2.2x the serialized time.
 
 ## Segments
 
@@ -195,8 +198,9 @@ everywhere.
 
 All O(1). With `approx{eps}` both tests in `contains` and `intersects` are
 tolerant: collinearity within the dead zone (cross-product units) and the box
-inflated by eps (coordinate units), so a crossing within the dead zone reads
-as touching.
+inflated by eps (coordinate units). A crossing within the dead zone can read
+as touching or as disjoint: if strict straddling is lost and no endpoint lies
+in the other segment's inflated box, `intersects` returns false.
 
 ## Lines
 
@@ -224,7 +228,7 @@ coincidence is `same_line`.
 | `float64 distance(line<T> l, segment<T> s)` and `(s, l)` | construction | exactly 0 on contact, else the nearer endpoint; not constexpr |
 | `point<float64> projection(line<T> l, point<T> q)` | construction | foot of the perpendicular |
 | `std::array<difference_product_t<T>, 3> line_coefficients(line<T> l)` | exact for integers | `{A, B, C}` of `A x + B y + C = 0`, oriented so `side_of(l, q) == sign(A q.x + B q.y + C)` |
-| `line<float64> line_from_coefficients(std::array<Coefficient, 3> const &c)` | construction | the directed line of the equation, left side positive; `A`, `B` not both 0 (asserted) |
+| `line<float64> line_from_coefficients(std::array<Coefficient, 3> const &c)` | construction | rounded reconstruction of the equation's directed line, intended positive side on the left; `A`, `B` not both 0 (asserted) |
 | `line<float64> line_from_coefficients(T a, T b, T c)` | construction | the same from three coordinate values |
 
 ```cpp
@@ -240,14 +244,16 @@ struct segment_intersection {
 ```
 
 `Coefficient` is any signed integer (`atl::int128` included) or floating
-type, so `line_from_coefficients(line_coefficients(l))` round-trips within the floating magnitude preconditions;
+type. `line_from_coefficients(line_coefficients(l))` is a rounded reconstruction,
+with no universal side-preserving round-trip guarantee, even for representable inputs;
 `line_from_coefficients` anchors the line at the foot of the perpendicular
 from the origin, a construction, since an integer-coefficient line need not
 pass through any lattice point. Its tangent is scaled by an exact power of two
 before endpoint addition, to keep the largest component at least
 `max(1, |anchor.x|, |anchor.y|) * 2^-26`. With normal tangent components,
 endpoint rounding changes the tangent by at most `2^-25` relative Euclidean
-error. Coefficient conversion and the anchor round separately; side predicates
+error. The perpendicular anchor is rounded independently in each coordinate,
+even when the coefficients convert exactly. Side predicates
 near the resulting angular or positional uncertainty need the original
 integer line for an exact classification. `along_ray` is never produced by these
 operations. All O(1).
@@ -266,7 +272,9 @@ most `4u / (1 - 4u)` times the sum of exact product magnitudes, including
 errors from differencing. Division amplifies it near parallel lines, and
 final coordinate cancellation can increase relative error. Their rounded denominator must be nonzero (asserted).
 Coefficient conversion requires finite, normal norm and anchor products, except
-zero-factor products; the norm and endpoints must be finite. The tangent step
+zero-factor products; the norm, scaled tangent and endpoints must be finite.
+Adding the enlarged tangent to an anchor near the floating limit can overflow,
+so a finite anchor alone is insufficient. The tangent step
 is at least `max(1, |anchor.x|, |anchor.y|) * 2^-26`, so the endpoints
 remain distinct and endpoint rounding perturbs the tangent direction by
 `O(2^-26)` relative error in Euclidean norm. Coefficient conversion and anchor

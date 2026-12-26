@@ -16,8 +16,10 @@ namespace atl::geometry {
 	/**
 	 * @brief A minimum spanning tree of @p points under the MANHATTAN (L1)
 	 *        distance `|dx| + |dy|`: `n - 1` edges as index pairs into
-	 *        @p points, spanning every index (equal points join through
-	 *        edges of length 0), in nondecreasing length order.
+	 *        @p points, spanning every index, in nondecreasing order of their length keys.
+	 *        For integral coordinates, equal points join through edges of length
+	 *        0. Floating sweep keys can merge distinct positions, so equal
+	 *        floating points need not join directly through zero-length edges.
 	 *
 	 * Kruskal over at most `4 n` candidate edges: one sweep per octant of
 	 * the upper half plane (the lower four follow by edge symmetry) gives
@@ -86,8 +88,8 @@ namespace atl::geometry {
 					// dy >= dx, that is x_j - y_j >= x_i - y_i
 					if (xs[j] - ys[j] < xs[i] - ys[i]) break;
 					candidates.push_back({S((xs[i] + ys[i]) - (xs[j] + ys[j])), j, i});
-					// the newly matched i is at least as close to every later
-					// arrival, so j leaves: each point enters and leaves once
+					// i has the smallest x+y among j's eligible neighbors: j's
+					// nearest in this octant is found, so j leaves the map once
 					it = active.erase(it);
 				}
 				active.insert_or_assign(xs[i], i);

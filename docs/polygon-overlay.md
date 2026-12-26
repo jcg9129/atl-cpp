@@ -68,8 +68,8 @@ Runtime-built overlays use the same functions and retain rounded face areas.
 For n combined edges and k boundary intersections, build takes expected
 O((n + k) log(n + k + 1)) time and O(n + k) memory. Each area read takes
 O(faces) time and O(1) extra space; a two-polygon call builds an overlay first.
-Parity propagation is iterative. APIs are runtime-only, using arrangement
-containers even when an area read only loops over faces.
+Parity propagation is iterative. Building an overlay requires runtime
+arrangement containers; the four area reads on an existing overlay are constexpr.
 
 ## Preconditions
 

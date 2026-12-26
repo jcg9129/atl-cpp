@@ -109,13 +109,18 @@ The three precision tiers need different expectations:
    or underflow. The sufficient expansion envelope is zero or magnitudes in
    `[2^-100, 2^100]`; values outside it select the dyadic fallback automatically.
    Quotients round only at the final binary64 coordinates, including subnormal
-   results. The existing input-predicate preconditions still apply.
-   Require finite coordinates,
-   finite normal products (zero factors allowed) and finite intermediate sums
+   results. The [floating expansion bounds](geometry.md#floating-expansion-bounds)
+   explain the lower bound protecting residuals; the existing input-predicate
+   preconditions still apply. Require finite coordinates, normal principal
+   products with representable residuals (zero factors allowed), and finite intermediate sums
    and constructions, under round-to-nearest without unsafe reassociation.
 3. For constructed inputs, choose `approx{eps}` from application tolerances;
-   it provides no exact topology guarantee. Output cleanup uses `2^-44` times
-   the largest coordinate magnitude. It may merge nearby corners, or retain
+   it provides no exact topology guarantee. Closest-points recovery also requires
+   the policy to give strict CCW hulls and exact angular order of supporting edges.
+   A user-supplied approximate policy that merges near-parallel edges can return
+   witnesses away from a true contact, even though support arithmetic is exact.
+   Output cleanup uses `2^-44` times the largest coordinate magnitude.
+   It may merge nearby corners, or retain
    duplicates and straight vertices when fewer than three would survive.
    Highly translated, thin polygons therefore need particular care.
 

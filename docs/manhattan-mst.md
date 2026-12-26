@@ -23,10 +23,12 @@ Expected stdout:
 
 | Signature | Result | Complexity |
 |---|---|---|
-| `template<vertex_range R> std::vector<std::array<vertex_index, 2>> manhattan_mst(R &&points)` | `n - 1` edges as index pairs, spanning every index, in nondecreasing length order | O(n log n) time, O(n) memory |
+| `template<vertex_range R> std::vector<std::array<vertex_index, 2>> manhattan_mst(R &&points)` | `n - 1` edges as index pairs, spanning every index, in nondecreasing order of their length keys | O(n log n) time, O(n) memory |
 
 In namespace `atl::geometry`, `[[nodiscard]]`, not `constexpr` (`std::map`).
-Equal points join through edges of length 0. Which of several minimum
+For integral coordinates, equal points join through edges of length 0.
+Floating sweep keys can merge distinct positions, so equal floating points
+need not be joined directly by zero-length edges. Which of several minimum
 spanning trees is returned, and the order of the two indices of an edge, is
 unspecified. No recursion.
 
@@ -89,8 +91,9 @@ No speed comparison is established for the Euclidean edge-sort experiment.
 
 - The tree is over the L1 distance; for the Euclidean tree the candidate set
   is different (the Delaunay edges).
-- Edges come sorted by length, so a single-linkage clustering into k groups
-  is the tree minus its last k - 1 edges.
+- Edges come sorted by their length keys (exact for integral coordinates,
+  rounded for floating coordinates), so single-linkage clustering by those
+  keys into k groups is the tree minus its last k - 1 edges.
 
 ## How it works
 
@@ -105,10 +108,11 @@ their sums. Active points wait in a `std::map` keyed by x in decreasing order.
 A new point looks at the active keys at most its own x, from the greatest
 down; along them `x - y` strictly decreases, so it matches each active point
 that has it in its octant (`x_j - y_j >= x_i - y_i`) until the first that does
-not. Every match records a candidate edge and erases the matched point: the
-new point is at least as close to every later arrival, so each point enters
-and leaves the map once, and a sweep is O(n log n). The candidates (at most
-4n) are sorted by length and Kruskal's algorithm over the library's
+not. Every match records a candidate edge and erases the matched point:
+this arrival minimizes `x + y` among its eligible neighbors, so it has found
+that point's nearest neighbor in this octant and no later arrival can improve
+the distance. Each point enters and leaves the map once, and a sweep is
+O(n log n). The candidates (at most 4n) are sorted by length and Kruskal's algorithm over the library's
 [disjoint-set union](dsu.md) keeps `n - 1` of them.
 
 ## See also

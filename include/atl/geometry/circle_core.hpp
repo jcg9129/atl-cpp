@@ -390,7 +390,8 @@ namespace atl::geometry {
 	 *        policy, robustly to FMA contraction.
 	 * @pre `orientation(a, b, c) != 0` (asserted with the exact policy).
 	 * @pre For `int64`: `|x|, |y| < 2^62` (asserted); smaller integers use their full range.
-	 * @pre Floating expansion intermediates finite, nonzero products normal; center and
+	 * @pre Floating expansion intermediates finite with representable exact residuals
+	 *      (see geometry.md, "Floating expansion bounds"); center and
 	 *      divisions representable in `double`. Round-to-nearest, no unsafe reassociation.
 	 * @note Center, distances and radius remain rounded constructions. Include
 	 *       `circle_core.hpp` for integral inputs and `circle.hpp` for floating inputs.
@@ -706,7 +707,7 @@ namespace atl::geometry {
 		struct disk_edge_frame {
 			point<float64> a{}, b{};		 ///< Endpoints relative to the center, rounded after subtraction.
 			point<float64> enter{}, leave{}; ///< Clipped endpoints, constructed about the perpendicular foot.
-			float64 determinant{}, dot{};	 ///< Exact endpoint cross and dot products, rounded once.
+			float64 determinant{}, dot{};	 ///< Rounded exact endpoint cross and dot values; floating estimates within a few ulps.
 			bool inside_a{}, inside_b{};	 ///< Exact closed-disk endpoint classifications.
 			bool clipped{};					 ///< Whether crossing endpoints are needed to clip the edge.
 		};
@@ -800,6 +801,9 @@ namespace atl::geometry {
 	 *        for integral T, exact expansions installed by circle.hpp for floating T.
 	 *        Crossings are constructed about the perpendicular foot from exact
 	 *        numerators, avoiding cancellation from large edge coordinates.
+	 *        For floating T the numerators are rounded from exact values, within
+	 *        a few ulps, before division; expansion estimates are not guaranteed
+	 *        correctly rounded.
 	 *        Fan pieces are summed with compensation.
 	 *        Binary64 arithmetic and transcendental functions still round the area;
 	 *        absolute error is on the scale of n * epsilon * radius^2 (with usual
@@ -809,7 +813,9 @@ namespace atl::geometry {
 	 * @pre A simple polygon (documented only); `radius >= 0` (asserted). Fewer than 3
 	 *      vertices or a zero radius give 0. For int64, every coordinate magnitude
 	 *      and radius is below 2^62 (asserted); smaller integral T has no extra bound.
-	 *      Floating expansion products must be normal unless zero, and sums finite.
+	 *      Floating expansion intermediates must be finite with representable exact
+	 *      residuals, including subtraction-tail and degree-four products; see
+	 *      geometry.md, "Floating expansion bounds". Normal products alone do not suffice.
 	 * @complexity O(n)
 	 *
 	 * @note Not constexpr (uses runtime math or seeded random state).

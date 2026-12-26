@@ -158,13 +158,14 @@ namespace atl::geometry {
 	}
 
 	/**
-	 * @brief The directed line of `A x + B y + C = 0` (`A`, `B` not both
-	 *        zero — asserted), oriented so `side::left` is the positive
-	 *        side, anchored at the foot of the perpendicular from the
+	 * @brief A rounded reconstruction of the directed line `A x + B y + C = 0`
+	 *        (`A`, `B` not both zero — asserted), intended positive side on the
+	 *        left, anchored at the foot of the perpendicular from the
 	 *        origin. A `double` construction: an integer-coefficient line
 	 *        need not contain any integer point (`2x + 2y - 1 = 0`).
 	 *
-	 * Takes the array @ref atl::geometry::line_coefficients returns, so the two round-trip:
+	 * Accepts the array @ref atl::geometry::line_coefficients returns as a rounded
+	 * reconstruction, with no universal side-preserving round-trip guarantee:
 	 * @p Coefficient may be any signed integer (`atl::int128` included) or
 	 * floating type, each coefficient converted to `double` once.
 	 * The tangent is a power-of-two multiple of `(B, -A)` after coefficient
@@ -172,13 +173,16 @@ namespace atl::geometry {
 	 * |anchor.y|) * 2^-26. Finite power-of-two scaling is exact.
 	 * If v is that scaled tangent and w is the real difference between the
 	 * stored endpoints, `||w - v||_2 <= 2^-25 ||v||_2` (round-to-nearest, normal
-	 * nonzero tangent components). Anchor and coefficient conversions round
-	 * separately. This does not guarantee
+	 * nonzero tangent components). The perpendicular anchor's two coordinates
+	 * round independently, even when the coefficients convert exactly. Anchor
+	 * and coefficient conversions round separately. This does not guarantee
 	 * side preservation for queries within that angular/construction error;
 	 * use the original integral line for guaranteed exact side predicates.
 	 * @pre All formed squares and pairwise products of converted coefficients
 	 *      are finite and normal, except products with a zero factor (asserted
-	 *      for the norm and anchor products); the norm and endpoints are finite.
+	 *      for the norm and anchor products); the norm, scaled tangent and endpoints
+	 *      are finite. Adding the enlarged tangent to an anchor near the floating
+	 *      limit can overflow, so a finite anchor alone is insufficient.
 	 * @complexity O(1)
 	 */
 	template<typename Coefficient>
