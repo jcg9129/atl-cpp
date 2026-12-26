@@ -88,19 +88,6 @@ namespace atl::geometry::detail {
 #endif
 	}
 
-	/**
-	 * @brief Rounded product for the exact fallback. The runtime store prevents
-	 *        contraction with a later sum that already includes the fma residual.
-	 */
-	constexpr float64 rounded_product(float64 const a, float64 const b) {
-		if consteval {
-			return a * b;
-		} else {
-			float64 const volatile stored = a * b;
-			return stored;
-		}
-	}
-
 	/** @brief Knuth two-sum: exact for any argument magnitudes. */
 	constexpr float64 two_sum(float64 const a, float64 const b, float64 &err) {
 		auto const body = [&] {
@@ -153,10 +140,14 @@ namespace atl::geometry::detail {
 	 * constant evaluation and x87 targets (whose library fma may compute in
 	 * 64-bit precision, which the 53-bit precision scope would break) use the
 	 * Veltkamp/Dekker split, exact when every operation rounds once.
+	 * @note The exact fallback assumes the compiler does not contract the rounded
+	 *       product with a later sum across statements (GCC and Clang do not, with
+	 *       or without `-ffp-contract=fast`); a compiler that did could count the
+	 *       residual twice.
 	 */
 	constexpr float64 two_product(float64 const a, float64 const b, float64 &err) {
 		auto const split_product = [&] {
-			float64 const p = atl::geometry::detail::rounded_product(a, b);
+			float64 const p = rounded_binary64(a * b);
 			constexpr float64 splitter = 0x1p27 + 1.0;
 			auto const split = [](float64 const v, float64 &lo) {
 				float64 const c = rounded_binary64(splitter * v);
@@ -180,7 +171,7 @@ namespace atl::geometry::detail {
 				[[maybe_unused]] binary64_rounding_scope const scope;
 				return split_product();
 			} else {
-				float64 const p = atl::geometry::detail::rounded_product(a, b);
+				float64 const p = rounded_binary64(a * b);
 				err = rounded_binary64(std::fma(a, b, -p));
 				return p;
 			}
