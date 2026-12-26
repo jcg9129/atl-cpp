@@ -93,9 +93,11 @@ count deduction can still select the specialization, after which construction
 can use the range constructor and its explicit element conversions. If the
 range constructor is inapplicable, the count constructor can use the size
 conversion instead. The narrowing guard therefore applies only when count
-conversion is unavailable. Use a range view without that conversion (for
-example `std::views::all(values)`) to require range deduction, or spell the
-class arguments when element conversion is intended. Count parameters remain
+conversion is unavailable. For an lvalue range, use
+`std::ranges::ref_view{values}` to remove the count conversion and require range
+deduction, or spell the class arguments when element conversion is intended.
+`std::views::all(values)` is not sufficient: it can preserve a view's implicit
+count conversion. Count parameters remain
 `std::size_t` to preserve ordinary counts and braced counts such as
 `Tree({4}, 0)`; replacing them with deduced constrained parameters changes
 which existing calls compile.
@@ -145,14 +147,26 @@ tree.for_each_segment(l, r, [&](std::vector<int> const& sorted) {
 | `max_right`, `min_left` | O(log n) `op` and `pred` calls | none extra |
 | `at`, `fold()`, `size`, `empty` | O(1) | none |
 
-Algebra calls convert differing result types before use. Exact scalar reference
-results are also materialized while implicit operand conversions are alive.
-Exact class-type references are preserved to reuse storage during pulls; such
-references must designate original operands or other storage that outlives the
-call, never subobjects of implicit argument-conversion temporaries. Materializing
-all class references would force extra payload copies and can allocate in every
-pull. Member-pointer operations use `std::invoke`; their results must not borrow
-from implicit argument-conversion temporaries, including scalar subobjects.
+Algebra operations may return values or references. Named operands are passed
+as const lvalues and temporary operands as rvalues. Calls convert differing
+result types to the stored type before use. For ordinary callables invoked
+directly by ATL, that conversion completes while
+implicit argument-conversion temporaries at that call site are alive. Exact
+stored-type results retain their value category, including scalar and class
+references; they are not materialized to extend a referent's lifetime. Such
+references may select an actual operand supplied by ATL (including a temporary
+consumed within the same full expression), or refer to other storage that remains
+valid until the result is consumed. They must not refer into implicit
+argument-conversion temporaries or temporaries local to the callable.
+
+Member-pointer operations use `std::invoke`, and callable wrappers such as
+`std::reference_wrapper` add an invocation boundary. Any reference they return
+must still be valid when that invocation returns, even if ATL subsequently
+converts it to a different stored type. Returning a reference into a conversion
+temporary created inside a wrapper is unsupported. These rules also apply to
+forest and persistent-tree pull, fold, rake and apply operations. The established
+nested expressions preserve overload selection and payload transfers; they do
+not guarantee mandatory copy elision across every nested algebra call.
 
 Search predicates receive summaries as const lvalues. A predicate taking its
 summary by value copies it, including freshly combined summaries; take

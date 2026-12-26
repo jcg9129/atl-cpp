@@ -1,18 +1,17 @@
 #include <atl/ds/detail/algebra.hpp>
 #include <atl/ds/difference_fenwick.hpp>
-#include <atl/ds/euler_tour_tree_core.hpp>
 #include <atl/ds/lazy_segment_tree.hpp>
 #include <atl/ds/link_cut_tree.hpp>
-#include <atl/ds/persistent_segment_tree.hpp>
 #include <atl/ds/radix_heap.hpp>
 #include <atl/ds/segment_tree.hpp>
 #include <atl/ds/splay_sequence.hpp>
 #include <atl/ds/treap_sequence.hpp>
 #include <array>
 #include <catch2/catch.hpp>
+#include <concepts>
 #include <cstddef>
 #include <functional>
-#include <limits>
+#include <ranges>
 #include <utility>
 #include "../audit_allocation_failure.hpp"
 #include "../expect_abort.hpp"
@@ -28,21 +27,6 @@ namespace {
 	template<typename Tree>
 	concept mutable_getter = requires { static_cast<int const & (Tree::*)(atl::uint32)>(&Tree::at); };
 
-	/** @brief A converted operand whose subobject may be returned by reference. */
-	struct box {
-		int value; ///< The stored integer.
-
-		constexpr box(int v) : value(v) {}
-	};
-
-	/** @brief Return an exact stored-type reference into a converted operand. */
-	struct box_max {
-		constexpr int const &operator()(box const &a, box const &b) const {
-			return a.value < b.value ? b.value : a.value;
-		}
-	};
-
-	static_assert(atl::detail::invoke_algebra<int>(box_max{}, 3, 7) == 7);
 	static_assert(atl::detail::is_parent_id(atl::int128(-1), 2));
 	static_assert(atl::detail::is_parent_id(atl::uint128(atl::graph::none), 2));
 	static_assert(!atl::detail::is_parent_id(atl::int128(1) << 80, 2));
@@ -80,11 +64,6 @@ namespace {
 		bool operator==(counted const &) const = default;
 	};
 
-	/** @brief Combine by value to expose lost mandatory elision. */
-	struct by_value_sum {
-		counted operator()(counted a, counted b) const { return counted(a.value + b.value); }
-	};
-
 	/** @brief A sized range also usable as a count. */
 	struct wide_range {
 		long long data[1] = {1LL << 35}; ///< Values intentionally wider than int.
@@ -96,63 +75,69 @@ namespace {
 		operator std::size_t() const { return 1; }
 	};
 
-	/** @brief A reference-like wrapper exposing the original integer through get. */
-	struct parent_reference {
-		atl::uint64 const &value; ///< The integer being borrowed.
+	/** @brief A valid parent conversion with an unrelated accessor. */
+	struct parent_record {
+		atl::uint32 parent; ///< The parent id.
+		double weight;		///< Unrelated data exposed by get().
 
-		constexpr atl::uint64 const &get() const { return value; }
+		constexpr operator atl::uint32() const { return parent; }
 
-		constexpr operator atl::uint64() const { return value; }
+		constexpr double get() const { return weight; }
 	};
 
-#if ATL_HAS_INT128
-	/** @brief A conversion temporary holding a native extended integer. */
-	struct wide_box {
-		atl::int128 value; ///< The integer subobject that can be borrowed.
+	static_assert(atl::detail::is_parent_id(parent_record{0, 19.5}, 1));
+	static_assert(atl::detail::is_parent_id(parent_record{0, 1e100}, 1));
 
-		constexpr wide_box(atl::int128 v) : value(v) {}
+	/** @brief Reference-returning maximum rejecting unsafe mixed categories. */
+	struct maximum {
+		int const &operator()(int const &a, int const &b) const { return a < b ? b : a; }
+
+		int operator()(int &&a, int &&b) const { return a < b ? b : a; }
+
+		int operator()(int &&, int const &) const = delete;
 	};
 
-	/** @brief Return a reference into an implicitly converted wide operand. */
-	struct wide_box_max {
-		constexpr atl::int128 const &operator()(wide_box const &a, wide_box const &b) const {
-			return a.value < b.value ? b.value : a.value;
-		}
+	/** @brief Check the operand category of a nested exact-type reference. */
+	template<typename T>
+	concept can_pull = requires(T const &x) {
+		atl::detail::invoke_algebra<T>(maximum{}, atl::detail::invoke_algebra<T>(maximum{}, x, x), x);
 	};
 
-	static_assert(atl::detail::invoke_algebra<atl::int128>(wide_box_max{}, atl::int128(3), atl::int128(7)) == 7);
+	static_assert(can_pull<int>);
 
-	/** @brief Produce wide arithmetic results without overflowing the operands. */
-	struct wide_plus {
-		constexpr atl::int128 operator()(int a, int b) const { return atl::int128(a) + atl::int128(b); }
+	/** @brief A volatile bit-field that converts at the Fenwick call boundary. */
+	struct register_value {
+		unsigned delta : 5; ///< The update value.
 	};
-#endif
-}
 
-TEST_CASE("audit follow-ups: check fill and updates before conversion", "[ds][audit]") {
-	using tree = atl::difference_fenwick<signed char>;
-	REQUIRE(atl_test::aborts([] { tree t(1, 257, 0); }));
-	REQUIRE(atl_test::aborts([] { tree t(0, 257, 0); }));
-	REQUIRE(atl_test::aborts([] { tree t(1, 0, 0); t.apply(0, 1, 257); }));
-	REQUIRE(atl_test::aborts([] { tree t(1, 0, 0); t.apply(0, 257); }));
-#if ATL_HAS_INT128
-	REQUIRE(atl_test::aborts([] { atl::difference_fenwick<int> t(1, atl::int128(1) << 80, 0); }));
-	REQUIRE(atl_test::aborts([] {
-		atl::difference_fenwick<int, wide_plus> t(1, (std::numeric_limits<int>::max)(), 0);
-		t.apply(0, 1);
-	}));
-#endif
-	tree ordinary({4}, {0}, 0);
-	ordinary.apply(0, {3});
-	ordinary.apply(1, 4, 2);
-	CHECK(ordinary.at(0) == 3);
-	CHECK(ordinary.at(3) == 2);
+	/** @brief Verify all original Fenwick fill and update signatures accept bit-fields. */
+	template<typename R>
+	concept accepts_register = requires(atl::difference_fenwick<int> &t, R volatile &r) {
+		atl::difference_fenwick<int>(4, r.delta, 0);
+		t.apply(0, r.delta);
+		t.apply(0, 1, r.delta);
+	};
+
+	static_assert(accepts_register<register_value>);
+
+	/** @brief A copyable view whose count conversion survives views::all. */
+	struct count_view : std::ranges::view_base {
+		long long value = 42; ///< The sole range element.
+
+		auto begin() { return &value; }
+
+		auto end() { return &value + 1; }
+
+		operator std::size_t() const { return 1; }
+	};
+
+	static_assert(std::convertible_to<decltype(std::views::all(std::declval<count_view &>())), std::size_t>);
+	static_assert(!std::convertible_to<decltype(std::ranges::ref_view{std::declval<count_view &>()}), std::size_t>);
 }
 
 TEST_CASE("audit follow-ups: parent wrappers retain integer width", "[ds][audit]") {
 	atl::uint64 wide = 0x100000000ULL;
 	CHECK_FALSE(atl::detail::is_parent_id(std::cref(wide), 1));
-	CHECK_FALSE(atl::detail::is_parent_id(parent_reference{wide}, 1));
 	int root = -1;
 	CHECK(atl::detail::is_parent_id(std::ref(root), 1));
 	CHECK_FALSE(atl::detail::has_parent_ids(std::array{std::ref(wide)}, 1));
@@ -184,38 +169,13 @@ TEST_CASE("audit follow-ups: link-cut getter pointers remain unambiguous", "[ds]
 	CHECK((std::as_const(values).*const_getter)(0) == 7);
 }
 
-TEST_CASE("audit follow-ups: converted operand references are materialized", "[ds][audit]") {
-	atl::segment_tree<int, box_max> tree(std::array{3, 7}, 0);
-	CHECK(tree.fold(0, 2) == 7);
-	CHECK(tree.fold(0, 1) == 3);
-#if ATL_HAS_INT128
-	CHECK(static_cast<int>(atl::detail::invoke_algebra<atl::int128>(wide_box_max{}, atl::int128(3), atl::int128(7))) == 7);
-#endif
-}
-
-TEST_CASE("audit follow-ups: nested folds preserve mandatory elision", "[ds][audit]") {
-	std::array input{counted(1), counted(2), counted(3), counted(4)};
-	atl::persistent_segment_tree<counted, by_value_sum> tree(input, counted{}, {});
-	counted::copies = counted::moves = 0;
-	auto result = tree.fold(1, 3);
-	CHECK(result.value == 5);
-	CHECK(counted::copies == 4);
-	CHECK(counted::moves == 0);
-}
-
-TEST_CASE("audit follow-ups: nested pulls preserve mandatory elision", "[ds][audit]") {
-	atl::detail::euler_tour_store<counted, by_value_sum, void, void, void> store;
-	store.nodes.resize(4);
-	store.nodes[1].child[0] = 2;
-	store.nodes[1].child[1] = 3;
-	store.nodes[1].value = counted(2);
-	store.nodes[2].aggregate = counted(1);
-	store.nodes[3].aggregate = counted(3);
-	counted::copies = counted::moves = 0;
-	store.pull(1);
-	CHECK(store.nodes[1].aggregate.value == 6);
-	CHECK(counted::copies == 3);
-	CHECK(counted::moves == 1);
+TEST_CASE("audit follow-ups: unrelated get preserves parent conversion", "[ds][audit]") {
+	parent_record parent{0, 19.5};
+	CHECK(atl::detail::is_parent_id(parent, 1));
+	CHECK(atl::detail::is_parent_id(std::cref(parent), 1));
+	atl::link_cut_tree<> tree(1);
+	tree.assign_parents(std::array{parent});
+	CHECK(tree.connected(0, 0));
 }
 
 TEST_CASE("audit follow-ups: search predicates receive const summaries", "[ds][audit]") {
@@ -253,6 +213,14 @@ TEST_CASE("audit follow-ups: size-convertible ranges and braced counts", "[ds][a
 	CHECK(b.size() == count);
 	CHECK(c.size() == count);
 	CHECK(d.size() == count);
+	using bit_or = std::bit_or<>;
+	atl::lazy_segment_tree<int, int, bit_or, bit_or, bit_or> lazy({4}, 0, 0);
+	CHECK(lazy.size() == count);
+	CHECK(lazy.fold(0, count) == 0);
+	count_view values;
+	atl::segment_tree from_view(std::ranges::ref_view{values}, 0LL, std::plus<>{});
+	CHECK(from_view.size() == 1);
+	CHECK(from_view.at(0) == 42);
 }
 
 TEST_CASE("audit follow-ups: drained radix heaps retain their insertion bound", "[ds][audit]") {

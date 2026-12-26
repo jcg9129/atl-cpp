@@ -53,11 +53,13 @@ count deduction can still select the specialization, after which construction
 can use the range constructor and its explicit element conversions. If the
 range constructor is inapplicable, the count constructor can use the size
 conversion instead. The narrowing guard therefore applies only when count
-conversion is unavailable. Use a range view without that conversion (for
-example `std::views::all(values)`) to require range deduction, or spell the
-class arguments when element conversion is intended. Count parameters remain
+conversion is unavailable. For an lvalue range, use
+`std::ranges::ref_view{values}` to remove the count conversion and require range
+deduction, or spell the class arguments when element conversion is intended.
+`std::views::all(values)` is not sufficient: it can preserve a view's implicit
+count conversion. Count parameters remain
 `std::size_t` to preserve ordinary counts and braced counts such as
-`Tree({4}, 0)`; replacing them with deduced constrained parameters changes
+`Tree({4}, 0, 0)` (element and tag identities); replacing them with deduced constrained parameters changes
 which existing calls compile.
 
 ## Operations
@@ -112,7 +114,7 @@ refer to a value returned by `fold()` or `at()`.
 Search predicates receive const lvalue summaries; a by-value predicate copies
 each tested summary. Prefer a const-reference parameter for expensive summaries.
 See the [segment-tree callable rules](segment-tree.md) for reference-result
-lifetimes and why class references and predicate categories are preserved.
+lifetimes and why exact-type references and predicate categories are preserved.
 
 ## Preconditions
 

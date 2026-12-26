@@ -6,6 +6,7 @@
 #include <atl/utils/hash_seed.hpp> // Preserve process seed initialization for vertex-only forest users.
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -39,13 +40,9 @@ namespace atl::detail {
 	/** @brief Whether an original parent is a vertex, graph::none, or signed -1, before narrowing. */
 	template<typename Parent>
 	[[nodiscard]] constexpr bool is_parent_id(Parent const &parent, std::size_t n) {
-		if constexpr (requires { parent.get(); } && !atl::integral<Parent>) {
-			// Reference-like wrappers expose the original integer through get().
-			if constexpr (!std::same_as<std::remove_cvref_t<decltype(parent.get())>, std::remove_cv_t<Parent>> && (atl::integral<std::remove_cvref_t<decltype(parent.get())>> || std::convertible_to<decltype(parent.get()), uint32>))
-				return ::atl::detail::is_parent_id(parent.get(), n);
-			else
-				return uint32(parent) == graph::none || uint32(parent) < n;
-		} else if constexpr (atl::signed_integral<Parent>)
+		if constexpr (!std::same_as<std::unwrap_reference_t<std::remove_cv_t<Parent>>, std::remove_cv_t<Parent>>)
+			return ::atl::detail::is_parent_id(parent.get(), n);
+		else if constexpr (atl::signed_integral<Parent>)
 			return int128(parent) == int128(-1) || int128(parent) == int128(graph::none) || (int128(parent) >= int128(0) && uint128(parent) < uint128(n));
 		else if constexpr (atl::unsigned_integral<Parent>)
 			return uint128(parent) == uint128(graph::none) || uint128(parent) < uint128(n);

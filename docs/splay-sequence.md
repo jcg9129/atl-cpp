@@ -90,9 +90,11 @@ count deduction can still select the specialization, after which construction
 can use the range constructor and its explicit element conversions. If the
 range constructor is inapplicable, the count constructor can use the size
 conversion instead. The narrowing guard therefore applies only when count
-conversion is unavailable. Use a range view without that conversion (for
-example `std::views::all(values)`) to require range deduction, or spell the
-class arguments when element conversion is intended. Count parameters remain
+conversion is unavailable. For an lvalue range, use
+`std::ranges::ref_view{values}` to remove the count conversion and require range
+deduction, or spell the class arguments when element conversion is intended.
+`std::views::all(values)` is not sufficient: it can preserve a view's implicit
+count conversion. Count parameters remain
 `std::size_t` to preserve ordinary counts and braced counts such as
 `Tree({4}, 0)`; replacing them with deduced constrained parameters changes
 which existing calls compile.

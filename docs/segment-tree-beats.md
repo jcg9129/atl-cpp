@@ -262,7 +262,7 @@ so the argument may alias a summary returned by `fold()` or `at()`.
 Search predicates receive const lvalue summaries; a by-value predicate copies
 each tested summary. Prefer a const-reference parameter for expensive summaries.
 See the [segment-tree callable rules](segment-tree.md) for reference-result
-lifetimes and why class references and predicate categories are preserved.
+lifetimes and why exact-type references and predicate categories are preserved.
 
 ## Preconditions
 

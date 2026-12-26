@@ -109,7 +109,7 @@ namespace atl {
 				node const &nd = nodes[x];
 				if (l <= lo && hi <= r) return nd.aggregate;
 				std::size_t const mid = lo + (hi - lo) / 2;
-				return atl::detail::evaluate_algebra<T>(op, [&]() -> decltype(auto) { return fold(nd.left, lo, mid, l, r); }, [&]() -> decltype(auto) { return fold(nd.right, mid, hi, l, r); });
+				return atl::detail::invoke_algebra<T>(op, fold(nd.left, lo, mid, l, r), fold(nd.right, mid, hi, l, r));
 			}
 		};
 

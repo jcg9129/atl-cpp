@@ -394,48 +394,25 @@ namespace atl {
 
 			/** @brief Size and clusters of compress node x from its children and its rake tree. */
 			constexpr void cpull(uint32 x) {
-				// Retain the established hot expressions for trivial summaries.
-				if constexpr (std::is_trivially_copyable_v<Path>) {
-					compress_link &lx = cl(x);
-					uint32 const l = lx.child[0], r = lx.child[1];
-					lx.size = cl(l).size + 1 + cl(r).size;
-					compress_payload &px = cp(x);
-					if constexpr (IsOwnCached) {
-						px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, px.own), cp(r).path);
-						if constexpr (has_reversed_path)
-							px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, px.own), cp(l).reversed_path);
-					} else {
-						Path const o = own(x);
-						px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, o), cp(r).path);
-						if constexpr (has_reversed_path) px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, o), cp(l).reversed_path);
-					}
-
+				compress_link &lx = cl(x);
+				uint32 const l = lx.child[0], r = lx.child[1];
+				lx.size = cl(l).size + 1 + cl(r).size;
+				compress_payload &px = cp(x);
+				if constexpr (IsOwnCached) {
+					px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, px.own), cp(r).path);
+					if constexpr (has_reversed_path)
+						px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, px.own), cp(l).reversed_path);
 				} else {
-					compress_link &lx = cl(x);
-					uint32 const l = lx.child[0], r = lx.child[1];
-					lx.size = cl(l).size + 1 + cl(r).size;
-					compress_payload &px = cp(x);
-					if constexpr (IsOwnCached) {
-						px.path = atl::detail::evaluate_algebra<Path>(compress, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Path>(compress, cp(l).path, px.own); }, [&]() -> decltype(auto) { return std::as_const(cp(r).path); });
-						if constexpr (has_reversed_path)
-							px.reversed_path = atl::detail::evaluate_algebra<Path>(compress, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, px.own); }, [&]() -> decltype(auto) { return std::as_const(cp(l).reversed_path); });
-					} else {
-						Path const o = own(x);
-						px.path = atl::detail::evaluate_algebra<Path>(compress, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Path>(compress, cp(l).path, o); }, [&]() -> decltype(auto) { return std::as_const(cp(r).path); });
-						if constexpr (has_reversed_path) px.reversed_path = atl::detail::evaluate_algebra<Path>(compress, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, o); }, [&]() -> decltype(auto) { return std::as_const(cp(l).reversed_path); });
-					}
+					Path const o = own(x);
+					px.path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(l).path, o), cp(r).path);
+					if constexpr (has_reversed_path) px.reversed_path = atl::detail::invoke_algebra<Path>(compress, atl::detail::invoke_algebra<Path>(compress, cp(r).reversed_path, o), cp(l).reversed_path);
 				}
 			}
 
 			/** @brief The hanging set of rake node y's subtree. */
 			constexpr void rpull(uint32 y) {
 				rake_link const &ly = rl(y);
-				// Trivial transfers are free; retain the established instruction ordering.
-				if constexpr (std::is_trivially_copyable_v<Point>) {
-					rp(y).point = atl::detail::invoke_algebra<Point>(rake, atl::detail::invoke_algebra<Point>(rake, rp(ly.child[0]).point, atl::detail::invoke_algebra<Point>(add_edge, cp(ly.mid).path)), rp(ly.child[1]).point);
-				} else {
-					rp(y).point = atl::detail::evaluate_algebra<Point>(rake, [&]() -> decltype(auto) { return atl::detail::evaluate_algebra<Point>(rake, [&]() -> decltype(auto) { return std::as_const(rp(ly.child[0]).point); }, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Point>(add_edge, cp(ly.mid).path); }); }, [&]() -> decltype(auto) { return std::as_const(rp(ly.child[1]).point); });
-				}
+				rp(y).point = atl::detail::invoke_algebra<Point>(rake, atl::detail::invoke_algebra<Point>(rake, rp(ly.child[0]).point, atl::detail::invoke_algebra<Point>(add_edge, cp(ly.mid).path)), rp(ly.child[1]).point);
 			}
 
 			/** @brief Mark compress subtree x reversed: its clusters swap ends now, the children's stay owed. */
@@ -1098,7 +1075,7 @@ namespace atl {
 					auto const &ly = pool_.rl(y);
 					return Point(atl::detail::invoke_algebra<Point>(pool_.rake, pool_.rp(ly.child[0]).point, pool_.rp(ly.child[1]).point));
 				}();
-				if (uint32 const above = pool_.cl(x).child[0]; above != 0) hanging = atl::detail::evaluate_algebra<Point>(pool_.rake, [&]() -> decltype(auto) { return std::as_const(hanging); }, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Point>(pool_.add_edge, backward_path(above)); });
+				if (uint32 const above = pool_.cl(x).child[0]; above != 0) hanging = atl::detail::invoke_algebra<Point>(pool_.rake, hanging, atl::detail::invoke_algebra<Point>(pool_.add_edge, backward_path(above)));
 				return atl::detail::invoke_algebra<Path>(pool_.add_vertex, hanging, pool_.cp(x).value);
 			}
 

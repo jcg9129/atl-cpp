@@ -156,12 +156,7 @@ namespace atl {
 				node &n = nodes[t];
 				node const &l = nodes[n.child[0]], &r = nodes[n.child[1]];
 				n.size = l.size + 1 + r.size;
-				if constexpr (has_value) {
-					if constexpr (std::is_trivially_copyable_v<Value>)
-						n.aggregate = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, l.aggregate, n.value), r.aggregate);
-					else
-						n.aggregate = atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, l.aggregate, n.value); }, [&]() -> decltype(auto) { return std::as_const(r.aggregate); });
-				}
+				if constexpr (has_value) n.aggregate = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, l.aggregate, n.value), r.aggregate);
 			}
 
 			/** @brief Install both children of t (and t as their parent), pull t; in place, so t is returned. */
