@@ -44,7 +44,8 @@ extracting every pushed entry (`clear()` does not count).
 The familiar O(1) amortized push / O(b) amortized pop split uses that draining
 qualification. Bucket vector growth is amortized separately. For p pushes,
 retained bucket capacity is conservatively O((p + 1) b): cleared buckets keep
-allocations from their historical peaks. Clear/reset retain those allocations.
+allocations from their historical peaks. Draining by pop/pop_valid and clear/reset retain those allocations even when
+size() is zero. Destroy or replace the heap to release its bucket storage.
 Top scans without redistribution, so repeated top calls can cost linear time.
 
 `pop_valid` accepts a predicate invocable with `entry_type const &`. It can

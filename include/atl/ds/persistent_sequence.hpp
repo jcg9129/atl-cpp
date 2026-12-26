@@ -144,7 +144,12 @@ namespace atl {
 				nd.height = int32(h);
 				uint64 const total = 1 + uint64(l.size) + r.size;
 				nd.size = total > uint64(saturated) ? saturated : uint32(total);
-				if constexpr (has_op) nd.aggregate = atl::detail::invoke_algebra<T>(op, atl::detail::invoke_algebra<T>(op, l.aggregate, nd.value), r.aggregate);
+				if constexpr (has_op) {
+					if constexpr (std::is_trivially_copyable_v<T>)
+						nd.aggregate = atl::detail::invoke_algebra<T>(op, atl::detail::invoke_algebra<T>(op, l.aggregate, nd.value), r.aggregate);
+					else
+						nd.aggregate = atl::detail::evaluate_algebra<T>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<T>(op, l.aggregate, nd.value); }, [&]() -> decltype(auto) { return std::as_const(r.aggregate); });
+				}
 			}
 
 			void pull_into(node &nd) const { pull_into(nd, nodes[nd.left], nodes[nd.right]); }
@@ -659,11 +664,11 @@ namespace atl {
 			};
 			if (l == ls) {
 				T v = value_of();
-				return r > ls + 1 ? atl::detail::invoke_algebra<T>(pool_->op, std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
+				return r > ls + 1 ? atl::detail::evaluate_algebra<T>(pool_->op, [&]() -> decltype(auto) { return std::move(v); }, [&]() -> decltype(auto) { return fold(nd.right, 0, r - ls - 1); }) : v;
 			}
 			T left_part = fold(nd.left, l, ls);
-			T v = atl::detail::invoke_algebra<T>(pool_->op, std::move(left_part), value_of());
-			return r > ls + 1 ? atl::detail::invoke_algebra<T>(pool_->op, std::move(v), fold(nd.right, 0, r - ls - 1)) : v;
+			T v = atl::detail::evaluate_algebra<T>(pool_->op, [&]() -> decltype(auto) { return std::move(left_part); }, [&]() -> decltype(auto) { return value_of(); });
+			return r > ls + 1 ? atl::detail::evaluate_algebra<T>(pool_->op, [&]() -> decltype(auto) { return std::move(v); }, [&]() -> decltype(auto) { return fold(nd.right, 0, r - ls - 1); }) : v;
 		}
 
 	public:

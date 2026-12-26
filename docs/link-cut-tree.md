@@ -138,12 +138,23 @@ this forest; its result is materialized before exposing the node for assignment.
 
 Path `apply` takes one tag snapshot by value before exposing or modifying its path.
 
+Untagged `at` is const, including when called on a mutable tree. Explicitly
+typed getter pointers must use `Value const& (Tree::*)(uint32) const`; the
+historical non-const member-pointer type is no longer supported. Adding a
+non-const overload would make `auto getter = &Tree::at` ambiguous. The const
+signature preserves const reads and unqualified address deduction.
+
 ## Preconditions
 
 Parent-array integers are checked in their original width before conversion:
 entries must be in `[0, size())`, exactly `graph::none`, or signed `-1`.
 Both sentinels and self-parents denote roots. Other integers whose low 32 bits
 look like a valid id or sentinel are rejected with `ATL_ASSERT`.
+This includes native `atl::int128` / `atl::uint128` in strict language modes and
+reference-like wrappers exposing an integer through `get()`, such as
+`std::reference_wrapper`. Other integer-convertible proxies must already
+represent a valid id before conversion; an opaque conversion cannot expose
+its original width to the checks.
 
 Asserted (`-DATL_ASSERT`): ids in range; `link`: u and v in different trees;
 `cut(u, v)`: u - v is an edge; `cut(e)`, `at(e)`, `set(e, ...)`: e is a live

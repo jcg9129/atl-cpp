@@ -133,7 +133,7 @@ namespace atl {
 				std::size_t const mid = lo + (hi - lo) / 2;
 				uint32 const lc = l < mid ? apply_permanent(nd.left, lo, mid, l, r, f) : nd.left;
 				uint32 const rc = mid < r ? apply_permanent(nd.right, mid, hi, l, r, f) : nd.right;
-				return make(atl::detail::invoke_algebra<Value>(mapping, nd.tag, atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate)), nd.tag, lc, rc);
+				return make(atl::detail::evaluate_algebra<Value>(mapping, [&]() -> decltype(auto) { return std::as_const(nd.tag); }, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, nodes[lc].aggregate, nodes[rc].aggregate); }), nd.tag, lc, rc);
 			}
 
 			/**
@@ -163,7 +163,7 @@ namespace atl {
 				if (l <= lo && hi <= r) return atl::detail::invoke_algebra<Value>(mapping, acc, nd.aggregate);
 				Tag const acc2 = atl::detail::invoke_algebra<Tag>(compose, acc, nd.tag);
 				std::size_t const mid = lo + (hi - lo) / 2;
-				return atl::detail::invoke_algebra<Value>(op, fold(nd.left, lo, mid, l, r, acc2), fold(nd.right, mid, hi, l, r, acc2));
+				return atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return fold(nd.left, lo, mid, l, r, acc2); }, [&]() -> decltype(auto) { return fold(nd.right, mid, hi, l, r, acc2); });
 			}
 
 			/**

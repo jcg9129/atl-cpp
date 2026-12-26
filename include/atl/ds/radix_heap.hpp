@@ -32,7 +32,8 @@ namespace atl {
 	 * @complexity For p pushes, O(pb) total redistribution work, b the key bit width,
 	 * even for prefixes leaving entries queued. Push insertion work is O(1) amortized.
 	 * Charging O(b) per pop assumes a sequence that drains the queue.
-	 * Retained bucket capacities use O((p + 1) b) storage for p pushes since construction.
+	 * Retained bucket capacities use O((p + 1) b) storage for p pushes since construction,
+	 * even after draining or clear/reset; destroying or replacing the heap releases them.
 	 */
 	template<detail::radix_key Key, std::movable Value>
 	class radix_heap {

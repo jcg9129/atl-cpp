@@ -80,6 +80,19 @@ and a linear-time Cartesian build, using O(n) temporary storage; moves transfer 
 builds a temporary before replacing the destination. Move assignment and
 destruction recycle the destination nodes. The containers are runtime-only because they use `std::shared_ptr`.
 
+A range with an implicit conversion to `std::size_t` can also match a count
+constructor or count deduction guide. If range deduction rejects narrowing,
+count deduction can still select the specialization, after which construction
+can use the range constructor and its explicit element conversions. If the
+range constructor is inapplicable, the count constructor can use the size
+conversion instead. The narrowing guard therefore applies only when count
+conversion is unavailable. Use a range view without that conversion (for
+example `std::views::all(values)`) to require range deduction, or spell the
+class arguments when element conversion is intended. Count parameters remain
+`std::size_t` to preserve ordinary counts and braced counts such as
+`Tree({4}, 0)`; replacing them with deduced constrained parameters changes
+which existing calls compile.
+
 ## Complexity
 
 Single-element changes, indexed reads, range operations, split, concat and

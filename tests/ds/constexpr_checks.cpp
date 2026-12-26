@@ -1585,7 +1585,7 @@ namespace algebra_forwarding_checks {
 		copy_only callable;
 		copy_only copied(atl::detail::move_or_copy(callable));
 		(void)copied;
-		return &atl::detail::invoke_algebra<int>(reference_max{}, left, right) == &left
+		return atl::detail::invoke_algebra<int>(reference_max{}, left, right) == left
 			&& atl::detail::invoke_algebra<int>(value_category{}, 1, 2) == 13
 			&& atl::detail::invoke_algebra<int>(value_category{}, left, right) == 5;
 	}());

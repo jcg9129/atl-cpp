@@ -33,6 +33,10 @@ conversion of results to `Value`. They cannot prove any group laws.
 | `constexpr std::size_t size() const noexcept` | number of elements | O(1) |
 | `constexpr bool empty() const noexcept` | whether size is zero | O(1) |
 
+Integer fill and apply arguments of a different type have additional overloads
+that check the original integer before conversion to `Value`. The signatures
+above remain available, including braced values and typed member pointers.
+
 Both the range constructor and its private difference-array helper require
 `std::ranges::sized_range<R const>`, `std::ranges::input_range<R const>`
 and `std::convertible_to<std::ranges::range_reference_t<R const>, Value>`.
@@ -44,7 +48,8 @@ temporary difference array. Operation costs count constant-time group calls.
 Asserted with `atl_assert` when `ATL_ASSERT` is enabled:
 
 - `l <= r <= size()` for range apply; `i < size()` for point apply and at.
-- Built-in integer conversions from initial values or operation results must
+- Integer conversions (including atl 128-bit types) from initial values, fill,
+  apply arguments or operation results must
   be representable in `Value`, including differences, inverses, Fenwick builds,
   updates and prefix folds; results are checked before narrowing.
 

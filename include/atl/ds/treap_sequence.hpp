@@ -48,6 +48,11 @@ namespace atl {
 	 *       types accept ordinary callable arguments. Defaulted template parameters
 	 *       keep disabled tiers from declaring void parameters.
 	 *
+	 * @note A range implicitly convertible to size_t can match count constructors
+	 * or count deduction guides, bypassing a narrowing range guide. Pass a range
+	 * view without that conversion to force range deduction. Count parameters keep
+	 * their fixed size_t type to preserve braced counts.
+	 *
 	 * @tparam T       The element type.
 	 * @tparam Op      Optional element fold: any `op(T, T)` convertible to `T`.
 	 * @tparam F       Optional tag type applied to ranges (requires `Op`).

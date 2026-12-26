@@ -87,6 +87,19 @@ below; an lvalue, a borrowed range (`std::span`, `string_view`) or a view
 (`views::transform`, …) is copied from, so the caller's container is never gutted
 through a view over it.
 
+A range with an implicit conversion to `std::size_t` can also match a count
+constructor or count deduction guide. If range deduction rejects narrowing,
+count deduction can still select the specialization, after which construction
+can use the range constructor and its explicit element conversions. If the
+range constructor is inapplicable, the count constructor can use the size
+conversion instead. The narrowing guard therefore applies only when count
+conversion is unavailable. Use a range view without that conversion (for
+example `std::views::all(values)`) to require range deduction, or spell the
+class arguments when element conversion is intended. Count parameters remain
+`std::size_t` to preserve ordinary counts and braced counts such as
+`Tree({4}, 0)`; replacing them with deduced constrained parameters changes
+which existing calls compile.
+
 **`max_right` / `min_left`** are the tree-descending binary search. `pred` must be
 monotone (once it flips it stays flipped) and `pred(identity)` must hold.
 `max_right(l, pred)` returns the farthest `r` such that the fold of `[l, r)` still
@@ -131,6 +144,21 @@ tree.for_each_segment(l, r, [&](std::vector<int> const& sorted) {
 | `fold(l, r)` | at most about 2 log n `op` calls (one per boundary block) | none extra |
 | `max_right`, `min_left` | O(log n) `op` and `pred` calls | none extra |
 | `at`, `fold()`, `size`, `empty` | O(1) | none |
+
+Algebra calls convert differing result types before use. Exact scalar reference
+results are also materialized while implicit operand conversions are alive.
+Exact class-type references are preserved to reuse storage during pulls; such
+references must designate original operands or other storage that outlives the
+call, never subobjects of implicit argument-conversion temporaries. Materializing
+all class references would force extra payload copies and can allocate in every
+pull. Member-pointer operations use `std::invoke`; their results must not borrow
+from implicit argument-conversion temporaries, including scalar subobjects.
+
+Search predicates receive summaries as const lvalues. A predicate taking its
+summary by value copies it, including freshly combined summaries; take
+`T const&` to avoid those copies. Passing fresh summaries as mutable rvalues
+would change overload selection for existing predicates. These callable rules
+also apply to lazy segment trees and generic segment tree beats.
 
 ## Preconditions
 

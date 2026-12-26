@@ -59,6 +59,19 @@ The class is `dual_segment_tree<Value, Tag, Mapping, Compose, TagOrder = void>`;
 tagged constructors exist only in the commutative mode, and class template
 argument deduction picks that mode from the leading `atl::commutative_tags`.
 
+A range with an implicit conversion to `std::size_t` can also match a count
+constructor or count deduction guide. If range deduction rejects narrowing,
+count deduction can still select the specialization, after which construction
+can use the range constructor and its explicit element conversions. If the
+range constructor is inapplicable, the count constructor can use the size
+conversion instead. The narrowing guard therefore applies only when count
+conversion is unavailable. Use a range view without that conversion (for
+example `std::views::all(values)`) to require range deduction, or spell the
+class arguments when element conversion is intended. Count parameters remain
+`std::size_t` to preserve ordinary counts and braced counts such as
+`Tree({4}, 0)`; replacing them with deduced constrained parameters changes
+which existing calls compile.
+
 ## Operations
 
 | function | description | complexity |

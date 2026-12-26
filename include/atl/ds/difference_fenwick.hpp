@@ -7,6 +7,7 @@
 
 #include <atl/ds/binary_indexed_tree.hpp>
 #include <atl/types/algebraic.hpp>
+#include <atl/types/concepts.hpp>
 #include <atl/utils/assert.hpp>
 #include <concepts>
 #include <cstddef>
@@ -45,9 +46,13 @@ namespace atl {
 		/** @brief Convert an input element, asserting representability for built-in integer conversions. */
 		template<std::convertible_to<Value> Element>
 		static constexpr Value checked_value(Element &&value) {
-			if constexpr (std::integral<std::remove_cvref_t<Element>> && std::integral<Value>) {
-				atl_assert(!std::cmp_less(+value, +std::numeric_limits<Value>::lowest()));
-				atl_assert(!std::cmp_greater(+value, +(std::numeric_limits<Value>::max)()));
+			if constexpr ((atl::integral<std::remove_cvref_t<Element>> || std::integral<std::remove_cvref_t<Element>>) && (atl::integral<Value> || std::integral<Value>)) {
+				if constexpr (atl::signed_integral<std::remove_cvref_t<Element>> || std::signed_integral<std::remove_cvref_t<Element>>) {
+					atl_assert(int128(value) >= int128(std::numeric_limits<Value>::lowest()));
+					atl_assert(value < 0 || uint128(value) <= uint128((std::numeric_limits<Value>::max)()));
+				} else {
+					atl_assert(uint128(value) <= uint128((std::numeric_limits<Value>::max)()));
+				}
 			}
 			return static_cast<Value>(std::forward<Element>(value));
 		}
@@ -55,7 +60,7 @@ namespace atl {
 		/** @brief Check built-in integer results before conversion, preserving other algebra results. */
 		template<typename Callable, typename... Args>
 		static constexpr decltype(auto) checked_invoke(Callable const &callable, Args &&...args) {
-			if constexpr (std::integral<Value> && std::integral<std::remove_cvref_t<std::invoke_result_t<Callable const &, detail::algebra_operand_t<Args>...>>>) {
+			if constexpr ((atl::integral<Value> || std::integral<Value>) && (atl::integral<std::remove_cvref_t<std::invoke_result_t<Callable const &, detail::algebra_operand_t<Args>...>>> || std::integral<std::remove_cvref_t<std::invoke_result_t<Callable const &, detail::algebra_operand_t<Args>...>>>)) {
 				if constexpr (std::is_member_pointer_v<Callable>)
 					return checked_value(std::invoke(callable, static_cast<detail::algebra_operand_t<Args>>(args)...));
 				else
@@ -145,6 +150,12 @@ namespace atl {
 			if (n > 0) diff_.update(fill, 0);
 		}
 
+		/** @brief Check an integer fill in its original width before conversion. @complexity O(n) */
+		template<typename Element>
+			requires(atl::integral<Element> || std::integral<Element>) && (atl::integral<Value> || std::integral<Value>) && (!std::same_as<Element, Value>) && std::convertible_to<Element const &, Value>
+		constexpr difference_fenwick(std::size_t n, Element const &fill, Value identity, Op op = Op{}, Inverse inverse = Inverse{})
+			: difference_fenwick(n, checked_value(fill), std::move(identity), std::move(op), std::move(inverse)) {}
+
 		/** @brief From initial values. @complexity O(n) */
 		template<typename R>
 			requires std::ranges::sized_range<R const> && std::ranges::input_range<R const>
@@ -172,6 +183,20 @@ namespace atl {
 		constexpr void apply(std::size_t i, Value const &f) {
 			atl_assert(i < size());
 			apply(i, i + 1, f);
+		}
+
+		/** @brief Check an integer update before conversion. @pre `l <= r <= size()` @complexity O(log n) */
+		template<typename Element>
+			requires(atl::integral<Element> || std::integral<Element>) && (atl::integral<Value> || std::integral<Value>) && (!std::same_as<Element, Value>) && std::convertible_to<Element const &, Value>
+		constexpr void apply(std::size_t l, std::size_t r, Element const &f) {
+			apply(l, r, checked_value(f));
+		}
+
+		/** @brief Check an integer point update before conversion. @pre `i < size()` @complexity O(log n) */
+		template<typename Element>
+			requires(atl::integral<Element> || std::integral<Element>) && (atl::integral<Value> || std::integral<Value>) && (!std::same_as<Element, Value>) && std::convertible_to<Element const &, Value>
+		constexpr void apply(std::size_t i, Element const &f) {
+			apply(i, checked_value(f));
 		}
 
 		/**

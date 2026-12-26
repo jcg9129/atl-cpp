@@ -393,7 +393,7 @@ namespace atl {
 			constexpr void exchange_virtual(uint32 x, uint32 out, uint32 in)
 				requires has_subtree
 			{
-				virtual_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, virtual_aggregate(x), total_aggregate(out)), atl::detail::invoke_algebra<Value>(inverse, total_aggregate(in)));
+				virtual_aggregate(x) = atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, virtual_aggregate(x), total_aggregate(out)); }, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(inverse, total_aggregate(in)); });
 				virtual_size(x) = virtual_size(x) - total_size(in) + total_size(out); // in is counted: no wraparound
 			}
 
@@ -484,16 +484,33 @@ namespace atl {
 
 			/** @brief Size and aggregates from the children, branchless through null sides. */
 			constexpr void pull(uint32 x) {
-				uint32 const l = child(x, 0), r = child(x, 1);
-				if constexpr (IsSized) set_size(x, size(l) + 1 + size(r));
-				if constexpr (has_value) {
-					aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, aggregate(l), value(x)), aggregate(r));
-					if constexpr (has_reversed_aggregate)
-						reversed_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, reversed_aggregate(r), value(x)), reversed_aggregate(l));
-				}
-				if constexpr (has_subtree) {
-					total_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, total_aggregate(l), own_subtree_aggregate(x)), total_aggregate(r));
-					total_size(x) = total_size(l) + 1 + virtual_size(x) + total_size(r);
+				// Trivial payloads have no observable transfers; keep the established
+				// expression shape and inlining cost in scalar and small-summary benchmarks.
+				if constexpr (std::is_trivially_copyable_v<Value>) {
+					uint32 const l = child(x, 0), r = child(x, 1);
+					if constexpr (IsSized) set_size(x, size(l) + 1 + size(r));
+					if constexpr (has_value) {
+						aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, aggregate(l), value(x)), aggregate(r));
+						if constexpr (has_reversed_aggregate)
+							reversed_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, reversed_aggregate(r), value(x)), reversed_aggregate(l));
+					}
+					if constexpr (has_subtree) {
+						total_aggregate(x) = atl::detail::invoke_algebra<Value>(op, atl::detail::invoke_algebra<Value>(op, total_aggregate(l), own_subtree_aggregate(x)), total_aggregate(r));
+						total_size(x) = total_size(l) + 1 + virtual_size(x) + total_size(r);
+					}
+
+				} else {
+					uint32 const l = child(x, 0), r = child(x, 1);
+					if constexpr (IsSized) set_size(x, size(l) + 1 + size(r));
+					if constexpr (has_value) {
+						aggregate(x) = atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, aggregate(l), value(x)); }, [&]() -> decltype(auto) { return std::as_const(aggregate(r)); });
+						if constexpr (has_reversed_aggregate)
+							reversed_aggregate(x) = atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, reversed_aggregate(r), value(x)); }, [&]() -> decltype(auto) { return std::as_const(reversed_aggregate(l)); });
+					}
+					if constexpr (has_subtree) {
+						total_aggregate(x) = atl::detail::evaluate_algebra<Value>(op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(op, total_aggregate(l), own_subtree_aggregate(x)); }, [&]() -> decltype(auto) { return std::as_const(total_aggregate(r)); });
+						total_size(x) = total_size(l) + 1 + virtual_size(x) + total_size(r);
+					}
 				}
 			}
 
@@ -1302,6 +1319,9 @@ namespace atl {
 			 * @brief The value of vertex @p id (edge @p id on the edge tier).
 			 *        O(1) without tags; with tags, by value after settling the tags
 			 *        above it (amortized O(log n)).
+			 * @note Untagged member pointers are const-qualified. A non-const overload
+			 * would make untyped `auto getter = &Tree::at` ambiguous, so the const
+			 * signature is retained; explicitly typed getters must include const.
 			 */
 			[[nodiscard]] constexpr value_type const &at(uint32 id) const
 				requires(has_value && !has_tags)
@@ -1369,7 +1389,7 @@ namespace atl {
 					expose(xu);
 					auto const [w, below] = expose(xv);
 					// below runs top-down from w's child to u: read backwards; node 0 folds as the identity
-					return atl::detail::invoke_algebra<Value>(s_.op, atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
+					return atl::detail::evaluate_algebra<Value>(s_.op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)); }, [&]() -> decltype(auto) { return std::as_const(s_.aggregate(s_.child(w, 1))); });
 				}
 			}
 
@@ -1394,7 +1414,7 @@ namespace atl {
 					if (!is_exposure_connected(xu, w)) return std::nullopt;
 					// after the check's splay, xu roots the path strictly below w down to u (empty when u is w)
 					uint32 const below = w == xu ? 0 : xu;
-					return atl::detail::invoke_algebra<Value>(s_.op, atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)), s_.aggregate(s_.child(w, 1)));
+					return atl::detail::evaluate_algebra<Value>(s_.op, [&]() -> decltype(auto) { return atl::detail::invoke_algebra<Value>(s_.op, s_.backward_aggregate(below), s_.value(w)); }, [&]() -> decltype(auto) { return std::as_const(s_.aggregate(s_.child(w, 1))); });
 				}
 			}
 
