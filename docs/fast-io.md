@@ -212,6 +212,16 @@ delimiter after every token and call `flush()` after each reply. On Windows,
 use binary pipe streams when byte-exact behavior is required. Unsupported
 short-read platforms diagnose the opt-in macro at compile time.
 
+On POSIX with `<termios.h>` available, a zero-byte interactive read is retried
+if `tcgetattr` identifies a terminal in noncanonical mode with `VMIN == 0`.
+Such a read can mean a `VTIME` timeout rather than EOF; the call continues
+waiting for input, including while a token is incomplete. With `VTIME == 0`,
+retries may busy-wait. Other zero-byte reads (including canonical terminal EOF)
+permanently end input. On Windows, without termios support, or if `tcgetattr`
+fails, zero is always treated as EOF; those backends cannot distinguish a
+terminal timeout from EOF. The batch and mmap paths keep their existing EOF
+semantics.
+
 `ATL_USE_MMAP` is optional and POSIX-only; Windows keeps the buffered path.
 `ATL_IO_BIG_LUT` chooses a 40 KiB, four-digit table with scratch-and-copy over
 the default 200-byte, two-digit table. Measure on your target before enabling
