@@ -22,7 +22,10 @@ namespace atl::geometry {
 		template<typename R>
 		using overlay_coordinate_t = typename std::remove_cvref_t<std::ranges::range_value_t<R>>::coordinate_type;
 
-		/** @brief Sized random-access input whose references construct the declared point type. */
+		/**
+		 * @brief Sized random-access range whose value type declares a `coordinate_type`
+		 *        satisfying `coordinate`, and whose references directly construct that point type.
+		 */
 		template<typename R>
 		concept overlay_vertex_range = std::ranges::random_access_range<R> && std::ranges::sized_range<R>
 									&& coordinate<overlay_coordinate_t<R>>
@@ -66,9 +69,12 @@ namespace atl::geometry {
 	 *        edges supporting both, so they toggle both memberships.
 	 *
 	 * @tparam R1 Sized random-access range whose value type declares `coordinate_type`
-	 *            and whose references construct `point<coordinate_type>`.
-	 *            Each element is converted once, including during validation.
-	 * @tparam R2 Second vertex range, with the same coordinate type.
+	 *            satisfying `coordinate`, and whose references directly construct
+	 *            `point<coordinate_type>`.
+	 * @tparam R2 Sized random-access range meeting the same requirements as R1,
+	 *            with the same declared coordinate type.
+	 * @note Point ranges are read directly. Proxy elements are materialized once
+	 *       and reused for validation and edge construction.
 	 * @param first_polygon First cyclic boundary.
 	 * @param second_polygon Second cyclic boundary.
 	 * @return Owned arrangement, original segments and per-face memberships.
@@ -86,13 +92,29 @@ namespace atl::geometry {
 	[[nodiscard]] polygon_overlay<detail::overlay_coordinate_t<R1>> overlay_of(R1 &&first_polygon, R2 &&second_polygon) {
 		using T = detail::overlay_coordinate_t<R1>;
 		auto const edges_of = []<detail::overlay_vertex_range R>(R &poly, std::vector<segment<T>> &out) {
-			std::vector<point<T>> vertices;
-			vertices.reserve(std::size_t(std::ranges::size(poly)));
-			for (auto it = std::ranges::begin(poly); it != std::ranges::end(poly); ++it)
-				vertices.push_back(static_cast<point<T>>(*it));
-			atl_assert(atl::geometry::simplicity_of(vertices).is_simple);
-			for (std::size_t i = 0; i < vertices.size(); ++i)
-				out.push_back({vertices[i], vertices[(i + 1) % vertices.size()]});
+			auto const append_edges = [&out](auto &&vertices) {
+				atl_assert(atl::geometry::simplicity_of(vertices).is_simple);
+				auto const n = std::ranges::size(vertices);
+				auto const v = std::ranges::begin(vertices);
+				for (std::size_t i = 0; i < n; ++i)
+					out.push_back({detail::value_at(v, i), detail::value_at(v, (i + 1) % n)});
+			};
+			if constexpr (std::same_as<std::remove_cvref_t<std::ranges::range_reference_t<R>>, point<T>>) {
+				if constexpr (vertex_range<R>) {
+					append_edges(poly);
+				} else {
+					// A point reference need not imply a point value_type.
+					append_edges(poly | std::views::transform([](point<T> const p) { return p; }));
+				}
+			} else {
+				std::vector<point<T>> vertices;
+				vertices.reserve(std::size_t(std::ranges::size(poly)));
+				auto it = std::ranges::begin(poly);
+				auto const last = std::ranges::end(poly);
+				for (; it != last; ++it)
+					vertices.push_back(static_cast<point<T>>(*it));
+				append_edges(vertices);
+			}
 		};
 		std::vector<segment<T>> segments;
 		auto const first_size = std::ranges::size(first_polygon);

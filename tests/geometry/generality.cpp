@@ -22,6 +22,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -233,6 +234,27 @@ namespace user {
 			++reads;
 			return value;
 		}
+	};
+
+	struct untyped_point_proxy {
+		pt value;
+
+		explicit operator pt() const { return value; }
+	};
+
+	template<typename R>
+	struct endpoint_range {
+		R data;
+		mutable unsigned end_calls = 0;
+
+		auto begin() const { return std::ranges::begin(data); }
+
+		auto end() const {
+			++end_calls;
+			return std::ranges::end(data);
+		}
+
+		auto size() const { return std::ranges::size(data); }
 	};
 
 	struct counted_polygon {
@@ -540,6 +562,16 @@ TEST_CASE("generality: overlays convert proxy values once before validation", "[
 	CHECK(union_area(overlay) == 28.0);
 	CHECK(difference_area(overlay) == 12.0);
 	CHECK(symmetric_difference_area(overlay) == 24.0);
+	std::vector<pt> const direct_a{{0, 0}, {4, 0}, {4, 4}, {0, 4}};
+	std::vector<pt> const direct_b{{2, 2}, {6, 2}, {6, 6}, {2, 6}};
+	user::reads = 0;
+	auto const direct = overlay_of(direct_a, direct_b);
+	CHECK(user::reads == 0);
+	CHECK(direct.segments == overlay.segments);
+	CHECK(intersection_area(direct) == intersection_area(overlay));
+	CHECK(union_area(direct) == union_area(overlay));
+	CHECK(difference_area(direct) == difference_area(overlay));
+	CHECK(symmetric_difference_area(direct) == symmetric_difference_area(overlay));
 	user::reads = 0;
 	CHECK(intersection_area(a, b) == 4.0);
 	CHECK(user::reads == a.size() + b.size());
@@ -573,5 +605,40 @@ TEST_CASE("generality: circle coverage converts proxy points once", "[geometry]"
 		auto const direct = atl::geometry::max_points_in_circle(points.data, radius);
 		CHECK(converted.count == direct.count);
 		CHECK(converted.center == direct.center);
+	}
+}
+
+TEST_CASE("generality: overlay requires a declared coordinate type", "[geometry]") {
+	using vertices = std::vector<user::untyped_point_proxy>;
+	STATIC_REQUIRE(std::ranges::random_access_range<vertices>);
+	STATIC_REQUIRE(std::ranges::sized_range<vertices>);
+	STATIC_REQUIRE(std::constructible_from<pt, std::ranges::range_reference_t<vertices>>);
+	STATIC_REQUIRE(!atl::geometry::detail::overlay_vertex_range<vertices>);
+}
+
+TEST_CASE("generality: overlay and circle coverage acquire endpoints once", "[geometry]") {
+	pt const triangle[]{{0, 0}, {4, 0}, {0, 4}};
+	user::endpoint_range ring{std::deque<pt>(triangle, triangle + 3)};
+	STATIC_REQUIRE(!std::ranges::contiguous_range<decltype(ring)>);
+	CHECK(atl::geometry::intersection_area(ring, triangle) == 8.0);
+	CHECK(ring.end_calls <= 1);
+	for (double const radius : {0.0, 4.0}) {
+		ring.end_calls = 0;
+		CHECK(atl::geometry::max_points_in_circle(ring, radius).count == (radius == 0 ? 1 : 3));
+		CHECK(ring.end_calls <= 1);
+	}
+
+	// A proxy fallback with a different sentinel type must also cache end().
+	using iterator = user::conversion_iterator<pt, user::rvalue_proxy>;
+	auto const first = std::counted_iterator(iterator{triangle}, 3);
+	user::endpoint_range proxies{std::ranges::subrange(first, std::default_sentinel)};
+	STATIC_REQUIRE(std::ranges::random_access_range<decltype(proxies)>);
+	STATIC_REQUIRE(!std::ranges::common_range<decltype(proxies)>);
+	CHECK(atl::geometry::intersection_area(proxies, triangle) == 8.0);
+	CHECK(proxies.end_calls == 1);
+	for (double const radius : {0.0, 4.0}) {
+		proxies.end_calls = 0;
+		CHECK(atl::geometry::max_points_in_circle(proxies, radius).count == (radius == 0 ? 1 : 3));
+		CHECK(proxies.end_calls == 1);
 	}
 }

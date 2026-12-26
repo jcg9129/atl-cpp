@@ -22,8 +22,17 @@ adaptive floating kernels.
 
 ## API
 
-All names are in `atl::geometry`. `R1`, `R2` model `vertex_range` and require
-`std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>`.
+All names are in `atl::geometry`. Overlay and its two-range area overloads accept
+sized random-access ranges whose value types declare the same `coordinate_type`
+satisfying `coordinate`, and whose references directly construct
+`point<coordinate_type>` (explicit conversions are accepted). A conversion to a
+point alone is insufficient if the value type does not declare `coordinate_type`.
+These requirements are expressed by `detail::overlay_vertex_range` below;
+`detail::overlay_coordinate_t<R>` names the declared coordinate type.
+
+Ranges whose references are already points, including contiguous point ranges,
+are read directly without an intermediate vertex buffer. Proxy ranges are
+materialized once and reused for simplicity validation and edge construction.
 
 ```cpp
 template<coordinate T> struct polygon_overlay {
@@ -33,9 +42,9 @@ template<coordinate T> struct polygon_overlay {
     std::vector<char> in_first;
     std::vector<char> in_second;
 };
-template<vertex_range R1, vertex_range R2>
-    requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
-polygon_overlay<vertex_coordinate_t<R1>> overlay_of(R1 &&first_polygon, R2 &&second_polygon);
+template<detail::overlay_vertex_range R1, detail::overlay_vertex_range R2>
+    requires std::same_as<detail::overlay_coordinate_t<R1>, detail::overlay_coordinate_t<R2>>
+polygon_overlay<detail::overlay_coordinate_t<R1>> overlay_of(R1 &&first_polygon, R2 &&second_polygon);
 ```
 
 `segments` owns cyclic edges of the first polygon followed by the second's,
@@ -49,8 +58,8 @@ Each of `intersection_area`, `union_area`, `difference_area` and
 
 ```cpp
 template<coordinate T> constexpr float64 area(polygon_overlay<T> const &overlay);
-template<vertex_range R1, vertex_range R2>
-    requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
+template<detail::overlay_vertex_range R1, detail::overlay_vertex_range R2>
+    requires std::same_as<detail::overlay_coordinate_t<R1>, detail::overlay_coordinate_t<R2>>
 float64 area(R1 &&a, R2 &&b);
 ```
 

@@ -222,7 +222,9 @@ namespace atl::geometry {
 		if (pts.empty()) {
 			// Proxies are converted once; radius zero needs a sortable owned copy.
 			owned.reserve(n);
-			for (auto it = std::ranges::begin(points); it != std::ranges::end(points); ++it)
+			auto it = std::ranges::begin(points);
+			auto const last = std::ranges::end(points);
+			for (; it != last; ++it)
 				owned.push_back(static_cast<point<T>>(*it));
 			pts = owned;
 		}
