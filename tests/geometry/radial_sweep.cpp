@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 #include <random>
+#include <span>
 #include <vector>
 #include "../../benchmarks/memory.hpp"
 #include "../expect_abort.hpp"
@@ -379,13 +380,19 @@ TEST_CASE("max_arc_overlap: random endpoints and spans near zero, pi and a turn"
 TEST_CASE("max_points_in_circle: positive radii borrow contiguous points", "[geometry][allocations]") {
 	std::vector<lp> const contiguous(512, lp{3, 5});
 	std::deque<lp> const noncontiguous(contiguous.begin(), contiguous.end());
+	std::span<lp const> const view(contiguous);
 	auto direct = [&] { return max_points_in_circle(contiguous, 1.0); };
+	auto viewed = [&] { return max_points_in_circle(view, 1.0); };
 	auto converted = [&] { return max_points_in_circle(noncontiguous, 1.0); };
 	auto const borrowed = atl_bench::memory::probe(direct);
+	auto const borrowed_view = atl_bench::memory::probe(viewed);
 	auto const owned = atl_bench::memory::probe(converted);
+	CHECK(borrowed_view.allocations == borrowed.allocations);
+	CHECK(borrowed_view.peak_bytes == borrowed.peak_bytes);
 	CHECK(owned.allocations == borrowed.allocations + 1);
 	CHECK(owned.peak_bytes >= borrowed.peak_bytes + contiguous.size() * sizeof(lp));
 	CHECK(direct().count == contiguous.size());
+	CHECK(viewed().count == contiguous.size());
 	CHECK(converted().count == contiguous.size());
 
 	// Radius zero still sorts a private copy and leaves the input in order.

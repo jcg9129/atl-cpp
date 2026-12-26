@@ -521,6 +521,10 @@ TEST_CASE("generality: owning calipers require const-iterable point ranges", "[g
 	polygon p{{{0, 0}, {2, 0}, {0, 2}}};
 	antipodal_view const referenced(p);
 	CHECK(referenced.begin() != referenced.end());
+	dual_support_view const parallel(p, p);
+	CHECK(parallel.begin() != parallel.end());
+	dual_support_view const opposed(p, p, anti_parallel);
+	CHECK(opposed.begin() != opposed.end());
 }
 
 TEST_CASE("generality: overlays convert proxy values once before validation", "[geometry]") {
@@ -536,10 +540,23 @@ TEST_CASE("generality: overlays convert proxy values once before validation", "[
 	CHECK(union_area(overlay) == 28.0);
 	CHECK(difference_area(overlay) == 12.0);
 	CHECK(symmetric_difference_area(overlay) == 24.0);
+	user::reads = 0;
 	CHECK(intersection_area(a, b) == 4.0);
+	CHECK(user::reads == a.size() + b.size());
+	user::reads = 0;
 	CHECK(union_area(a, b) == 28.0);
+	CHECK(user::reads == a.size() + b.size());
+	user::reads = 0;
 	CHECK(difference_area(a, b) == 12.0);
+	CHECK(user::reads == a.size() + b.size());
+	user::reads = 0;
 	CHECK(symmetric_difference_area(a, b) == 24.0);
+	CHECK(user::reads == a.size() + b.size());
+
+	user::proxy_points const shadowed{{{0, 0}, {4, 0}, {0, 4}}};
+	user::reads = 0;
+	CHECK(intersection_area(shadowed, shadowed) == 8.0);
+	CHECK(user::reads == 2 * shadowed.size());
 
 	pt const triangle[]{{0, 0}, {4, 0}, {0, 4}};
 	using iterator = user::conversion_iterator<pt, user::rvalue_proxy>;
