@@ -13,11 +13,18 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 namespace atl {
+	namespace detail {
+		template<typename R>
+		inline constexpr bool is_flat_hash_map_v = false;
+	}
+
 	/**
 	 * @brief Unique-key hash container with flat slots and linear probing.
 	 *
@@ -31,8 +38,18 @@ namespace atl {
 	 * or later, after static seed initialization; set_hash_seed must precede use.
 	 * Custom constexpr hash/equality functors permit constant evaluation.
 	 * Hash invocation and home-slot conversion/mixing are constrained to be noexcept.
-	 * No exception guarantee is provided for throwing element operations during mutation.
-	 * Key arguments must remain valid across any rehash performed by insertion.
+	 * Throwing key or mapped construction leaves no new key; other throwing element
+	 * operations during relocation may discard elements.
+	 * Arguments may refer to elements, but key or mapped objects holding views or pointers
+	 * into element storage must keep it valid across rehash, as with any element reference.
+	 * Element operations, conversions and hash/equality calls must not insert into or
+	 * erase from this container during an operation.
+	 * @note If storage allocation fails, reserve and growth leave table contents unchanged;
+	 * a failed insertion leaves the table valid without the new key, but rvalue arguments
+	 * may already have been moved from.
+	 * Range insertion is a no-op for otherwise well-formed self-insertion, requires the
+	 * same resulting-size bound as reserve, and retains earlier insertions if element
+	 * construction throws.
 	 * Capacity arithmetic must fit size_t and its next power of two; backing
 	 * allocations must be addressable. See reserve for its element-count bound.
 	 *
@@ -88,15 +105,13 @@ namespace atl {
 
 		/** @brief Reference to the value for @p key, inserting a default-constructed one if absent. */
 		constexpr T &operator[](Key const &key) {
-			auto [i, was_inserted] = table_.find_or_prepare(key);
-			if (was_inserted) table_.slot(i).second = T{};
+			auto const i = table_.find_or_prepare(key, [](slot &entry) { entry.second = T{}; }).first;
 			return table_.slot(i).second;
 		}
 
 		/** @brief As above; @p key is moved into the table if newly inserted. */
 		constexpr T &operator[](Key &&key) {
-			auto [i, was_inserted] = table_.find_or_prepare(std::move(key));
-			if (was_inserted) table_.slot(i).second = T{};
+			auto const i = table_.find_or_prepare(std::move(key), [](slot &entry) { entry.second = T{}; }).first;
 			return table_.slot(i).second;
 		}
 
@@ -173,30 +188,33 @@ namespace atl {
 		template<typename V = T>
 			requires std::convertible_to<V &&, T>
 		constexpr bool insert(Key const &key, V &&value) {
-			auto [i, was_inserted] = table_.find_or_prepare(key);
-			if (was_inserted) table_.slot(i).second = static_cast<T>(std::forward<V>(value));
-			return was_inserted;
+			return table_.find_or_prepare(key, [&](slot &entry) { entry.second = static_cast<T>(std::forward<V>(value)); }).second;
 		}
 
 		/** @brief Insert by moving key if absent; keep the existing value on a hit. @return Whether newly inserted. */
 		template<typename V = T>
 			requires std::convertible_to<V &&, T>
 		constexpr bool insert(Key &&key, V &&value) {
-			auto [i, was_inserted] = table_.find_or_prepare(std::move(key));
-			if (was_inserted) table_.slot(i).second = static_cast<T>(std::forward<V>(value));
-			return was_inserted;
+			return table_.find_or_prepare(std::move(key), [&](slot &entry) { entry.second = static_cast<T>(std::forward<V>(value)); }).second;
 		}
 
 		/**
 		 * @brief Insert every `(key, value)` pair of @p entries, keeping the
 		 *        existing value on a duplicate key (like @ref insert(Key const &, V &&)).
 		 *        Reserves up front when the range is sized; elements are moved out
-		 *        of an owning rvalue range and copied otherwise.
+		 *        of an owning rvalue range and copied otherwise; an rvalue flat_hash_map
+		 *        keeps its keys and moves only mapped values.
+		 * @pre The range must not refer to elements of this container
+		 *      (inserting the container into itself is a no-op when otherwise well-formed).
+		 * @pre The resulting size must satisfy the same bound as reserve.
 		 * @complexity Expected amortized O(n), plus a scan of old capacity if reservation grows.
 		 */
 		template<std::ranges::input_range R>
 			requires detail::key_value_entry<detail::forwarded_element_t<R>, Key, T>
 		constexpr void insert(R &&entries) {
+			if constexpr (std::same_as<std::remove_cvref_t<R>, flat_hash_map>) {
+				if (this == std::addressof(entries)) return;
+			}
 			if constexpr (std::ranges::sized_range<R>) {
 				atl_assert(std::ranges::size(entries) <= (std::numeric_limits<std::size_t>::max)() - table_.size());
 				table_.reserve(table_.size() + std::ranges::size(entries));
@@ -205,8 +223,13 @@ namespace atl {
 				auto &&element = detail::forward_element<R>(std::forward<decltype(e)>(e));
 				using element_type = decltype(element);
 				// the key is converted first so a duplicate never touches the value
-				auto [i, was_inserted] = table_.find_or_prepare(Key(std::get<0>(std::forward<element_type>(element))));
-				if (was_inserted) table_.slot(i).second = T(std::get<1>(std::forward<element_type>(element)));
+				auto key = [&] {
+					if constexpr (detail::moves_range_elements<R> && detail::is_flat_hash_map_v<std::remove_cvref_t<R>>)
+						return Key(std::as_const(element.first));
+					else
+						return Key(std::get<0>(std::forward<element_type>(element)));
+				}();
+				table_.find_or_prepare(std::move(key), [&](slot &entry) { entry.second = T(std::get<1>(std::forward<element_type>(element))); });
 			});
 		}
 
@@ -219,9 +242,7 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		constexpr bool try_emplace(Key const &key, Args &&...args) {
-			auto [i, was_inserted] = table_.find_or_prepare(key);
-			if (was_inserted) table_.slot(i).second = T(std::forward<Args>(args)...);
-			return was_inserted;
+			return table_.find_or_prepare(key, [&](slot &entry) { entry.second = T(std::forward<Args>(args)...); }).second;
 		}
 
 		/**
@@ -231,9 +252,7 @@ namespace atl {
 		template<typename... Args>
 			requires std::constructible_from<T, Args...>
 		constexpr bool try_emplace(Key &&key, Args &&...args) {
-			auto [i, was_inserted] = table_.find_or_prepare(std::move(key));
-			if (was_inserted) table_.slot(i).second = T(std::forward<Args>(args)...);
-			return was_inserted;
+			return table_.find_or_prepare(std::move(key), [&](slot &entry) { entry.second = T(std::forward<Args>(args)...); }).second;
 		}
 
 		/**
@@ -247,23 +266,17 @@ namespace atl {
 			requires std::constructible_from<value_type, Args...>
 		constexpr bool emplace(Args &&...args) {
 			value_type entry(std::forward<Args>(args)...);
-			auto [i, was_inserted] = table_.find_or_prepare(std::move(entry.first));
-			if (was_inserted) table_.slot(i).second = std::move(entry.second);
-			return was_inserted;
+			return table_.find_or_prepare(std::move(entry.first), [&](slot &destination) { destination.second = std::move(entry.second); }).second;
 		}
 
 		/** @brief Insert or overwrite; returns true if the key was newly inserted. */
 		constexpr bool insert_or_assign(Key const &key, T value) {
-			auto [i, was_inserted] = table_.find_or_prepare(key);
-			table_.slot(i).second = std::move(value);
-			return was_inserted;
+			return table_.template find_or_prepare<true>(key, [&](slot &entry) { entry.second = std::move(value); }).second;
 		}
 
 		/** @brief Insert or overwrite, moving key on insertion. @return Whether newly inserted. */
 		constexpr bool insert_or_assign(Key &&key, T value) {
-			auto [i, was_inserted] = table_.find_or_prepare(std::move(key));
-			table_.slot(i).second = std::move(value);
-			return was_inserted;
+			return table_.template find_or_prepare<true>(std::move(key), [&](slot &entry) { entry.second = std::move(value); }).second;
 		}
 
 		/** @brief Whether key is present. @return Membership under Eq. */
@@ -361,4 +374,9 @@ namespace atl {
 		/** @brief Read-only past-the-end iterator. */
 		constexpr const_iterator end() const { return table_.end(); }
 	};
+
+	namespace detail {
+		template<typename Key, typename T, typename Hash, typename Eq>
+		inline constexpr bool is_flat_hash_map_v<flat_hash_map<Key, T, Hash, Eq>> = true;
+	}
 }

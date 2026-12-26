@@ -90,7 +90,8 @@ provide `std::get<0>` and `std::get<1>` on forwarded elements convertible to
 `Key` and `T`. Standard pairs, tuples and arrays of at least two elements
 qualify; derivatives of `std::pair` need their own tuple-size specialization.
 The size check prevents out-of-bounds `std::get` instantiations on short tuples.
-Owning rvalue ranges move elements; lvalues, borrowed ranges and views copy lvalue elements. Value-yielding iterators forward
+Owning rvalue ranges move elements, except that an rvalue `flat_hash_map` keeps its
+keys and moves only mapped values; lvalues, borrowed ranges and views copy lvalue elements. Value-yielding iterators forward
 temporaries as rvalues. A duplicate does not consume the mapped argument.
 
 ### Heterogeneous lookup
@@ -153,10 +154,20 @@ power of two. Bulk reservation's existing plus input count must fit `size_t`.
 
 Documented only: equality is an equivalence relation; equal keys, including mixed
 probes, have equal hashes. Hash and equality stay stable while keys are stored.
-Input references must survive any rehash they trigger.
+Arguments may refer to elements, but key or mapped objects holding views or pointers
+into element storage must keep that storage valid across rehash, as with any element reference.
+Element operations, conversions and hash/equality calls must not insert into or erase
+from the same container during an operation.
+An insertion range must not refer to elements of the destination container.
+Range insertion is a no-op for otherwise well-formed self-insertion, requires the
+same resulting-size bound as `reserve`, and retains earlier insertions if element construction throws.
 The constraints on both `at_or` overloads require implicit conversion from
 `T const&` and `U&&` to `T`, even if the actual lookup misses.
-Backing allocations must be addressable; throwing mutations have no rollback guarantee.
+Backing allocations must be addressable. Throwing key or mapped construction leaves
+no new key; other throwing element operations during relocation may discard elements.
+If storage allocation fails, `reserve` and growth leave table contents unchanged;
+a failed insertion leaves the table valid without the new key, but rvalue arguments
+may already have been moved from.
 
 ## Measured performance
 
