@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -195,6 +196,8 @@ namespace atl::geometry {
 	 *      For positive radius, all formed coordinate/offset and radius squares
 	 *      and pairwise products must be finite and normal unless a factor is
 	 *      zero (squares asserted); their sums must also be finite.
+	 * @note Positive radii use contiguous `point<T>` inputs in place; other inputs
+	 *       are converted once into owned storage. Radius zero sorts an owned copy.
 	 * @note Not constexpr (`std::atan2`, `std::acos`, `std::sqrt`).
 	 * @complexity O(n log n + n k log(k + 1)) for at most k points within `2 radius` of
 	 *             each point: a grid of cell side a little over `2 radius`
@@ -209,19 +212,26 @@ namespace atl::geometry {
 		atl_assert(std::ranges::size(points) >= 1 && radius >= 0);
 		atl_assert(std::ranges::size(points) < (uint64(1) << 32));
 		uint32 const n = uint32(std::ranges::size(points));
-		auto const first = std::ranges::begin(points);
 		atl_assert(std::isfinite(radius));
-		// every element is read once, as a point<T>; the scans below index this copy
-		std::vector<point<T>> pts;
-		pts.reserve(n);
-		for (uint32 i = 0; i < n; ++i) {
-			point<T> const q = detail::value_at(first, i);
+		std::vector<point<T>> owned;
+		std::span<point<T> const> pts;
+		if constexpr (std::ranges::contiguous_range<R>
+					  && std::same_as<std::remove_cvref_t<std::ranges::range_reference_t<R>>, point<T>>) {
+			if (radius != 0) pts = {std::ranges::data(points), n};
+		}
+		if (pts.empty()) {
+			// Proxies are converted once; radius zero needs a sortable owned copy.
+			owned.reserve(n);
+			for (auto it = std::ranges::begin(points); it != std::ranges::end(points); ++it)
+				owned.push_back(static_cast<point<T>>(*it));
+			pts = owned;
+		}
+		for ([[maybe_unused]] point<T> const q : pts) {
 			atl_assert(radius != 0 || (std::isfinite(float64(q.x)) && std::isfinite(float64(q.y))));
-			if (radius != 0) detail::check_floating_magnitude(q);
-			pts.push_back(q);
+			if (radius != 0) atl::geometry::detail::check_floating_magnitude(q);
 		}
 		if (radius == 0) {
-			std::vector<point<T>> sorted = std::move(pts);
+			std::vector<point<T>> sorted = std::move(owned);
 			std::ranges::sort(sorted);
 			circle_cover answer{1, atl::geometry::to_float64(sorted[0])};
 			uint32 run = 1;

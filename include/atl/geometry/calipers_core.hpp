@@ -48,11 +48,16 @@ namespace atl::geometry {
 		 * @brief @p Source can initialize the stored range @p R. A reference
 		 *        member accepts compatible lvalues and reference-like conversions
 		 *        (including `std::reference_wrapper`), as `std::ranges::ref_view`
-		 *        does, but cannot bind a temporary owning range.
+		 *        does, but cannot bind a temporary owning range. Owned ranges must
+		 *        also be readable through const with the same value type.
 		 */
 		template<typename R, typename Source>
 		concept caliper_source =
 			std::constructible_from<R, Source>
+			&& (std::is_lvalue_reference_v<R>
+				|| (std::ranges::random_access_range<R const>
+					&& std::same_as<std::ranges::range_value_t<R>, std::ranges::range_value_t<R const>>
+					&& std::constructible_from<std::ranges::range_value_t<R>, std::ranges::range_reference_t<R const>>))
 			&& (!std::is_lvalue_reference_v<R>
 				|| requires(Source &&source) {
 					   atl::geometry::detail::bind_caliper_reference<std::remove_reference_t<R>>(std::forward<Source>(source));

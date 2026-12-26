@@ -10,6 +10,7 @@
 #include <atl/geometry/monotone_hull.hpp>
 #include <atl/geometry/point.hpp>
 #include <atl/geometry/polygon.hpp>
+#include <atl/geometry/polygon_overlay.hpp>
 #include <atl/geometry/predicates.hpp>
 #include <atl/geometry/radial_sweep.hpp>
 #include <atl/geometry/segment.hpp>
@@ -196,6 +197,42 @@ namespace user {
 
 	struct polygon_value {
 		operator std::vector<pt>() const { return {}; }
+	};
+
+	struct non_const_polygon {
+		std::vector<pt> vertices;
+
+		auto begin() { return vertices.begin(); }
+
+		auto end() { return vertices.end(); }
+
+		std::size_t size() const { return vertices.size(); }
+	};
+
+	struct changing_value_polygon {
+		pt vertices[3]{};
+		point<short> const_vertices[3]{};
+
+		auto begin() { return vertices; }
+
+		auto end() { return vertices + 3; }
+
+		auto begin() const { return const_vertices; }
+
+		auto end() const { return const_vertices + 3; }
+
+		std::size_t size() const { return 3; }
+	};
+
+	// The value type itself is a proxy, rather than point<T>.
+	struct point_value_proxy {
+		using coordinate_type = int;
+		pt value;
+
+		explicit operator pt() const {
+			++reads;
+			return value;
+		}
 	};
 
 	struct counted_polygon {
@@ -460,4 +497,64 @@ TEST_CASE("generality: dual caliper initialization acquires each iterator once",
 	atl::geometry::dual_support_view const view(a, b, atl::geometry::anti_parallel, atl::geometry::exact{});
 	CHECK(user::counted_polygon::begins == validation_begins + 2);
 	CHECK(view.begin() != view.end());
+}
+
+TEST_CASE("generality: owning calipers require const-iterable point ranges", "[geometry]") {
+	using namespace atl::geometry;
+	using polygon = user::non_const_polygon;
+	using ordinary = std::vector<pt>;
+	STATIC_REQUIRE(vertex_range<polygon>);
+	STATIC_REQUIRE(!std::ranges::random_access_range<polygon const>);
+	STATIC_REQUIRE(!std::constructible_from<antipodal_view<polygon>, polygon>);
+	STATIC_REQUIRE(!std::constructible_from<antipodal_view<polygon>, polygon &>);
+	STATIC_REQUIRE(std::constructible_from<antipodal_view<polygon &>, polygon &>);
+	STATIC_REQUIRE(std::constructible_from<dual_support_view<polygon &, polygon &>, polygon &, polygon &>);
+	STATIC_REQUIRE(!std::constructible_from<dual_support_view<polygon, ordinary>, polygon, ordinary>);
+	STATIC_REQUIRE(!std::constructible_from<dual_support_view<ordinary, polygon>, ordinary, polygon>);
+	STATIC_REQUIRE(!std::constructible_from<dual_support_view<polygon, polygon>, polygon, polygon, anti_parallel_t>);
+	STATIC_REQUIRE(std::ranges::random_access_range<user::changing_value_polygon const>);
+	STATIC_REQUIRE(!std::constructible_from<antipodal_view<user::changing_value_polygon>, user::changing_value_polygon>);
+	STATIC_REQUIRE(std::constructible_from<antipodal_view<ordinary>, ordinary>);
+	STATIC_REQUIRE(std::constructible_from<antipodal_view<ordinary const>, ordinary const>);
+	STATIC_REQUIRE(std::constructible_from<dual_support_view<ordinary, ordinary>, ordinary, ordinary, anti_parallel_t>);
+
+	polygon p{{{0, 0}, {2, 0}, {0, 2}}};
+	antipodal_view const referenced(p);
+	CHECK(referenced.begin() != referenced.end());
+}
+
+TEST_CASE("generality: overlays convert proxy values once before validation", "[geometry]") {
+	using namespace atl::geometry;
+	std::vector<user::point_value_proxy> const a{{{0, 0}}, {{4, 0}}, {{4, 4}}, {{0, 4}}};
+	std::vector<user::point_value_proxy> const b{{{2, 2}}, {{6, 2}}, {{6, 6}}, {{2, 6}}};
+	STATIC_REQUIRE(!vertex_range<decltype(a)>);
+	STATIC_REQUIRE(std::constructible_from<pt, std::ranges::range_reference_t<decltype(a)>>);
+	user::reads = 0;
+	auto const overlay = overlay_of(a, b);
+	CHECK(user::reads == a.size() + b.size());
+	CHECK(intersection_area(overlay) == 4.0);
+	CHECK(union_area(overlay) == 28.0);
+	CHECK(difference_area(overlay) == 12.0);
+	CHECK(symmetric_difference_area(overlay) == 24.0);
+	CHECK(intersection_area(a, b) == 4.0);
+	CHECK(union_area(a, b) == 28.0);
+	CHECK(difference_area(a, b) == 12.0);
+	CHECK(symmetric_difference_area(a, b) == 24.0);
+
+	pt const triangle[]{{0, 0}, {4, 0}, {0, 4}};
+	using iterator = user::conversion_iterator<pt, user::rvalue_proxy>;
+	auto range = std::ranges::subrange(iterator{triangle}, iterator{triangle + 3});
+	CHECK(intersection_area(range, triangle) == 8.0);
+}
+
+TEST_CASE("generality: circle coverage converts proxy points once", "[geometry]") {
+	user::proxy_points const points{{{0, 0}, {1, 0}, {0, 1}, {20, 20}}};
+	for (double const radius : {0.0, 1.0}) {
+		user::reads = 0;
+		auto const converted = atl::geometry::max_points_in_circle(points, radius);
+		CHECK(user::reads == points.size());
+		auto const direct = atl::geometry::max_points_in_circle(points.data, radius);
+		CHECK(converted.count == direct.count);
+		CHECK(converted.center == direct.center);
+	}
 }

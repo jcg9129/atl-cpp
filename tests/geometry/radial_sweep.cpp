@@ -5,10 +5,12 @@
 #include <catch2/catch.hpp>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <numbers>
 #include <random>
 #include <vector>
+#include "../../benchmarks/memory.hpp"
 #include "../expect_abort.hpp"
 
 using atl::float64;
@@ -372,4 +374,23 @@ TEST_CASE("max_arc_overlap: random endpoints and spans near zero, pi and a turn"
 		CAPTURE(a.from, a.to);
 		CHECK(max_arc_overlap(std::vector<arc>{a, {1, 2}}).count == expected);
 	}
+}
+
+TEST_CASE("max_points_in_circle: positive radii borrow contiguous points", "[geometry][allocations]") {
+	std::vector<lp> const contiguous(512, lp{3, 5});
+	std::deque<lp> const noncontiguous(contiguous.begin(), contiguous.end());
+	auto direct = [&] { return max_points_in_circle(contiguous, 1.0); };
+	auto converted = [&] { return max_points_in_circle(noncontiguous, 1.0); };
+	auto const borrowed = atl_bench::memory::probe(direct);
+	auto const owned = atl_bench::memory::probe(converted);
+	CHECK(owned.allocations == borrowed.allocations + 1);
+	CHECK(owned.peak_bytes >= borrowed.peak_bytes + contiguous.size() * sizeof(lp));
+	CHECK(direct().count == contiguous.size());
+	CHECK(converted().count == contiguous.size());
+
+	// Radius zero still sorts a private copy and leaves the input in order.
+	std::vector<lp> const unsorted{{4, 0}, {0, 0}, {4, 0}, {1, 0}};
+	auto const original = unsorted;
+	CHECK(max_points_in_circle(unsorted, 0.0).count == 2);
+	CHECK(unsorted == original);
 }

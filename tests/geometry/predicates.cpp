@@ -276,6 +276,11 @@ TEST_CASE("orientation double: the finite, no-underflow precondition is asserted
 	double const nan = std::numeric_limits<double>::quiet_NaN();
 	// both products underflow to zero: a positive determinant would read collinear
 	CHECK(atl_test::aborts([&] { (void)orientation(o, point<double>{1e-200, 0.0}, point<double>{0.0, 1e-200}); }));
+	// Only the right product underflows; exercise both signs of the left.
+	CHECK(atl_test::aborts([&] { (void)orientation(o, point<double>{1.0, 1e-200}, point<double>{1e-200, 1.0}); }));
+	CHECK(atl_test::aborts([&] { (void)orientation(o, point<double>{-1.0, 1e-200}, point<double>{1e-200, 1.0}); }));
+	CHECK(orientation(o, point<double>{1.0, 0.0}, point<double>{1.0, 1.0}) == 1);
+	CHECK(orientation(o, point<double>{-1.0, 1.0}, point<double>{0.0, 1.0}) == -1);
 	// a product overflows to infinity
 	CHECK(atl_test::aborts([&] { (void)orientation(o, point<double>{1e200, 1.0}, point<double>{1.0, 1e200}); }));
 	// NaN would read as collinear
@@ -472,4 +477,16 @@ TEST_CASE("error-free transforms: runtime binary64 tails", "[geometry]") {
 	double volatile product = atl::geometry::detail::two_product(factor, factor, error);
 	REQUIRE(product == 1.0 + 0x1p-26);
 	REQUIRE(error == 0x1p-54);
+}
+
+TEST_CASE("error-free transforms: scaling does not count a product residual twice", "[geometry]") {
+	// The high product rounds away 2^-54, which the low component cancels.
+	// Contracting that product into the later carry sum would add it twice.
+	double volatile factor = 1.0 + 0x1p-27;
+	double const expansion[]{-0x1p-54, factor};
+	double scaled[4]{};
+	int const length = atl::geometry::detail::scale_expansion(2, expansion, factor, scaled);
+	REQUIRE(length == 2);
+	CHECK(scaled[0] == -0x1p-81);
+	CHECK(scaled[1] == 1.0 + 0x1p-26);
 }
