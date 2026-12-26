@@ -521,7 +521,11 @@ TEST_CASE("audit review F3: costs borrowing index arguments are materialized dur
 }
 
 TEST_CASE("audit review F4: probes may borrow their price argument", "[dp][audit]") {
+#if !defined(_MSC_VER) || defined(__clang__)
+	// Constant evaluation turns a dangling borrowed price into a compile error; MSVC
+	// cannot evaluate this search at compile time, so it keeps the runtime check below.
 	STATIC_REQUIRE(valid_borrowed_price<borrowed_price>);
+#endif
 	CHECK(borrowed_price_check<borrowed_price>());
 }
 
