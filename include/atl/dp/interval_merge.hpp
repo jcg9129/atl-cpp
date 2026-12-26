@@ -21,6 +21,13 @@
 #include <utility>
 #include <vector>
 
+namespace atl::detail {
+	/** @brief Whether interval merges compare complete totals and retain splits to account for rounding. */
+	template<typename Value>
+	inline constexpr bool interval_merge_rounded_v = std::is_floating_point_v<Value>
+												  || (std::numeric_limits<Value>::is_specialized && !std::numeric_limits<Value>::is_exact);
+}
+
 namespace atl {
 	/**
 	 * @brief What @ref atl::optimal_interval_merge computes: the best cost of
@@ -45,7 +52,7 @@ namespace atl {
 		std::vector<Value> table;
 		/** @brief The order `table` was built with: `comp(a, b)` is "a is better than b". */
 		Compare comp{};
-		/** @brief Leftmost complete-total splits for floating values; empty for other value types. */
+		/** @brief Leftmost complete-total splits for rounded values; empty for other value types. */
 		std::vector<uint32> splits{};
 
 		/**
@@ -76,7 +83,7 @@ namespace atl {
 	 * that window; summing over intervals of a fixed length telescopes to O(n),
 	 * including one per inclusive window, hence O(n^2) over the table. Rows are
 	 * filled from `l = items-1` down with `r` increasing, so only two rows
-	 * of split points are needed for the search. Floating values also retain
+	 * of split points are needed for the search. Rounded values also retain
 	 * all chosen splits for reconstruction under complete-total rounding.
 	 *
 	 * Boundaries are half-open, as in the rest of the family: segment `[l,
@@ -101,7 +108,13 @@ namespace atl {
 	 * any other comparator has no wider type: there `Value` must hold every
 	 * candidate too.
 	 *
-	 * Floating-point costs: every child sum and merge total must be exact,
+	 * Rounded costs: built-in floating types and types with specialized
+	 * `std::numeric_limits<Value>` declaring `is_exact == false` compare complete
+	 * totals and retain their splits. Other types use child sums without retained
+	 * splits; their addition of a common merge cost must preserve the order exactly
+	 * (strict comparisons stay strict and equivalent sums stay equivalent).
+	 * Specialize numeric_limits for a rounded class type to select rounded treatment.
+	 * For rounded costs, every child sum and merge total must be exact,
 	 * or the actual rounded DP must preserve the leftmost split inequalities
 	 * `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]`. Quadrangle and inclusion
 	 * inequalities on the costs alone do not ensure this after rounding,
@@ -124,7 +137,7 @@ namespace atl {
 	 * @complexity O(n^2) time and evaluations, O(n^2) memory for the table
 	 *
 	 * @ref atl::optimal_merge_order recovers a tree from the result, using
-	 * retained splits for floating values and child sums otherwise.
+	 * retained splits for rounded values and child sums otherwise.
 	 */
 	template<typename Cost, typename Compare = std::less<>>
 		requires additive_cost<Cost, Compare> && atl::detail::contiguously_storable<cost_value_t<Cost>>
@@ -140,7 +153,7 @@ namespace atl {
 		interval_merge_result<value_type, Compare> result{n, std::vector<value_type>(std::size_t(entries)),
 														  comp};
 		if (n == 0) return result;
-		if constexpr (std::is_floating_point_v<value_type>) result.splits.resize(std::size_t(entries));
+		if constexpr (atl::detail::interval_merge_rounded_v<value_type>) result.splits.resize(std::size_t(entries));
 		atl::detail::total_order<value_type, Compare> const better{result.comp};
 		value_type *const table = result.table.data();
 		// start[x] - x - 1 is row x's base: segment [x, r) sits at start[x] + r - x - 1
@@ -155,7 +168,7 @@ namespace atl {
 			for (uint32 r = l + 2; r <= n; ++r) {
 				uint32 const lo = (std::max)(lower[r - 1], l + 1), hi = (std::min)(upper[r], r - 1);
 				uint32 best = lo;
-				if constexpr (std::is_floating_point_v<value_type>) {
+				if constexpr (atl::detail::interval_merge_rounded_v<value_type>) {
 					// Rounding the common merge cost can create ties between unequal child sums.
 					total const merge_cost(atl::detail::invoke_dp_cost(cost, l, r));
 					auto const complete = [&](uint32 m) {
@@ -205,7 +218,7 @@ namespace atl {
 	 *        in an executable order (both halves of a step are single items or
 	 *        results of earlier steps; the last step makes `[0, items)`).
 	 *
-	 * For floating values, the retained leftmost complete-total splits are
+	 * For rounded values, the retained leftmost complete-total splits are
 	 * used, in O(n) time. For other values the merge cost `cost(l, r)` does
 	 * not depend on the split, so a best
 	 * split of `[l, r)` is any `m` minimizing `value(l, m) + value(m, r)`:
@@ -215,8 +228,8 @@ namespace atl {
 	 * are formed and compared in the same wider type as the solver's.
 	 *
 	 * @param result The result of @ref atl::optimal_interval_merge, including
-	 *        its retained splits for floating values.
-	 * @complexity O(n) for floating values. Otherwise O(sum over the tree's
+	 *        its retained splits for rounded values.
+	 * @complexity O(n) for rounded values. Otherwise O(sum over the tree's
 	 *      nodes of their lengths): O(n log n) for a balanced tree, O(n^2)
 	 *      at worst; an explicit stack, no recursion
 	 */
@@ -236,7 +249,7 @@ namespace atl {
 		while (!pending.empty()) {
 			merge_step step = pending.back();
 			pending.pop_back();
-			if constexpr (std::is_floating_point_v<Value>) {
+			if constexpr (atl::detail::interval_merge_rounded_v<Value>) {
 				atl_assert(result.splits.size() == result.table.size());
 				step.split = result.splits[result.index(step.left, step.right)];
 			} else {

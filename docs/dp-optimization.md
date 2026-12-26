@@ -435,7 +435,7 @@ struct interval_merge_result {
 	uint32 items = 0;
 	std::vector<Value> table; // row l holds r = l+1 .. items
 	Compare comp{};           // the order the table was built with
-	std::vector<uint32> splits{}; // retained complete-total splits for floating values only
+	std::vector<uint32> splits{}; // retained complete-total splits for rounded values only
 	[[nodiscard]] constexpr std::size_t index(std::size_t l, std::size_t r) const;
 	[[nodiscard]] constexpr typename std::vector<Value>::const_reference value(std::size_t l, std::size_t r) const; // best cost of [l, r)
 };
@@ -458,16 +458,25 @@ template<std::semiregular Value, typename Compare>
 [[nodiscard]] constexpr std::vector<merge_step> optimal_merge_order(interval_merge_result<Value, Compare> const &result);
 ```
 
+Here rounded values means built-in floating types, plus types for which
+`std::numeric_limits<Value>::is_specialized && !std::numeric_limits<Value>::is_exact`.
+A rounded class type opts in by specializing `std::numeric_limits` accordingly.
+Integral types, exact specializations, and unspecialized class types keep the
+child-sum path without retained splits; adding a common merge cost must
+preserve the comparator's order exactly for that path: strict comparisons stay
+strict and equivalent child sums stay equivalent (an order that ties distinct
+sums, such as comparing `max(sum, 1)`, can lose the optimum).
+
 - `cost(l, r)` is queried once for every `0 <= l`, `l + 2 <= r <= n`, `l`
   descending and `r` ascending within an `l`. Single items cost `Value{}`.
 - The closed form `f[i][j] = min_{i <= k < j} f[i][k] + f[k+1][j] + w(i, j)`
   is `dp[i][j+1]` with `cost(l, r) = w(l, r - 1)`.
 - `optimal_merge_order` returns the `items - 1` merges of one optimal tree in
   an executable order (each step's halves are single items or earlier
-  steps' results; the last makes `[0, items)`). For non-floating values,
+  steps' results; the last makes `[0, items)`). For other values,
   the merge cost does not depend on the split, so it takes the leftmost
   `m` minimizing `value(l, m) + value(m, r)`, under the stored comparator
-  and with sums formed in the solver's wide type. For floating values,
+  and with sums formed in the solver's wide type. For rounded values,
   the solver compares complete rounded totals, including the common merge
   cost, and retains the leftmost winning splits. Reconstruction uses those
   splits, since adding the merge cost can create new rounded ties.
@@ -476,8 +485,8 @@ template<std::semiregular Value, typename Compare>
 
 O(n²) time and evaluations, O(n²) memory: `items (items + 1) / 2` values,
 about 100 MB of `int64` at `n = 5000`; only two rows of split points are
-needed for the search. Floating values also retain `items (items + 1) / 2`
-`uint32` split points. `optimal_merge_order` costs O(n) for floating values;
+needed for the search. Rounded values also retain `items (items + 1) / 2`
+`uint32` split points. `optimal_merge_order` costs O(n) for rounded values;
 for other values it costs O(sum of the tree's segment lengths): O(n log n)
 for a balanced tree, O(n²) at worst, with an explicit stack.
 
@@ -500,7 +509,7 @@ merge costs `-30000`, `0`, `30000` for two, three and four `int16` items the
 balanced tree's `-60000` is seen and the answer is `-30000`. Without a wider
 type every candidate total must fit `Value`.
 
-For floating costs, all child sums and merge totals must be exact, or the
+For rounded costs, all child sums and merge totals must be exact, or the
 actual rounded DP must preserve `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]`
 for its leftmost splits minimizing the complete rounded totals
 `(dp[l][m] + dp[m][r]) + cost(l, r)`. The cost conditions alone do not ensure
@@ -626,12 +635,12 @@ Under both conditions the leftmost best split is monotone, `opt[l][r-1] <= opt[l
 telescope to O(n) over intervals of each fixed length, including one per
 inclusive window, hence O(n²) over the complete triangular table. Rows are filled from `l = items - 1` down
 with `r` increasing, so search working storage keeps only the split rows of
-`l` and `l + 1`; floating results additionally retain every winning split
+`l` and `l + 1`; rounded results additionally retain every winning split
 for reconstruction (`opt[l][l+1] = l` makes the `r = l + 2` window the single split `l + 1`),
 and the window is never empty by construction (`opt[l][r-1] <= opt[l+1][r-1] <= opt[l+1][r]`). The table is stored row by row,
 `[l, r)` at `l (2 items - l + 1) / 2 + (r - l - 1)`.
 `optimal_merge_order` walks the tree in preorder from `[0, items)` with an
-explicit stack, using retained splits for floating values and minimizing
+explicit stack, using retained splits for rounded values and minimizing
 child sums otherwise, and reverses the steps
 so that every step follows its halves.
 

@@ -1,8 +1,10 @@
 #include <atl/dp/interval_merge.hpp>
 #include <catch2/catch.hpp>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <random>
 #include <vector>
 #include "../expect_abort.hpp"
@@ -198,4 +200,70 @@ TEST_CASE("optimal_interval_merge forms child sums wide", "[interval_merge]") {
 	auto const table = atl::optimal_interval_merge(4, cost, std::greater<>{});
 	CHECK(table.value(0, 4) == int64(6'000'000'000'000'000'000));
 	CHECK(atl::optimal_merge_order(table).back().split == 2);
+}
+
+namespace {
+	// The exact specialization below uses only small integer-valued doubles.
+	template<bool Exact>
+	struct wrapped_cost {
+		double value = 0;
+		static inline int additions = 0;
+
+		auto operator<=>(wrapped_cost const &) const = default;
+
+		friend wrapped_cost operator+(wrapped_cost const &a, wrapped_cost const &b) {
+			++additions;
+			return {a.value + b.value};
+		}
+	};
+}
+
+template<bool Exact>
+struct std::numeric_limits<wrapped_cost<Exact>> : std::numeric_limits<double> {
+	static constexpr bool is_exact = Exact;
+};
+
+TEST_CASE("optimal_interval_merge retains complete-total ties for rounded class costs", "[interval_merge]") {
+	using value_type = wrapped_cost<false>;
+	static_assert(atl::detail::interval_merge_rounded_v<value_type>);
+	for (double const sign : {1.0, -1.0}) {
+		auto const cost = [sign](uint32 l, uint32 r) -> value_type {
+			return {sign * (r - l == 3 ? 0x1p54 : l == 0 ? 1.0
+														 : 2.0)};
+		};
+		auto const check_tie = [&](auto comp) {
+			int calls = 0;
+			auto counted_cost = [&](uint32 l, uint32 r) {
+				++calls;
+				return cost(l, r);
+			};
+			auto const result = atl::optimal_interval_merge(3, counted_cost, comp);
+			CHECK(calls == 3);
+			CHECK(result.value(0, 3).value == sign * 0x1p54);
+			REQUIRE(result.splits.size() == result.table.size());
+			CHECK(result.splits[result.index(0, 3)] == 1);
+			auto const steps = atl::optimal_merge_order(result);
+			REQUIRE(steps.size() == 2);
+			CHECK(steps.back().split == 1);
+		};
+		if (sign > 0)
+			check_tie(std::less<>{});
+		else
+			check_tie(std::greater<>{});
+	}
+}
+
+TEST_CASE("optimal_interval_merge keeps the child-sum path for exact class costs", "[interval_merge]") {
+	using value_type = wrapped_cost<true>;
+	static_assert(!atl::detail::interval_merge_rounded_v<value_type>);
+	static_assert(!atl::detail::interval_merge_rounded_v<int64>);
+	auto const cost = [](uint32 l, uint32 r) -> value_type { return {double(r - l)}; };
+	value_type::additions = 0;
+	auto const result = atl::optimal_interval_merge(3, cost);
+	CHECK(value_type::additions == 7); // Four child sums and one merge addition per interval.
+	CHECK(result.splits.empty());
+	CHECK(result.value(0, 3).value == 5);
+	auto const steps = atl::optimal_merge_order(result);
+	REQUIRE(steps.size() == 2);
+	CHECK(steps.back().split == 1);
 }
