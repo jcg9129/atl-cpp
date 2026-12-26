@@ -816,11 +816,12 @@ namespace atl::geometry {
 	 * Floating decisions use exact expansions, with a dyadic integer fallback
 	 * for extreme exponents, supplied by the full header.
 	 * @pre Integral bounds as intersection_of_convex_polygons (asserted at entry).
-	 * Floating coordinates satisfy the exact input-predicate preconditions (finite
-	 * normal orientation products, except zero factors). Round-to-nearest
-	 * without unsafe reassociation is required.
-	 * Exact/fast policies must produce strict CCW hulls and exact angular order;
-	 * approximate policies describe the hulls they construct, not the original regions.
+	 * Floating coordinates satisfy the exact input-predicate preconditions, including
+	 * representable product residuals (see geometry.md, "Floating expansion bounds").
+	 * Round-to-nearest without unsafe reassociation is required.
+	 * The policy must produce strict CCW hulls and exact angular order for exact
+	 * recovery. An approximate policy that merges near-parallel edges can return
+	 * witnesses away from a true contact despite exact support arithmetic.
 	 * @note Not constexpr (runtime exact arithmetic and heap buffers).
 	 * @complexity O((n + m) log(n + m)) time and O(n + m) extra memory.
 	 */

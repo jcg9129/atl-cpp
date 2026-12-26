@@ -69,9 +69,11 @@ namespace atl::geometry {
 		 * @brief Exact sign of `(a - o) x (b - o)`: +1 for a left turn, -1 for
 		 * a right turn, 0 for collinear (see @ref atl::geometry::orientation).
 		 * @pre For `int64` coordinates: `|x|, |y| < 2^62` (asserted). For
-		 *      floating ones: finite, and no product of coordinate
-		 *      differences overflows or underflows (overflow, NaN and the
-		 *      zero-product underflow are asserted).
+		 *      floating ones: finite intermediates and representable exact product
+		 *      residuals, including subtraction-tail products (see geometry.md,
+		 *      "Floating expansion bounds"). Normal rounded products alone are
+		 *      insufficient. Overflow, NaN and zero-product underflow are asserted;
+		 *      the residual lower bound is not checked.
 		 */
 		template<coordinate T>
 		[[nodiscard]] constexpr int orientation(point<T> const o, point<T> const a, point<T> const b) const {

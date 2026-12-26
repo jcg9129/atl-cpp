@@ -676,7 +676,8 @@ namespace atl::geometry {
 	 * guaranteed only for representable integral arithmetic. Near floating ties
 	 * this is a construction with no exact geometric guarantee.
 	 * @pre Each input a nonempty point/segment/convex polygon (nonzero
-	 *      area once 3 distinct vertices remain — normalization asserts);
+	 *      area once deduplication leaves at least 3 vertices, before
+	 *      straight-vertex removal — normalization asserts);
 	 *      coordinate sums, edge differences and accumulated steps must fit T;
 	 *      for `int64` coordinates: `|x|, |y| < 2^61` (sums double the
 	 *      magnitudes; asserted).

@@ -30,8 +30,13 @@ namespace atl::geometry {
 	 * @pre Allocated directed edges, including retained deleted edges, number
 	 *      fewer than `2^32`; triangles number at most `2^32 - 2` (asserted
 	 *      before narrowing). These storage limits apply to the whole family.
-	 * @pre Floating expansion products must be finite and normal unless zero;
-	 *      round-to-nearest with no unsafe reassociation is required.
+	 * @pre Floating expansion intermediates must be finite with representable
+	 *      exact residuals, including subtraction tails and degree-four products;
+	 *      see geometry.md, "Floating expansion bounds", for a sufficient lower
+	 *      product bound and input envelope. Round-to-nearest with no unsafe
+	 *      reassociation is required. Coordinate-square and principal degree-four
+	 *      product checks run only when a predicate is evaluated; trivial or
+	 *      duplicate-only inputs may skip them.
 	 * @complexity Delaunay construction O(n log n) time and allocated storage
 	 *      (deleted edge ids are retained), O(log n) recursion depth. Large
 	 *      arrays use heap or thread-local storage; no recursion per element.
@@ -569,8 +574,9 @@ namespace atl::geometry {
 
 	/**
 	 * @brief Euclidean minimum spanning tree of @p points: `n - 1` index
-	 *        edges spanning EVERY input index (duplicates attach to their
-	 *        representative with zero-length edges). Kruskal over the
+	 *        edges spanning EVERY input index (each duplicate group is chained
+	 *        in input-index order with zero-length edges, starting at its
+	 *        smallest-index representative). Kruskal over the
 	 *        Delaunay edges (which always contain an EMST) with integral-exact
 	 *        squared-length comparisons (floating keys are rounded once); collinear sets reduce to the sorted
 	 *        path.
@@ -607,8 +613,8 @@ namespace atl::geometry {
 		dsu components(n);
 		for (auto const &[key, e] : keyed)
 			if (components.unite(e[0], e[1])) out.push_back(e);
-		// duplicates: not present in the deduplicated edge set — attach each
-		// to its identical representative (zero-length edges)
+		// duplicates: not present in the deduplicated edge set — chain each
+		// group in input-index order from its representative (zero-length edges)
 		if (out.size() + 1 < n) {
 			struct entry {
 				point<T> position;
@@ -720,6 +726,9 @@ namespace atl::geometry {
 	 *        is extended past the hull's bounding box before clipping).
 	 *        Degenerate hulls: a segment optimizes over the largest gap
 	 *        along it; a single position gives radius 0.
+	 *        Coordinate rounding has the scale ulp(max |coordinate|), so large
+	 *        translations can dominate small gaps. Thin hulls and clipped dual
+	 *        crossings have no uniform accuracy bound.
 	 * @pre `size(points) >= 1`; coordinate bounds as @ref atl::geometry::delaunay (both
 	 *      asserted).
 	 * @complexity O(n log n + n * h) worst-case time, where h is the hull size;

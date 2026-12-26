@@ -69,7 +69,9 @@ MST and closest-pair choices on ties, endpoint order and edge order are
 unspecified. Integral squared-distance selection is exact; floating distance
 keys are rounded and near-ties can select either pair/tree. MST duplicate
 edges are appended, so the returned tree is not globally sorted by length.
-The empty-circle construction has no uniform accuracy bound for thin hulls.
+Empty-circle coordinate rounding is on the scale of `ulp(max |coordinate|)`;
+large translations can therefore dominate a small gap. Thin hulls and clipped
+dual crossings have no uniform accuracy bound.
 Collinear inputs optimize the largest consecutive gap; a single site gives
 radius zero.
 
@@ -106,13 +108,14 @@ also used during constant evaluation. Integer-valued doubles of magnitude
 below `2^52` have exact differences; larger ones can need subtraction tails.
 
 Documented only: the diagram argument must be the result for the same
-unchanged input. Floating expansion intermediates must stay finite and
-nonzero products normal, including tails and degree-four products; the
-orientation-only magnitude guidance is insufficient for incircle.
-A sufficient scale envelope is nonzero coordinate magnitudes from `2^-200`
-to `2^200` (their binary64 product quanta stay above subnormal range).
-Cheap coordinate-square and main fourth-degree product checks are asserted;
-there is no rescaling. Round-to-nearest, no unsafe reassociation, and the
+unchanged input. Floating expansion intermediates must stay finite with
+representable exact residuals, including tails and degree-four products;
+normal principal products alone are insufficient for incircle. The shared
+[floating expansion bounds](geometry.md#floating-expansion-bounds) give an
+explicit sufficient lower product bound and input envelope.
+Cheap coordinate-square and main fourth-degree product checks are asserted
+only when a predicate is evaluated; trivial or duplicate-only inputs may skip them.
+There is no rescaling. Round-to-nearest, no unsafe reassociation, and the
 [overview's](geometry.md) x87 rounding barriers apply.
 
 Precision tiers: exact integral signs within bounds; exact adaptive signs
@@ -190,7 +193,8 @@ then expansions of two-component differences when subtraction tails matter.
 Integral coordinates exactly convertible to binary64 share that filter;
 the fallback accumulates widened products in int256. Voronoi vertices are
 circumcenters and hull edges dualize to outward normals. Kruskal uses
-precomputed squared-length keys and then attaches duplicates. A closest
+precomputed squared-length keys and then chains each duplicate group in input-index
+order, starting at its smallest-index representative. A closest
 bichromatic pair lies on a Delaunay edge of the colored union; shared
 positions are detected separately. Empty-circle candidates are Voronoi
 vertices in the hull and dual/hull crossings; their nearest site is already

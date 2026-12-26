@@ -55,9 +55,12 @@ repeated. Ties among coordinates use lexicographic (x, y) order.
 
 `merge_convex_hulls` accepts empty hulls, points and segments. `minkowski_sum`
 accepts nonempty convex inputs of either winding, including duplicates and
-straight vertices, normalized internally; point and segment summands are
-legal. `convex_contains` accepts point and segment hulls, returning only
-`boundary` or `outside` for those.
+straight vertices, normalized internally. Point and two-endpoint segment
+summands are legal; once consecutive duplicates are removed, an input with
+three or more vertices must have nonzero area before straight vertices are
+removed. In particular, a three-distinct-point collinear segment must first
+be reduced to its two endpoints. `convex_contains` accepts point and segment
+hulls, returning only `boundary` or `outside` for those.
 
 ### Complexity and preconditions
 
@@ -72,8 +75,9 @@ Allocation failures propagate standard exceptions.
 Asserted under `ATL_ASSERT`: hull inputs have fewer than 2^32 elements;
 `convex_contains` has at least one vertex; merge inputs have distinct vertices,
 strict CCW turns and increase lexicographically to their maximum then decrease;
-Minkowski inputs remain nonempty and have nonzero area when normalization
-leaves at least three vertices. The `int64` bound is `|x|, |y| < 2^62`,
+Minkowski inputs remain nonempty and have nonzero area when deduplication
+leaves at least three vertices, before straight-vertex removal. The `int64`
+bound is `|x|, |y| < 2^62`,
 tightened to `2^61` for Minkowski input coordinates. Hull construction checks
 the bound even on singleton and duplicate-only inputs. Under another policy,
 merge omits the turn checks at the two chain joins, matching the hull builder.
