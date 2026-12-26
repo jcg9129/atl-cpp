@@ -54,7 +54,7 @@ namespace atl::geometry {
 		std::vector<detail::hull_entry<T>> all;
 		all.reserve(n);
 		for (uint32 i = 0; i < n; ++i) {
-			point<T> const q = first[i];
+			point<T> const q = detail::value_at(first, i);
 			detail::check_difference_bounds(q);
 			all.push_back({q, i});
 		}

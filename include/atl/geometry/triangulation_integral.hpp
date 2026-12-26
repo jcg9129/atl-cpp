@@ -71,10 +71,10 @@ namespace atl::geometry {
 			uint32 const n = uint32(std::ranges::size(poly));
 			triangulation result;
 			if (n < 3) return result;
-			auto const direction = winding_of(poly, p);
+			auto const direction = atl::geometry::winding_of(poly, p);
 			if (direction == winding::none) return result; // no positive-area triangulation
 			auto const first = std::ranges::begin(poly);
-			auto const at = [&](uint32 i) -> point<T> { return first[i]; };
+			auto const at = [&](uint32 i) -> point<T> { return detail::value_at(first, i); };
 
 			bool const is_reversed = direction == winding::clockwise;
 			std::vector<uint32> next(n), prev(n);
@@ -203,10 +203,10 @@ namespace atl::geometry {
 			atl_assert(std::ranges::size(poly) < (uint64(1) << 32)); // 32-bit indexed
 			uint32 const n = uint32(std::ranges::size(poly));
 			if (n < 3) return result;
-			auto const direction = winding_of(poly, p);
+			auto const direction = atl::geometry::winding_of(poly, p);
 			if (direction == winding::none) return result;
 			auto const first = std::ranges::begin(poly);
-			auto const at = [&](uint32 i) -> point<T> { return first[i]; };
+			auto const at = [&](uint32 i) -> point<T> { return detail::value_at(first, i); };
 
 			bool const is_reversed = direction == winding::clockwise;
 			std::vector<uint32> next(n), prev(n);
@@ -484,7 +484,7 @@ namespace atl::geometry {
 						cv = nv;
 					}
 					auto const vertices = piece | std::views::transform(at);
-					if (winding_of(vertices, p) != winding::counterclockwise) continue;
+					if (atl::geometry::winding_of(vertices, p) != winding::counterclockwise) continue;
 					triangulate_piece(piece);
 				}
 
@@ -516,7 +516,7 @@ namespace atl::geometry {
 
 				auto const between = [&](uint32 a, uint32 b, uint32 c) {
 					// b between a and c on the line (lexicographic works)
-					auto const lo = std::min(at(a), at(c)), hi = std::max(at(a), at(c));
+					auto const lo = (std::min)(at(a), at(c)), hi = (std::max)(at(a), at(c));
 					return !(at(b) < lo) && !(hi < at(b));
 				};
 				uint32 mid = 0;
@@ -585,11 +585,7 @@ namespace atl::geometry {
 	template<vertex_range R, sign_policy<vertex_coordinate_t<R>> Policy = exact>
 	[[nodiscard]] constexpr triangulation triangulation_of_by_ear_clipping(R &&poly, Policy const p = {}) {
 		atl_assert(std::ranges::size(poly) < (uint64(1) << 32));
-		for (auto const vertex : poly) {
-			point<vertex_coordinate_t<R>> const value = vertex;
-			detail::check_difference_bounds(value);
-			detail::check_floating_magnitude(value);
-		}
+		detail::check_vertices(poly);
 		return detail::ear_clipping_triangulation(std::forward<R>(poly), p);
 	}
 
@@ -622,19 +618,15 @@ namespace atl::geometry {
 	[[nodiscard]] triangulation triangulation_of(R &&poly, Policy const p = {}) {
 		atl_assert(std::ranges::size(poly) < (uint64(1) << 32));
 		uint32 const n = uint32(std::ranges::size(poly));
-		for (auto const vertex : poly) {
-			point<vertex_coordinate_t<R>> const value = vertex;
-			detail::check_difference_bounds(value);
-			detail::check_floating_magnitude(value);
-		}
+		detail::check_vertices(poly);
 		if (n < 3) return {};
 		auto const first = std::ranges::begin(poly);
 		uint64 non_convex = 0;
-		bool const is_counterclockwise = winding_of(poly, p) != winding::clockwise;
+		bool const is_counterclockwise = atl::geometry::winding_of(poly, p) != winding::clockwise;
 		for (uint32 v = 0; v < n; ++v) {
 			uint32 const j = v + 1 == n ? 0 : v + 1;
 			uint32 const k = j + 1 == n ? 0 : j + 1;
-			int const turn = p.orientation(first[v], first[j], first[k]);
+			int const turn = p.orientation(detail::value_at(first, v), detail::value_at(first, j), detail::value_at(first, k));
 			non_convex += (is_counterclockwise ? turn : -turn) <= 0;
 		}
 		// Bounding the initial blockers by 8 bit_width(n) caps the ear path at O(n log n).

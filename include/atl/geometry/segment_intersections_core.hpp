@@ -37,6 +37,9 @@ namespace atl::geometry {
 			   requires std::same_as<
 				   std::ranges::range_value_t<R>,
 				   segment<typename std::ranges::range_value_t<R>::coordinate_type>>;
+			   requires std::constructible_from<
+				   segment<typename std::ranges::range_value_t<R>::coordinate_type>,
+				   std::ranges::range_reference_t<R>>;
 		   };
 
 	/** @brief Coordinate type of a segment range. */
@@ -216,7 +219,11 @@ namespace atl::geometry {
 				atl_assert(std::ranges::size(input) < (uint64(1) << 32));
 				std::vector<segment<T>> result;
 				result.reserve(std::size_t(std::ranges::size(input)));
-				for (auto const value : input) result.push_back(value);
+				auto const last = std::ranges::end(input);
+				for (auto it = std::ranges::begin(input); it != last; ++it) {
+					segment<T> const s(*it); // each element is read once, as a segment<T>
+					result.push_back(s);
+				}
 				return result;
 			}
 
@@ -649,11 +656,20 @@ namespace atl::geometry {
 		atl_assert(std::ranges::size(poly) < (uint64(1) << 32));
 		uint32 const n = uint32(std::ranges::size(poly));
 		auto const first = std::ranges::begin(poly);
+#ifdef ATL_ASSERT // the sweep bound of every vertex, also when fewer than 3 skip the sweep
+		if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
+			constexpr T bound = T(1) << 32;
+			for (uint32 i = 0; i < n; ++i) {
+				point<T> const q = detail::value_at(first, i);
+				atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
+			}
+		}
+#endif
 		if (n < 3) return {false, {}};
 		std::vector<segment<T>> edges;
 		edges.reserve(n);
 		for (uint32 i = 0; i < n; ++i)
-			edges.push_back({first[i], first[(i + 1) % n]});
+			edges.push_back({detail::value_at(first, i), detail::value_at(first, (i + 1) % n)});
 		segment_intersections_view view(std::move(edges));
 		for (auto const event : view) {
 			if (!event.passing.empty()) return {false, event.at};
@@ -674,8 +690,8 @@ namespace atl::geometry {
 			if (hi != lo + 1 && !wraps) return {false, event.at};
 			// edges lo and lo+1 share poly[lo + 1]; the wrap pair shares
 			// poly[0]
-			point<T> const shared = first[wraps ? 0 : hi];
-			if (event.at != to_float64(shared))
+			point<T> const shared = detail::value_at(first, wraps ? 0 : hi);
+			if (event.at != atl::geometry::to_float64(shared))
 				return {false, event.at};
 		}
 		return {true, {}};

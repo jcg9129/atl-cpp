@@ -32,12 +32,12 @@ namespace atl::geometry::detail {
 		if (k == 1) { // point-vs-point difference: vertex contact
 			segment_intersection<T> out;
 			out.kind = intersection_kind::at_point;
-			out.at = to_float64(d.a_hull[0]);
+			out.at = atl::geometry::to_float64(d.a_hull[0]);
 			return out;
 		}
 		for (std::size_t i = 0, j = k - 1; i < k; j = i++) {
 			segment<T> const edge{d.boundary[j], d.boundary[i]};
-			if (edge.a != edge.b && contains(edge, origin, p)) {
+			if (edge.a != edge.b && atl::geometry::contains(edge, origin, p)) {
 				if constexpr (std::signed_integral<T>) {
 					// A supporting input edge is parallel to this difference edge.
 					// Its magnitude stays below 2^62 (the predicate coordinate bound),
@@ -72,7 +72,7 @@ namespace atl::geometry::detail {
 		segment<T> const a_face = face_along(d.a_hull, outward);
 		segment<T> const negated_b_face = face_along(d.negated_b_hull, outward);
 		segment<T> const b_face{-negated_b_face.a, -negated_b_face.b};
-		return intersection(a_face, b_face, p);
+		return atl::geometry::intersection(a_face, b_face, p);
 	}
 
 	/**
@@ -84,8 +84,8 @@ namespace atl::geometry::detail {
 	template<coordinate T, sign_policy<T> Policy>
 	[[nodiscard]] containment overlap_of(minkowski_difference<T> const &d, Policy const p) {
 		point<T> const origin{};
-		if (d.boundary.size() >= 3) return contains(d.boundary, origin, p);
-		return contains(segment<T>{d.boundary.front(), d.boundary.back()}, origin, p)
+		if (d.boundary.size() >= 3) return atl::geometry::contains(d.boundary, origin, p);
+		return atl::geometry::contains(segment<T>{d.boundary.front(), d.boundary.back()}, origin, p)
 				 ? containment::boundary
 				 : containment::outside;
 	}

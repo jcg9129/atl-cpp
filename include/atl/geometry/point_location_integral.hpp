@@ -203,7 +203,7 @@ namespace atl::geometry {
 				uint32 const segment_count = uint32(std::ranges::size(segments));
 				lines.reserve(segment_count);
 				for (uint32 s = 0; s < segment_count; ++s) {
-					auto const sg = std::ranges::begin(segments)[s];
+					segment<T> const sg = detail::value_at(std::ranges::begin(segments), s);
 					check_query(sg.a);
 					check_query(sg.b);
 					lines.push_back(kernel::make_line(sg));
@@ -300,7 +300,7 @@ namespace atl::geometry {
 			 * boundaries answers for every slab they share.
 			 */
 			[[nodiscard]] bool edge_less(uint32 const e1, uint32 const e2) const {
-				return edge_less_in(e1, e2, std::max(left_group(e1), left_group(e2)));
+				return edge_less_in(e1, e2, (std::max)(left_group(e1), left_group(e2)));
 			}
 
 			/**
@@ -629,7 +629,7 @@ namespace atl::geometry {
 		uint32 const group_count = uint32(f.boundaries.size());
 		std::vector<std::vector<uint32>> bucket(group_count);
 		for (std::size_t i = 0; i < query_count; ++i) {
-			auto const q = std::ranges::begin(queries)[i];
+			point<T> const q = detail::value_at(std::ranges::begin(queries), i);
 			frame::check_query(q);
 			W const qx = W(q.x), qy = W(q.y);
 			uint32 const g = f.boundary_of(qx);
@@ -681,7 +681,7 @@ namespace atl::geometry {
 				node_of[e] = it;
 			}
 			for (uint32 const i : bucket[g]) {
-				auto const q = std::ranges::begin(queries)[i];
+				point<T> const q = detail::value_at(std::ranges::begin(queries), i);
 				frame::check_query(q);
 				probe const p{W(q.x), W(q.y)};
 				auto const [lo, hi] = status.equal_range(p);

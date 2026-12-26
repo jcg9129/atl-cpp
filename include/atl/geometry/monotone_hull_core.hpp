@@ -35,7 +35,11 @@ namespace atl::geometry {
 				std::size_t const *generation = nullptr;
 				std::size_t expected = 0;
 
-				constexpr void check() const { atl_assert(generation == nullptr || *generation == expected); }
+				constexpr void check() const {
+#ifdef ATL_ASSERT
+					atl_assert(generation == nullptr || *generation == expected);
+#endif
+				}
 
 				constexpr std::size_t size() const {
 					check();
@@ -157,6 +161,16 @@ namespace atl::geometry {
 		Policy policy_{};
 		std::size_t points_pushed_ = 0, generation_ = 0;
 
+		/** @brief The generation counter retained in every build for a stable layout. */
+		[[nodiscard]] constexpr std::size_t const &view_generation() const noexcept { return generation_; }
+
+		// Counts a mutation for the view diagnostics; nothing happens without ATL_ASSERT.
+		constexpr void invalidate_views() noexcept {
+#ifdef ATL_ASSERT
+			++generation_;
+#endif
+		}
+
 		// All four allocations precede chain edits. Geometric growth keeps
 		// repeated pushes amortized constant and point/id sizes synchronized.
 		template<typename Value>
@@ -183,7 +197,7 @@ namespace atl::geometry {
 
 		// Invalidate before moving a user policy, which itself may throw.
 		static constexpr Policy &&move_policy(monotone_hull &other) noexcept {
-			++other.generation_;
+			other.invalidate_views();
 			return std::move(other.policy_);
 		}
 
@@ -201,7 +215,11 @@ namespace atl::geometry {
 		template<vertex_range R>
 			requires std::same_as<vertex_coordinate_t<R>, T>
 		constexpr explicit monotone_hull(R &&points, Policy p = {}) : policy_(std::move(p)) {
-			for (point<T> const q : points) push(q);
+			auto const last = std::ranges::end(points);
+			for (auto it = std::ranges::begin(points); it != last; ++it) {
+				point<T> const q = static_cast<point<T>>(*it); // each element is read once, as a point<T>
+				push(q);
+			}
 		}
 
 		/** @brief Copies the hull; source views remain valid. @complexity O(h). */
@@ -224,9 +242,9 @@ namespace atl::geometry {
 
 		/** @brief Moves and invalidates both owners' views/spans. @complexity O(h_destination). */
 		constexpr monotone_hull &operator=(monotone_hull &&other) noexcept(std::is_nothrow_move_assignable_v<Policy>) {
-			++generation_;
+			invalidate_views();
 			if (this != &other) {
-				++other.generation_;
+				other.invalidate_views();
 				policy_ = std::move(other.policy_);
 				lower_ = std::move(other.lower_);
 				upper_ = std::move(other.upper_);
@@ -254,7 +272,7 @@ namespace atl::geometry {
 			detail::check_floating_magnitude(q);
 			atl_assert(points_pushed_ + uint64(1) < (uint64(1) << 32));
 			atl_assert(empty() || q.x >= lower_.back().x);
-			++generation_;
+			invalidate_views();
 			uint32 const id = uint32(points_pushed_);
 			// Compute the surviving prefixes before mutating either chain;
 			// a throwing policy cannot leave only one chain updated.
@@ -313,7 +331,7 @@ namespace atl::geometry {
 		 * @param n Vertex capacity per chain. @complexity O(h + n) at most.
 		 */
 		constexpr void reserve(std::size_t const n) {
-			++generation_;
+			invalidate_views();
 			lower_.reserve(n);
 			upper_.reserve(n);
 			lower_ids_.reserve(n);
@@ -345,13 +363,13 @@ namespace atl::geometry {
 		 * @return An unspecified std::ranges::view modeling vertex_range; invalidation as the class.
 		 * @complexity O(1) creation/copy, no allocation.
 		 */
-		[[nodiscard]] constexpr auto polygon() const noexcept { return detail::monotone_polygon_view<point<T>>(lower_, upper_, generation_); }
+		[[nodiscard]] constexpr auto polygon() const noexcept { return detail::monotone_polygon_view<point<T>>(lower_, upper_, view_generation()); }
 
 		/** @brief Sized random-access view yielding insertion ids as vertex_index values in polygon order.
 		 * @return An unspecified std::ranges::view; invalidation as the class.
 		 * @complexity O(1) creation/copy, no allocation.
 		 */
-		[[nodiscard]] constexpr auto polygon_ids() const noexcept { return detail::monotone_polygon_view<vertex_index>(lower_ids_, upper_ids_, generation_); }
+		[[nodiscard]] constexpr auto polygon_ids() const noexcept { return detail::monotone_polygon_view<vertex_index>(lower_ids_, upper_ids_, view_generation()); }
 
 		/** @brief Index into polygon() maximizing the dot product with direction; lexicographically smallest on ties.
 		 * @param direction Nonzero support direction, with the class coordinate bounds.
@@ -392,7 +410,7 @@ namespace atl::geometry {
 		[[nodiscard]] constexpr convex_tangents tangents(point<T> const q) const {
 			detail::check_difference_bounds(q);
 			detail::check_floating_magnitude(q);
-			return tangents_from(polygon(), q, policy_);
+			return atl::geometry::tangents_from(polygon(), q, policy_);
 		}
 
 		/** @brief Containment with contains_convex's degenerate and boundary rules.
@@ -402,7 +420,7 @@ namespace atl::geometry {
 		[[nodiscard]] constexpr containment contains(point<T> const q) const {
 			detail::check_difference_bounds(q);
 			detail::check_floating_magnitude(q);
-			return contains_convex(polygon(), q, policy_);
+			return atl::geometry::contains_convex(polygon(), q, policy_);
 		}
 	};
 }

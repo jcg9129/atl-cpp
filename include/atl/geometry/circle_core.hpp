@@ -444,7 +444,7 @@ namespace atl::geometry {
 	/** @brief Symmetric line-circle relation; same integral bounds and floating rounding. */
 	template<coordinate T, sign_policy<T> Policy = exact>
 	[[nodiscard]] constexpr tangency relation(line<T> const l, circle<T> const c, Policy const p = {}) {
-		return relation(c, l, p);
+		return atl::geometry::relation(c, l, p);
 	}
 
 	/**
@@ -457,9 +457,13 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] static_vector<point<float64>, 2> intersection(circle<T> const c, line<T> const l) {
-		auto const rel = relation(c, l);
+		auto const rel = atl::geometry::relation(c, l);
 		static_vector<point<float64>, 2> out;
 		if (rel == tangency::disjoint) return out;
+		if (c.radius == T(0)) { // a point circle on the line: exactly its center
+			out.push_back(atl::geometry::to_float64(c.center));
+			return out;
+		}
 		// everything relative to the center: the foot of the perpendicular
 		// is `center + (fx, fy)`, formed from exact coordinate differences
 		auto const d = detail::float64_difference(l.a, l.b), w = detail::float64_difference(l.a, c.center);
@@ -484,7 +488,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] static_vector<point<float64>, 2> intersection(line<T> const l, circle<T> const c) {
-		return intersection(c, l);
+		return atl::geometry::intersection(c, l);
 	}
 
 	/**
@@ -504,12 +508,12 @@ namespace atl::geometry {
 		static_vector<point<float64>, 2> out;
 		detail::check_radius(c.radius);
 		if (s.a == s.b) { // a point segment has no spanning line
-			if (contains(c, s.a) == containment::boundary)
-				out.push_back(to_float64(s.a));
+			if (atl::geometry::contains(c, s.a) == containment::boundary)
+				out.push_back(atl::geometry::to_float64(s.a));
 			return out;
 		}
 		line<T> const spanned{s.a, s.b};
-		auto const line_rel = relation(c, spanned);
+		auto const line_rel = atl::geometry::relation(c, spanned);
 		if (line_rel == tangency::disjoint) return out;
 		exact const ex{};
 		// sign of dot(s.b - s.a, to - from) via dot(u, w) = -cross(perp(u), w)
@@ -522,8 +526,8 @@ namespace atl::geometry {
 		if (line_rel == tangency::tangent)
 			count = after_start >= 0 && before_end >= 0 ? 1 : 0;
 		else {
-			int const start_gap = -int(contains(c, s.a)); // sign of f(0)
-			int const end_gap = -int(contains(c, s.b));	  // sign of f(1)
+			int const start_gap = -int(atl::geometry::contains(c, s.a)); // sign of f(0)
+			int const end_gap = -int(atl::geometry::contains(c, s.b));	 // sign of f(1)
 			if (start_gap < 0 && end_gap < 0)
 				count = 0; // both endpoints strictly inside: convexity keeps f < 0
 			else if (start_gap * end_gap < 0)
@@ -538,7 +542,7 @@ namespace atl::geometry {
 				count = after_start > 0 && before_end > 0 ? 2 : 0;
 		}
 		if (count == 0) return out;
-		auto const on_line = intersection(c, spanned);
+		auto const on_line = atl::geometry::intersection(c, spanned);
 		if (on_line.size() == std::size_t(1) || count == 2) {
 			for (auto const q : on_line) out.push_back(q);
 			return out;
@@ -561,7 +565,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] static_vector<point<float64>, 2> intersection(segment<T> const s, circle<T> const c) {
-		return intersection(c, s);
+		return atl::geometry::intersection(c, s);
 	}
 
 	/**
@@ -575,7 +579,7 @@ namespace atl::geometry {
 	 */
 	template<coordinate T>
 	[[nodiscard]] static_vector<point<float64>, 2> intersection(circle<T> const a, circle<T> const b) {
-		auto const rel = relation(a, b);
+		auto const rel = atl::geometry::relation(a, b);
 		static_vector<point<float64>, 2> out;
 		if (rel == circle_relation::disjoint || rel == circle_relation::nested
 			|| rel == circle_relation::coincident)
@@ -614,10 +618,10 @@ namespace atl::geometry {
 	[[nodiscard]] static_vector<point<float64>, 2> tangent_points(circle<T> const c, point<T> const q,
 																  Policy const p = {}) {
 		static_vector<point<float64>, 2> out;
-		containment const at = contains(c, q, p);
+		containment const at = atl::geometry::contains(c, q, p);
 		if (at == containment::inside) return out;
 		if (at == containment::boundary) {
-			out.push_back(to_float64(q));
+			out.push_back(atl::geometry::to_float64(q));
 			return out;
 		}
 		auto const [dx, dy] = detail::float64_difference(c.center, q);
@@ -661,8 +665,14 @@ namespace atl::geometry {
 		using P2 = difference_product_t<T>;
 		P2 const d2 = squared_distance(a.center, b.center);
 		if (a.radius == T(0) && b.radius == T(0)) {
-			out.push_back({to_float64(a.center),
-						   to_float64(b.center)});
+			auto const from = atl::geometry::to_float64(a.center);
+			auto const to = atl::geometry::to_float64(b.center);
+			// far centers that differ by less than an ulp convert to one point:
+			// build that line from the exact integral difference instead
+			if (from == to)
+				out.push_back(atl::geometry::line_from_coefficients(atl::geometry::line_coefficients(line<T>{a.center, b.center})));
+			else
+				out.push_back({from, to});
 			return out;
 		}
 		auto const [dx, dy] = detail::float64_difference(a.center, b.center);
@@ -686,7 +696,7 @@ namespace atl::geometry {
 			float64 const big_c = float64(s1) * float64(a.radius)
 								- big_a * float64(a.center.x)
 								- big_b * float64(a.center.y);
-			out.push_back(line_from_coefficients(big_a, big_b, big_c));
+			out.push_back(atl::geometry::line_from_coefficients(big_a, big_b, big_c));
 		}
 		return out;
 	}
@@ -814,7 +824,7 @@ namespace atl::geometry {
 		auto const first = std::ranges::begin(poly);
 		float64 sum = 0, correction = 0;
 		for (std::size_t i = 0; i < n; ++i) {
-			float64 const piece = atl::geometry::detail::disk_triangle_area(c, first[i], first[(i + 1) % n]);
+			float64 const piece = atl::geometry::detail::disk_triangle_area(c, detail::value_at(first, i), detail::value_at(first, (i + 1) % n));
 			float64 const next = sum + piece;
 			// Neumaier summation preserves small fan pieces when sectors cancel.
 			correction += std::abs(sum) >= std::abs(piece) ? (sum - next) + piece : (piece - next) + sum;

@@ -36,8 +36,30 @@ namespace atl::geometry {
 		using caliper_storage_t = std::conditional_t<!std::is_lvalue_reference_v<R> && is_initializer_list<std::remove_cvref_t<R>>,
 													 std::vector<point<vertex_coordinate_t<R>>>, R>;
 
+		/** @brief Accepts reference bindings that do not materialize a temporary range. */
+		template<typename T>
+		void bind_caliper_reference(T &);
+
+		/** @brief Rejects temporary owning ranges, as in `std::ranges::ref_view`. */
+		template<typename T>
+		void bind_caliper_reference(T &&) = delete;
+
+		/**
+		 * @brief @p Source can initialize the stored range @p R. A reference
+		 *        member accepts compatible lvalues and reference-like conversions
+		 *        (including `std::reference_wrapper`), as `std::ranges::ref_view`
+		 *        does, but cannot bind a temporary owning range.
+		 */
+		template<typename R, typename Source>
+		concept caliper_source =
+			std::constructible_from<R, Source>
+			&& (!std::is_lvalue_reference_v<R>
+				|| requires(Source &&source) {
+					   atl::geometry::detail::bind_caliper_reference<std::remove_reference_t<R>>(std::forward<Source>(source));
+				   });
+
 		template<vertex_range R, typename Source>
-			requires std::constructible_from<R, Source>
+			requires caliper_source<R, Source>
 		constexpr caliper_storage_t<R> store_caliper_range(Source &&source) {
 			if constexpr (!std::same_as<caliper_storage_t<R>, R>)
 				return {std::ranges::begin(source), std::ranges::begin(source) + std::ranges::ssize(source)};
@@ -101,7 +123,7 @@ namespace atl::geometry {
 		Policy policy_;
 		uint32 vertex_count_ = 0, initial_support_ = 1;
 
-		constexpr point<T> at(uint32 const i) const { return std::ranges::begin(poly_)[i]; }
+		constexpr point<T> at(uint32 const i) const { return detail::value_at(std::ranges::begin(poly_), i); }
 
 		constexpr uint32 next_index(uint32 const i) const { return i + 1 == vertex_count_ ? 0 : i + 1; }
 
@@ -113,13 +135,13 @@ namespace atl::geometry {
 	public:
 		/** @brief References an lvalue polygon or owns an rvalue; checks strict CCW convexity. */
 		template<typename Q>
-			requires(!std::same_as<std::remove_cvref_t<Q>, antipodal_view>) && std::constructible_from<R, Q>
+			requires(!std::same_as<std::remove_cvref_t<Q>, antipodal_view>) && detail::caliper_source<R, Q>
 		constexpr explicit antipodal_view(Q &&poly, Policy const policy = {})
 			: poly_(detail::store_caliper_range<R>(std::forward<Q>(poly))), policy_(policy) {
 			atl_assert(std::ranges::size(poly_) < (uint64(1) << 32));
 			vertex_count_ = uint32(std::ranges::size(poly_));
 			atl_assert(vertex_count_ < 3 || [&] {
-				auto const c = convexity_of(poly_, policy_);
+				auto const c = atl::geometry::convexity_of(poly_, policy_);
 				return c.is_convex && c.is_strict && c.direction == winding::counterclockwise;
 			}());
 			if (vertex_count_ >= 3)
@@ -271,9 +293,9 @@ namespace atl::geometry {
 		uint32 p_vertex_count_ = 0, q_vertex_count_ = 0, p_start_ = 0, q_start_ = 0;
 		bool is_anti_parallel_ = false;
 
-		constexpr point<T> p_at(uint32 const i) const { return std::ranges::begin(p_)[i]; }
+		constexpr point<T> p_at(uint32 const i) const { return point<T>(std::ranges::begin(p_)[i]); }
 
-		constexpr point<T> q_at(uint32 const i) const { return std::ranges::begin(q_)[i]; }
+		constexpr point<T> q_at(uint32 const i) const { return point<T>(std::ranges::begin(q_)[i]); }
 
 		constexpr uint32 p_next_index(uint32 const i) const { return i + 1 == p_vertex_count_ ? 0 : i + 1; }
 
@@ -284,14 +306,11 @@ namespace atl::geometry {
 		 * sweep begins: the minimum for the parallel co-rotation, the
 		 * maximum for a polygon rotated in opposition.
 		 */
-		template<vertex_range Poly>
-			requires std::same_as<vertex_coordinate_t<Poly>, T>
-		constexpr vertex_index start_vertex(Poly const &poly, bool const picks_maximum) const {
-			auto const vertex = std::ranges::begin(poly);
+		template<std::random_access_iterator It>
+		constexpr vertex_index start_vertex(It const vertex, uint32 const count, bool const picks_maximum) const {
 			vertex_index extreme = 0;
-			for (vertex_index candidate = 1; candidate < uint32(std::ranges::size(poly));
-				 ++candidate) {
-				point<T> const c = vertex[candidate], e = vertex[extreme];
+			for (vertex_index candidate = 1; candidate < count; ++candidate) {
+				point<T> const c = point<T>(vertex[candidate]), e = point<T>(vertex[extreme]);
 				bool const is_below = c.y != e.y ? c.y < e.y : c.x < e.x;
 				if (is_below != picks_maximum) extreme = candidate;
 			}
@@ -304,26 +323,29 @@ namespace atl::geometry {
 			p_vertex_count_ = uint32(std::ranges::size(p_));
 			q_vertex_count_ = uint32(std::ranges::size(q_));
 			atl_assert(p_vertex_count_ < 3 || [&] {
-				auto const c = convexity_of(p_, policy_);
+				auto const c = atl::geometry::convexity_of(p_, policy_);
 				return c.is_convex && c.is_strict && c.direction == winding::counterclockwise;
 			}());
 			atl_assert(q_vertex_count_ < 3 || [&] {
-				auto const c = convexity_of(q_, policy_);
+				auto const c = atl::geometry::convexity_of(q_, policy_);
 				return c.is_convex && c.is_strict && c.direction == winding::counterclockwise;
 			}());
 			// a 2-vertex "polygon" is a segment: endpoints must differ or
 			// its edges are zero vectors with no direction
 			atl_assert(p_vertex_count_ != 2 || p_at(0) != p_at(1));
 			atl_assert(q_vertex_count_ != 2 || q_at(0) != q_at(1));
-			p_start_ = start_vertex(p_, false);
+			// Acquire each iterator once for the initialization scan.
+			auto const pi = std::ranges::begin(std::as_const(p_));
+			auto const qi = std::ranges::begin(std::as_const(q_));
+			p_start_ = start_vertex(pi, p_vertex_count_, false);
 			// opposed rotation supports the OPPOSITE extreme of Q
-			q_start_ = start_vertex(q_, is_anti_parallel_);
+			q_start_ = start_vertex(qi, q_vertex_count_, is_anti_parallel_);
 		}
 
 	public:
 		/** @brief Stores both polygons and initializes the requested support rotation. */
 		template<typename SP, typename SQ>
-			requires std::constructible_from<RP, SP> && std::constructible_from<RQ, SQ>
+			requires detail::caliper_source<RP, SP> && detail::caliper_source<RQ, SQ>
 		constexpr dual_support_view(SP &&p, SQ &&q, Policy const policy = {})
 			: p_(detail::store_caliper_range<RP>(std::forward<SP>(p))), q_(detail::store_caliper_range<RQ>(std::forward<SQ>(q))), policy_(policy) {
 			init();
@@ -331,7 +353,7 @@ namespace atl::geometry {
 
 		/** @brief Stores both polygons and initializes the requested support rotation. */
 		template<typename SP, typename SQ>
-			requires std::constructible_from<RP, SP> && std::constructible_from<RQ, SQ>
+			requires detail::caliper_source<RP, SP> && detail::caliper_source<RQ, SQ>
 		constexpr dual_support_view(SP &&p, SQ &&q, anti_parallel_t, Policy const policy = {})
 			: p_(detail::store_caliper_range<RP>(std::forward<SP>(p))), q_(detail::store_caliper_range<RQ>(std::forward<SQ>(q))), policy_(policy), is_anti_parallel_(true) {
 			init();
@@ -446,7 +468,7 @@ namespace atl::geometry {
 	[[nodiscard]] constexpr std::array<vertex_index, 2> farthest_pair_indices(R &&points, Policy const p = {}) {
 		using T = vertex_coordinate_t<R>;
 		atl_assert(std::ranges::size(points) >= 1);
-		auto const ids = convex_hull_indices(points, p);
+		auto const ids = atl::geometry::convex_hull_indices(points, p);
 		auto const first = std::ranges::begin(points);
 		if (ids.size() == 1) {
 			// one hull vertex = every point equal: any two elements are an
@@ -457,7 +479,7 @@ namespace atl::geometry {
 		if (ids.size() == 2) return {ids[0], ids[1]};
 		std::vector<point<T>> hull;
 		hull.reserve(ids.size());
-		for (vertex_index const i : ids) hull.push_back(first[i]);
+		for (vertex_index const i : ids) hull.push_back(detail::value_at(first, i));
 		std::array<vertex_index, 2> best{ids[0], ids[0]};
 		difference_product_t<T> best_distance{};
 		for (auto const event : antipodal_view(hull, p))
@@ -475,9 +497,9 @@ namespace atl::geometry {
 	template<vertex_range R, sign_policy<vertex_coordinate_t<R>> Policy = exact>
 	[[nodiscard]] constexpr std::array<point<vertex_coordinate_t<R>>, 2> farthest_pair(R &&points,
 																					   Policy const p = {}) {
-		auto const [i, j] = farthest_pair_indices(points, p);
+		auto const [i, j] = atl::geometry::farthest_pair_indices(points, p);
 		auto const first = std::ranges::begin(points);
-		return {first[i], first[j]};
+		return {detail::value_at(first, i), detail::value_at(first, j)};
 	}
 
 	/**
@@ -501,13 +523,13 @@ namespace atl::geometry {
 																					  Policy const p = {}) {
 		using T = vertex_coordinate_t<RA>;
 		atl_assert(std::ranges::size(a_points) >= 1 && std::ranges::size(b_points) >= 1);
-		auto const a_ids = convex_hull_indices(a_points, p);
-		auto const b_ids = convex_hull_indices(b_points, p);
+		auto const a_ids = atl::geometry::convex_hull_indices(a_points, p);
+		auto const b_ids = atl::geometry::convex_hull_indices(b_points, p);
 		auto const a_first = std::ranges::begin(a_points);
 		auto const b_first = std::ranges::begin(b_points);
 		std::vector<point<T>> a_hull, b_hull;
-		for (vertex_index const i : a_ids) a_hull.push_back(a_first[i]);
-		for (vertex_index const i : b_ids) b_hull.push_back(b_first[i]);
+		for (vertex_index const i : a_ids) a_hull.push_back(detail::value_at(a_first, i));
+		for (vertex_index const i : b_ids) b_hull.push_back(detail::value_at(b_first, i));
 		std::array<vertex_index, 2> best{a_ids[0], b_ids[0]};
 		auto best_distance = squared_distance(a_hull[0], b_hull[0]);
 		for (auto const event : dual_support_view(a_hull, b_hull, anti_parallel, p))
@@ -527,8 +549,8 @@ namespace atl::geometry {
 		requires std::same_as<vertex_coordinate_t<RA>, vertex_coordinate_t<RB>>
 	[[nodiscard]] constexpr std::array<point<vertex_coordinate_t<RA>>, 2>
 	farthest_pair_between(RA &&a_points, RB &&b_points, Policy const p = {}) {
-		auto const [i, j] = farthest_pair_between_indices(a_points, b_points, p);
-		return {std::ranges::begin(a_points)[i], std::ranges::begin(b_points)[j]};
+		auto const [i, j] = atl::geometry::farthest_pair_between_indices(a_points, b_points, p);
+		return {detail::value_at(std::ranges::begin(a_points), i), detail::value_at(std::ranges::begin(b_points), j)};
 	}
 
 	/**
@@ -559,7 +581,7 @@ namespace atl::geometry {
 		auto const d = detail::difference_of(a_points, b_points, p);
 		point<T> const origin{};
 		if (d.boundary.size() >= 3) {
-			if (contains(d.boundary, origin, p) != containment::outside) return 0.0;
+			if (atl::geometry::contains(d.boundary, origin, p) != containment::outside) return 0.0;
 		}
 		float64 best = std::numeric_limits<float64>::infinity();
 		for (std::size_t i = 0, j = d.boundary.size() - 1; i < d.boundary.size(); j = i++)
@@ -583,13 +605,13 @@ namespace atl::geometry {
 				uint32 const h = uint32(hull.size());
 				auto const at = [&](uint32 i) { return hull[i >= h ? i - h : i]; };
 				if (h == 1) {
-					point<float64> const only = to_float64(hull[0]);
+					point<float64> const only = atl::geometry::to_float64(hull[0]);
 					min_area_corners = min_perimeter_corners = {only, only, only, only};
 					return;
 				}
 				auto const next_index = [&](uint32 i) { return i + 1 == h ? 0 : i + 1; };
 				auto const edge_dot_sign = [&](uint32 e, uint32 from, uint32 to) {
-					return dot_sign(at(e), at(e + 1), at(from), at(to), p);
+					return atl::geometry::detail::dot_sign(at(e), at(e + 1), at(from), at(to), p);
 				};
 				auto const edge_cross_sign = [&](uint32 e, uint32 from, uint32 to) {
 					return p.cross_sign(at(e), at(e + 1), at(from), at(to));
@@ -610,7 +632,7 @@ namespace atl::geometry {
 							near_along = next_index(near_along);
 						while (edge_cross_sign(e, top, next_index(top)) > 0) top = next_index(top);
 					}
-					point<float64> const a = to_float64(at(e));
+					point<float64> const a = atl::geometry::to_float64(at(e));
 					// offsets from the edge's start, differenced exactly: a
 					// short edge far from the origin keeps its direction
 					point<float64> const u = float64_difference(at(e), at(e + 1));
@@ -666,7 +688,7 @@ namespace atl::geometry {
 	template<vertex_range R, sign_policy<vertex_coordinate_t<R>> Policy = exact>
 	[[nodiscard]] std::array<point<float64>, 4> min_area_enclosing_rectangle(R &&points, Policy const p = {}) {
 		atl_assert(std::ranges::size(points) >= 1);
-		auto const hull = convex_hull(points, p);
+		auto const hull = atl::geometry::convex_hull(points, p);
 		return detail::rectangle_sweep(hull, p).min_area_corners;
 	}
 
@@ -684,7 +706,7 @@ namespace atl::geometry {
 	template<vertex_range R, sign_policy<vertex_coordinate_t<R>> Policy = exact>
 	[[nodiscard]] std::array<point<float64>, 4> min_perimeter_enclosing_rectangle(R &&points, Policy const p = {}) {
 		atl_assert(std::ranges::size(points) >= 1);
-		auto const hull = convex_hull(points, p);
+		auto const hull = atl::geometry::convex_hull(points, p);
 		return detail::rectangle_sweep(hull, p).min_perimeter_corners;
 	}
 
@@ -729,7 +751,7 @@ namespace atl::geometry {
 	[[nodiscard]] strip<vertex_coordinate_t<R>> narrowest_strip(R &&points, Policy const p = {}) {
 		using T = vertex_coordinate_t<R>;
 		atl_assert(std::ranges::size(points) >= 1);
-		auto const hull = convex_hull(points, p);
+		auto const hull = atl::geometry::convex_hull(points, p);
 		if (hull.size() == 1) return {hull[0], hull[0], hull[0]};
 		if (hull.size() == 2) return {hull[0], hull[1], hull[0]};
 		strip<T> best{};

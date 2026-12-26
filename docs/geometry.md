@@ -91,7 +91,10 @@ passed last where a comparator would be, `exact` unless the call names another:
 - **`approx{eps}`**: dead-zone comparisons for constructed values, quantities
   already rounded (intersection points, rotated coordinates) where no
   predicate can recover the lost information. The epsilon is a member,
-  visible at the call site; there is no default and no global. Mind the
+  visible at the call site, with no global state. The policy is an aggregate:
+  `approx{}` zero-initializes epsilon, while `approx p;` leaves it unset and
+  requires assignment before use. Supply the application tolerance with
+  `approx{eps}`, `approx p = {eps}`, or `approx{.epsilon = eps}`. Mind the
   units: orientations compare products of two coordinate differences,
   `equal` compares a distance. `approx::equal` is not transitive, so use it
   for boundary and output decisions, never as a sort predicate, map key or

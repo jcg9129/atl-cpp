@@ -36,6 +36,9 @@ namespace atl::geometry {
 			   requires std::same_as<
 				   std::ranges::range_value_t<R>,
 				   box<typename std::ranges::range_value_t<R>::coordinate_type>>;
+			   requires std::constructible_from<
+				   box<typename std::ranges::range_value_t<R>::coordinate_type>,
+				   std::ranges::range_reference_t<R>>;
 		   };
 
 	namespace detail {
@@ -88,7 +91,7 @@ namespace atl::geometry {
 			auto &ys = out.ys;
 			ys.reserve(2 * n);
 			for (std::size_t i = 0; i < n; ++i) {
-				auto const b = box<T>(first[i]);
+				auto const b = box<T>(detail::value_at(first, i));
 				atl_assert(b.lo.x <= b.hi.x && b.lo.y <= b.hi.y);
 				if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
 					atl_assert(-(T(1) << 62) < b.lo.x && b.hi.x < T(1) << 62);
@@ -103,7 +106,7 @@ namespace atl::geometry {
 			auto const slot_of = [&](T const y) { return uint32(std::ranges::lower_bound(ys, y) - ys.begin()); };
 			out.events.reserve(2 * n);
 			for (std::size_t i = 0; i < n; ++i) {
-				auto const b = box<T>(first[i]);
+				auto const b = box<T>(detail::value_at(first, i));
 				if (b.lo.x == b.hi.x || b.lo.y == b.hi.y) continue; // no area
 				out.events.push_back({b.lo.x, +1, slot_of(b.lo.y), slot_of(b.hi.y)});
 				out.events.push_back({b.hi.x, -1, slot_of(b.lo.y), slot_of(b.hi.y)});

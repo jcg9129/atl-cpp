@@ -30,7 +30,8 @@ namespace atl::geometry {
 	/** @brief A sized random-access range of @ref atl::geometry::arc. */
 	template<typename R>
 	concept arc_range = std::ranges::random_access_range<R> && std::ranges::sized_range<R>
-					 && std::same_as<std::remove_cvref_t<std::ranges::range_value_t<R>>, arc>;
+					 && std::same_as<std::remove_cvref_t<std::ranges::range_value_t<R>>, arc>
+					 && std::constructible_from<arc, std::ranges::range_reference_t<R>>;
 
 	/** @brief Result of @ref atl::geometry::max_arc_overlap. */
 	struct arc_overlap {
@@ -92,7 +93,7 @@ namespace atl::geometry {
 					if (exits[i] >= entries[i]) exits[i] = std::nextafter(entries[i], 0.0);
 					++open;
 				}
-			return max_arc_overlap_events(entries, exits, open);
+			return atl::geometry::detail::max_arc_overlap_events(entries, exits, open);
 		}
 	}
 
@@ -121,7 +122,9 @@ namespace atl::geometry {
 		exits.reserve(std::ranges::size(arcs));
 		uint32 open = 0;
 		constexpr float64 turn = 2 * std::numbers::pi;
-		for (arc const &a : std::forward<R>(arcs)) {
+		auto const last = std::ranges::end(arcs);
+		for (auto it = std::ranges::begin(arcs); it != last; ++it) {
+			arc const a(*it); // each element is read once, as an arc
 			atl_assert(std::isfinite(a.from) && std::isfinite(a.to));
 			float64 const from = atl::geometry::detail::reduced_angle(a.from, false);
 			entries.push_back(from);
@@ -203,37 +206,39 @@ namespace atl::geometry {
 		uint32 const n = uint32(std::ranges::size(points));
 		auto const first = std::ranges::begin(points);
 		atl_assert(std::isfinite(radius));
+		// every element is read once, as a point<T>; the scans below index this copy
+		std::vector<point<T>> pts;
+		pts.reserve(n);
+		for (uint32 i = 0; i < n; ++i) {
+			point<T> const q = detail::value_at(first, i);
+			atl_assert(radius != 0 || (std::isfinite(float64(q.x)) && std::isfinite(float64(q.y))));
+			if (radius != 0) detail::check_floating_magnitude(q);
+			pts.push_back(q);
+		}
 		if (radius == 0) {
-			std::vector<point<T>> sorted;
-			sorted.reserve(n);
-			for (uint32 i = 0; i < n; ++i) {
-				point<T> const q = first[i];
-				atl_assert(std::isfinite(float64(q.x)) && std::isfinite(float64(q.y)));
-				sorted.push_back(q);
-			}
+			std::vector<point<T>> sorted = std::move(pts);
 			std::ranges::sort(sorted);
-			circle_cover answer{1, to_float64(sorted[0])};
+			circle_cover answer{1, atl::geometry::to_float64(sorted[0])};
 			uint32 run = 1;
 			for (uint32 i = 1; i < n; ++i) {
 				run = sorted[i] == sorted[i - 1] ? run + 1 : 1;
-				if (run > answer.count) answer = {run, to_float64(sorted[i])};
+				if (run > answer.count) answer = {run, atl::geometry::to_float64(sorted[i])};
 			}
 			return answer;
 		}
 		atl_assert(detail::normal_product(radius, radius));
 		atl_assert(detail::normal_product(2 * radius, 2 * radius));
-		for (uint32 i = 0; i < n; ++i) detail::check_floating_magnitude(point<T>(first[i]));
 		constexpr float64 turn = 2 * std::numbers::pi;
 		float64 const reach2 = 4 * radius * radius;
 		circle_cover best{0, {}};
 		std::vector<float64> entries, exits;
 		uint32 coincident = 1; // the anchor and its copies
 		auto const visit = [&](uint32 const i, uint32 const j) {
-			if (first[i] == first[j]) {
+			if (pts[i] == pts[j]) {
 				++coincident;
 				return;
 			}
-			auto const towards = detail::float64_difference(point<T>(first[i]), point<T>(first[j]));
+			auto const towards = detail::float64_difference(pts[i], pts[j]);
 			atl_assert(detail::normal_product(towards.x, towards.x));
 			atl_assert(detail::normal_product(towards.y, towards.y));
 			float64 const d2 = towards.x * towards.x + towards.y * towards.y;
@@ -251,7 +256,7 @@ namespace atl::geometry {
 			if (coincident + entries.size() <= best.count) return; // cannot beat the incumbent
 			auto const overlap = detail::max_arc_overlap_sorted(entries, exits);
 			if (coincident + overlap.count <= best.count) return;
-			point<float64> center = to_float64(first[i]);
+			point<float64> center = atl::geometry::to_float64(pts[i]);
 			if (overlap.count > 0) center += {radius * std::cos(overlap.angle), radius * std::sin(overlap.angle)};
 			best = {coincident + overlap.count, center};
 		};
@@ -265,12 +270,12 @@ namespace atl::geometry {
 		// left corner. Cell quotients stay below 2^30, so their rounding is
 		// far below the side's 2^-16 slack and a true neighbor is never more
 		// than one cell away
-		point<T> low = first[0];
-		for (uint32 i = 1; i < n; ++i) low = {(std::min)(low.x, first[i].x), (std::min)(low.y, first[i].y)};
+		point<T> low = pts[0];
+		for (uint32 i = 1; i < n; ++i) low = {(std::min)(low.x, pts[i].x), (std::min)(low.y, pts[i].y)};
 		float64 const side = 2 * radius * (1 + 0x1p-16);
 		float64 span = 0;
 		for (uint32 i = 0; i < n; ++i) {
-			auto const offset = detail::float64_difference(low, first[i]);
+			auto const offset = detail::float64_difference(low, pts[i]);
 			span = (std::max)({span, offset.x, offset.y});
 		}
 		if (radius > 0 && span / side < 0x1p30) {
@@ -284,7 +289,7 @@ namespace atl::geometry {
 			};
 			std::vector<cell_entry> cells(n);
 			for (uint32 i = 0; i < n; ++i) {
-				auto const offset = detail::float64_difference(low, first[i]);
+				auto const offset = detail::float64_difference(low, pts[i]);
 				cells[i] = {int64(offset.x / side), int64(offset.y / side), i};
 			}
 			std::vector<cell_entry> sorted = cells;

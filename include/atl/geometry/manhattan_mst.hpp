@@ -46,7 +46,9 @@ namespace atl::geometry {
 		atl_assert(std::ranges::size(points) < (uint64(1) << 32));
 		uint32 const n = uint32(std::ranges::size(points));
 		auto const first = std::ranges::begin(points);
-		for (uint32 i = 0; i < n; ++i) detail::check_floating_magnitude(point<T>(first[i]));
+#ifdef ATL_ASSERT // a validation-only pass: no release-mode reads of the range
+		for (uint32 i = 0; i < n; ++i) detail::check_floating_magnitude(detail::value_at(first, i));
+#endif
 
 		struct candidate {
 			S length;
@@ -61,7 +63,8 @@ namespace atl::geometry {
 			// the four upper octants by swapping x and y and negating x; the
 			// canonical octant is up and to the right, at least 45 degrees steep
 			for (uint32 i = 0; i < n; ++i) {
-				S sx = S(first[i].x), sy = S(first[i].y);
+				point<T> const q = detail::value_at(first, i);
+				S sx = S(q.x), sy = S(q.y);
 				if (sweep & 1) std::swap(sx, sy);
 				if (sweep & 2) sx = S(-sx);
 				xs[i] = sx;

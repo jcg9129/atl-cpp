@@ -122,7 +122,7 @@ namespace atl::geometry {
 		template<coordinate T>
 		[[nodiscard]] constexpr int orientation(point<T> const o, point<T> const a, point<T> const b) const {
 			if constexpr (std::floating_point<T>)
-				return detail::sign_of(cross(to_float64(o), to_float64(a), to_float64(b)));
+				return detail::sign_of(atl::geometry::cross(atl::geometry::to_float64(o), atl::geometry::to_float64(a), atl::geometry::to_float64(b)));
 			else
 				return exact{}.orientation(o, a, b);
 		}
@@ -162,7 +162,9 @@ namespace atl::geometry {
 	 *        quantities that were already rounded (intersection points,
 	 *        lengths, rotated coordinates), where no exact predicate can
 	 *        recover the lost information. The epsilon is a member, visible
-	 *        at every call site; there is no default and no global.
+	 *        at every call site, with no global state. `approx{}` zero-initializes
+	 *        epsilon; default-initialization (`approx p;`) leaves it unset, so
+	 *        assign it before use or supply an application-specific tolerance.
 	 *
 	 * Every sign is the dead-zone sign of a value converted to `double`, so
 	 * mind its units: orientation and cross values are products of two

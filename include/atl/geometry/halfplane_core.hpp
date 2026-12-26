@@ -196,9 +196,9 @@ namespace atl::geometry {
 		 */
 		[[nodiscard]] constexpr line<float64> boundary() const {
 			if constexpr (std::floating_point<T>)
-				return line_from_coefficients(std::array{-p, -q, r});
+				return atl::geometry::line_from_coefficients(std::array{-p, -q, r});
 			else
-				return line_from_coefficients(std::array{-int128(p), -int128(q), int128(r)});
+				return atl::geometry::line_from_coefficients(std::array{-int128(p), -int128(q), int128(r)});
 		}
 
 		/** @brief Equality of stored coefficients, without geometric normalization. */

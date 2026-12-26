@@ -70,14 +70,15 @@ namespace atl::geometry {
 		requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
 	[[nodiscard]] polygon_overlay<vertex_coordinate_t<R1>> overlay_of(R1 &&first_polygon, R2 &&second_polygon) {
 		using T = vertex_coordinate_t<R1>;
-		atl_assert(simplicity_of(first_polygon).is_simple);
-		atl_assert(simplicity_of(second_polygon).is_simple);
+		atl_assert(atl::geometry::simplicity_of(first_polygon).is_simple);
+		atl_assert(atl::geometry::simplicity_of(second_polygon).is_simple);
 		auto const edges_of = []<vertex_range R>(R &poly, std::vector<segment<T>> &out) {
 			auto const n = std::ranges::size(poly);
 			auto const v = std::ranges::begin(poly);
-			for (std::size_t i = 0; i < n; ++i)
-				out.push_back({point<T>{v[i].x, v[i].y},
-							   point<T>{v[(i + 1) % n].x, v[(i + 1) % n].y}});
+			for (std::size_t i = 0; i < n; ++i) {
+				point<T> const a = detail::value_at(v, i), b = detail::value_at(v, (i + 1) % n);
+				out.push_back({a, b});
+			}
 		};
 		std::vector<segment<T>> segments;
 		auto const first_size = std::ranges::size(first_polygon);
@@ -89,7 +90,7 @@ namespace atl::geometry {
 		uint32 const split = uint32(segments.size());
 		edges_of(second_polygon, segments);
 
-		auto arr_built = arrangement_of(segments);
+		auto arr_built = atl::geometry::arrangement_of(segments);
 		polygon_overlay<T> out{std::move(arr_built), std::move(segments), split, {}, {}};
 		auto const &arr = out.arr;
 		std::size_t const faces = arr.faces.size();
@@ -207,7 +208,7 @@ namespace atl::geometry {
 	template<vertex_range R1, vertex_range R2>
 		requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
 	[[nodiscard]] float64 intersection_area(R1 &&a, R2 &&b) {
-		return intersection_area(overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
+		return atl::geometry::intersection_area(atl::geometry::overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
 	}
 
 	/** @brief Area of the union of two SIMPLE polygons.
@@ -216,7 +217,7 @@ namespace atl::geometry {
 	template<vertex_range R1, vertex_range R2>
 		requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
 	[[nodiscard]] float64 union_area(R1 &&a, R2 &&b) {
-		return union_area(overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
+		return atl::geometry::union_area(atl::geometry::overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
 	}
 
 	/** @brief Area of the difference `a minus b` of two SIMPLE polygons.
@@ -225,7 +226,7 @@ namespace atl::geometry {
 	template<vertex_range R1, vertex_range R2>
 		requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
 	[[nodiscard]] float64 difference_area(R1 &&a, R2 &&b) {
-		return difference_area(overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
+		return atl::geometry::difference_area(atl::geometry::overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
 	}
 
 	/** @brief Area of the symmetric difference of two SIMPLE polygons.
@@ -234,6 +235,6 @@ namespace atl::geometry {
 	template<vertex_range R1, vertex_range R2>
 		requires std::same_as<vertex_coordinate_t<R1>, vertex_coordinate_t<R2>>
 	[[nodiscard]] float64 symmetric_difference_area(R1 &&a, R2 &&b) {
-		return symmetric_difference_area(overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
+		return atl::geometry::symmetric_difference_area(atl::geometry::overlay_of(std::forward<R1>(a), std::forward<R2>(b)));
 	}
 }

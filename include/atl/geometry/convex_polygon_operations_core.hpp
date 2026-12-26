@@ -86,17 +86,37 @@ namespace atl::geometry {
 		constexpr bool check_operation_bounds(R &&points) {
 			using T = vertex_coordinate_t<R>;
 			bool uses_wide = false;
-			if constexpr (std::signed_integral<T>) {
-				[[maybe_unused]] constexpr T bound = T(1) << (sizeof(T) == 8 ? 61 : sizeof(T) * 8 - 2);
-				for (point<T> const q : points) {
+			// The scan chooses the arithmetic path only for int64; narrower types
+			// and floating coordinates have only the assertion, which is no
+			// release-mode work.
+			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
+				[[maybe_unused]] constexpr T bound = T(1) << 61;
+				constexpr T fast_bound = T(1) << 30;
+				auto const last = std::ranges::end(points);
+				for (auto it = std::ranges::begin(points); it != last; ++it) {
+					point<T> const q = static_cast<point<T>>(*it);
 					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
-					if constexpr (sizeof(T) == 8) {
-						constexpr T fast_bound = T(1) << 30;
-						uses_wide |= q.x <= -fast_bound || q.x >= fast_bound || q.y <= -fast_bound || q.y >= fast_bound;
-					}
+					uses_wide |= q.x <= -fast_bound || q.x >= fast_bound || q.y <= -fast_bound || q.y >= fast_bound;
 				}
+			} else if constexpr (std::signed_integral<T>) {
+#ifdef ATL_ASSERT
+				constexpr T bound = T(1) << (sizeof(T) * 8 - 2);
+				auto const last = std::ranges::end(points);
+				for (auto it = std::ranges::begin(points); it != last; ++it) {
+					point<T> const q = static_cast<point<T>>(*it);
+					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
+				}
+#endif
 			}
 			return uses_wide;
+		}
+
+		/** @brief Bounds assertions of @ref atl::geometry::detail::check_operation_bounds alone: no release-mode read of the range. */
+		template<vertex_range R>
+		constexpr void assert_operation_bounds([[maybe_unused]] R &&points) {
+#ifdef ATL_ASSERT
+			static_cast<void>(atl::geometry::detail::check_operation_bounds(points));
+#endif
 		}
 
 		template<typename Product>
@@ -230,10 +250,10 @@ namespace atl::geometry {
 				if (p.cross_sign(keeper.boundary.a, keeper.boundary.b, candidate.boundary.a,
 								 candidate.boundary.b)
 					== 0)
-					return crossing_side(keeper.boundary, incoming.boundary,
-										 candidate.boundary, uses_wide)
+					return atl::geometry::detail::crossing_side(keeper.boundary, incoming.boundary,
+																candidate.boundary, uses_wide)
 						>= 0;
-				return crossing_side(keeper.boundary, candidate.boundary, incoming.boundary, uses_wide) < 0;
+				return atl::geometry::detail::crossing_side(keeper.boundary, candidate.boundary, incoming.boundary, uses_wide) < 0;
 			};
 			auto const bad_back = [&](tagged_halfplane<T> const &incoming) {
 				return active.size() >= 2
@@ -265,7 +285,7 @@ namespace atl::geometry {
 		[[nodiscard]] std::vector<point<float64>> as_float_polygon(std::vector<point<T>> const &hull) {
 			std::vector<point<float64>> out;
 			out.reserve(hull.size());
-			for (auto const q : hull) out.push_back(to_float64(q));
+			for (auto const q : hull) out.push_back(atl::geometry::to_float64(q));
 			return out;
 		}
 
@@ -347,7 +367,7 @@ namespace atl::geometry {
 			for (std::size_t e = 0; e < h; ++e) {
 				point<T> const v0 = hull[e], v1 = hull[e + 1 == h ? 0 : e + 1];
 				if (p.equal(q, v1)) continue; // belongs to the next span
-				if (contains(segment<T>{v0, v1}, q, p)) return e;
+				if (atl::geometry::contains(segment<T>{v0, v1}, q, p)) return e;
 			}
 			atl_assert(false);
 			return 0;
@@ -365,7 +385,7 @@ namespace atl::geometry {
 			std::size_t const h = hull.size();
 			std::size_t const e_from = boundary_position(hull, from, p);
 			std::size_t const e_to = boundary_position(hull, to, p);
-			sink.push_back(to_float64(from));
+			sink.push_back(atl::geometry::to_float64(from));
 			std::size_t count = 0; // vertices to emit, starting at e_from + 1
 			if (e_from != e_to)
 				count = (e_to + h - e_from) % h;
@@ -379,7 +399,7 @@ namespace atl::geometry {
 			for (std::size_t s = 1; s <= count; ++s) {
 				point<T> const v = hull[(e_from + s) % h];
 				if (p.equal(v, from) || p.equal(v, to)) continue;
-				sink.push_back(to_float64(v));
+				sink.push_back(atl::geometry::to_float64(v));
 			}
 		}
 	}
@@ -435,8 +455,10 @@ namespace atl::geometry {
 			auto const contact = detail::boundary_contact(d, p);
 			if (contact.kind == intersection_kind::at_point) out.push_back(contact.at);
 			if (contact.kind == intersection_kind::along_segment) {
-				out.push_back(to_float64(contact.along.a));
-				out.push_back(to_float64(contact.along.b));
+				out.push_back(atl::geometry::to_float64(contact.along.a));
+				out.push_back(atl::geometry::to_float64(contact.along.b));
+				// rounding above 2^53 can swap the exact lexicographic order
+				if (!(out[0] < out[1])) std::swap(out[0], out[1]);
 			}
 			return out;
 		}
@@ -450,12 +472,13 @@ namespace atl::geometry {
 			auto const &other = d.a_hull.size() < 3 ? real_b : d.a_hull;
 			if (thin.size() == 1) return detail::as_float_polygon(thin);
 			if (other.size() < 3) { // segment against segment-or-point
-				auto const si = intersection(segment<T>{thin[0], thin[1]},
-											 segment<T>{other.front(), other.back()}, p);
+				auto const si = atl::geometry::intersection(segment<T>{thin[0], thin[1]},
+															segment<T>{other.front(), other.back()}, p);
 				if (si.kind == intersection_kind::at_point) out.push_back(si.at);
 				if (si.kind == intersection_kind::along_segment) {
-					out.push_back(to_float64(si.along.a));
-					out.push_back(to_float64(si.along.b));
+					out.push_back(atl::geometry::to_float64(si.along.a));
+					out.push_back(atl::geometry::to_float64(si.along.b));
+					if (!(out[0] < out[1])) std::swap(out[0], out[1]);
 				}
 				return out;
 			}
@@ -468,7 +491,7 @@ namespace atl::geometry {
 			detail::halfplane_intersection(detail::merged_halfplanes(a_rot, b_rot, p), p, uses_wide);
 		out.reserve(active.size());
 		for (std::size_t i = 0, j = active.size() - 1; i < active.size(); j = i++)
-			out.push_back(intersection(active[j].boundary, active[i].boundary));
+			out.push_back(atl::geometry::intersection(active[j].boundary, active[i].boundary));
 		return detail::normalized_constructed_polygon(out);
 	}
 
@@ -526,7 +549,7 @@ namespace atl::geometry {
 								 std::vector<point<T>> const &outer) {
 			if (outer.size() < 3) return false;
 			for (auto const q : inner)
-				if (convex_contains(outer, q, p) == containment::outside) return false;
+				if (atl::geometry::convex_contains(outer, q, p) == containment::outside) return false;
 			return true;
 		};
 		if (covered(a_hull, real_b)) return {detail::as_float_polygon(real_b)};
@@ -547,8 +570,8 @@ namespace atl::geometry {
 							 || p.orientation(anchor0, anchor1, q) == 0;
 			if (is_collinear) {
 				auto const [lo, hi] = std::ranges::minmax(pts);
-				std::vector<point<float64>> part{to_float64(lo)};
-				if (!p.equal(lo, hi)) part.push_back(to_float64(hi));
+				std::vector<point<float64>> part{atl::geometry::to_float64(lo)};
+				if (!p.equal(lo, hi)) part.push_back(atl::geometry::to_float64(hi));
 				return {part};
 			}
 			return both();
@@ -566,7 +589,7 @@ namespace atl::geometry {
 			std::size_t e_a = a_hull.size();
 			for (std::size_t e = 0, prev = a_hull.size() - 1; e < a_hull.size(); prev = e++) {
 				segment<T> const span{a_hull[prev], a_hull[e]};
-				if (contains(span, lo, p) && contains(span, hi, p)) {
+				if (atl::geometry::contains(span, lo, p) && atl::geometry::contains(span, hi, p)) {
 					e_a = prev;
 					break;
 				}
@@ -612,7 +635,7 @@ namespace atl::geometry {
 			if (active[j].is_from_second == active[i].is_from_second) continue;
 			auto const &al = active[j].is_from_second ? active[i] : active[j];
 			auto const &bl = active[j].is_from_second ? active[j] : active[i];
-			transitions.push_back({intersection(al.boundary, bl.boundary),
+			transitions.push_back({atl::geometry::intersection(al.boundary, bl.boundary),
 								   !active[j].is_from_second, al.edge, bl.edge});
 		}
 
@@ -643,7 +666,7 @@ namespace atl::geometry {
 			}
 			for (std::size_t step = 1; step <= count; ++step) {
 				point<T> const v = hull[(from_edge + step) % hull.size()];
-				boundary.push_back(to_float64(v));
+				boundary.push_back(atl::geometry::to_float64(v));
 			}
 		}
 		return {detail::normalized_constructed_polygon(boundary)};
@@ -806,8 +829,8 @@ namespace atl::geometry {
 		requires std::same_as<vertex_coordinate_t<RA>, vertex_coordinate_t<RB>>
 	[[nodiscard]] std::array<point<float64>, 2> closest_points_between_convex_hulls(RA &&a_points, RB &&b_points,
 																					Policy const p = {}) {
-		atl::geometry::detail::check_operation_bounds(a_points);
-		atl::geometry::detail::check_operation_bounds(b_points);
+		atl::geometry::detail::assert_operation_bounds(a_points);
+		atl::geometry::detail::assert_operation_bounds(b_points);
 		auto const d = atl::geometry::detail::difference_of(a_points, b_points, p);
 		return atl::geometry::detail::closest_hull_pair(d);
 	}
