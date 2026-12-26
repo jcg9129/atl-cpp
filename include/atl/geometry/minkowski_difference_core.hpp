@@ -13,6 +13,7 @@
 #include <concepts>
 #include <cstddef>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 namespace atl::geometry {
@@ -42,7 +43,8 @@ namespace atl::geometry {
 			using T = vertex_coordinate_t<RA>;
 			atl_assert(std::ranges::size(a_points) >= 1 && std::ranges::size(b_points) >= 1);
 			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
-				[[maybe_unused]] auto const fits = [](point<T> const q) {
+				[[maybe_unused]] auto const fits = [](auto &&reference) {
+					point<T> const q(std::forward<decltype(reference)>(reference));
 					constexpr T bound = T(1) << 61;
 					return -bound < q.x && q.x < bound && -bound < q.y && q.y < bound;
 				};
@@ -51,9 +53,9 @@ namespace atl::geometry {
 			minkowski_difference<T> d;
 			d.a_hull = atl::geometry::convex_hull(a_points, p);
 			std::vector<point<T>> b_negated;
-			for (auto const &q : std::ranges::subrange(std::ranges::begin(b_points),
-													   std::ranges::end(b_points))) {
-				point<T> const value = q; // converted once, from the reference itself
+			auto const last = std::ranges::end(b_points);
+			for (auto it = std::ranges::begin(b_points); it != last; ++it) {
+				point<T> const value(*it); // converted once, preserving the reference category
 				b_negated.push_back(-value);
 			}
 			d.negated_b_hull = atl::geometry::convex_hull(b_negated, p);

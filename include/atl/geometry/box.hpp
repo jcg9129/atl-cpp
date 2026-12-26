@@ -36,9 +36,9 @@ namespace atl::geometry {
 			   requires std::same_as<
 				   std::ranges::range_value_t<R>,
 				   box<typename std::ranges::range_value_t<R>::coordinate_type>>;
-			   requires std::convertible_to<
-				   std::ranges::range_reference_t<R>,
-				   box<typename std::ranges::range_value_t<R>::coordinate_type>>;
+			   requires std::constructible_from<
+				   box<typename std::ranges::range_value_t<R>::coordinate_type>,
+				   std::ranges::range_reference_t<R>>;
 		   };
 
 	namespace detail {

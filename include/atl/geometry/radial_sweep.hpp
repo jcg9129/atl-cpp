@@ -31,7 +31,7 @@ namespace atl::geometry {
 	template<typename R>
 	concept arc_range = std::ranges::random_access_range<R> && std::ranges::sized_range<R>
 					 && std::same_as<std::remove_cvref_t<std::ranges::range_value_t<R>>, arc>
-					 && std::convertible_to<std::ranges::range_reference_t<R>, arc>;
+					 && std::constructible_from<arc, std::ranges::range_reference_t<R>>;
 
 	/** @brief Result of @ref atl::geometry::max_arc_overlap. */
 	struct arc_overlap {
@@ -124,7 +124,7 @@ namespace atl::geometry {
 		constexpr float64 turn = 2 * std::numbers::pi;
 		auto const last = std::ranges::end(arcs);
 		for (auto it = std::ranges::begin(arcs); it != last; ++it) {
-			arc const a = *it; // each element is read once, as an arc
+			arc const a(*it); // each element is read once, as an arc
 			atl_assert(std::isfinite(a.from) && std::isfinite(a.to));
 			float64 const from = atl::geometry::detail::reduced_angle(a.from, false);
 			entries.push_back(from);

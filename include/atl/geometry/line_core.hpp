@@ -360,7 +360,7 @@ namespace atl::geometry {
 			out.at = atl::geometry::intersection(line<T>{s.a, s.b}, line<T>{t.a, t.b});
 			return out;
 		}
-		if (d3 == 0 && d4 == 0) {
+		if (d1 == 0 && d2 == 0 && d3 == 0 && d4 == 0) {
 			// same line: overlap endpoints are input points; on a common
 			// line the lexicographic order IS the order along it
 			point<T> const s_lo = s.a < s.b ? s.a : s.b, s_hi = s.a < s.b ? s.b : s.a;
@@ -370,8 +370,8 @@ namespace atl::geometry {
 			if (hi < lo) return out; // inflated boxes may meet across a gap
 			// a tolerance policy can call segments collinear that are not: the
 			// overlap must lie in both, as `contains` sees them, else a witness
-			if (detail::in_box(s, lo, p) && detail::in_box(s, hi, p) && detail::in_box(t, lo, p)
-				&& detail::in_box(t, hi, p)) {
+			if (atl::geometry::contains(s, lo, p) && atl::geometry::contains(s, hi, p)
+				&& atl::geometry::contains(t, lo, p) && atl::geometry::contains(t, hi, p)) {
 				if (p.equal(lo, hi)) {
 					as_single(lo);
 					return out;
@@ -381,15 +381,21 @@ namespace atl::geometry {
 				return out;
 			}
 		}
-		// endpoint touch: the unique common point is an input vertex
-		if (d1 == 0 && detail::in_box(t, s.a, p))
-			as_single(s.a);
-		else if (d2 == 0 && detail::in_box(t, s.b, p))
-			as_single(s.b);
-		else if (d3 == 0)
-			as_single(t.a);
-		else
-			as_single(t.b);
+		// Tolerances can admit several endpoint witnesses. Choose the least
+		// in input coordinates so swapping segments or endpoints agrees.
+		point<T> witness{};
+		bool has_witness = false;
+		auto const consider = [&](point<T> const q, int const orientation, segment<T> const other) {
+			if (orientation == 0 && detail::in_box(other, q, p) && (!has_witness || q < witness)) {
+				witness = q;
+				has_witness = true;
+			}
+		};
+		consider(s.a, d1, t);
+		consider(s.b, d2, t);
+		consider(t.a, d3, s);
+		consider(t.b, d4, s);
+		if (has_witness) as_single(witness);
 		return out;
 	}
 

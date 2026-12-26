@@ -91,22 +91,22 @@ namespace atl::geometry {
 		constexpr int incircle_sign(point<T> const a, point<T> const b, point<T> const c,
 									point<T> const q) {
 			if constexpr (std::floating_point<T>) {
-				return adaptive_incircle(atl::geometry::to_float64(a),
-										 atl::geometry::to_float64(b),
-										 atl::geometry::to_float64(c),
-										 atl::geometry::to_float64(q));
+				return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(a),
+																atl::geometry::to_float64(b),
+																atl::geometry::to_float64(c),
+																atl::geometry::to_float64(q));
 			} else {
 				if !consteval {
 					// Preserve the adaptive fast path for coordinates below 2^32.
 					if constexpr (sizeof(T) < 8) {
-						return adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
+						return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
 					} else {
 						constexpr int64 limit = int64(1) << 32;
 						auto const fits = [](point<T> const v) {
 							return -limit < v.x && v.x < limit && -limit < v.y && v.y < limit;
 						};
 						if (fits(a) && fits(b) && fits(c) && fits(q))
-							return adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
+							return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
 					}
 				}
 				return incircle_sign_int256(a, b, c, q);
@@ -148,7 +148,7 @@ namespace atl::geometry {
 				constexpr T fast_bound = T(1) << 32;
 				auto const last = std::ranges::end(points);
 				for (auto it = std::ranges::begin(points); it != last; ++it) {
-					point<T> const q = *it;
+					point<T> const q(*it);
 					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
 					uses_wide |= q.x <= -fast_bound || q.x >= fast_bound || q.y <= -fast_bound || q.y >= fast_bound;
 				}
@@ -164,7 +164,7 @@ namespace atl::geometry {
 		template<vertex_range R>
 		constexpr void assert_delaunay_input([[maybe_unused]] R &&points) {
 #ifdef ATL_ASSERT
-			static_cast<void>(check_delaunay_input(points));
+			static_cast<void>(atl::geometry::detail::check_delaunay_input(points));
 #endif
 		}
 	}
@@ -325,7 +325,7 @@ namespace atl::geometry {
 			bool in_circle(vid const a, vid const b, vid const c, vid const d) const {
 				if constexpr (std::signed_integral<T>) {
 					if (uses_wide_) return incircle_sign_int256(pts_[a], pts_[b], pts_[c], pts_[d]) > 0;
-					return adaptive_incircle(atl::geometry::to_float64(pts_[a]), atl::geometry::to_float64(pts_[b]), atl::geometry::to_float64(pts_[c]), atl::geometry::to_float64(pts_[d])) > 0;
+					return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(pts_[a]), atl::geometry::to_float64(pts_[b]), atl::geometry::to_float64(pts_[c]), atl::geometry::to_float64(pts_[d])) > 0;
 				} else {
 					return atl::geometry::detail::incircle_sign(pts_[a], pts_[b], pts_[c], pts_[d]) > 0;
 				}
@@ -599,7 +599,7 @@ namespace atl::geometry {
 		{
 			auto const edges = atl::geometry::delaunay_edges(points);
 			keyed.reserve(edges.size());
-			for (auto const &e : edges) keyed.push_back({squared_distance(detail::value_at(first, e[0]), detail::value_at(first, e[1])), e});
+			for (auto const &e : edges) keyed.push_back({atl::geometry::squared_distance(detail::value_at(first, e[0]), detail::value_at(first, e[1])), e});
 		}
 		std::ranges::sort(keyed, {}, &keyed_edge::key);
 		std::vector<std::array<vertex_index, 2>> out;
@@ -766,7 +766,7 @@ namespace atl::geometry {
 		// equidistant to its triangle's corners, a point on a dual edge to
 		// the edge's two sites, and no site is closer (the empty circle)
 		auto const consider = [&](point<float64> const q, point<T> const nearest) {
-			float64 const r = distance(q, atl::geometry::to_float64(nearest));
+			float64 const r = atl::geometry::distance(q, atl::geometry::to_float64(nearest));
 			if (r > best.radius) best = {q, r};
 		};
 		auto const inside_hull = [&](point<float64> const q) {

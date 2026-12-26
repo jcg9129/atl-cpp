@@ -36,18 +36,27 @@ namespace atl::geometry {
 		using caliper_storage_t = std::conditional_t<!std::is_lvalue_reference_v<R> && is_initializer_list<std::remove_cvref_t<R>>,
 													 std::vector<point<vertex_coordinate_t<R>>>, R>;
 
+		/** @brief Accepts reference bindings that do not materialize a temporary range. */
+		template<typename T>
+		void bind_caliper_reference(T &);
+
+		/** @brief Rejects temporary owning ranges, as in `std::ranges::ref_view`. */
+		template<typename T>
+		void bind_caliper_reference(T &&) = delete;
+
 		/**
 		 * @brief @p Source can initialize the stored range @p R. A reference
-		 *        member binds only to an lvalue of a compatible range, as
-		 *        `std::ranges::ref_view` requires, so spelling `R` as `P const &`
-		 *        explicitly never binds a temporary that dies with the call.
+		 *        member accepts compatible lvalues and reference-like conversions
+		 *        (including `std::reference_wrapper`), as `std::ranges::ref_view`
+		 *        does, but cannot bind a temporary owning range.
 		 */
 		template<typename R, typename Source>
 		concept caliper_source =
 			std::constructible_from<R, Source>
 			&& (!std::is_lvalue_reference_v<R>
-				|| (std::is_lvalue_reference_v<Source>
-					&& std::convertible_to<std::remove_reference_t<Source> *, std::remove_reference_t<R> *>));
+				|| requires(Source &&source) {
+					   atl::geometry::detail::bind_caliper_reference<std::remove_reference_t<R>>(std::forward<Source>(source));
+				   });
 
 		template<vertex_range R, typename Source>
 			requires caliper_source<R, Source>
@@ -325,10 +334,12 @@ namespace atl::geometry {
 			// its edges are zero vectors with no direction
 			atl_assert(p_vertex_count_ != 2 || p_at(0) != p_at(1));
 			atl_assert(q_vertex_count_ != 2 || q_at(0) != q_at(1));
-			// read through p_at / q_at, the access path of the iteration itself
-			p_start_ = start_vertex(p_vertex_count_, [&](uint32 const i) { return p_at(i); }, false);
+			// Acquire each iterator once for the initialization scan.
+			auto const pi = std::ranges::begin(p_);
+			auto const qi = std::ranges::begin(q_);
+			p_start_ = start_vertex(p_vertex_count_, [&](uint32 const i) { return detail::value_at(pi, i); }, false);
 			// opposed rotation supports the OPPOSITE extreme of Q
-			q_start_ = start_vertex(q_vertex_count_, [&](uint32 const i) { return q_at(i); }, is_anti_parallel_);
+			q_start_ = start_vertex(q_vertex_count_, [&](uint32 const i) { return detail::value_at(qi, i); }, is_anti_parallel_);
 		}
 
 	public:

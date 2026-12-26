@@ -146,7 +146,7 @@ namespace atl::geometry {
 			W sum = 0;
 			for (std::size_t i = 1; i + 1 < n; ++i) {
 				point<T> const current = detail::value_at(first, i + 1);
-				sum += cross(o, previous, current);
+				sum += atl::geometry::cross(o, previous, current);
 				previous = current;
 			}
 			return sum;
@@ -156,7 +156,7 @@ namespace atl::geometry {
 			U sum = 0;
 			for (std::size_t i = 1; i + 1 < n; ++i) {
 				point<T> const current = detail::value_at(first, i + 1);
-				sum += U(cross(o, previous, current));
+				sum += U(atl::geometry::cross(o, previous, current));
 				previous = current;
 			}
 			return W(sum);
@@ -242,7 +242,7 @@ namespace atl::geometry {
 		for (std::size_t i = 1; i + 1 < n; ++i) {
 			// triangle (o, p_i, p_i+1): doubled area cr, centroid o + (u + v) / 3
 			point<T> const current = detail::value_at(first, i + 1);
-			float64 const cr = float64(cross(o, previous, current));
+			float64 const cr = float64(atl::geometry::cross(o, previous, current));
 			auto const u = detail::float64_difference(o, previous);
 			auto const v = detail::float64_difference(o, current);
 			previous = current;

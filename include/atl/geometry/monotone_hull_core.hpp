@@ -171,8 +171,17 @@ namespace atl::geometry {
 #ifdef ATL_ASSERT
 		std::size_t generation_ = 0;
 #else
-		static constexpr std::size_t generation_ = 0; // views keep no generation without ATL_ASSERT
+		static constexpr std::size_t unchecked_generation = 0; // views keep no generation without ATL_ASSERT
 #endif
+
+		/** @brief The checked generation counter, or the release-mode constant. */
+		[[nodiscard]] constexpr std::size_t const &view_generation() const noexcept {
+#ifdef ATL_ASSERT
+			return generation_;
+#else
+			return unchecked_generation;
+#endif
+		}
 
 		// Counts a mutation for the view diagnostics; nothing happens without ATL_ASSERT.
 		constexpr void invalidate_views() noexcept {
@@ -227,7 +236,7 @@ namespace atl::geometry {
 		constexpr explicit monotone_hull(R &&points, Policy p = {}) : policy_(std::move(p)) {
 			auto const last = std::ranges::end(points);
 			for (auto it = std::ranges::begin(points); it != last; ++it) {
-				point<T> const q = *it; // each element is read once, as a point<T>
+				point<T> const q(*it); // each element is read once, as a point<T>
 				push(q);
 			}
 		}
@@ -373,13 +382,13 @@ namespace atl::geometry {
 		 * @return An unspecified std::ranges::view modeling vertex_range; invalidation as the class.
 		 * @complexity O(1) creation/copy, no allocation.
 		 */
-		[[nodiscard]] constexpr auto polygon() const noexcept { return detail::monotone_polygon_view<point<T>>(lower_, upper_, generation_); }
+		[[nodiscard]] constexpr auto polygon() const noexcept { return detail::monotone_polygon_view<point<T>>(lower_, upper_, view_generation()); }
 
 		/** @brief Sized random-access view yielding insertion ids as vertex_index values in polygon order.
 		 * @return An unspecified std::ranges::view; invalidation as the class.
 		 * @complexity O(1) creation/copy, no allocation.
 		 */
-		[[nodiscard]] constexpr auto polygon_ids() const noexcept { return detail::monotone_polygon_view<vertex_index>(lower_ids_, upper_ids_, generation_); }
+		[[nodiscard]] constexpr auto polygon_ids() const noexcept { return detail::monotone_polygon_view<vertex_index>(lower_ids_, upper_ids_, view_generation()); }
 
 		/** @brief Index into polygon() maximizing the dot product with direction; lexicographically smallest on ties.
 		 * @param direction Nonzero support direction, with the class coordinate bounds.

@@ -636,8 +636,8 @@ namespace atl::geometry {
 		std::size_t const top_b = detail::lexicographic_top(first_b, nb);
 		if constexpr (std::integral<T> && std::same_as<Policy, exact>) {
 			if (na >= 1024 || nb >= 1024 || na + nb >= 1024) {
-				if (point<T>(detail::value_at(first_a, top_a)) < point<T>(detail::value_at(first_b, 0))) return detail::merge_separated_hulls(first_a, na, top_a, first_b, nb, top_b, p);
-				if (point<T>(detail::value_at(first_b, top_b)) < point<T>(detail::value_at(first_a, 0))) return detail::merge_separated_hulls(first_b, nb, top_b, first_a, na, top_a, p);
+				if (point<T>(detail::value_at(first_a, top_a)) < point<T>(detail::value_at(first_b, 0))) return atl::geometry::detail::merge_separated_hulls(first_a, na, top_a, first_b, nb, top_b, p);
+				if (point<T>(detail::value_at(first_b, top_b)) < point<T>(detail::value_at(first_a, 0))) return atl::geometry::detail::merge_separated_hulls(first_b, nb, top_b, first_a, na, top_a, p);
 			}
 		}
 		std::vector<point<T>> out;

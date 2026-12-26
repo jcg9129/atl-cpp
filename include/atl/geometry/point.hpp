@@ -192,7 +192,7 @@ namespace atl::geometry {
 	concept vertex_range =
 		std::ranges::random_access_range<R> && std::ranges::sized_range<R>
 		&& detail::is_point<std::remove_cvref_t<std::ranges::range_value_t<R>>>::value
-		&& std::convertible_to<std::ranges::range_reference_t<R>, std::remove_cvref_t<std::ranges::range_value_t<R>>>;
+		&& std::constructible_from<std::remove_cvref_t<std::ranges::range_value_t<R>>, std::ranges::range_reference_t<R>>;
 
 	/**
 	 * @brief Index of a point within a @ref atl::geometry::vertex_range, the element type of
@@ -217,9 +217,10 @@ namespace atl::geometry {
 		 * iterator guarantees `it[n]` only for that type), and a proxy reference
 		 * is converted to the value type.
 		 */
-		template<std::random_access_iterator It, std::integral I>
+		template<std::random_access_iterator It, typename I>
+			requires requires(I const i) { static_cast<std::iter_difference_t<It>>(i); }
 		constexpr std::iter_value_t<It> value_at(It const &first, I const i) {
-			return first[static_cast<std::iter_difference_t<It>>(i)];
+			return std::iter_value_t<It>(first[static_cast<std::iter_difference_t<It>>(i)]);
 		}
 
 		/** @brief -1, 0 or +1 by comparison with zero. */
@@ -273,9 +274,9 @@ namespace atl::geometry {
 			using P = std::remove_cvref_t<std::ranges::range_value_t<R>>;
 			auto const last = std::ranges::end(points);
 			for (auto it = std::ranges::begin(points); it != last; ++it) {
-				P const q = *it;
-				check_difference_bounds(q);
-				check_floating_magnitude(q);
+				P const q(*it);
+				atl::geometry::detail::check_difference_bounds(q);
+				atl::geometry::detail::check_floating_magnitude(q);
 			}
 #endif
 		}
@@ -291,8 +292,8 @@ namespace atl::geometry {
 			using P = std::remove_cvref_t<std::ranges::range_value_t<R>>;
 			auto const last = std::ranges::end(points);
 			for (auto it = std::ranges::begin(points); it != last; ++it) {
-				P const q = *it;
-				check_difference_bounds(q);
+				P const q(*it);
+				atl::geometry::detail::check_difference_bounds(q);
 			}
 #endif
 		}

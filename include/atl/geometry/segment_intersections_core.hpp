@@ -37,9 +37,9 @@ namespace atl::geometry {
 			   requires std::same_as<
 				   std::ranges::range_value_t<R>,
 				   segment<typename std::ranges::range_value_t<R>::coordinate_type>>;
-			   requires std::convertible_to<
-				   std::ranges::range_reference_t<R>,
-				   segment<typename std::ranges::range_value_t<R>::coordinate_type>>;
+			   requires std::constructible_from<
+				   segment<typename std::ranges::range_value_t<R>::coordinate_type>,
+				   std::ranges::range_reference_t<R>>;
 		   };
 
 	/** @brief Coordinate type of a segment range. */
@@ -221,7 +221,7 @@ namespace atl::geometry {
 				result.reserve(std::size_t(std::ranges::size(input)));
 				auto const last = std::ranges::end(input);
 				for (auto it = std::ranges::begin(input); it != last; ++it) {
-					segment<T> const s = *it; // each element is read once, as a segment<T>
+					segment<T> const s(*it); // each element is read once, as a segment<T>
 					result.push_back(s);
 				}
 				return result;

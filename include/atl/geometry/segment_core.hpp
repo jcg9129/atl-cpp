@@ -189,9 +189,9 @@ namespace atl::geometry {
 	template<coordinate T>
 	[[nodiscard]] float64 distance(segment<T> const s, segment<T> const t) {
 		if (atl::geometry::intersects(s, t)) return 0.0;
-		float64 best = distance(s, t.a);
-		best = (std::min)(best, distance(s, t.b));
-		best = (std::min)(best, distance(t, s.a));
-		return (std::min)(best, distance(t, s.b));
+		float64 best = atl::geometry::distance(s, t.a);
+		best = (std::min)(best, atl::geometry::distance(s, t.b));
+		best = (std::min)(best, atl::geometry::distance(t, s.a));
+		return (std::min)(best, atl::geometry::distance(t, s.b));
 	}
 }
