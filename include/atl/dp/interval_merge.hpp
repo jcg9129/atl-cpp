@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,8 @@ namespace atl {
 		std::vector<Value> table;
 		/** @brief The order `table` was built with: `comp(a, b)` is "a is better than b". */
 		Compare comp{};
+		/** @brief Leftmost complete-total splits for floating values; empty for other value types. */
+		std::vector<uint32> splits{};
 
 		/**
 		 * @brief The flat index of segment `[l, r)` in `table`.
@@ -51,14 +54,14 @@ namespace atl {
 		 */
 		[[nodiscard]] constexpr std::size_t index(std::size_t l, std::size_t r) const {
 			atl_assert(l < r && r <= items);
-			return l * (2 * std::size_t(items) - l + 1) / 2 + (r - l - 1);
+			return std::size_t(uint64(l) * (2 * uint64(items) - uint64(l) + 1) / 2 + uint64(r - l - 1));
 		}
 
 		/**
 		 * @brief The best cost of merging segment `[l, r)` into one piece.
 		 * @pre `l < r <= items` (asserted)
 		 */
-		[[nodiscard]] constexpr Value const &value(std::size_t l, std::size_t r) const { return table[index(l, r)]; }
+		[[nodiscard]] constexpr typename std::vector<Value>::const_reference value(std::size_t l, std::size_t r) const { return table[index(l, r)]; }
 	};
 
 	/**
@@ -70,9 +73,11 @@ namespace atl {
 	 *
 	 * Knuth's optimization: the leftmost best split `opt[l][r]` satisfies
 	 * `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]`, so each segment scans only
-	 * that window and the windows telescope to O(n) per left end. Rows are
+	 * that window; summing over intervals of a fixed length telescopes to O(n),
+	 * including one per inclusive window, hence O(n^2) over the table. Rows are
 	 * filled from `l = items-1` down with `r` increasing, so only two rows
-	 * of split points are kept.
+	 * of split points are needed for the search. Floating values also retain
+	 * all chosen splits for reconstruction under complete-total rounding.
 	 *
 	 * Boundaries are half-open, as in the rest of the family: segment `[l,
 	 * r)` holds items `l .. r-1`, and the split `m` gives `[l, m)` and `[m,
@@ -96,6 +101,12 @@ namespace atl {
 	 * any other comparator has no wider type: there `Value` must hold every
 	 * candidate too.
 	 *
+	 * Floating-point costs: every child sum and merge total must be exact,
+	 * or the actual rounded DP must preserve the leftmost split inequalities
+	 * `opt[l][r-1] <= opt[l][r] <= opt[l+1][r]`. Quadrangle and inclusion
+	 * inequalities on the costs alone do not ensure this after rounding,
+	 * even when the optimal totals are exactly representable.
+	 *
 	 * @param items The number of items `n` (`< 2^32 - 2`, asserted; the
 	 *        table's `n (n + 1) / 2` values must fit `std::size_t`,
 	 *        asserted, which binds on 32-bit targets).
@@ -112,23 +123,25 @@ namespace atl {
 	 *      `bool` (rejected: the table is indexed as a raw array).
 	 * @complexity O(n^2) time and evaluations, O(n^2) memory for the table
 	 *
-	 * The split points are not returned: @ref atl::optimal_merge_order
-	 * recovers a tree from the table alone.
+	 * @ref atl::optimal_merge_order recovers a tree from the result, using
+	 * retained splits for floating values and child sums otherwise.
 	 */
 	template<typename Cost, typename Compare = std::less<>>
-		requires additive_cost<Cost, Compare> && detail::contiguously_storable<cost_value_t<Cost>>
+		requires additive_cost<Cost, Compare> && atl::detail::contiguously_storable<cost_value_t<Cost>>
 			  && std::copy_constructible<Compare>
 	[[nodiscard]] constexpr interval_merge_result<cost_value_t<Cost>, Compare>
 	optimal_interval_merge(std::size_t items, Cost &&cost, Compare comp = {}) {
 		using value_type = cost_value_t<Cost>;
-		using total = detail::dp_total_t<value_type, Compare>;
-		atl_assert(detail::fits_index(items) && detail::fits_index(items + 1));
-		atl_assert(items == 0 || items + 1 <= std::numeric_limits<std::size_t>::max() / items);
+		using total = atl::detail::dp_total_t<value_type, Compare>;
+		atl_assert(atl::detail::fits_index(items) && atl::detail::fits_index(items + 1));
+		uint64 const entries = uint64(items) * (uint64(items) + 1) / 2;
+		atl_assert(entries <= (std::numeric_limits<std::size_t>::max)());
 		uint32 const n = uint32(items);
-		interval_merge_result<value_type, Compare> result{n, std::vector<value_type>(std::size_t(n) * (std::size_t(n) + 1) / 2),
+		interval_merge_result<value_type, Compare> result{n, std::vector<value_type>(std::size_t(entries)),
 														  comp};
 		if (n == 0) return result;
-		detail::total_order<value_type, Compare> const better{result.comp};
+		if constexpr (std::is_floating_point_v<value_type>) result.splits.resize(std::size_t(entries));
+		atl::detail::total_order<value_type, Compare> const better{result.comp};
 		value_type *const table = result.table.data();
 		// start[x] - x - 1 is row x's base: segment [x, r) sits at start[x] + r - x - 1
 		std::vector<std::size_t> start(n);
@@ -142,17 +155,37 @@ namespace atl {
 			for (uint32 r = l + 2; r <= n; ++r) {
 				uint32 const lo = (std::max)(lower[r - 1], l + 1), hi = (std::min)(upper[r], r - 1);
 				uint32 best = lo;
-				// the children's sums stay wide until the merge cost is added
-				auto best_value = total(total(table[row + (lo - l - 1)]) + total(table[start[lo] + (r - lo - 1)]));
-				for (uint32 m = lo + 1; m <= hi; ++m) {
-					auto v = total(total(table[row + (m - l - 1)]) + total(table[start[m] + (r - m - 1)]));
-					if (better(v, best_value)) {
-						best_value = std::move(v);
-						best = m;
+				if constexpr (std::is_floating_point_v<value_type>) {
+					// Rounding the common merge cost can create ties between unequal child sums.
+					total const merge_cost(atl::detail::invoke_dp_cost(cost, l, r));
+					auto const complete = [&](uint32 m) {
+						auto children = atl::detail::add_dp_totals<total>(table[row + (m - l - 1)], table[start[m] + (r - m - 1)]);
+						return atl::detail::add_dp_totals<total>(children, merge_cost);
+					};
+					auto best_value = complete(lo);
+					for (uint32 m = lo + 1; m <= hi; ++m) {
+						auto v = complete(m);
+						if (better(v, best_value)) {
+							best_value = std::move(v);
+							best = m;
+						}
 					}
+					lower[r] = best;
+					result.splits[row + (r - l - 1)] = best;
+					table[row + (r - l - 1)] = best_value;
+				} else {
+					// the children's sums stay wide until the merge cost is added
+					auto best_value = atl::detail::add_dp_totals<total>(table[row + (lo - l - 1)], table[start[lo] + (r - lo - 1)]);
+					for (uint32 m = lo + 1; m <= hi; ++m) {
+						auto v = atl::detail::add_dp_totals<total>(table[row + (m - l - 1)], table[start[m] + (r - m - 1)]);
+						if (better(v, best_value)) {
+							best_value = std::move(v);
+							best = m;
+						}
+					}
+					lower[r] = best;
+					table[row + (r - l - 1)] = value_type(atl::detail::add_dp_cost<total>(best_value, cost, l, r));
 				}
-				lower[r] = best;
-				table[row + (r - l - 1)] = value_type(total(best_value + total(cost(l, r))));
 			}
 			std::swap(upper, lower);
 		}
@@ -172,17 +205,20 @@ namespace atl {
 	 *        in an executable order (both halves of a step are single items or
 	 *        results of earlier steps; the last step makes `[0, items)`).
 	 *
-	 * The merge cost `cost(l, r)` does not depend on the split, so a best
+	 * For floating values, the retained leftmost complete-total splits are
+	 * used, in O(n) time. For other values the merge cost `cost(l, r)` does
+	 * not depend on the split, so a best
 	 * split of `[l, r)` is any `m` minimizing `value(l, m) + value(m, r)`:
 	 * the table alone recovers the tree, and the solver needs no extra
 	 * memory for it. The leftmost `m` minimizing `value(l, m) + value(m, r)`
 	 * (under the order stored in the table, `result.comp`) is taken; the sums
 	 * are formed and compared in the same wider type as the solver's.
 	 *
-	 * @param result The table of @ref atl::optimal_interval_merge.
-	 * @complexity O(sum over the tree's nodes of their lengths): O(n log n)
-	 *      for a balanced tree, O(n^2) at worst; an explicit stack, no
-	 *      recursion
+	 * @param result The result of @ref atl::optimal_interval_merge, including
+	 *        its retained splits for floating values.
+	 * @complexity O(n) for floating values. Otherwise O(sum over the tree's
+	 *      nodes of their lengths): O(n log n) for a balanced tree, O(n^2)
+	 *      at worst; an explicit stack, no recursion
 	 */
 	template<std::semiregular Value, typename Compare>
 		requires std::strict_weak_order<Compare const &, Value const &, Value const &>
@@ -190,8 +226,8 @@ namespace atl {
 					 { a + a } -> std::convertible_to<Value>;
 				 }
 	[[nodiscard]] constexpr std::vector<merge_step> optimal_merge_order(interval_merge_result<Value, Compare> const &result) {
-		using total = detail::dp_total_t<Value, Compare>;
-		detail::total_order<Value, Compare> const better{result.comp};
+		using total = atl::detail::dp_total_t<Value, Compare>;
+		[[maybe_unused]] atl::detail::total_order<Value, Compare> const better{result.comp};
 		std::vector<merge_step> steps;
 		if (result.items < 2) return steps;
 		steps.reserve(result.items - 1);
@@ -200,13 +236,18 @@ namespace atl {
 		while (!pending.empty()) {
 			merge_step step = pending.back();
 			pending.pop_back();
-			step.split = step.left + 1;
-			auto best = total(total(result.value(step.left, step.split)) + total(result.value(step.split, step.right)));
-			for (uint32 m = step.left + 2; m < step.right; ++m) {
-				auto candidate = total(total(result.value(step.left, m)) + total(result.value(m, step.right)));
-				if (better(candidate, best)) {
-					best = std::move(candidate);
-					step.split = m;
+			if constexpr (std::is_floating_point_v<Value>) {
+				atl_assert(result.splits.size() == result.table.size());
+				step.split = result.splits[result.index(step.left, step.right)];
+			} else {
+				step.split = step.left + 1;
+				auto best = atl::detail::add_dp_totals<total>(result.value(step.left, step.split), result.value(step.split, step.right));
+				for (uint32 m = step.left + 2; m < step.right; ++m) {
+					auto candidate = atl::detail::add_dp_totals<total>(result.value(step.left, m), result.value(m, step.right));
+					if (better(candidate, best)) {
+						best = std::move(candidate);
+						step.split = m;
+					}
 				}
 			}
 			steps.push_back(step);

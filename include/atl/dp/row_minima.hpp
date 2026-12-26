@@ -41,7 +41,7 @@ namespace atl {
 		 *        sentinel).
 		 */
 		constexpr bool fits_index(std::size_t count) {
-			return count < std::size_t(std::numeric_limits<uint32>::max());
+			return count < std::size_t((std::numeric_limits<uint32>::max)());
 		}
 
 		/**
@@ -83,25 +83,25 @@ namespace atl {
 			using Value = cost_value_t<Cost>;
 			while (row_lo < row_hi) {
 				uint32 const mid = row_lo + (row_hi - row_lo) / 2;
-				uint32 const hi = (std::min)(col_hi, uint32(last(mid)));
+				uint32 const hi = (std::min)(col_hi, uint32(std::invoke(last, uint32(mid))));
 				uint32 best = col_lo;
-				Value best_value = cost(mid, col_lo);
+				Value best_value = atl::detail::invoke_dp_cost(cost, mid, col_lo);
 				for (uint32 c = col_lo + 1; c <= hi; ++c) {
-					Value v = cost(mid, c);
-					if (std::invoke(comp, v, best_value)) {
+					Value v = atl::detail::invoke_dp_cost(cost, mid, c);
+					if (std::invoke(comp, std::as_const(v), std::as_const(best_value))) {
 						best_value = std::move(v);
 						best = c;
 					}
 				}
-				store(mid, best, std::move(best_value));
+				std::invoke(store, uint32(mid), uint32(best), std::move(best_value));
 				// the smaller half recurses and the larger one loops, so the
 				// depth stays below log2(rows) + 1
 				if (mid - row_lo < row_hi - mid - 1) {
-					monotone_minima_recurse(row_lo, mid, col_lo, best, cost, comp, last, store);
+					atl::detail::monotone_minima_recurse(row_lo, mid, col_lo, best, cost, comp, last, store);
 					row_lo = mid + 1;
 					col_lo = best;
 				} else {
-					monotone_minima_recurse(mid + 1, row_hi, best, col_hi, cost, comp, last, store);
+					atl::detail::monotone_minima_recurse(mid + 1, row_hi, best, col_hi, cost, comp, last, store);
 					row_hi = mid;
 					col_hi = best;
 				}
@@ -177,13 +177,13 @@ namespace atl {
 						uint32 const c = columns_[at];
 						std::size_t top = columns_.size() - mark;
 						while (top > 0) {
-							value_type v = eval_(first + uint32(top - 1) * step, c);
-							if (!std::invoke(better_, v, stack_values_[top - 1])) break;
+							value_type v = atl::detail::invoke_dp_cost(eval_, first + uint32(top - 1) * step, c);
+							if (!std::invoke(better_, std::as_const(v), std::as_const(stack_values_[top - 1]))) break;
 							columns_.pop_back();
 							--top;
 						}
 						if (top < count) {
-							stack_values_[top] = eval_(first + uint32(top) * step, c);
+							atl::detail::assign_dp_cost(stack_values_[top], eval_, first + uint32(top) * step, c);
 							columns_.push_back(c);
 						}
 					}
@@ -198,11 +198,11 @@ namespace atl {
 					uint32 const row = first + k * step;
 					uint32 const stop = k + 1 < count ? answer_[row + step] : columns_[col_end - 1];
 					uint32 best = columns_[at];
-					value_type best_value = eval_(row, best);
+					value_type best_value = atl::detail::invoke_dp_cost(eval_, row, best);
 					while (columns_[at] != stop) {
 						++at;
-						value_type v = eval_(row, columns_[at]);
-						if (std::invoke(better_, v, best_value)) {
+						value_type v = atl::detail::invoke_dp_cost(eval_, row, columns_[at]);
+						if (std::invoke(better_, std::as_const(v), std::as_const(best_value))) {
 							best_value = std::move(v);
 							best = columns_[at];
 						}
@@ -273,7 +273,7 @@ namespace atl {
 	[[nodiscard]] constexpr row_minima_result<cost_value_t<Cost>> monotone_row_minima(std::size_t rows, std::size_t cols,
 																					  Cost &&cost, Compare comp = {}) {
 		using value_type = cost_value_t<Cost>;
-		atl_assert(detail::fits_index(rows) && detail::fits_index(cols));
+		atl_assert(atl::detail::fits_index(rows) && atl::detail::fits_index(cols));
 		atl_assert(rows == 0 || cols > 0);
 		row_minima_result<value_type> result;
 		result.column.resize(rows);
@@ -284,7 +284,7 @@ namespace atl {
 			result.column[row] = column;
 			result.value[row] = std::move(value);
 		};
-		detail::monotone_minima_recurse(0, uint32(rows), 0, uint32(cols - 1), cost, comp, last, store);
+		atl::detail::monotone_minima_recurse(0, uint32(rows), 0, uint32(cols - 1), cost, comp, last, store);
 		return result;
 	}
 
@@ -322,10 +322,10 @@ namespace atl {
 	 * @complexity O(rows + cols) evaluations of `cost`, O(rows + cols) memory
 	 */
 	template<typename Cost, typename Compare = std::less<>>
-		requires matrix_cost<Cost, Compare> && detail::contiguously_storable<cost_value_t<Cost>>
+		requires matrix_cost<Cost, Compare> && atl::detail::contiguously_storable<cost_value_t<Cost>>
 	[[nodiscard]] constexpr row_minima_result<cost_value_t<Cost>> totally_monotone_row_minima(std::size_t rows, std::size_t cols,
 																							  Cost &&cost, Compare comp = {}) {
-		atl_assert(detail::fits_index(rows) && detail::fits_index(cols));
+		atl_assert(atl::detail::fits_index(rows) && atl::detail::fits_index(cols));
 		atl_assert(rows == 0 || cols > 0);
 		row_minima_result<cost_value_t<Cost>> result;
 		result.column.resize(rows);
@@ -333,8 +333,8 @@ namespace atl {
 		if (rows == 0) return result;
 		std::vector<uint32> columns(cols);
 		for (uint32 j = 0; j < cols; ++j) columns[j] = j;
-		detail::smawk<std::remove_reference_t<Cost>, Compare> solver(cost, comp, result.column.data(),
-																	 result.value.data());
+		atl::detail::smawk<std::remove_reference_t<Cost>, Compare> solver(cost, comp, result.column.data(),
+																		  result.value.data());
 		solver.run(uint32(rows), std::move(columns));
 		return result;
 	}

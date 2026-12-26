@@ -104,10 +104,13 @@ namespace atl::io {
 	 *      Signed input may start with '-'; unsigned input has no sign. String
 	 *      tokens may have any length. The source is nonnull, readable, and remains
 	 *      open during read operations; do not mix other reads with this reader.
+	 *      Interactive mode requires an underlying descriptor and no unread
+	 *      stdio-buffered input before construction or while the reader exists.
 	 * @note Bytes <= space are delimiters. Numeric overflow is unchecked. At EOF,
 	 *       reads return zero, an empty string, or a modular zero; try_read leaves
-	 *       its argument unchanged. I/O errors are treated as EOF.
-	 * @complexity Linear in bytes consumed, with O(2^18) buffered storage or an
+	 *       its argument unchanged. A refill reaching EOF or an error permanently
+	 *       stops further refills. Pre-existing stdio error flags alone do not stop input.
+	 * @complexity Linear in bytes consumed plus values requested, with O(2^18) buffered storage or an
 	 *             O(file size) virtual mapping under ATL_USE_MMAP.
 	 * @note Not constexpr (reads a runtime FILE stream and may map a file).
 	 */
@@ -118,6 +121,7 @@ namespace atl::io {
 		char const *cursor_ = nullptr;
 		char const *end_ = nullptr;
 		bool is_mmapped_ = false;
+		bool is_terminal_ = false; ///< A refill reached EOF or failed; no further input is requested.
 #if ATL_HAS_MMAP
 		void *map_ = nullptr;
 		std::size_t map_size_ = 0;
@@ -128,7 +132,7 @@ namespace atl::io {
 		 *        after one short descriptor read so a waiting peer can receive a reply.
 		 */
 		void refill() {
-			if (is_mmapped_) return;
+			if (is_mmapped_ || is_terminal_) return;
 			std::size_t rem = std::size_t(end_ - cursor_);
 			if (rem && cursor_ != buffer_) std::memmove(buffer_, cursor_, rem);
 #if ATL_HAS_INTERACTIVE_READ
@@ -140,10 +144,14 @@ namespace atl::io {
 			do got = ::read(::fileno(source_), buffer_ + rem, buffer_capacity - rem);
 #endif
 			while (got < 0 && errno == EINTR);
+			if (got <= 0) is_terminal_ = true;
 			if (got < 0) got = 0; // a read error ends the input, like EOF
 			std::size_t const added = std::size_t(got);
 #else
-			std::size_t const added = std::fread(buffer_ + rem, 1, buffer_capacity - rem, source_);
+			std::size_t const requested = buffer_capacity - rem;
+			std::size_t const added = std::fread(buffer_ + rem, 1, requested, source_);
+			// A short fread signals EOF/error; sticky flags may predate this reader.
+			is_terminal_ = requested != 0 && added < requested;
 #endif
 			cursor_ = buffer_;
 			end_ = buffer_ + rem + added;
@@ -240,6 +248,8 @@ namespace atl::io {
 		 * @brief Read from @p src. Nothing is read until the first request, so a
 		 *        program that never reads never blocks on the source.
 		 * @param src Borrowed readable stream; nonnull and open during reads.
+		 *        Interactive mode requires a valid descriptor and no unread stdio
+		 *        input buffered before construction or while this reader exists.
 		 * @complexity O(1) initialization plus buffer allocation or mapping setup.
 		 * @note Not constexpr (uses a runtime FILE stream). With `ATL_IO_INTERACTIVE` on Windows the
 		 *       source is switched to binary mode (`_setmode`), so CR is read as a delimiter byte.
@@ -498,7 +508,8 @@ namespace atl::io {
 		 * @tparam T A cv-unqualified readable vector element type.
 		 * @param n Number of values to read, including zero/empty values after EOF.
 		 * @return Exactly n values.
-		 * @complexity O(n + bytes consumed) time and O(n) result storage.
+		 * @complexity O(n + bytes consumed) time and O(n + total returned string bytes)
+		 *             result storage (O(n) for fixed-size values).
 		 * @note Not constexpr (uses a runtime FILE stream).
 		 */
 		template<readable T>
@@ -572,7 +583,8 @@ namespace atl::io {
 	 * @tparam T A cv-unqualified readable vector element type.
 	 * @param n Number of values to read, including zero/empty values after EOF.
 	 * @return Exactly n values.
-	 * @complexity O(n + bytes consumed) time and O(n) result storage.
+	 * @complexity O(n + bytes consumed) time and O(n + total returned string bytes)
+	 *             result storage (O(n) for fixed-size values).
 	 * @note Not constexpr (uses a runtime FILE stream).
 	 */
 	template<readable T>

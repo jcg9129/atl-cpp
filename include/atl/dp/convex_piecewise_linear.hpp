@@ -129,7 +129,9 @@ namespace atl {
 	 * those right of it in a min-heap, each with a lazy offset, so the
 	 * minimum is between the two tops. A hinge that lands across the minimum
 	 * moves one breakpoint from one top to the other; the window and the
-	 * prefix / suffix minimum touch only offsets or drop a heap.
+	 * prefix / suffix minimum touch only offsets or drop a heap. Dropping a
+	 * side is O(1) for trivially destructible `Value`; otherwise it performs
+	 * O(m) element destructions for that side's `m` breakpoints.
 	 *
 	 * Every hinge has weight one. Breakpoints are bare positions, with a
 	 * breakpoint of multiplicity `m` stored `m` times. For weighted hinges,
@@ -164,6 +166,11 @@ namespace atl {
 	 * function's own state (`add_rising_hinge(f.minimum())`) is the value
 	 * at the call.
 	 *
+	 * Floating coordinates need exact breakpoint encoding and recovery
+	 * (`position - offset + offset`) to preserve the heap ordering and exact
+	 * minimizers. Range fit alone does not guarantee this after rounding.
+	 * Empty sides do not accumulate offsets.
+	 *
 	 * @tparam Value The coordinate and value type (`int64`, `int128`,
 	 *         `double`); a breakpoint, an offset, a stored breakpoint (its
 	 *         position minus its side's offset: the translations since the
@@ -187,20 +194,70 @@ namespace atl {
 
 	private:
 		/** @brief The type intermediate distances, products and sums are formed in (see Overflow). */
-		using wide = detail::dp_wide_t<Value>;
+		using wide = atl::detail::dp_wide_t<Value>;
 
 		/** @brief A stored breakpoint: its position minus the side's offset. */
 		using entry = Value;
 
 		/** @brief One side of the minimum: a heap of stored breakpoints and the lazy offset. */
 		struct side {
-			std::vector<entry> heap;
-			Value offset{};
+			std::vector<entry> heap; ///< Breakpoints in heap order.
+			Value offset{};			 ///< Lazy translation of the breakpoints.
+
+			/** @brief An empty side with zero offset. */
+			constexpr side() = default;
+			/** @brief Copy storage and offset together. */
+			constexpr side(side const &) = default;
+			/** @brief Copy storage and offset together. */
+			constexpr side &operator=(side const &) = default;
+
+			/** @brief Move storage and offset, leaving the source empty with zero offset. */
+			constexpr side(side &&other) noexcept(std::is_nothrow_move_constructible_v<Value>
+												  && std::is_nothrow_default_constructible_v<Value> && std::is_nothrow_move_assignable_v<Value>)
+				: heap(std::move(other.heap)), offset(std::exchange(other.offset, Value{})) {}
+
+			/** @brief Move storage and offset together; self-assignment leaves the side unchanged. */
+			constexpr side &operator=(side &&other) noexcept(std::is_nothrow_move_constructible_v<Value>
+															 && std::is_nothrow_default_constructible_v<Value> && std::is_nothrow_move_assignable_v<Value>) {
+				if (this != &other) {
+					heap = std::move(other.heap);
+					offset = std::exchange(other.offset, Value{});
+				}
+				return *this;
+			}
 		};
 
 	public:
 		/** @brief The zero function. */
 		constexpr convex_piecewise_linear() = default;
+
+		/** @brief Copy the function's active breakpoints and minimum, leaving insertion scratch empty. */
+		constexpr convex_piecewise_linear(convex_piecewise_linear const &other)
+			: left_(other.left_), right_(other.right_), minimum_(other.minimum_) {}
+
+		/** @brief Assign the function's active breakpoints and minimum, retaining destination scratch. */
+		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear const &other) {
+			if (this != &other) {
+				left_ = other.left_;
+				right_ = other.right_;
+				minimum_ = other.minimum_;
+			}
+			return *this;
+		}
+
+		/** @brief Move the function, leaving the source as the zero function with empty sides. */
+		constexpr convex_piecewise_linear(convex_piecewise_linear &&other) noexcept(std::is_nothrow_move_constructible_v<side>)
+			: left_(std::move(other.left_)), right_(std::move(other.right_)), minimum_(std::exchange(other.minimum_, Value{})) {}
+
+		/** @brief Move the function, resetting the source to zero; self-assignment leaves it unchanged. */
+		constexpr convex_piecewise_linear &operator=(convex_piecewise_linear &&other) noexcept(std::is_nothrow_move_assignable_v<side>) {
+			if (this != &other) {
+				left_ = std::move(other.left_);
+				right_ = std::move(other.right_);
+				minimum_ = std::exchange(other.minimum_, Value{});
+			}
+			return *this;
+		}
 
 		/** @brief Reserve room for `elements` stored breakpoints (the unit is breakpoints) on each side. */
 		constexpr void reserve(std::size_t elements) {
@@ -240,8 +297,8 @@ namespace atl {
 
 		/** @brief `f(x) := f(x - d)`: the graph moves `d` to the right. O(1). */
 		constexpr void translate(Value const &d) {
-			left_.offset = Value(left_.offset + d);
-			right_.offset = Value(right_.offset + d);
+			if (!left_.heap.empty()) left_.offset = Value(left_.offset + d);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + d);
 		}
 
 		/**
@@ -258,8 +315,9 @@ namespace atl {
 		 * `clip_slopes(0, 0)` returns the minimizers (and flattens `f`).
 		 *
 		 * @pre `min_slope <= 0 <= max_slope` (asserted): `f` keeps a minimum
-		 * @complexity O(1) for a side clipped to slope 0 or not at all; else,
-		 *      for the `m` entries of that side, O(m) per entry eaten for the
+		 * @complexity O(1) for a side not clipped; dropping a side at slope 0
+		 *      is O(1) for trivially destructible `Value`, otherwise O(m) element
+		 *      destructions. For other clips of a side with `m` entries, O(m) per entry eaten for the
 		 *      first four, then one O(m log m) sort
 		 */
 		constexpr slope_clip_interval<Value> clip_slopes(slope_type min_slope, slope_type max_slope) {
@@ -284,7 +342,8 @@ namespace atl {
 		 * @return `{none, upper}`: `upper` the largest minimizer before the
 		 *         call (none if `f` was already nonincreasing), so `clamp(x)`
 		 *         is an optimal `y`.
-		 * @complexity O(1)
+		 * @complexity O(1) for trivially destructible `Value`; otherwise O(m)
+		 *      element destructions for the dropped side's `m` breakpoints
 		 */
 		constexpr slope_clip_interval<Value> take_prefix_minimum() {
 			slope_clip_interval<Value> range;
@@ -298,7 +357,8 @@ namespace atl {
 		 *        minimum becomes 0 (`clip_slopes(0, rightmost_slope())`).
 		 * @return `{lower, none}`: `lower` the smallest minimizer before the
 		 *         call (none if `f` was already nondecreasing).
-		 * @complexity O(1)
+		 * @complexity O(1) for trivially destructible `Value`; otherwise O(m)
+		 *      element destructions for the dropped side's `m` breakpoints
 		 */
 		constexpr slope_clip_interval<Value> take_suffix_minimum() {
 			slope_clip_interval<Value> range;
@@ -324,8 +384,8 @@ namespace atl {
 			atl_assert(!(hi < lo));
 			std::optional<Value> crossing;
 			if (!left_.heap.empty()) crossing = top_position(left_);
-			left_.offset = Value(left_.offset + lo);
-			right_.offset = Value(right_.offset + hi);
+			if (!left_.heap.empty()) left_.offset = Value(left_.offset + lo);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + hi);
 			return crossing;
 		}
 
@@ -351,7 +411,9 @@ namespace atl {
 		 * @complexity O(1) for `slope == 0` or `slope <= leftmost_slope()`;
 		 *      O((k + 1) log n) for the `k` breakpoints between the minimum and
 		 *      `p`; O(m) for `slope == rightmost_slope()` (a scan of the leaves
-		 *      of the `m` entries right of the minimum for the farthest)
+		 *      of the `m` entries right of the minimum for the farthest). Reusing
+		 *      insertion scratch additionally destroys its previous entries for
+		 *      nontrivially destructible `Value`.
 		 */
 		constexpr std::optional<Value> insert_segment(slope_type slope, Value const &segment_length) {
 			Value const length = segment_length;
@@ -363,7 +425,7 @@ namespace atl {
 				return std::nullopt;
 			}
 			if (slope == 0) {
-				right_.offset = Value(right_.offset + length);
+				if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 				return top_position(left_);
 			}
 			if (slope == total(right_)) {
@@ -381,13 +443,13 @@ namespace atl {
 			if (slope > 0) {
 				// the pieces up to slope `slope` stay; the offset moves the rest
 				Value const crossing = eat_near<false>(right_, slope);
-				right_.offset = Value(right_.offset + length);
+				if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 				for (Value const &position : moved_) push<false>(right_, position);
 				return crossing;
 			}
 			Value const crossing = eat_near<true>(left_, slope_type(-slope));
 			for (Value const &position : moved_) push<true>(left_, Value(position + length));
-			right_.offset = Value(right_.offset + length);
+			if (!right_.heap.empty()) right_.offset = Value(right_.offset + length);
 			add_to_minimum(slope, wide(length));
 			return crossing;
 		}
@@ -418,7 +480,7 @@ namespace atl {
 				for (entry const &e : s->heap) {
 					Value const position = Value(e + s->offset);
 					if (!breakpoints.empty() && !(breakpoints.back().position < position)) {
-						atl_assert(slope_type{1} <= std::numeric_limits<slope_type>::max() - breakpoints.back().weight);
+						atl_assert(slope_type{1} <= (std::numeric_limits<slope_type>::max)() - breakpoints.back().weight);
 						breakpoints.back().weight = slope_type(breakpoints.back().weight + slope_type{1});
 					} else
 						breakpoints.push_back({position, slope_type{1}});
@@ -436,7 +498,7 @@ namespace atl {
 		 *         `Value`. Intermediates must fit the wide type.
 		 * @complexity O(n) for the left side's entries
 		 */
-		[[nodiscard]] constexpr detail::dp_wide_t<Value> constant_term() const {
+		[[nodiscard]] constexpr atl::detail::dp_wide_t<Value> constant_term() const {
 			wide result = wide(minimum_);
 			for (entry const &e : left_.heap)
 				result = wide(result + wide(Value(e + left_.offset)));
@@ -478,7 +540,7 @@ namespace atl {
 	private:
 		/** @brief Check the only possible cross-side combined weight, before extraction mutates either side. */
 		[[nodiscard]] constexpr bool combined_weights_fit() const {
-			if (total(left_) <= std::numeric_limits<slope_type>::max() - total(right_)) return true;
+			if (total(left_) <= (std::numeric_limits<slope_type>::max)() - total(right_)) return true;
 			if (left_.heap.empty() || right_.heap.empty()) return true;
 			Value const boundary = top_position(left_);
 			if (boundary < top_position(right_)) return true;
@@ -486,7 +548,7 @@ namespace atl {
 			for (side const *s : {&left_, &right_})
 				for (entry const &e : s->heap)
 					if (Value const at = Value(e + s->offset); !(at < boundary) && !(boundary < at)) {
-						if (slope_type{1} > std::numeric_limits<slope_type>::max() - combined) return false;
+						if (slope_type{1} > (std::numeric_limits<slope_type>::max)() - combined) return false;
 						combined = slope_type(combined + slope_type{1});
 					}
 			return true;
@@ -573,7 +635,7 @@ namespace atl {
 		constexpr void add_unit_hinge(Value const a) { // by value: the caller's `a` may be the minimum
 			side &from = IsRising ? left_ : right_;
 			side &to = IsRising ? right_ : left_;
-			atl_assert(std::cmp_less(to.heap.size(), std::numeric_limits<slope_type>::max())
+			atl_assert(std::cmp_less(to.heap.size(), (std::numeric_limits<slope_type>::max)())
 					   && "hinge: the resulting side count must fit slope_type");
 			if (!from.heap.empty()) {
 				Value const top = Value(from.heap.front() + from.offset);

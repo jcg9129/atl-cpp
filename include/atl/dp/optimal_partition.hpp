@@ -75,9 +75,9 @@ namespace atl {
 				knuth_window const window(k, i, below, below_top, upper);
 				evaluations += window.hi - window.lo + 1;
 				uint32 best = window.lo;
-				auto best_value = total(total(previous[best]) + total(cost(best, i)));
+				auto best_value = atl::detail::add_dp_cost<total>(previous[best], cost, best, i);
 				for (uint32 j = window.lo + 1; j <= window.hi; ++j) {
-					auto v = total(total(previous[j]) + total(cost(j, i)));
+					auto v = atl::detail::add_dp_cost<total>(previous[j], cost, j, i);
 					if (better(v, best_value)) {
 						best_value = std::move(v);
 						best = j;
@@ -103,13 +103,13 @@ namespace atl {
 			using value_type = cost_value_t<Cost>;
 			using total = dp_total_t<value_type, Compare>;
 			total_order<value_type, Compare> const better{comp};
-			auto layer = [&](uint32 i, uint32 j) -> total { return total(total(previous[j]) + total(cost(j, i))); };
+			auto layer = [&](uint32 i, uint32 j) -> total { return atl::detail::add_dp_cost<total>(previous[j], cost, j, i); };
 			auto store = [current, argmin](uint32 i, uint32 j, total &&value) {
 				current[i] = value_type(std::move(value));
 				argmin[i] = j;
 			};
 			auto const below = [](uint32 i) { return i - 1; };
-			monotone_minima_recurse(k, stop, k - 1, col_hi, layer, better, below, store);
+			atl::detail::monotone_minima_recurse(k, stop, k - 1, col_hi, layer, better, below, store);
 		}
 
 		/**
@@ -173,30 +173,30 @@ namespace atl {
 										Compare const &comp, std::vector<cost_value_t<Cost>> &previous,
 										std::vector<cost_value_t<Cost>> &current, ArgminRow &argmin_row,
 										AfterLayer &after_layer, Choose const &choose) {
-			constexpr uint64 unlimited = std::numeric_limits<uint64>::max();
+			constexpr uint64 unlimited = (std::numeric_limits<uint64>::max)();
 			auto const top_of = [=](uint32 k) { return is_whole_curve || k == segments ? n : n - (segments - k); };
 			auto const budget_of = [&](uint32 k) {
 				uint64 const rows = top_of(k) - k + 1;
-				return uint64(choose(rows * uint64(std::bit_width(rows))));
+				return uint64(std::invoke(choose, uint64(rows * uint64(std::bit_width(rows)))));
 			};
 			uint32 const *below = nullptr;
 			uint32 below_top = n;
 			uint64 knuth_estimate = unlimited, budget = segments > 2 ? budget_of(2) : 0;
 			for (uint32 k = 2; k <= segments; ++k) {
-				uint32 *const argmin = argmin_row(k);
+				uint32 *const argmin = std::invoke(argmin_row, uint32(k));
 				uint32 const top = top_of(k), first = k == segments ? n : k;
 				bool is_whole_knuth = false;
 				if (first == top || knuth_estimate <= budget) {
-					auto const outcome = partition_knuth_layer(k, first, top, below, below_top, previous.data(),
-															   current.data(), argmin, cost, comp,
-															   first == top ? unlimited : budget);
+					auto const outcome = atl::detail::partition_knuth_layer(k, first, top, below, below_top, previous.data(),
+																			current.data(), argmin, cost, comp,
+																			first == top ? unlimited : budget);
 					knuth_estimate = outcome.evaluations;
 					is_whole_knuth = outcome.stop == first;
 					if (!is_whole_knuth)
-						partition_divide_layer(k, outcome.stop, argmin[outcome.stop], previous.data(), current.data(),
-											   argmin, cost, comp);
+						atl::detail::partition_divide_layer(k, outcome.stop, argmin[outcome.stop], previous.data(), current.data(),
+															argmin, cost, comp);
 				} else {
-					partition_divide_layer(k, top + 1, top - 1, previous.data(), current.data(), argmin, cost, comp);
+					atl::detail::partition_divide_layer(k, top + 1, top - 1, previous.data(), current.data(), argmin, cost, comp);
 				}
 				if (k + 1 < segments) {
 					budget = budget_of(k + 1);
@@ -211,7 +211,7 @@ namespace atl {
 					}
 				}
 				std::swap(previous, current);
-				after_layer(std::as_const(previous));
+				std::invoke(after_layer, std::as_const(previous));
 				below = argmin;
 				below_top = top;
 			}
@@ -246,10 +246,11 @@ namespace atl {
 	 * each row's column range, so no infinity is ever formed: every `dp`
 	 * value is a real partition's cost.
 	 *
-	 * Every layer's best total comes out of the same run, so the whole curve
-	 * `k -> best(k)` costs no more than its last point -- the oracle for a
-	 * Lagrangian (WQS) solver, whose precondition is exactly that
-	 * this curve is convex.
+	 * Collecting `k -> best(k)` adds negligible work to the unrestricted
+	 * layered computation. A solver targeting only one count can restrict
+	 * feasible prefixes and sometimes save asymptotically significant work
+	 * (the cuts API takes O(n) cost evaluations when `segments == n`).
+	 * This curve is the convexity precondition of a Lagrangian (WQS) solver.
 	 *
 	 * Order of evaluation within a layer: rows are settled one at a time,
 	 * each scanning its candidate `j` upward over a window, so a two-pointer
@@ -265,6 +266,12 @@ namespace atl {
 	 * `int64`, `int64` for `int32`, `int32` below), so only the `dp` values
 	 * need to fit the cost's type. A 128-bit cost, a floating cost or any
 	 * other comparator has no wider type: there the candidates must fit too.
+	 *
+	 * Floating-point costs: all intermediate sums must be exact, or the
+	 * leftmost argmins must satisfy both `opt_k[i] <= opt_k[i+1]` and
+	 * `opt_{k-1}[i] <= opt_k[i]` under the actual rounded arithmetic.
+	 * The quadrangle inequality on costs alone does not ensure this: rounding
+	 * can change ties even when every optimal state is exactly representable.
 	 *
 	 * @param n The number of items (`< 2^32 - 2`, asserted).
 	 * @param segments The largest segment count wanted (`segments <= n`,
@@ -284,28 +291,29 @@ namespace atl {
 	 *      conquer's smaller half only).
 	 * @complexity O(min(segments * n log n, n^2 + segments * n)) evaluations
 	 *      of `cost` (Knuth's windows telescope along each diagonal `i - k`
-	 *      to at most `n`); O(n) memory
+	 *      to a difference at most `n`, plus one per inclusive window,
+	 *      hence O(n) per diagonal); O(n) memory
 	 */
 	template<typename Cost, typename Compare = std::less<>>
-		requires additive_cost<Cost, Compare> && detail::contiguously_storable<cost_value_t<Cost>>
+		requires additive_cost<Cost, Compare> && atl::detail::contiguously_storable<cost_value_t<Cost>>
 	[[nodiscard]] constexpr std::vector<cost_value_t<Cost>> optimal_partition(std::size_t n, std::size_t segments, Cost &&cost,
 																			  Compare comp = {}) {
 		using value_type = cost_value_t<Cost>;
-		atl_assert(detail::fits_index(n) && detail::fits_index(n + 1));
+		atl_assert(atl::detail::fits_index(n) && atl::detail::fits_index(n + 1));
 		atl_assert(segments <= n);
 		std::vector<value_type> best;
 		best.reserve(segments);
 		if (segments == 0) return best;
 		uint32 const last = uint32(n);
 		std::vector<value_type> previous(n + 1), current(n + 1);
-		for (uint32 i = 1; i <= last; ++i) previous[i] = cost(0, i);
+		for (uint32 i = 1; i <= last; ++i) atl::detail::assign_dp_cost(previous[i], cost, 0, i);
 		best.push_back(previous[last]);
 		// two rolling argmin rows: layer k writes the one layer k - 1 did not
 		std::vector<uint32> argmins(2 * (n + 1));
 		auto argmin_row = [&argmins, row = n + 1](uint32 k) { return argmins.data() + (k & 1) * row; };
 		auto after_layer = [&best, last](std::vector<value_type> const &layer) { best.push_back(layer[last]); };
-		detail::partition_layers(last, uint32(segments), true, cost, comp, previous, current, argmin_row, after_layer,
-								 detail::adaptive_partition_choice{});
+		atl::detail::partition_layers(last, uint32(segments), true, cost, comp, previous, current, argmin_row, after_layer,
+									  atl::detail::adaptive_partition_choice{});
 		return best;
 	}
 
@@ -346,28 +354,29 @@ namespace atl {
 	 *        binds on 32-bit targets).
 	 * @param cost `cost(j, i)` for `0 <= j < i <= n`: the price of `[j, i)`.
 	 * @param comp The order: `comp(a, b)` is "a is better than b".
-	 * @pre as @ref atl::optimal_partition
+	 * @pre as @ref atl::optimal_partition, including its floating-point
+	 *      requirement on exact intermediate sums or both rounded argmin monotonicities
 	 * @complexity as @ref atl::optimal_partition, O(segments * n) memory
 	 */
 	template<typename Cost, typename Compare = std::less<>>
-		requires additive_cost<Cost, Compare> && detail::contiguously_storable<cost_value_t<Cost>>
+		requires additive_cost<Cost, Compare> && atl::detail::contiguously_storable<cost_value_t<Cost>>
 	[[nodiscard]] constexpr partition_cuts_result<cost_value_t<Cost>> optimal_partition_cuts(std::size_t n, std::size_t segments,
 																							 Cost &&cost, Compare comp = {}) {
 		using value_type = cost_value_t<Cost>;
-		atl_assert(detail::fits_index(n) && detail::fits_index(n + 1));
+		atl_assert(atl::detail::fits_index(n) && atl::detail::fits_index(n + 1));
 		atl_assert(1 <= segments && segments <= n);
 		uint32 const last = uint32(n), count = uint32(segments);
 		std::vector<value_type> previous(n + 1), current(n + 1);
 		// layer k >= 2 fills rows k .. k + window - 1 only, at (k - 2) * window + i: the layers
 		// leave one slot between them and the last row ends at (segments - 1) * window + segments - 1
 		std::size_t const window = n - segments + 1;
-		atl_assert(segments - 1 <= (std::numeric_limits<std::size_t>::max() - segments) / window);
+		atl_assert(segments - 1 <= ((std::numeric_limits<std::size_t>::max)() - segments) / window);
 		std::vector<uint32> choice((segments - 1) * window + segments);
-		for (uint32 i = 1; i <= last - (count - 1); ++i) previous[i] = cost(0, i);
+		for (uint32 i = 1; i <= last - (count - 1); ++i) atl::detail::assign_dp_cost(previous[i], cost, 0, i);
 		auto argmin_row = [&choice, window](uint32 k) { return choice.data() + (k - 2) * window; };
 		auto after_layer = [](std::vector<value_type> const &) {};
-		detail::partition_layers(last, count, false, cost, comp, previous, current, argmin_row, after_layer,
-								 detail::adaptive_partition_choice{});
+		atl::detail::partition_layers(last, count, false, cost, comp, previous, current, argmin_row, after_layer,
+									  atl::detail::adaptive_partition_choice{});
 		partition_cuts_result<value_type> result{std::move(previous[last]), std::vector<uint32>(segments + 1)};
 		uint32 i = last;
 		result.boundaries[segments] = i;

@@ -16,6 +16,7 @@
 
 #include <atl/types/alias.hpp>
 #include <concepts>
+#include <functional>
 #include <type_traits>
 
 namespace atl {
@@ -56,4 +57,18 @@ namespace atl {
 	concept additive_cost = matrix_cost<Cost, Compare> && requires(cost_value_t<Cost> const a) {
 		{ a + a } -> std::convertible_to<cost_value_t<Cost>>;
 	};
+
+	namespace detail {
+		/** @brief Invoke a cost on `uint32` prvalues, materializing its value before they expire. */
+		template<typename Cost>
+		constexpr cost_value_t<Cost> invoke_dp_cost(Cost &cost, uint32 row, uint32 column) {
+			return std::invoke(cost, uint32(row), uint32(column));
+		}
+
+		/** @brief Assign an invocation result before its index temporaries expire, reusing destination storage. */
+		template<typename Value, typename Cost>
+		constexpr void assign_dp_cost(Value &destination, Cost &cost, uint32 row, uint32 column) {
+			destination = std::invoke(cost, uint32(row), uint32(column));
+		}
+	}
 }

@@ -68,9 +68,9 @@ vector growth can relocate the stored entries:
 | `add_falling_hinge(a)` | `f += max(0, a - x)` | as above |
 | `add_absolute(a)` | `f += \|x - a\|` | as above |
 | `translate(d)` | `f(x) := f(x - d)` | O(1) |
-| `clip_slopes(lo, hi) -> slope_clip_interval<Value>` | slopes clipped into `[lo, hi]`: `f := min_y f(y) + k(x - y)`, `k(t) = hi t` (`t >= 0`), `lo t` (`t <= 0`); returns where nothing changed, an end present exactly when that side was clipped | O(1) per side clipped to 0 or not at all; else O(m) per entry eaten for the first four (a leaf scan), then one O(m log m) sort |
-| `take_prefix_minimum() -> slope_clip_interval<Value>` | `f(x) := min_{y <= x} f(y)`; returns `{none, largest minimizer before}` | O(1) |
-| `take_suffix_minimum() -> slope_clip_interval<Value>` | `f(x) := min_{y >= x} f(y)`; returns `{smallest minimizer before, none}` | O(1) |
+| `clip_slopes(lo, hi) -> slope_clip_interval<Value>` | slopes clipped into `[lo, hi]`: `f := min_y f(y) + k(x - y)`, `k(t) = hi t` (`t >= 0`), `lo t` (`t <= 0`); returns where nothing changed, an end present exactly when that side was clipped | O(1) per unchanged side; dropping a side at slope 0 is O(1) for trivially destructible `Value`, otherwise O(m) element destructions; else O(m) per entry eaten for the first four (a leaf scan), then one O(m log m) sort |
+| `take_prefix_minimum() -> slope_clip_interval<Value>` | `f(x) := min_{y <= x} f(y)`; returns `{none, largest minimizer before}` | O(1) for trivially destructible `Value`, otherwise O(m) element destructions |
+| `take_suffix_minimum() -> slope_clip_interval<Value>` | `f(x) := min_{y >= x} f(y)`; returns `{smallest minimizer before, none}` | O(1) for trivially destructible `Value`, otherwise O(m) element destructions |
 | `take_window_minimum(lo, hi) -> std::optional<Value>` | `f(x) := min_{lo <= d <= hi} f(x - d)`; returns the smallest minimizer before, `p` (none: minus infinity) | O(1) |
 | `insert_segment(s, len) -> std::optional<Value>` | a segment of slope `s`, length `len` inserted where the slope rises through `s`: `f := min_{0 <= t <= len} f(x - t) + s t`; returns that point `p` (none when `s <= leftmost_slope()`) | O(1) for `s = 0` or `s <= leftmost_slope()`; O((k + 1) log n) for the `k` breakpoints between the minimum and `p`; O(m) for `s = rightmost_slope()` |
 | `leftmost_slope()`, `rightmost_slope()` | slopes at minus / plus infinity (`<= 0`, `>= 0`) | O(1) |
@@ -147,11 +147,25 @@ and only the minimum or `f(x)` is narrowed back. So `add_constant(INT64_MIN)`,
 `insert_segment(-INT64_MAX, 2)` on the constant `INT64_MAX`. An `int128` or
 floating `Value` has no wider type: there they must fit too. With a floating
 `Value`, offsets accumulate rounding like any running sum; an emptied side
-starts again from offset 0.
+starts again from offset 0, and empty sides do not accumulate translations.
+Moving a function transfers both sides and its constant, leaving the source
+as the zero function with empty sides and zero offsets, ready for reuse.
+Exact minimizers and heap ordering additionally require exact breakpoint
+encoding and recovery (`position - offset + offset`). Fitting the floating
+range alone does not ensure this after rounding.
 
 Every coordinate argument is read before the function changes, so
 `f.add_rising_hinge(f.minimum())` and `f.add_absolute(f.minimum())` act on
 the minimum at the call, not on the value the first hinge leaves.
+
+Dropping a side clears its vector and resets its offset. This is O(1) for
+trivially destructible `Value`; otherwise it performs O(m) element
+destructions for that side's `m` breakpoints. Vector capacity remains available
+for reuse. Reusing the insertion scratch likewise destroys the entries from
+the previous insertion; for nontrivially destructible `Value`, these
+destructions add to the `insert_segment` bounds above. Copying a function
+copies its current breakpoints and minimum, leaving insertion scratch empty;
+copying a cleared function copies no breakpoints.
 
 ## Performance comparisons
 

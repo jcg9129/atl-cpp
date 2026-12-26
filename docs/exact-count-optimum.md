@@ -42,6 +42,9 @@ struct exact_count_result {
 template<typename Price, typename Solve, typename Compare = std::less<>>
 	requires penalized_solver<Solve, Price>
 		  && detail::penalty_arithmetic<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>>
+		  && requires(penalized_value_t<Solve, Price> &dst, std::remove_reference_t<std::invoke_result_t<Solve &, Price>> &probe) {
+			 dst = atl::detail::take_penalized_value<std::invoke_result_t<Solve &, Price>>(probe);
+		  }
 		  && std::strict_weak_order<Compare const &, penalized_value_t<Solve, Price> const &,
 									penalized_value_t<Solve, Price> const &>
 [[nodiscard]] constexpr exact_count_result<penalized_value_t<Solve, Price>, Price, penalized_count_t<Solve, Price>>
@@ -57,11 +60,15 @@ Let `f(c)` be the best value with exactly `c` items.
   ordering the values numerically works.
 - `solve` returns any pair-like value (`std::pair`, a two-element
   `std::tuple`) whose second element is an integer; it is called as an
-  lvalue, so it may reuse buffers, with each price passed as a prvalue.
+  lvalue, so it may reuse buffers, with each price passed as an rvalue kept
+  alive until its probe is consumed.
   `Price` is any integer type (`int128` included); `Value` must be default
   initializable, movable, constructible from `Price`, from the count type
   and from `int`, and support `+`, `-` and `*` (the `penalty_arithmetic`
-  detail concept). Copy construction is not required.
+  detail concept). Owned returned values are moved, with no copy requirement.
+  A borrowed pair or reference element must support assigning the value from
+  a const reference; the solver's buffer is preserved. The count is copied
+  before saving the value, including when both elements alias storage.
 - The search finds the smallest integer price in `[lo, hi]` whose reported
   count is at most `count`, and returns `penalized - price * count`
   (`penalized + price * count` when maximizing), where `penalized` is the
@@ -105,7 +112,11 @@ Documented only:
 - `f` is integer-valued, so its slopes are integers and integer prices reach
   every one.
 - Among the solutions tied for the penalized optimum, `solve` reports the
-  one with the **fewest** items, e.g. by comparing `(penalized value, count)` lexicographically (as the example's `counted` type does).
+  one with the **fewest** items. For minimization, minimize
+  `(penalized value, count)` lexicographically (as the example's `counted`
+  type does). For maximization, maximize the penalized value but still
+  minimize the count on ties; ordinary lexicographic maximization chooses
+  the wrong tie direction.
 - `Value` holds the solver's penalized value at every probed price (the
   solver forms those itself) and the answer `f(count)`. A 128-bit or
   non-integral `Value` has no wider type, so there it also holds
@@ -184,9 +195,11 @@ price, the binary search finds `p = -s_count` (clamped to the range), and
 
 The value is computed from the penalized optimum, not from the solution the
 solver found, and that is what makes the answer exact on a collinear stretch
-of `f`: there several counts tie at every price, no price makes the solver
-report `count` itself, yet at the found price `count` ties for the penalized
-optimum.
+of `f`: several counts tie at the price cancelling the common slope
+(its negation for minimization, the slope itself for maximization). Other
+prices generally favor an endpoint or a count outside that stretch. No
+price makes the fewest-items solver report an interior `count` itself, yet
+at the found price `count` ties for the penalized optimum.
 
 The search keeps the smallest price that reported at most `count` and its
 value, so the final answer needs no extra call unless no probe ever
