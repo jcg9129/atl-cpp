@@ -140,6 +140,10 @@ namespace atl::geometry::detail {
 	 * constant evaluation and x87 targets (whose library fma may compute in
 	 * 64-bit precision, which the 53-bit precision scope would break) use the
 	 * Veltkamp/Dekker split, exact when every operation rounds once.
+	 * @note The exact fallback assumes the compiler does not contract the rounded
+	 *       product with a later sum across statements (GCC and Clang do not, with
+	 *       or without `-ffp-contract=fast`); a compiler that did could count the
+	 *       residual twice.
 	 */
 	constexpr float64 two_product(float64 const a, float64 const b, float64 &err) {
 		auto const split_product = [&] {
@@ -371,10 +375,16 @@ namespace atl::geometry::detail {
 		float64 const det = left - right;
 		float64 magnitude_sum = 0;
 		if (left > 0) {
-			if (right <= 0) return sign_of(det);
+			if (right <= 0) {
+				atl_assert(right != 0 || b.y == a.y || d.x == c.x);
+				return sign_of(det);
+			}
 			magnitude_sum = left + right;
 		} else if (left < 0) {
-			if (right >= 0) return sign_of(det);
+			if (right >= 0) {
+				atl_assert(right != 0 || b.y == a.y || d.x == c.x);
+				return sign_of(det);
+			}
 			magnitude_sum = -left - right;
 		} else {
 			// left == 0 exactly: det == -right exactly, unless the product

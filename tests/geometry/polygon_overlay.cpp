@@ -11,10 +11,12 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <random>
 #include <ranges>
 #include <vector>
+#include "../../benchmarks/memory.hpp"
 
 using atl::float64;
 using atl::geometry::arrangement;
@@ -353,4 +355,41 @@ TEST_CASE("polygon overlay: exact floating X crossing sweep", "[geometry]") {
 	REQUIRE(actual.in_first == expected.in_first);
 	REQUIRE(actual.in_second == expected.in_second);
 	REQUIRE(std::abs(intersection_area(actual) - intersection_area(expected)) < 1e-5);
+}
+
+namespace {
+	struct overlay_proxy {
+		using coordinate_type = std::int64_t;
+		lp value;
+
+		explicit operator lp() const { return value; }
+	};
+}
+
+TEST_CASE("polygon overlay: point ranges do not allocate vertex buffers", "[geometry][allocations]") {
+	std::vector<lp> a{{0, 0}, {4, 0}, {0, 4}};
+	std::vector<lp> const b{{2, 2}, {6, 2}, {2, 6}};
+	std::vector<overlay_proxy> const proxy_a{{a[0]}, {a[1]}, {a[2]}};
+	std::vector<overlay_proxy> const proxy_b{{b[0]}, {b[1]}, {b[2]}};
+	std::deque<lp> const deque_a(a.begin(), a.end());
+	auto values_a = a | std::views::transform([](lp const p) { return p; });
+	auto direct = [&] { return overlay_of(a, b); };
+	auto noncontiguous = [&] { return overlay_of(deque_a, b); };
+	auto by_value = [&] { return overlay_of(values_a, b); };
+	auto proxies = [&] { return overlay_of(proxy_a, proxy_b); };
+	auto mixed = [&] { return overlay_of(proxy_a, b); };
+	auto const direct_stats = atl_bench::memory::probe(direct);
+	auto const deque_stats = atl_bench::memory::probe(noncontiguous);
+	auto const value_stats = atl_bench::memory::probe(by_value);
+	auto const proxy_stats = atl_bench::memory::probe(proxies);
+	auto const mixed_stats = atl_bench::memory::probe(mixed);
+	// The arrangement and assertion validation allocate in every case. Only
+	// proxies need an additional allocation per polygon to stage its vertices.
+	CHECK(deque_stats.allocations == direct_stats.allocations);
+	CHECK(value_stats.allocations == direct_stats.allocations);
+	CHECK(mixed_stats.allocations == direct_stats.allocations + 1);
+	CHECK(proxy_stats.allocations == direct_stats.allocations + 2);
+	CHECK(direct().segments == proxies().segments);
+	CHECK(direct().segments == noncontiguous().segments);
+	CHECK(direct().segments == by_value().segments);
 }
