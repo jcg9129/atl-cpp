@@ -44,7 +44,7 @@ namespace atl::geometry {
 			atl_assert(std::ranges::size(a_points) >= 1 && std::ranges::size(b_points) >= 1);
 			if constexpr (std::signed_integral<T> && sizeof(T) == 8) {
 				[[maybe_unused]] auto const fits = [](auto &&reference) {
-					point<T> const q(std::forward<decltype(reference)>(reference));
+					point<T> const q = static_cast<point<T>>(std::forward<decltype(reference)>(reference));
 					constexpr T bound = T(1) << 61;
 					return -bound < q.x && q.x < bound && -bound < q.y && q.y < bound;
 				};
@@ -55,7 +55,7 @@ namespace atl::geometry {
 			std::vector<point<T>> b_negated;
 			auto const last = std::ranges::end(b_points);
 			for (auto it = std::ranges::begin(b_points); it != last; ++it) {
-				point<T> const value(*it); // converted once, preserving the reference category
+				point<T> const value = static_cast<point<T>>(*it); // converted once, preserving the reference category
 				b_negated.push_back(-value);
 			}
 			d.negated_b_hull = atl::geometry::convex_hull(b_negated, p);

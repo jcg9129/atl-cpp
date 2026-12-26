@@ -148,7 +148,7 @@ namespace atl::geometry {
 				constexpr T fast_bound = T(1) << 32;
 				auto const last = std::ranges::end(points);
 				for (auto it = std::ranges::begin(points); it != last; ++it) {
-					point<T> const q(*it);
+					point<T> const q = static_cast<point<T>>(*it);
 					atl_assert(-bound < q.x && q.x < bound && -bound < q.y && q.y < bound);
 					uses_wide |= q.x <= -fast_bound || q.x >= fast_bound || q.y <= -fast_bound || q.y >= fast_bound;
 				}

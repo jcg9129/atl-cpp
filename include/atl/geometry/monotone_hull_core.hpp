@@ -217,7 +217,7 @@ namespace atl::geometry {
 		constexpr explicit monotone_hull(R &&points, Policy p = {}) : policy_(std::move(p)) {
 			auto const last = std::ranges::end(points);
 			for (auto it = std::ranges::begin(points); it != last; ++it) {
-				point<T> const q(*it); // each element is read once, as a point<T>
+				point<T> const q = static_cast<point<T>>(*it); // each element is read once, as a point<T>
 				push(q);
 			}
 		}
