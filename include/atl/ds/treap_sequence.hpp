@@ -530,22 +530,21 @@ namespace atl {
 			requires std::invocable<Visit &, T const &>
 		void visit_subtree(uint32 t, bool is_flipped, slot<F> const &acc, Visit &visit) const {
 			if (t == 0) return;
-			node const &nd = pool_->nodes[t];
-			if constexpr (IsReversible) is_flipped = is_flipped != nd.is_reversed;
+			if constexpr (IsReversible) is_flipped = is_flipped != pool_->nodes[t].is_reversed;
 			slot<F> const below = [&] {
 				if constexpr (has_tags)
-					return pool_->compose_tags(acc, nd.tag);
+					return pool_->compose_tags(acc, std::as_const(pool_->nodes[t].tag));
 				else
 					return slot<F>{};
 			}();
-			visit_subtree(is_flipped ? nd.right : nd.left, is_flipped, below, visit);
+			visit_subtree(is_flipped ? pool_->nodes[t].right : pool_->nodes[t].left, is_flipped, below, visit);
 			if constexpr (has_tags) {
-				T const shown = pool_->map_value(acc, nd.value);
+				T const shown = pool_->map_value(acc, std::as_const(pool_->nodes[t].value));
 				std::invoke(visit, shown);
 			} else {
-				std::invoke(visit, nd.value);
+				std::invoke(visit, std::as_const(pool_->nodes[t].value));
 			}
-			visit_subtree(is_flipped ? nd.left : nd.right, is_flipped, below, visit);
+			visit_subtree(is_flipped ? pool_->nodes[t].left : pool_->nodes[t].right, is_flipped, below, visit);
 		}
 
 	public:

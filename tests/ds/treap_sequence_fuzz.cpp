@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "../sequence_fuzz_support.hpp"
 
 namespace {
 	using u64 = unsigned long long;
@@ -84,12 +85,17 @@ namespace {
 	static std::size_t index(std::size_t n) { return static_cast<std::size_t>(rnd(n)); }
 
 	template<typename Seq, typename T, typename Fold, typename GenT, typename GenF, typename Map>
-	static void run(Seq proto, T identity, Fold fold_fn, GenT gen_t, GenF gen_f, Map map_fn, int iters, bool tags) {
+	static void run(Seq proto, T identity, [[maybe_unused]] Fold fold_fn, GenT gen_t, GenF gen_f, Map map_fn, int iters, bool tags) {
 		Seq s = proto;
 		std::vector<T> model;
 		auto model_fold = [&](std::size_t l, std::size_t r) {
 			T acc = identity;
-			for (std::size_t i = l; i < r; ++i) acc = fold_fn(acc, model[i]);
+			if constexpr (std::same_as<T, std::string>) {
+				acc.reserve(r - l);
+				for (std::size_t i = l; i < r; ++i) acc.append(model[i]);
+			} else {
+				for (std::size_t i = l; i < r; ++i) acc = fold_fn(acc, model[i]);
+			}
 			return acc;
 		};
 		for (int it = 0; it < iters; ++it) {
@@ -214,14 +220,17 @@ namespace {
 				} else if constexpr (std::is_same_v<T, std::string>) {
 					std::size_t l = index(n + 1);
 					std::size_t w = index(n - l + 1);
-					std::size_t r2 = s.max_right(l, [&](std::string const &x) {
-						REQUIRE((x.size() <= n - l && x == model_fold(l, l + x.size()))); // order-sensitive
-						return x.size() <= w;
-					});
+					auto target = model_fold(l, l + w);
+					if (l + w < n && rnd(2) != 0) target.push_back('!');
+					std::size_t r2 = s.max_right(l, [&](std::string const &x) { return target.starts_with(x); });
 					REQUIRE(r2 == l + w);
 				}
 				break;
 			}
+			std::vector<T> contents;
+			s.for_each([&](T const &stored) { contents.push_back(stored); });
+			REQUIRE(contents == model);
+			REQUIRE(s.size() == model.size());
 		}
 	}
 
@@ -268,3 +277,92 @@ TEST_CASE("treap_sequence: noncommutative algebra, tags and reversal differentia
 		run(proto, std::string{}, str_op{}, gen_s, no_f, no_map, iters, false);
 	}
 }
+
+TEST_CASE("treap_sequence: replayable public API differential fuzz", "[treap_sequence][fuzz]") {
+	using namespace atl_test::sequence_fuzz;
+	SECTION("plain integers") { mutable_run<atl::treap_sequence<int>, plain<int>>(); }
+	SECTION("plain allocating strings") { mutable_run<atl::reversible_treap_sequence<std::string>, plain<std::string>>(); }
+	SECTION("integer sum") { mutable_run<atl::reversible_treap_sequence<int, sum::operation>, sum>(); }
+	SECTION("integer minimum") { mutable_run<atl::treap_sequence<int, minimum_op>, minimum>(); }
+	SECTION("integer maximum") { mutable_run<atl::reversible_treap_sequence<int, maximum_op>, maximum>(); }
+	SECTION("ordered string folds") { mutable_run<atl::reversible_treap_sequence<std::string, string_fold::operation>, string_fold>(); }
+	SECTION("aliased integer assignment tags") { mutable_run<atl::reversible_treap_sequence<int, minimum_op, int, assign_int, assign_int>, assigned_minimum>(); }
+	SECTION("aliased string assignment tags") { mutable_run<atl::reversible_treap_sequence<std::string, string_fold::operation, std::string, assign_string, compose_string>, assigned_string>(); }
+	SECTION("affine sum minimum maximum") { mutable_run<atl::reversible_treap_sequence<statistics, statistics_op, affine, affine_mapping, affine_composition>, affine_statistics>(); }
+}
+
+TEST_CASE("treap_sequence: allocation failure sweeps", "[treap_sequence][allocations]") {
+	using namespace atl_test::sequence_fuzz;
+	SECTION("plain integers") { mutable_allocations<atl::treap_sequence<int>, plain<int>>(); }
+	SECTION("plain strings") { mutable_allocations<atl::reversible_treap_sequence<std::string>, plain<std::string>>(); }
+	SECTION("integer folds") { mutable_allocations<atl::reversible_treap_sequence<int, sum::operation>, sum>(); }
+	SECTION("allocating folds") { mutable_allocations<atl::reversible_treap_sequence<std::string, string_fold::operation>, string_fold>(); }
+	SECTION("allocating tags") { mutable_allocations<atl::reversible_treap_sequence<std::string, string_fold::operation, std::string, assign_string, compose_string>, assigned_string>(); }
+	SECTION("affine tags") { mutable_allocations<atl::reversible_treap_sequence<statistics, statistics_op, affine, affine_mapping, affine_composition>, affine_statistics>(); }
+}
+
+TEST_CASE("treap_sequence: reentrant algebra and traversal callbacks", "[treap_sequence][callbacks]") {
+	using namespace atl_test::sequence_fuzz;
+	SECTION("ordered folds") { algebra_callbacks<atl::reversible_treap_sequence<std::string, observing_operation<string_fold>>, string_fold>(); }
+	SECTION("pending mappings") { algebra_callbacks<atl::reversible_treap_sequence<statistics, observing_operation<affine_statistics>, affine, observing_mapping<affine_statistics>, affine_composition>, affine_statistics>(); }
+}
+
+// MSVC cannot use the friend-injected private-member accessor these storage fixtures rely on.
+#if !defined(_MSC_VER)
+namespace atl_test::sequence_fuzz {
+	struct treap_pool_tag {
+		using sequence_type = atl::treap_sequence<int>;
+		friend auto pool_of(treap_pool_tag, sequence_type const &);
+	};
+
+	struct tagged_treap_pool_tag {
+		using sequence_type = atl::reversible_treap_sequence<statistics, statistics_op, affine, affine_mapping, affine_composition>;
+		friend auto pool_of(tagged_treap_pool_tag, sequence_type const &);
+	};
+	template struct pool_access<treap_pool_tag, &atl::treap_sequence<int>::pool_>;
+	template struct pool_access<tagged_treap_pool_tag, &tagged_treap_pool_tag::sequence_type::pool_>;
+}
+
+TEST_CASE("treap_sequence: exactly full node pool allocation failures", "[treap_sequence][allocations]") {
+	using namespace atl_test::sequence_fuzz;
+	full_pool_allocations<atl::treap_sequence<int>>([](auto const &values) { return pool_of(treap_pool_tag{}, values); });
+}
+
+TEST_CASE("treap_sequence: visitor copies relocate shared storage", "[treap_sequence][callbacks]") {
+	using namespace atl_test::sequence_fuzz;
+	auto exercise = []<typename Tag, typename Algebra>() {
+		using Seq = typename Tag::sequence_type;
+		using T = typename Seq::value_type;
+		std::vector<T> model;
+		for (std::uint64_t number = 0; number < 31; ++number) model.push_back(value<T>(number));
+		auto values = make<Seq, Algebra>(model);
+		prepare_pending<Seq, Algebra>(values, model);
+		auto pool = pool_of(Tag{}, values);
+		auto padding = values.sibling();
+		auto const capacity = pool->nodes.capacity();
+		while (pool->nodes.size() < capacity) padding.push_back(value<T>(999));
+		REQUIRE(pool->nodes.size() == capacity);
+		auto retired_nodes = pool->nodes;
+		bool has_relocated = false;
+		std::vector<Seq> copies;
+		std::vector<T> seen;
+		values.for_each([&](auto &stored) {
+			static_assert(std::is_const_v<std::remove_reference_t<decltype(stored)>>);
+			seen.push_back(stored); // Copy the argument before relocating its pool.
+			if (!has_relocated) {
+				// Keep the old buffer alive and scrub its links: stale references fail deterministically.
+				pool->nodes.swap(retired_nodes);
+				for (auto &retired_node : retired_nodes) retired_node.left = retired_node.right = 0;
+				has_relocated = true;
+			}
+			copies.emplace_back(values);
+		});
+		REQUIRE(seen == model);
+		REQUIRE(pool->nodes.capacity() > capacity);
+		check<Seq, Algebra>(values, model);
+		for (auto const &copy : copies) check<Seq, Algebra>(copy, model);
+	};
+	exercise.template operator()<treap_pool_tag, plain<int>>();
+	exercise.template operator()<tagged_treap_pool_tag, affine_statistics>();
+}
+#endif
