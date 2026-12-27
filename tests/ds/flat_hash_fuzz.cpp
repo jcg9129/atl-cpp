@@ -254,10 +254,10 @@ namespace {
 					break;
 				case 13: {
 					auto moved = std::move(values);
-					REQUIRE(values.empty());
+					atl_test::fuzz::moved_from(values, [&](auto const &source) { check_map(source, std::unordered_map<Key, T>{}); });
 					check_map(moved, model);
 					values = std::move(moved);
-					REQUIRE(moved.empty());
+					atl_test::fuzz::moved_from(moved, [&](auto const &source) { check_map(source, std::unordered_map<Key, T>{}); });
 					moved.try_emplace(key, fuzz_value<T>(payload));
 					REQUIRE(moved.contains(key));
 					break;
@@ -267,7 +267,7 @@ namespace {
 					auto &self = values;
 					values = std::move(self);
 					model.clear();
-					REQUIRE(values.empty());
+					atl_test::fuzz::moved_from(values, [&](auto const &source) { check_map(source, model); });
 					break;
 				}
 				case 15:
@@ -400,10 +400,10 @@ namespace {
 				}
 				case 8: {
 					auto moved = std::move(values);
-					REQUIRE(values.empty());
+					atl_test::fuzz::moved_from(values, [&](auto const &source) { check_set(source, std::unordered_set<Key>{}); });
 					check_set(moved, model);
 					values = std::move(moved);
-					REQUIRE(moved.empty());
+					atl_test::fuzz::moved_from(moved, [&](auto const &source) { check_set(source, std::unordered_set<Key>{}); });
 					REQUIRE(moved.insert(key));
 					break;
 				}
@@ -417,7 +417,7 @@ namespace {
 					auto &self = values;
 					values = std::move(self);
 					model.clear();
-					REQUIRE(values.empty());
+					atl_test::fuzz::moved_from(values, [&](auto const &source) { check_set(source, model); });
 					break;
 				}
 				case 11: {
@@ -483,6 +483,9 @@ TEST_CASE("flat hash map rvalue range preserves source keys", "[flat_hash_fuzz][
 
 		destination.insert(std::move(source));
 
+		std::unordered_map<std::string, std::unique_ptr<int>> source_model;
+		for (std::uint64_t key = 0; key < 16; ++key) source_model.emplace(fuzz_value<std::string>(key), nullptr);
+		atl_test::fuzz::moved_from(source, [&](auto const &value) { check_map(value, source_model); }, [](auto const &value) { REQUIRE(value.size() == 16); });
 		std::unordered_set<std::string> visited;
 		for (auto const &entry : source) {
 			visited.insert(entry.first);
@@ -879,4 +882,19 @@ TEST_CASE("flat hash copy assignment allocation failure is transactional", "[fla
 	REQUIRE(target.begin()->first == 0);
 	REQUIRE(target.begin()->second == 42);
 	REQUIRE(source.at(1) == 7);
+}
+
+TEST_CASE("flat hash set rvalue range preserves source keys", "[flat_hash_fuzz][range]") {
+	atl::flat_hash_set<std::string> source, destination;
+	std::unordered_set<std::string> source_model;
+	for (std::uint64_t key = 0; key < 16; ++key) {
+		auto const stored = fuzz_value<std::string>(key);
+		source.insert(stored);
+		source_model.insert(stored);
+		if (key % 2 == 0) destination.insert(stored);
+	}
+	destination.insert(std::move(source));
+	// Set iteration exposes const keys, so a range transfer copies them and retains the source.
+	atl_test::fuzz::moved_from(source, [&](auto const &values) { check_set(values, source_model); }, [&](auto const &values) { REQUIRE(values.size() == source_model.size()); });
+	check_set(destination, source_model);
 }

@@ -28,6 +28,7 @@ namespace atl {
 	 *       Runtime-only: nodes use explicitly managed, uninitialized storage.
 	 * @note A failed aggregate evaluation leaves the entry change committed.
 	 *       Clear, replace or successfully change an entry before folding again.
+	 * @note Update and traversal callbacks may read this map, but must not insert into or erase from it during the operation.
 	 * @tparam Key Key type, with nonthrowing moves.
 	 * @tparam Value Mapped type with nonthrowing moves, or void for a set.
 	 * @tparam Compare Strict weak ordering of const keys.
@@ -553,35 +554,51 @@ namespace atl {
 			}
 		}
 
-		void erase_path(path route) noexcept {
-			auto at = route.steps[route.depth - 1];
-			if (!is_leaf(at.id)) {
-				// Replace an internal entry by its predecessor without comparisons.
-				std::uint32_t id = branch(at.id).children[at.pos];
-				while (!is_leaf(id)) {
-					auto const pos = node(id).used;
-					route.steps[route.depth++] = {id, pos};
-					id = branch(id).children[pos];
-				}
-				auto const pos = node(id).used - 1;
-				route.steps[route.depth++] = {id, pos};
-				node(at.id).assign_from(at.pos, node(id), pos);
-				at = {id, pos};
-			}
-			node(at.id).remove(at.pos);
+		void repair_erase_path(path const &route) noexcept {
 			for (unsigned level = route.depth; level > 1; --level) {
 				std::uint32_t const id = route.steps[level - 1].id;
-				auto &nd = node(id);
 				auto const up = route.steps[level - 2];
 				auto &parent = branch(up.id);
-				unsigned const pos = up.pos;
-				if (nd.used < minimum)
-					rebalance(parent, pos);
+				if (node(id).used < minimum)
+					rebalance(parent, up.pos);
 				else {
-					parent.counts[pos] = total(id);
-					invalidate(parent, pos);
+					parent.counts[up.pos] = total(id);
+					invalidate(parent, up.pos);
 				}
 			}
+		}
+
+		void erase_path(path const &route) noexcept {
+			auto const at = route.steps[route.depth - 1];
+			if (is_leaf(at.id))
+				node(at.id).remove(at.pos);
+			else {
+				// Only the predecessor suffix needs a new path; the search prefix is unchanged.
+				auto &parent = branch(at.id);
+				std::uint32_t const child = parent.children[at.pos];
+				auto const suffix = [&] {
+					path result;
+					std::uint32_t id = child;
+					while (!is_leaf(id)) {
+						auto const pos = node(id).used;
+						result.steps[result.depth++] = {id, pos};
+						id = branch(id).children[pos];
+					}
+					result.steps[result.depth++] = {id, node(id).used - 1};
+					return result;
+				}();
+				auto const last = suffix.steps[suffix.depth - 1];
+				node(at.id).assign_from(at.pos, node(last.id), last.pos);
+				node(last.id).remove(last.pos);
+				repair_erase_path(suffix);
+				if (node(child).used < minimum)
+					rebalance(parent, at.pos);
+				else {
+					parent.counts[at.pos] = total(child);
+					invalidate(parent, at.pos);
+				}
+			}
+			repair_erase_path(route);
 			shrink_root();
 			--state_->size;
 		}
@@ -816,8 +833,15 @@ namespace atl {
 			return *this;
 		}
 
-		/** @brief Destroy old nodes and transfer ownership. */
-		btree_map &operator=(btree_map &&) noexcept = default;
+		/** @brief Destroy old nodes and transfer ownership; self-move leaves the map empty. */
+		btree_map &operator=(btree_map &&other) noexcept {
+			if (this == std::addressof(other))
+				state_.reset();
+			else
+				state_ = std::move(other.state_);
+			return *this;
+		}
+
 		~btree_map() noexcept = default;
 
 		/** @brief Number of entries. */

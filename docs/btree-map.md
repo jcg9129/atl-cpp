@@ -116,7 +116,7 @@ requests must be below 2^31.
 
 The caller is responsible for the ordering and algebraic laws and for keeping
 arithmetic results representable. Sorted input must agree with the supplied
-comparator. Callbacks must not mutate the tree during an operation.
+comparator. Update and traversal callbacks may read the same map, but must not insert into or erase from it during the operation.
 Destructors must not throw.
 
 ## Exceptions
