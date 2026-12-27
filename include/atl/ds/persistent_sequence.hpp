@@ -826,7 +826,7 @@ namespace atl {
 		/**
 		 * @brief The value at @p i (pending tags folded on the fly).
 		 * @pre `i < size()`, `size()` not saturated
-		 * @complexity O(log n), allocation-free
+		 * @complexity O(log n); creates no arena nodes (returned values can allocate).
 		 */
 		[[nodiscard]] T at(std::size_t i) const {
 			atl_assert(pool_ && i < size());
@@ -853,7 +853,7 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Fold of `[l, r)` in this version — const, allocation-free.
+		 * @brief Fold of `[l, r)` in this version; creates no arena nodes (combining values can allocate).
 		 * @pre `l <= r <= size()`, `size()` not saturated @complexity O(log n)
 		 */
 		[[nodiscard]] T fold(std::size_t l, std::size_t r) const

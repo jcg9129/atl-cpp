@@ -146,6 +146,8 @@ Callbacks must not change a handle or its pool through another reference.
 
 ## Exceptions
 
+If an allocating fold or tag operation (such as string concatenation) throws during a mutation, the affected sequence permits only clear, assignment or destruction; its nodes remain owned and bystanders are unchanged.
+
 The basic guarantee means all handles remain usable, node ownership and sizes
 are consistent, and destruction is safe. The strong guarantee additionally
 preserves the handle's contents. Some mutations provide only the restricted

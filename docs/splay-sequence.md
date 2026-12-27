@@ -133,12 +133,16 @@ Documented only: `(T, op, s_identity)` is a monoid; tags form a monoid with
 composition, `mapping(f_identity, x) == x`, and distribution over folds. Store widths in `T` if an action
 needs segment length. A search predicate accepts a prefix of the growing
 folds. Callback arithmetic must remain representable; callbacks must not
-mutate related handles during traversal. Returned references are invalidated
+mutate related handles during traversal. Operations, mappings and search
+predicates must not access the sequence they are folding or searching: it is
+temporarily split while they run. Returned references are invalidated
 by erasing their node or reallocating their pool, including via a sibling.
 Callable/allocation exceptions propagate from non-noexcept operations.
 Mutations provide no transactional rollback guarantee.
 
 ## Exceptions
+
+If an allocating fold or tag operation (such as string concatenation) throws during a mutation, the affected sequence permits only clear, assignment or destruction; its nodes remain owned and bystanders are unchanged.
 
 The basic guarantee means every handle remains usable, with consistent node
 ownership and sizes. The strong guarantee also preserves its contents. The

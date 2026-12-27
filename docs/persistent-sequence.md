@@ -36,7 +36,7 @@ iteration, so a sized single-pass input range works too.
 | `split(std::size_t i)` | prefix and suffix versions in O(log n) |
 | `split_first()`, `split_last()` | singleton and rest, in sequence order, in O(log n) even at saturated sizes |
 | `concat(persistent_sequence const& other)` | new version in the same arena in O(log n) |
-| `T at(std::size_t i) const`, `T fold(std::size_t l, std::size_t r) const` | allocation-free O(log n), with `fold` available on the fold and tagged tiers |
+| `T at(std::size_t i) const`, `T fold(std::size_t l, std::size_t r) const` | O(log n), creating no arena nodes (returning or combining strings can allocate), with `fold` available on the fold and tagged tiers |
 | `T fold() const` | whole fold in O(1) |
 | `for_each(Visit visit) const` | visit every logical value in O(n), invocable on T const& |
 | `compacted() const` | balanced copy in a new pool in O(n), requires `std::copy_constructible` active callables |
@@ -66,7 +66,7 @@ transfers only after its new root has been built successfully.
 | `reserve` | strong for version contents; capacity and reference validity may change |
 | copy/move handle operations, destruction, `size`, `empty`, `arena_size` | nonthrowing |
 
-A failed edit may leave newly allocated nodes unreachable from any version.
+A failed edit leaves existing versions unchanged but may retain nodes it already created, so `arena_size()` can grow.
 This is intentional for the append-only arena: it already retains paths from
 discarded versions and releases all nodes when its last owner is destroyed.
 Consequently the arena as a resource has the basic guarantee, not the strong
