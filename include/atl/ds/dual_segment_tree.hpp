@@ -46,6 +46,8 @@ namespace atl {
 	 * view without that conversion to force range deduction. Count parameters keep
 	 * their fixed size_t type to preserve braced counts.
 	 *
+	 * If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
 	 * @tparam Mapping Tag application: any `mapping(Tag, Value)` convertible to `Value`.

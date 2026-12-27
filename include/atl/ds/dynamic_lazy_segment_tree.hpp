@@ -34,14 +34,17 @@ namespace atl {
 	 * interior are exact without ever expanding it (carry widths inside `Value`
 	 * when tags need them: `fill(w) = {0, w}` for sums under affine maps).
 	 *
-	 * Reads (`fold`, `at`) accumulate pending tags and never
-	 * allocate; `apply` materializes O(log n) nodes per call. Give `Tag`
+	 * Reads (`fold`, `at`) accumulate pending tags and create no nodes; `apply` materializes O(log n) nodes per call. Give `Tag`
 	 * `operator==` when possible — identity tags are then skipped when
 	 * settling, saving both `mapping` calls and child materializations.
 	 *
 	 * Mapping must also satisfy `mapping(tag_identity, x) == x`.
 	 * Mutation time amortizes pool growth; a growing call can additionally relocate
 	 * O(P) constructed nodes. New-node counts remain worst-case structural bounds.
+	 *
+	 * If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+	 *
+	 * Node ids are 32-bit, allowing at most 2^32 - 2 nodes (plus the null sentinel).
 	 *
 	 * @tparam Value   The element type.
 	 * @tparam Tag     The tag type applied to ranges.
@@ -212,8 +215,42 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr dynamic_lazy_segment_tree(dynamic_lazy_segment_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr dynamic_lazy_segment_tree &operator=(dynamic_lazy_segment_tree const &) = default;
+		/**
+		 * @brief Build a full copy before replacing the destination; a failed copy leaves it unchanged.
+		 * If assigning an identity or callable throws, the basic guarantee remains: the destination
+		 * is valid but may hold a mix of old and new configuration. Storage is replaced only after
+		 * all potentially throwing member assignments succeed.
+		 */
+		constexpr dynamic_lazy_segment_tree &operator=(dynamic_lazy_segment_tree const &other)
+			requires(std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::op_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::mapping_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::compose_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::fill_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::element_identity_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::tag_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				dynamic_lazy_segment_tree copy(other);
+				using std::swap;
+				if constexpr (std::is_move_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::op_>>)
+					op_ = std::move(copy.op_);
+				else
+					op_ = copy.op_;
+				if constexpr (std::is_move_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::mapping_>>)
+					mapping_ = std::move(copy.mapping_);
+				else
+					mapping_ = copy.mapping_;
+				if constexpr (std::is_move_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::compose_>>)
+					compose_ = std::move(copy.compose_);
+				else
+					compose_ = copy.compose_;
+				if constexpr (std::is_move_assignable_v<atl::detail::member_type<&dynamic_lazy_segment_tree::fill_>>)
+					fill_ = std::move(copy.fill_);
+				else
+					fill_ = copy.fill_;
+				element_identity_ = std::move(copy.element_identity_);
+				tag_identity_ = std::move(copy.tag_identity_);
+				swap(n_, copy.n_);
+				swap(nodes_, copy.nodes_);
+				swap(root_, copy.root_);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr dynamic_lazy_segment_tree(dynamic_lazy_segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::fill_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::element_identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_lazy_segment_tree::tag_identity_>>)
@@ -307,7 +344,7 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Fold of `[l, r)`, or `identity` if empty — const, allocation-free.
+		 * @brief Fold of `[l, r)`, or `identity` if empty — const; reads create no nodes.
 		 * @pre `l <= r <= size()` @complexity O(log n)
 		 */
 		[[nodiscard]] constexpr Value fold(std::size_t l, std::size_t r) const {
@@ -342,7 +379,7 @@ namespace atl {
 		/**
 		 * @brief Largest `r` in `[l, size()]` such that `pred(fold(l, r))` holds.
 		 * Requires @p pred monotone (once false, stays false as `r` grows) and
-		 * `pred(identity)` true. Const and allocation-free — reads accumulate
+		 * `pred(identity)` true. Const; reads create no nodes — reads accumulate
 		 * pending tags and answer untouched subtrees via `fill`, materializing
 		 * nothing. @pre `l <= size()` @complexity O(log n)
 		 */

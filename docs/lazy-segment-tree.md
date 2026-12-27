@@ -129,6 +129,8 @@ Arithmetic must fit the types chosen by the caller. Ranges copy lvalue elements
 through views, move owned rvalue elements, and move prvalues. The constructor
 checks the actual forwarded conversion, including explicit casts.
 
+If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+
 ## Measured performance
 
 `benchmarks/ds/lazy_segment_tree.cpp` compares iterative propagation with

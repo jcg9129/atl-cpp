@@ -7,6 +7,7 @@
 #include <atl/types/concepts.hpp>
 #include <atl/types/detail/checked_arithmetic.hpp>
 #include <atl/types/traits/integral.hpp>
+#include <atl/types/traits/widen_mul.hpp>
 #include <atl/utils/assert.hpp>
 #include <algorithm>
 #include <bit>
@@ -32,6 +33,18 @@
 
 namespace atl {
 	namespace detail {
+		/** @brief Clamp-add working type: widen elements narrower than 64 bits, otherwise use the element type. */
+		template<signed_integral T>
+		using beats_work_t = std::conditional_t<(sizeof(T) < 8), traits::widen_mul_type_t<T>, T>;
+
+		/** @brief Working type for width-scaled sum adjustments, at least 64 bits. */
+		template<integral Sum>
+		using beats_sum_adjustment_t = std::conditional_t<(sizeof(Sum) < 8), int64, Sum>;
+
+		/** @brief Widened accumulator for range sum queries, at least 64 bits. */
+		template<integral Sum>
+		using beats_sum_accumulator_t = std::conditional_t<(sizeof(Sum) < 8), int64, traits::widen_mul_type_t<Sum>>;
+
 		/** @brief `a + b`, asserting (under `ATL_ASSERT`) that it does not overflow. */
 		template<integral T>
 		[[nodiscard]] constexpr T beats_add(T a, T b) noexcept {
@@ -61,26 +74,28 @@ namespace atl {
 		 *        result asserted to stay strictly inside the type's range, whose two
 		 *        ends are the "no value" sentinels of @ref atl::beats::extremes.
 		 */
-		template<signed_integral T>
-		[[nodiscard]] constexpr T beats_shift_value(T value, T delta) noexcept {
-			T const r = atl::detail::beats_add(value, delta);
+		template<signed_integral T, signed_integral Delta>
+		[[nodiscard]] constexpr T beats_shift_value(T value, Delta delta) noexcept {
+			using W = std::conditional_t<(sizeof(Delta) > sizeof(T)), Delta, T>;
+			W const r = atl::detail::beats_add(W(value), W(delta));
 			atl_assert((std::numeric_limits<T>::lowest)() < r && r < (std::numeric_limits<T>::max)());
-			return r;
+			return T(r);
 		}
 
-		/**
-		 * @brief A clamp bound of @ref atl::beats::clamp_add shifted by @p delta,
-		 *        saturating: the sentinels ("no bound") stay, and a bound pushed past
-		 *        either end of the type becomes that end's sentinel, which every valid
-		 *        value already lies inside.
-		 */
+		/** @brief Narrow a representable value (asserted under `ATL_ASSERT`). */
+		template<integral T, integral Wide>
+		[[nodiscard]] constexpr T beats_narrow(Wide value) noexcept {
+			atl_assert(Wide((std::numeric_limits<T>::lowest)()) <= value && value <= Wide((std::numeric_limits<T>::max)()));
+			return T(value);
+		}
+
+		/** @brief Shift a finite clamp bound in the tag's working type; preserve unbounded sentinels. */
 		template<signed_integral T>
-		[[nodiscard]] constexpr T beats_shift_bound(T bound, T delta) noexcept {
+		[[nodiscard]] constexpr T beats_shift_bound(T bound, beats_work_t<T> delta) noexcept {
 			constexpr T lowest = (std::numeric_limits<T>::lowest)(), highest = (std::numeric_limits<T>::max)();
-			if (bound == lowest || bound == highest) return bound;
-			T result{};
-			if (atl::detail::add_overflows(bound, delta, result)) return delta > 0 ? highest : lowest;
-			return result;
+			if (bound == lowest || bound == highest || delta == 0) return bound;
+			using W = beats_work_t<T>;
+			return T((std::clamp)(detail::beats_add(W(bound), delta), W(lowest), W(highest)));
 		}
 
 		/** @brief `floor(a / d)` for `d > 0` (C++ `/` truncates toward zero). */
@@ -144,6 +159,14 @@ namespace atl {
 	 * | @ref atl::beats::mod_sum | @ref atl::beats::assign | `modulo`, `assign`; `sum`, `min`, `max` |
 	 * | @ref atl::beats::sqrt_add_sum | @ref atl::beats::add | `floor_sqrt`, `divide`, `add`; `sum`, `min`, `max` |
 	 * | @ref atl::beats::bits_max | @ref atl::beats::bit_mask | `bit_and`, `bit_or`; `max` |
+	 *
+	 * Clamp-add pending adds and shifts use the next wider type for `Element` narrower
+	 * than 64 bits; sum adjustments use at least 64 bits for exact narrow arithmetic.
+	 * At 64 bits or wider, each uses its declared type. Every pending add (the total
+	 * owed to a subtree since its last push), shifted extremum and sum adjustment must
+	 * fit its working type: the user's responsibility, asserted under `ATL_ASSERT`.
+	 * Stored sums must fit `Sum`; range `sum` queries widen accumulation and are exact
+	 * whenever the result fits `Sum` (128-bit intermediate partial sums must also fit).
 	 *
 	 * Identities come from the types (`T::identity()`), and a summary builds its
 	 * leaf from an element (`Value::of(x)`), so the engine needs no identity
@@ -221,7 +244,7 @@ namespace atl {
 			/** @brief Single-element type summarized by this algebra. */
 			using element_type = Element;
 
-			Element add = 0;										  ///< added first
+			detail::beats_work_t<Element> add = 0;					  ///< added first; widened only for elements narrower than 64 bits
 			Element lower = (std::numeric_limits<Element>::lowest)(); ///< then raised to at least this
 			Element upper = (std::numeric_limits<Element>::max)();	  ///< then lowered to at most this
 
@@ -291,7 +314,9 @@ namespace atl {
 		 *
 		 * @tparam Element The element type.
 		 * @pre Every accumulated pending add (including derived tags) fits `Element`;
-		 * every intermediate sum and delta-times-width product fits `Sum`.
+		 * stored sums fit `Sum`, and intermediate sum adjustments fit
+		 * `detail::beats_sum_adjustment_t<Sum>` (at least 64 bits for narrower `Sum`,
+		 * otherwise `Sum` itself; the user's responsibility, asserted under `ATL_ASSERT`).
 		 * Representable elements and final sums alone are insufficient.
 		 * @tparam Sum     The sum type, at least as wide as `Element`.
 		 */
@@ -450,43 +475,53 @@ namespace atl {
 			constexpr bool operator()(clamp_add<Element> const &f, extremes<Element, Sum> &s) const noexcept {
 				atl_assert(f.lower <= f.upper);
 				if (s.width == 0) return true;
+				using W = detail::beats_work_t<Element>;
+				// At least 64 bits: even a narrow Element can be multiplied by a 32-bit width.
+				using A = detail::beats_sum_adjustment_t<Sum>;
+				W low = W(s.min), high = W(s.max);
 				if (f.add != 0) {
-					s.max = detail::beats_shift_value(s.max, f.add);
-					s.min = detail::beats_shift_value(s.min, f.add);
-					if (s.second_max != (std::numeric_limits<Element>::lowest)()) s.second_max = detail::beats_shift_value(s.second_max, f.add);
-					if (s.second_min != (std::numeric_limits<Element>::max)()) s.second_min = detail::beats_shift_value(s.second_min, f.add);
-					s.sum = detail::beats_add(s.sum, detail::beats_mul(Sum(f.add), Sum(s.width)));
+					low = detail::beats_add(low, f.add);
+					high = detail::beats_add(high, f.add);
 				}
-				// A clamp that is constant on [min, max] flattens the node. Checked before the
-				// one-class moves: a pushed composite (say chmin to below everything, then
-				// chmax) can be constant on a child that holds several values at either end.
-				if (f.upper <= s.min) {
+				if (f.upper <= low) {
 					flatten(s, f.upper);
 					return true;
 				}
-				if (f.lower >= s.max || f.lower == f.upper) {
+				if (f.lower >= high || f.lower == f.upper) {
 					flatten(s, f.lower);
 					return true;
 				}
-				if (f.lower > s.min) {
-					if (f.lower >= s.second_min) return false;
-					s.sum = detail::beats_add(s.sum, detail::beats_mul(detail::beats_sub(Sum(f.lower), Sum(s.min)), Sum(s.min_count)));
-					if (s.second_max == s.min) s.second_max = f.lower; // exactly two distinct values
-					s.min = f.lower;
+				bool const raises_min = f.lower > low, lowers_max = f.upper < high;
+				if (raises_min && f.lower >= detail::beats_add(W(s.second_min), f.add)) return false;
+				if (lowers_max && f.upper <= detail::beats_add(W(s.second_max), f.add)) return false;
+				A sum = A(s.sum);
+				if (f.add != 0) sum = detail::beats_add(sum, detail::beats_mul(A(f.add), A(s.width)));
+				if (raises_min) sum = detail::beats_add(sum, detail::beats_mul(detail::beats_sub(A(f.lower), A(low)), A(s.min_count)));
+				if (lowers_max) sum = detail::beats_sub(sum, detail::beats_mul(detail::beats_sub(A(high), A(f.upper)), A(s.max_count)));
+				bool const has_two_values = s.second_max == s.min;
+				s.min = raises_min ? f.lower : detail::beats_narrow<Element>(low);
+				s.max = lowers_max ? f.upper : detail::beats_narrow<Element>(high);
+				if (has_two_values) {
+					s.second_min = s.max;
+					s.second_max = s.min;
+				} else if (f.add != 0) {
+					// With at least three classes, successful strict clamps leave both second extrema alone.
+					if (s.second_min != (std::numeric_limits<Element>::max)()) s.second_min = detail::beats_shift_value(s.second_min, f.add);
+					if (s.second_max != (std::numeric_limits<Element>::lowest)()) s.second_max = detail::beats_shift_value(s.second_max, f.add);
 				}
-				if (f.upper < s.max) {
-					if (f.upper <= s.second_max) return false;
-					s.sum = detail::beats_sub(s.sum, detail::beats_mul(detail::beats_sub(Sum(s.max), Sum(f.upper)), Sum(s.max_count)));
-					if (s.second_min == s.max) s.second_min = f.upper;
-					s.max = f.upper;
-				}
+				atl_assert((std::numeric_limits<Element>::lowest)() < s.min && s.max < (std::numeric_limits<Element>::max)());
+				s.sum = detail::beats_narrow<Sum>(sum);
 				return true;
 			}
 
 			/** @brief Assign on the modulo summary; never fails. */
 			template<integral Element, integral Sum>
 			constexpr bool operator()(assign<Element> const &f, mod_sum<Element, Sum> &s) const noexcept {
-				if (f.has_value && s.width != 0) static_cast<void>(s.sum = detail::beats_mul(Sum(f.value), Sum(s.width))), s.max = s.min = f.value;
+				if (f.has_value && s.width != 0) {
+					using A = detail::beats_sum_adjustment_t<Sum>;
+					s.sum = detail::beats_narrow<Sum>(detail::beats_mul(A(f.value), A(s.width)));
+					s.max = s.min = f.value;
+				}
 				return true;
 			}
 
@@ -494,7 +529,8 @@ namespace atl {
 			template<signed_integral Element, signed_integral Sum>
 			constexpr bool operator()(add<Element> const &f, sqrt_add_sum<Element, Sum> &s) const noexcept {
 				if (s.width == 0 || f.delta == 0) return true;
-				s.sum = detail::beats_add(s.sum, detail::beats_mul(Sum(f.delta), Sum(s.width)));
+				using A = detail::beats_sum_adjustment_t<Sum>;
+				s.sum = detail::beats_narrow<Sum>(detail::beats_add(A(s.sum), detail::beats_mul(A(f.delta), A(s.width))));
 				s.max = detail::beats_add(s.max, f.delta);
 				s.min = detail::beats_add(s.min, f.delta);
 				return true;
@@ -526,14 +562,15 @@ namespace atl {
 				s.second_max = (std::numeric_limits<Element>::lowest)();
 				s.second_min = (std::numeric_limits<Element>::max)();
 				s.max_count = s.min_count = s.width;
-				s.sum = detail::beats_mul(Sum(x), Sum(s.width));
+				using A = detail::beats_sum_adjustment_t<Sum>;
+				s.sum = detail::beats_narrow<Sum>(detail::beats_mul(A(x), A(s.width)));
 			}
 		};
 
 		/** @brief The tag composition of every library tag, `compose(f, g)` = "`g` first, then `f`" (the engine's default `Compose`). */
 		struct compose {
 			/**
-			 * @brief Clamp-add after clamp-add: the adds sum; `g`'s bounds, shifted by
+			 * @brief Clamp-add after clamp-add: adds sum in the tag's working type; `g`'s bounds, shifted by
 			 *        `f.add` (saturating at the sentinels), are clamped into `f`'s. A
 			 *        constant result drops its add, so assignments never accumulate
 			 *        one.
@@ -544,7 +581,7 @@ namespace atl {
 				clamp_add<Element> r;
 				r.lower = (std::min)((std::max)(lower, f.lower), f.upper);
 				r.upper = (std::min)((std::max)(upper, f.lower), f.upper);
-				r.add = r.lower == r.upper ? Element(0) : detail::beats_add(g.add, f.add);
+				r.add = r.lower == r.upper ? decltype(r.add){0} : detail::beats_add(g.add, f.add);
 				return r;
 			}
 
@@ -608,6 +645,12 @@ namespace atl {
 		inline constexpr bool is_beats_bit_mask<beats::bit_mask<Element>> = true;
 
 		template<typename Value>
+		inline constexpr bool is_beats_extremes = false;
+
+		template<signed_integral Element, signed_integral Sum>
+		inline constexpr bool is_beats_extremes<beats::extremes<Element, Sum>> = true;
+
+		template<typename Value>
 		inline constexpr bool is_beats_mod_sum = false;
 
 		template<integral Element, integral Sum>
@@ -618,6 +661,17 @@ namespace atl {
 
 		template<signed_integral Element, signed_integral Sum>
 		inline constexpr bool is_beats_sqrt_add_sum<beats::sqrt_add_sum<Element, Sum>> = true;
+
+		template<typename Value>
+		inline constexpr bool is_beats_bits_max = false;
+
+		template<unsigned_integral Element>
+		inline constexpr bool is_beats_bits_max<beats::bits_max<Element>> = true;
+
+		/** @brief Exactly the library summary types, independent of the structural summary concept. */
+		template<typename Value>
+		inline constexpr bool is_beats_summary = is_beats_extremes<Value> || is_beats_mod_sum<Value>
+											  || is_beats_sqrt_add_sum<Value> || is_beats_bits_max<Value>;
 	}
 
 	/**
@@ -683,6 +737,10 @@ namespace atl {
 	 * boundary paths, the canonical decomposition, and a recursive descent below
 	 * the canonical nodes whose mapping fails.
 	 *
+	 * Library algebras require intermediate arithmetic and accumulated tags to fit their working types; clamp-add widens only types narrower than 64 bits.
+	 *
+	 * If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+	 *
 	 * @tparam Value   The summary type.
 	 * @tparam Tag     The tag type.
 	 * @tparam Op      Summary fold: any `op(Value, Value)` convertible to `Value`.
@@ -732,7 +790,7 @@ namespace atl {
 		 *        rejected); anything for a user type. For assertions.
 		 */
 		[[nodiscard]] static constexpr bool is_leaf_summary(Value const &x) {
-			if constexpr (beats::summary<Value> && std::equality_comparable<Value> && requires { x.max; })
+			if constexpr (detail::is_beats_summary<Value>)
 				return x == Value::of(x.max);
 			else
 				return true;
@@ -754,11 +812,25 @@ namespace atl {
 			pending_tags_[k] = tag_identity_;
 		}
 
+		constexpr void remember_tag(std::size_t k, Tag const &f) {
+			if constexpr (std::equality_comparable<Tag>)
+				if (f == tag_identity_) return;
+			if constexpr (detail::is_beats_extremes<Value> && detail::is_beats_clamp_add<Tag>
+						  && std::same_as<Op, beats::merge> && std::same_as<Mapping, beats::mapping> && std::same_as<Compose, beats::compose>) {
+				// Once uniform, descendants only owe an assignment: do not accumulate unbounded adds.
+				if (nodes_[k].min == nodes_[k].max) {
+					pending_tags_[k] = Tag{0, nodes_[k].min, nodes_[k].max};
+					return;
+				}
+			}
+			pending_tags_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, pending_tags_[k]);
+		}
+
 		/** @brief Apply a pushed tag @p f to child node @p c, which must absorb it. */
 		constexpr void settle(std::size_t c, Tag const &f) {
 			bool const absorbed = std::invoke(std::as_const(mapping_), f, nodes_[c]);
 			atl_assert(absorbed);
-			if (c < size_) pending_tags_[c] = atl::detail::invoke_algebra<Tag>(compose_, f, pending_tags_[c]);
+			if (c < size_) remember_tag(c, f);
 		}
 
 		/** @brief Settle every pending tag above leaf node @p k. */
@@ -769,7 +841,7 @@ namespace atl {
 		/** @brief Apply @p f to the subtree of node @p k, descending wherever the mapping fails. */
 		constexpr void beat(std::size_t k, Tag const &f) {
 			if (std::invoke(std::as_const(mapping_), f, nodes_[k])) {
-				if (k < size_) pending_tags_[k] = atl::detail::invoke_algebra<Tag>(compose_, f, pending_tags_[k]);
+				if (k < size_) remember_tag(k, f);
 				return;
 			}
 			atl_assert(k < size_); // a single element never fails
@@ -785,7 +857,7 @@ namespace atl {
 			if (std::optional<Tag> const f = std::invoke(rule, std::as_const(nodes_[k]))) {
 				bool const absorbed = std::invoke(std::as_const(mapping_), *f, nodes_[k]);
 				atl_assert(absorbed);
-				if (k < size_) pending_tags_[k] = atl::detail::invoke_algebra<Tag>(compose_, *f, pending_tags_[k]);
+				if (k < size_) remember_tag(k, *f);
 				return;
 			}
 			atl_assert(k < size_); // the rule must accept a single element
@@ -1002,7 +1074,9 @@ namespace atl {
 
 		/**
 		 * @brief Fold of `[l, r)`, or the identity if empty. Settles boundary tags,
-		 * hence not const. @pre `l <= r <= size()` @complexity O(log n)
+		 * hence not const. Merges whole summaries, so every partial merge's sum must
+		 * fit `Sum` for library summaries; use `sum(l, r)` for an exact range sum.
+		 * @pre `l <= r <= size()` @complexity O(log n)
 		 */
 		[[nodiscard]] constexpr Value fold(std::size_t l, std::size_t r) {
 			atl_assert(l <= r && r <= n_);
@@ -1216,10 +1290,12 @@ namespace atl {
 			requires beats::summary<Value> && requires(Value const &v) { v.sum; }
 		{
 			atl_assert(l <= r && r <= n_);
-			atl::detail::member_type<&Value::sum> total{};
-			if (l == r) return total;
-			visit_canonical(l, r, [&](std::size_t k) { total = detail::beats_add(total, nodes_[k].sum); });
-			return total;
+			using Sum = atl::detail::member_type<&Value::sum>;
+			using A = detail::beats_sum_accumulator_t<Sum>;
+			A total{};
+			if (l == r) return Sum{};
+			visit_canonical(l, r, [&](std::size_t k) { total = detail::beats_add(total, A(nodes_[k].sum)); });
+			return detail::beats_narrow<Sum>(total);
 		}
 
 		/**
@@ -1248,7 +1324,6 @@ namespace atl {
 			return best;
 		}
 
-		/** @brief Number of elements. @complexity O(1) */
 		/** @brief Number of elements. @complexity O(1) */
 		constexpr std::size_t size() const noexcept { return n_; }
 
@@ -1557,6 +1632,8 @@ namespace atl {
 
 		/**
 		 * @brief The summary of `[l, r)`. Settles the boundary paths, hence not const.
+		 * Merges whole summaries, so every partial merge's sum must fit `Sum`;
+		 * use `sum(l, r)` for an exact range sum.
 		 * @pre `l <= r <= size()` @complexity O(log n)
 		 */
 		[[nodiscard]] constexpr node fold(std::size_t l, std::size_t r) {
@@ -1675,10 +1752,11 @@ namespace atl {
 		/** @brief The sum of `[l, r)` (0 if empty). @pre `l <= r <= size()` @complexity O(log n) */
 		[[nodiscard]] constexpr Sum sum(std::size_t l, std::size_t r) {
 			atl_assert(l <= r && r <= n_);
-			Sum total{};
-			if (l == r) return total;
-			visit_canonical(l, r, [&](std::size_t k) { total = detail::beats_add(total, nodes_[k].sum); });
-			return total;
+			using A = detail::beats_sum_accumulator_t<Sum>;
+			A total{};
+			if (l == r) return Sum{};
+			visit_canonical(l, r, [&](std::size_t k) { total = detail::beats_add(total, A(nodes_[k].sum)); });
+			return detail::beats_narrow<Sum>(total);
 		}
 
 		/** @brief The minimum of `[l, r)`. @pre `l < r <= size()` @complexity O(log n) */
@@ -1697,7 +1775,6 @@ namespace atl {
 			return best;
 		}
 
-		/** @brief Number of elements. @complexity O(1) */
 		/** @brief Number of elements. @complexity O(1) */
 		constexpr std::size_t size() const noexcept { return n_; }
 

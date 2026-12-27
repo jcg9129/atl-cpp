@@ -3,6 +3,7 @@
 #include <catch2/catch.hpp>
 #include <functional>
 #include <limits>
+#include <memory_resource>
 #include <random>
 #include <vector>
 
@@ -189,4 +190,20 @@ TEST_CASE("dynamic_segment_tree: suffix boundaries can equal size_t maximum", "[
 	REQUIRE(library.min_left(n - 1, [](int sum) { return sum == 0; }) == 0);
 	library.set(0, 2);
 	REQUIRE(library.min_left(n, [](int sum) { return sum <= 1; }) == 1);
+}
+
+TEST_CASE("dynamic_segment_tree: copy assignment preserves unequal identity allocators", "[dynamic_segment_tree][regression]") {
+	using V = std::pmr::vector<int>;
+	std::pmr::monotonic_buffer_resource pool;
+	auto const op = [](V const &a, V const &b) { return V{a[0] + b[0]}; };
+	atl::dynamic_segment_tree dst(1, V(1, 0, &pool), op);
+	atl::dynamic_segment_tree src(1, V{0}, op);
+	src.set(0, V{7});
+	dst = src;
+	REQUIRE(dst.at(0)[0] == 7);
+	REQUIRE(src.at(0)[0] == 7);
+	REQUIRE(dst.fold(0, 0)[0] == 0);
+	dst.set(0, V{9});
+	REQUIRE(dst.at(0)[0] == 9);
+	REQUIRE(src.at(0)[0] == 7);
 }
