@@ -58,8 +58,8 @@ a value convertible to that type. Fold methods require this tier. An
 `fold_type` is the mapped type or, for a set, `Key`. Map-tier `V` defaults to
 `Value` and must equal it. Lookup templates use `ordered_lookup_key`: a
 transparent comparator permits direct heterogeneous ordering; other arguments
-convert to `Key`. Mixed arithmetic types always convert. Bounds are ordered
-by `Compare`; an inverted or empty interval selects no keys. Sorted-range
+convert to `Key`. Mixed arithmetic types always convert to `Key`, so
+`contains(1.5)` on int keys looks up 1. Bounds are ordered by `Compare`; an inverted or empty interval selects no keys. Sorted-range
 constructors accept input ranges whose forwarded elements convert to keys or
 whose tuple components construct the key and mapped type. Owning rvalues move;
 views and borrowed/lvalue ranges copy; prvalues move. Update and visit
@@ -107,8 +107,10 @@ must fit the 32-bit slot space and `size_t`.
 `merge_union` additionally asserts a distinct source on the same pool.
 
 Documented only: comparator ordering laws; associativity and a two-sided fold
-identity; arithmetic results within the payload type's bounds. Callbacks must
-not mutate any tree sharing this pool while it is traversed or searched.
+identity; arithmetic results within the payload type's bounds. Update and traversal
+callbacks may read this map and siblings, but must not insert into or erase
+from this map or any handle sharing its pool during the operation.
+Sibling reservation is allowed; callback arguments are invalidated by pool relocation.
 Returned references and entries are invalidated by pool reallocation, erasure
 of their node, or destruction/assignment of the owning tree. A sibling's
 allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations.
@@ -138,7 +140,7 @@ Clear or assignment from a valid active source restores ordinary use.
 | `update`: assigning, rotating or pulling | basic without a fold for an existing value assignment; otherwise restricted |
 | either `erase` | restricted on payload or algebra failure and on comparator failure during range erasure. Removed nodes are recycled after a successful join |
 | `split` | restricted on comparator, payload or algebra failure; failure retains all nodes in the original handle |
-| `merge_union` | restricted for the destination on comparator, payload or algebra failure; source is emptied even on failure, with surviving nodes owned by the destination; duplicate keys may already have been discarded |
+| `merge_union` | destination permits only clear, assignment or destruction after allocation, comparator, payload or algebra failure; source is emptied even on failure, with surviving nodes owned by the destination; duplicate keys may already have been discarded |
 | `clear` | nonthrowing; optional reset failures cannot prevent recycling |
 | moves, destruction, `size`, `empty`, `sibling` | nonthrowing |
 

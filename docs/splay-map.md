@@ -99,8 +99,10 @@ operations, and fewer than 2^32 pool slots when adding a node. Reserve growth
 must fit the 32-bit slot space and `size_t`.
 
 Documented only: comparator ordering laws; associativity and a two-sided fold
-identity; arithmetic results within the payload type's bounds. Callbacks must
-not mutate any tree sharing this pool while it is traversed or searched.
+identity; arithmetic results within the payload type's bounds. Update and traversal
+callbacks may read this map and siblings, but must not insert into or erase
+from this map or any handle sharing its pool during the operation.
+Traversal callbacks may only make const reads of this map (no splaying lookups).
 Returned references and entries are invalidated by pool reallocation, erasure
 of their node, or destruction/assignment of the owning tree. A sibling's
 allocation can invalidate a reference too. Allocation and callable exceptions propagate from non-noexcept operations.

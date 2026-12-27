@@ -37,7 +37,13 @@ namespace atl {
 	 * Lookups accept any key-like argument; when `Compare::is_transparent` is
 	 * present (the default `std::ranges::less` has it) an argument the
 	 * comparator orders against `Key` directly is compared without building a
-	 * `Key` (a `std::string_view` against `std::string` keys).
+	 * `Key` (a `std::string_view` against `std::string` keys), except mixed
+	 * arithmetic arguments such as `contains(1.5)` on int keys convert to `Key`.
+	 *
+	 * Update and traversal callbacks may read this map and siblings and reserve
+	 * sibling storage, but must not insert into or erase from this map or any
+	 * handle sharing its pool;
+	 * callback arguments follow the usual pool-reallocation invalidation rule.
 	 *
 	 * `treap_set<Key>` is the mapped-value-free alias.
 	 *
@@ -584,7 +590,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			return upsert<false>(key, [&](V &stored, bool) { stored = std::move(value); }).second;
+			return upsert<false>(key, [&](uint32 id, bool) { pool_->nodes[id].value = std::move(value); }).second;
 		}
 
 		/**
@@ -596,7 +602,7 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value>)
 		bool insert_or_assign(Key key, std::type_identity_t<V> value) {
 			atl_assert(pool_ != nullptr);
-			return upsert<true>(key, [&](V &stored, bool) { stored = std::move(value); }).second;
+			return upsert<true>(key, [&](uint32 id, bool) { pool_->nodes[id].value = std::move(value); }).second;
 		}
 
 		/**
@@ -611,12 +617,13 @@ namespace atl {
 			requires(has_value && std::same_as<V, Value> && update_function<Update, V>)
 		V const &update(Key key, Update &&f) {
 			atl_assert(pool_ != nullptr);
-			auto const result = upsert<true>(key, [&](V &stored, bool inserted) {
+			// The callback may relocate the pool; assignment resolves its destination afterwards.
+			auto const result = upsert<true>(key, [&](uint32 id, bool inserted) {
 				if (inserted) {
 					V const fresh{};
-					stored = atl::detail::invoke_converted<V>(f, std::as_const(fresh));
+					pool_->nodes[id].value = atl::detail::invoke_converted<V>(f, fresh);
 				} else {
-					stored = atl::detail::invoke_converted<V>(f, std::as_const(stored));
+					pool_->nodes[id].value = atl::detail::invoke_converted<V>(f, std::as_const(pool_->nodes[id].value));
 				}
 			});
 			return pool_->nodes[result.first].value;
@@ -872,6 +879,8 @@ namespace atl {
 		 * the smaller map element by element when the key ranges interleave
 		 * little. @complexity expected O(m log(1 + n/m)) with independent unbiased priorities;
 		 * after duplicate unions, depth is expected O(log N + N / 2^32) in all elements merged in.
+		 * @note After allocation or callable failure, the destination permits only clear,
+		 * assignment or destruction; the source is empty and bystanders are unchanged.
 		 * @note Not constexpr (uses a shared_ptr node pool).
 		 */
 		void merge_union(treap_map &&other) {
@@ -891,28 +900,26 @@ namespace atl {
 			requires(has_value ? std::invocable<Visit &, Key const &, slot<Value> const &> : std::invocable<Visit &, Key const &>)
 		void visit_subtree(uint32 t, Visit &visit) const {
 			if (t == 0) return;
-			node const &nd = pool_->nodes[t];
-			visit_subtree(nd.left, visit);
+			visit_subtree(pool_->nodes[t].left, visit);
 			if constexpr (has_value)
-				std::invoke(visit, nd.key, nd.value);
+				std::invoke(visit, std::as_const(pool_->nodes[t].key), std::as_const(pool_->nodes[t].value));
 			else
-				std::invoke(visit, nd.key);
-			visit_subtree(nd.right, visit);
+				std::invoke(visit, std::as_const(pool_->nodes[t].key));
+			visit_subtree(pool_->nodes[t].right, visit);
 		}
 
 		template<detail::ordered_lookup_key<Key, Compare> Lo, detail::ordered_lookup_key<Key, Compare> Hi, typename Visit>
 			requires(has_value ? std::invocable<Visit &, Key const &, slot<Value> const &> : std::invocable<Visit &, Key const &>)
 		void visit_range(uint32 t, Lo const &lo, Hi const &hi, Visit &visit) const {
 			if (t == 0) return;
-			node const &nd = pool_->nodes[t];
-			if (pool_->compare_keys(nd.key, lo)) return visit_range(nd.right, lo, hi, visit);
-			if (!pool_->compare_keys(nd.key, hi)) return visit_range(nd.left, lo, hi, visit);
-			visit_range(nd.left, lo, hi, visit);
+			if (pool_->compare_keys(pool_->nodes[t].key, lo)) return visit_range(pool_->nodes[t].right, lo, hi, visit);
+			if (!pool_->compare_keys(pool_->nodes[t].key, hi)) return visit_range(pool_->nodes[t].left, lo, hi, visit);
+			visit_range(pool_->nodes[t].left, lo, hi, visit);
 			if constexpr (has_value)
-				std::invoke(visit, nd.key, nd.value);
+				std::invoke(visit, std::as_const(pool_->nodes[t].key), std::as_const(pool_->nodes[t].value));
 			else
-				std::invoke(visit, nd.key);
-			visit_range(nd.right, lo, hi, visit);
+				std::invoke(visit, std::as_const(pool_->nodes[t].key));
+			visit_range(pool_->nodes[t].right, lo, hi, visit);
 		}
 
 		/**
@@ -986,7 +993,7 @@ namespace atl {
 			search_path path;
 			if (uint32 const hit = path.trace(p, root_, key); hit != 0) {
 				if constexpr (Assign) {
-					write(p.nodes[hit].value, false);
+					write(hit, false);
 					if constexpr (has_op) {
 						p.pull_aggregate(p.nodes[hit]);
 						path.pull_path(p);
@@ -995,16 +1002,16 @@ namespace atl {
 				return {hit, false};
 			}
 			uint32 const x = p.make(std::move(key));
-			node &fresh = p.nodes[x];
 			if constexpr (has_value) {
 				try {
-					write(fresh.value, true);
-					if constexpr (has_op) p.pull_aggregate(fresh);
+					write(x, true);
+					if constexpr (has_op) p.pull_aggregate(p.nodes[x]);
 				} catch (...) {
 					p.free_node(x);
 					throw;
 				}
 			}
+			node &fresh = p.nodes[x];
 			path.link(p, root_) = x;
 			for (std::size_t i = 0; i < path.depth; ++i) ++p.nodes[path[i].id].size;
 			while (path.depth != 0) {

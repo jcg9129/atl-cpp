@@ -923,7 +923,7 @@ namespace atl {
 			/**
 			 * @brief Replace the value at @p key by `f(value)` (map tier), inserting
 			 *        `f(Value{})` when @p key is absent — `m[k] += d` in one
-			 *        descent. Returns the new value.
+			 *        descent (a second one if @p f reads this map). Returns the new value.
 			 * @param key Key to update, or insert when absent.
 			 * @param f Invoked exactly once.
 			 * @complexity amortized O(log n)
@@ -933,12 +933,16 @@ namespace atl {
 			V const &update(Key key, Update &&f) {
 				atl_assert(pool_ != nullptr);
 				if (uint32 const hit = splay_exact(key); hit != 0) {
-					pool_->value(hit) = atl::detail::invoke_converted<V>(f, std::as_const(pool_->value(hit)));
+					decltype(auto) value = atl::detail::invoke_converted<V>(f, std::as_const(pool_->value(hit)));
+					if (root_ != hit) splay_exact(key);
+					pool_->value(hit) = std::forward<decltype(value)>(value);
 					if constexpr (has_op) pool_->pull(hit);
 					return pool_->value(hit);
 				}
+				uint32 const searched_root = root_;
 				Value const fresh{};
 				Value value = std::invoke(f, fresh);
+				if (root_ != searched_root) splay_exact(key);
 				link_root(pool_->make(std::move(key), std::move(value)));
 				return pool_->value(root_);
 			}
@@ -1134,7 +1138,7 @@ namespace atl {
 
 			/**
 			 * @brief In-order visit: `visit(key)` (set) or `visit(key, value)` (map); const,
-			 * stackless. @p visit must not touch this map. @complexity O(n)
+			 * stackless. @p visit may make const reads of this map, but must not splay it. @complexity O(n)
 			 * @note Not constexpr (uses a shared_ptr node pool).
 			 */
 			template<typename Visit>
@@ -1148,7 +1152,7 @@ namespace atl {
 			/**
 			 * @brief In-order visit of the keys in `[lo, hi)` only: `visit(key)` (set)
 			 *        or `visit(key, value)` (map), after two splays; subtrees outside
-			 *        the range are never entered. @p visit must not touch this map.
+			 *        the range are never entered. @p visit may make const reads, but must not splay this map.
 			 * @complexity amortized O(log n + visited)
 			 * @note Not constexpr (uses a shared_ptr node pool).
 			 */
@@ -1202,6 +1206,10 @@ namespace atl {
 	 * present (the default `std::ranges::less` has it) an argument the
 	 * comparator orders against `Key` directly is compared without building a
 	 * `Key`, except a mixed pair of arithmetic types, which converts to `Key`.
+	 *
+	 * Update and traversal callbacks may read this map and siblings, but must not insert into or erase
+	 * from this map or any handle sharing its pool; traversal callbacks may only
+	 * make const reads of this map (no splaying lookups).
 	 *
 	 * `splay_set<Key>` is the mapped-value-free alias.
 	 *
