@@ -32,6 +32,16 @@ Deduction from `(range, op)` uses range_value_t as T. Row zero moves from
 owning rvalue ranges and prvalues and copies from lvalues and views,
 including rvalue views referring to caller storage.
 
+## Copy assignment and allocation failure
+
+Copy assignment stages a complete copy before transferring it into the destination.
+Its configuration types must be copy constructible and copy assignable. Failure
+while constructing that copy (including allocation for values or configuration)
+leaves both objects unchanged. Committing the copy has the same exception behavior
+as move assignment: the strong guarantee holds when the selected configuration
+assignments cannot throw. Recovery from exceptions in throwing configuration
+assignments is unspecified. Self-copy leaves the object unchanged.
+
 ## Complexity
 
 Both build in O(n log n) time and space and fold in O(1), counting

@@ -82,8 +82,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr direct_rmq(direct_rmq const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr direct_rmq &operator=(direct_rmq const &) = default;
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr direct_rmq &operator=(direct_rmq const &other)
+			requires(std::is_copy_constructible_v<Compare> && std::is_copy_assignable_v<Compare>)
+		{
+			if (this != std::addressof(other)) {
+				direct_rmq copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr direct_rmq(direct_rmq &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&direct_rmq::comp_>>)

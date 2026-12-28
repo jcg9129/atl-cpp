@@ -230,8 +230,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr binary_indexed_tree(binary_indexed_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr binary_indexed_tree &operator=(binary_indexed_tree const &) = default;
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr binary_indexed_tree &operator=(binary_indexed_tree const &other)
+			requires(std::is_copy_constructible_v<Op> && std::is_copy_assignable_v<Op>)
+		{
+			if (this != std::addressof(other)) {
+				binary_indexed_tree copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr binary_indexed_tree(binary_indexed_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&binary_indexed_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&binary_indexed_tree::identity_>>)

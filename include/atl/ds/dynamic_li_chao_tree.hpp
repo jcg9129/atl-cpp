@@ -76,8 +76,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr dynamic_li_chao_tree(dynamic_li_chao_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr dynamic_li_chao_tree &operator=(dynamic_li_chao_tree const &) = default;
+		/** @brief Copy into a temporary, then commit; failed allocation leaves this object unchanged when configuration assignment cannot throw. */
+		constexpr dynamic_li_chao_tree &operator=(dynamic_li_chao_tree const &other)
+			requires(std::is_copy_constructible_v<Compare> && atl::detail::keep_constructible<Compare> && atl::detail::keep_assignable<Compare> && atl::detail::keep_assignable<Coordinate>)
+		{
+			if (this != std::addressof(other)) {
+				dynamic_li_chao_tree copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr dynamic_li_chao_tree(dynamic_li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::first_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_li_chao_tree::last_>>)
@@ -248,6 +256,27 @@ namespace atl {
 			held_kind kind = held_kind::none;
 		};
 
+		/**
+		 * @brief Reserve the at most two nodes a line descent or clipped-leaf
+		 * expansion creates, before any existing function or bound changes.
+		 */
+		constexpr void reserve_descent() {
+			if (nodes_.capacity() - nodes_.size() < 2) [[unlikely]]
+				grow_for_descent();
+		}
+
+		/** @brief Out-of-line growth for reserve_descent; geometric, so insertion stays amortized O(1) in the pool. */
+		ATL_COLD_NOINLINE constexpr void grow_for_descent() {
+			auto const vector_limit = nodes_.max_size();
+			auto const id_limit = std::size_t((std::numeric_limits<uint32>::max)());
+			auto const limit = vector_limit < id_limit ? vector_limit : id_limit;
+			auto const room = limit - nodes_.size();
+			auto const needed = nodes_.size() + (room < 2 ? room : 2);
+			if (needed <= nodes_.capacity()) return;
+			auto const grown = nodes_.capacity() <= limit / 2 ? nodes_.capacity() * 2 : limit;
+			nodes_.reserve(grown < needed ? needed : grown);
+		}
+
 		/** @brief The bound of the clipped leaf `leaf`. */
 		[[nodiscard]] static constexpr Coordinate bound_of(node_type const &leaf) {
 			if constexpr (is_bound_packed)
@@ -306,6 +335,7 @@ namespace atl {
 		 *        one, clipped where it does not), leaving `node` empty.
 		 */
 		constexpr void push_clip(uint32 node, Coordinate const &first, Coordinate const &last) {
+			reserve_descent();
 			node_type &here = nodes_[node];
 			held_kind const kind = here.kind;
 			Coordinate const bound = bound_of(here);
@@ -337,6 +367,9 @@ namespace atl {
 		 *        can still win.
 		 */
 		constexpr void descend(uint32 node, Coordinate first, Coordinate last, Function added) {
+			// exchanges below displace incumbents down the path; the at most two nodes the descent
+			// creates are reserved before the first one
+			reserve_descent();
 			while (true) {
 				if (nodes_[node].kind != held_kind::whole) {
 					if (nodes_[node].kind != held_kind::none) push_clip(node, first, last);

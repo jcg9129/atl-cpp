@@ -86,6 +86,16 @@ to interpret that array as a shape.
 Class-template-argument deduction guides are also provided, so
 `atl::binary_indexed_tree(std::vector<std::vector<int>>{…})` deduces `<int, 2>`.
 
+## Copy assignment and allocation failure
+
+Copy assignment stages a complete copy before transferring it into the destination.
+Its configuration types must be copy constructible and copy assignable. Failure
+while constructing that copy (including allocation for values or configuration)
+leaves both objects unchanged. Committing the copy has the same exception behavior
+as move assignment: the strong guarantee holds when the selected configuration
+assignments cannot throw. Recovery from exceptions in throwing configuration
+assignments is unspecified. Self-copy leaves the object unchanged.
+
 ## Complexity
 
 Shape/flat construction takes O(Dim * (1 + total)) time and O(Dim + total)
