@@ -139,8 +139,16 @@ namespace atl {
 		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_weighted_dsu(rollback_weighted_dsu const &) = default;
 
-		/** @brief Copy the container state; spare history capacity need not be preserved. */
-		constexpr rollback_weighted_dsu &operator=(rollback_weighted_dsu const &) = default;
+		/** @brief Stage a complete copy before transfer; spare history capacity need not be preserved. */
+		constexpr rollback_weighted_dsu &operator=(rollback_weighted_dsu const &other)
+			requires(std::is_copy_constructible_v<Op> && std::is_copy_assignable_v<Op> && std::is_copy_constructible_v<Inverse> && std::is_copy_assignable_v<Inverse>)
+		{
+			if (this != &other) {
+				rollback_weighted_dsu copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr rollback_weighted_dsu(rollback_weighted_dsu &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&rollback_weighted_dsu::inverse_>>)

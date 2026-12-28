@@ -136,8 +136,25 @@ must respect the common range contract for portable additive results.
 Rollback tokens belong to the same object's still-live history prefix. They cannot
 recover a branch already undone and replaced by new merges. Undo restores parents,
 sizes, component count and the detached child's identity weight. Rejected constraints
-are never remembered as an inconsistency flag. Allocation and user-operation failures
-propagate; transactional recovery after throwing group operations is not promised.
+are never remembered as an inconsistency flag.
+
+Moves and self-move assignment leave an empty source (`elements()` and `count()`
+are zero, as is rollback `time()`). When the DSU is assignable (its policies may not be,
+for example capturing lambdas), the source can be assigned a new state; this does not
+require the moved-from policies to retain their configuration.
+
+Allocation and user-operation failures propagate. Copy assignment requires
+copy-constructible and copy-assignable policies and stages a complete copy before
+transferring it: failure while constructing that copy of storage, history,
+identity or policies leaves the destination unchanged. When the selected identity/policy
+assignments cannot throw (including scalar or permutation potentials with standard
+operations or vector-owning policies with ordinary nonthrowing moves), this gives
+unchanged-on-allocation-failure assignment. Copy construction
+leaves the original DSU unchanged. With nonallocating, nonthrowing potential operations
+and assignments, failure to grow a rollback union's history leaves the represented
+constraints and `time()` unchanged. Storage capacity need not be restored.
+Transactional recovery after throwing user-supplied group operations, value
+assignments or policy transfers is not promised.
 
 ## Measured performance
 

@@ -98,8 +98,20 @@ an old token cannot recover the abandoned branch. With a partially persistent
 backing, only the newest version may be updated; the supplied array asserts this
 when an actual backing update occurs. Shared persistent pools need external
 synchronization for concurrent updates. A persistent object consumed by an `&&`
-overload is valid, empty and reusable. Allocation failures propagate; rollback restoration
-on exceptional exit is not promised.
+overload is valid, empty and reusable, including when that call throws. Moves and
+self-move assignment of the supplied DSUs leave the source empty (`elements()` and
+`count()` are zero, as is rollback `time()`); the source can be assigned a new state.
+
+Allocation failures propagate. Construction and copy construction leave their
+sources unchanged. Copy assignment of `dsu` and `rollback_dsu` leaves the destination
+unchanged on allocation failure, including its rollback history. A rollback union
+that cannot grow its history leaves both the partition and `time()` unchanged.
+With the supplied fully persistent arrays, a failed lvalue `unite` leaves the source
+and every retained version unchanged; a failed rvalue `unite` consumes its source
+and leaves it empty while retained versions remain unchanged. Internal pool
+capacity or unreachable appended nodes may change. These guarantees concern the
+represented partition, not storage capacity. Custom persistent backings must
+provide their own exception guarantees.
 
 ## Measured performance
 
