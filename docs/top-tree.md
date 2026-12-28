@@ -267,6 +267,15 @@ before attaching children. Earlier singleton updates affect only that vertex.
 Path `apply`, both `subtree_apply` overloads, and `component_apply` take one tag
 snapshot by value before exposing or modifying the affected tree.
 
+Copy assignment builds a complete copy before replacing the destination.
+If constructing that copy throws (including a policy copy), both source and
+destination remain unchanged. Other mutation failures, including a throwing
+configuration move during replacement, provide no rollback guarantee; the
+object remains destructible and assignable when its configuration is assignable.
+Successful moves leave the source empty; policies whose copy operation is
+unavailable or potentially throwing may need reassignment before reuse, as in the
+[container conventions](conventions.md).
+
 ## Preconditions
 
 Parent-array integers are checked in their original width before conversion:

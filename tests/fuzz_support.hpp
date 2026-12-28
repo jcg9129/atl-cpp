@@ -33,9 +33,9 @@ namespace atl_test::fuzz {
 
 	/** @brief Run a replayable sequence, attaching seed and step to every assertion. Not constexpr (Catch/environment). */
 	template<std::invocable<std::mt19937_64 &, std::uint64_t> Step>
-	void sequence(Step &&step) {
+	void sequence(Step &&step, std::uint64_t default_iterations = 1200) {
 		auto const seed = setting("ATL_FUZZ_SEED", 0x41544c);
-		auto const iterations = setting("ATL_FUZZ_ITERS", 1200);
+		auto const iterations = setting("ATL_FUZZ_ITERS", default_iterations);
 		std::mt19937_64 random(seed);
 		for (std::uint64_t index = 0; index < iterations; ++index) {
 			INFO("ATL_FUZZ_SEED=" << seed << " ATL_FUZZ_ITERS=" << iterations << " step=" << index);

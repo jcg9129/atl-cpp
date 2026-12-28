@@ -619,8 +619,16 @@ namespace atl {
 			/** @brief Copy the container state. */
 			constexpr top_tree_impl(top_tree_impl const &) = default;
 
-			/** @brief Copy the container state. */
-			constexpr top_tree_impl &operator=(top_tree_impl const &) = default;
+			/** @brief Stage a complete copy before replacing storage and configuration. */
+			constexpr top_tree_impl &operator=(top_tree_impl const &other)
+				requires(std::is_copy_constructible_v<pool_type> && std::is_copy_assignable_v<pool_type>)
+			{
+				if (this != &other) {
+					top_tree_impl copy(other);
+					*this = std::move(copy);
+				}
+				return *this;
+			}
 
 			/** @brief Transfer storage, leaving the source valid and empty. */
 			constexpr top_tree_impl(top_tree_impl &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&top_tree_impl::pool_>>)
