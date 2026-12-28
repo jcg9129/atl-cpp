@@ -2040,3 +2040,45 @@ namespace dsu_constexpr_checks {
 	static_assert(transfers_and_branching<atl::weighted_dsu<>>());
 	static_assert(transfers_and_branching<atl::rollback_weighted_dsu<>>());
 }
+
+namespace dynamic_tree_transfer_checks {
+	constexpr bool tours() {
+		atl::euler_tour_tree<int, std::plus<>> source(std::vector{1, 2, 3}, 0);
+		source.assign_parents(std::vector<int>{-1, 0, 1});
+		auto copy = source;
+		atl::euler_tour_tree<int, std::plus<>> assigned(1, 0);
+		assigned = copy;
+		auto *alias = &assigned;
+		assigned = *alias;
+		assigned.set(1, 7);
+		if (source.component_fold(0) != 6 || copy.at(1) != 2) return false;
+		auto moved = std::move(assigned);
+		if (!assigned.empty()) return false;
+		assigned = std::move(moved);
+		if (!moved.empty()) return false;
+		assigned.cut(1, 0);
+		assigned.link(0, 2);
+		return assigned.component_fold(0) == 11 && assigned.subtree_fold(1, 2) == 7;
+	}
+
+	constexpr bool clusters() {
+		atl::sum_top_tree<int> source(std::vector{1, 2, 3});
+		source.assign_parents(std::vector<int>{-1, 0, 1});
+		source.component_apply(0, {2});
+		auto copy = source;
+		atl::sum_top_tree<int> assigned(1);
+		assigned = copy;
+		auto *alias = &assigned;
+		assigned = *alias;
+		assigned.make_root(2);
+		assigned.subtree_add(1, 5);
+		if (source.component_sum(0) != 12 || copy.root(0) != 0) return false;
+		auto moved = std::move(assigned);
+		if (!assigned.empty()) return false;
+		assigned = std::move(moved);
+		return moved.empty() && assigned.root(0) == 2 && assigned.path_sum(0, 2) == 22;
+	}
+
+	static_assert(tours());
+	static_assert(clusters());
+}

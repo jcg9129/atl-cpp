@@ -88,8 +88,20 @@ Parent-array overloads require `std::ranges::forward_range<Parents const> &&
 graph::vertex_range<Parents const>`; weighted overloads retain their input-range
 and element-construction requirements for `Weights`.
 
+`update` callbacks may query the same forest. Queries preserve the topology;
+the callback must not mutate values or edges.
+
 `component_apply` and `subtree_apply` take one tag snapshot by value before
 restructuring or modifying the affected tree.
+
+Copy assignment builds a complete copy before replacing the destination.
+If constructing that copy throws (including a policy copy), both source and
+destination remain unchanged. Other mutation failures, including a throwing
+configuration move during replacement, provide no rollback guarantee; the
+object remains destructible and assignable when its configuration is assignable.
+Successful moves leave the source empty; policies whose copy operation is
+unavailable or potentially throwing may need reassignment before reuse, as in the
+[container conventions](conventions.md).
 
 ## Preconditions
 

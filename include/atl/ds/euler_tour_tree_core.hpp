@@ -282,8 +282,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr euler_tour_tree(euler_tour_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr euler_tour_tree &operator=(euler_tour_tree const &) = default;
+		/** @brief Stage a complete copy before replacing storage and configuration. */
+		constexpr euler_tour_tree &operator=(euler_tour_tree const &other)
+			requires(std::is_copy_constructible_v<store_type> && std::is_copy_assignable_v<store_type>)
+		{
+			if (this != &other) {
+				euler_tour_tree copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr euler_tour_tree(euler_tour_tree &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&euler_tour_tree::s_>>)
