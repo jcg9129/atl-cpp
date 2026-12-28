@@ -150,8 +150,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr weighted_dsu(weighted_dsu const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr weighted_dsu &operator=(weighted_dsu const &) = default;
+		/** @brief Stage a complete copy before transfer. */
+		constexpr weighted_dsu &operator=(weighted_dsu const &other)
+			requires(std::is_copy_constructible_v<Op> && std::is_copy_assignable_v<Op> && std::is_copy_constructible_v<Inverse> && std::is_copy_assignable_v<Inverse>)
+		{
+			if (this != &other) {
+				weighted_dsu copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr weighted_dsu(weighted_dsu &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&weighted_dsu::identity_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&weighted_dsu::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&weighted_dsu::inverse_>>)

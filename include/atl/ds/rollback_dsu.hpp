@@ -58,8 +58,14 @@ namespace atl {
 		/** @brief Copy the container state; spare history capacity need not be preserved. */
 		constexpr rollback_dsu(rollback_dsu const &) = default;
 
-		/** @brief Copy the container state; spare history capacity need not be preserved. */
-		constexpr rollback_dsu &operator=(rollback_dsu const &) = default;
+		/** @brief Stage a complete copy before transfer; spare history capacity need not be preserved. */
+		constexpr rollback_dsu &operator=(rollback_dsu const &other) {
+			if (this != &other) {
+				rollback_dsu copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr rollback_dsu(rollback_dsu &&other) noexcept

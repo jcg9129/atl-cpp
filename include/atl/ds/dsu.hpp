@@ -31,8 +31,14 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr dsu(dsu const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr dsu &operator=(dsu const &) = default;
+		/** @brief Stage a complete copy before transfer, so allocation failure leaves `*this` unchanged. */
+		constexpr dsu &operator=(dsu const &other) {
+			if (this != &other) {
+				dsu copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr dsu(dsu &&other) noexcept

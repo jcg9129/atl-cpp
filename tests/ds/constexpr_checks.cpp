@@ -1984,3 +1984,41 @@ TEST_CASE("Public heaps constant-evaluate", "[ds][constexpr][heap]") {
 // object lifetimes. Check noexcept contracts here; there is no constexpr tier.
 static_assert(noexcept(std::declval<atl::btree_map<int, int> &>().clear()));
 static_assert(std::is_nothrow_destructible_v<atl::btree_set<int>>);
+
+namespace dsu_constexpr_checks {
+	template<typename S>
+	constexpr bool transfers_and_branching() {
+		S values(4);
+		auto unite = [](S &s, std::size_t a, std::size_t b) {
+			if constexpr (requires { s.difference(a, b); })
+				return s.unite(a, b, 3) == atl::unite_outcome::merged;
+			else
+				return s.unite(a, b);
+		};
+		if (!unite(values, 0, 3)) return false;
+		S copy(values);
+		S assigned(1);
+		assigned = copy;
+		auto const &alias = assigned;
+		assigned = alias;
+		auto moved = std::move(assigned);
+		if (assigned.elements() != 0 || assigned.count() != 0) return false;
+		assigned = std::move(moved);
+		if (moved.elements() != 0 || moved.count() != 0 || !assigned.same(0, 3)) return false;
+		if constexpr (requires { assigned.undo(); }) {
+			assigned.rollback(assigned.time());
+			assigned.undo();
+			if (assigned.time() != 0 || assigned.same(0, 3) || !unite(assigned, 3, 1)) return false;
+			if constexpr (requires { assigned.difference(0, 1); })
+				if (assigned.difference(3, 1) != 3 || assigned.difference(0, 1)) return false;
+			assigned.rollback(0);
+			if (assigned.count() != 4) return false;
+		}
+		return values.count() == 3 && copy.size(3) == 2 && copy.find(0) == copy.find(3);
+	}
+
+	static_assert(transfers_and_branching<atl::dsu>());
+	static_assert(transfers_and_branching<atl::rollback_dsu>());
+	static_assert(transfers_and_branching<atl::weighted_dsu<>>());
+	static_assert(transfers_and_branching<atl::rollback_weighted_dsu<>>());
+}
