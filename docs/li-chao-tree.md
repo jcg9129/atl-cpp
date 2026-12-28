@@ -134,6 +134,26 @@ only while descending a non-singleton interval. Dense array-domain width
 is checked with unsigned distance before narrowing. reserve requires
 `nodes < SIZE_MAX`; allocation failure propagates from vector.
 
+## Copies, moves and allocation failures
+
+Copies are deep. Copy assignment builds a temporary first: failure while copying
+coordinates, functions, nodes or the comparator leaves the destination unchanged.
+The subsequent commit has that guarantee when assignment of the coordinate and
+comparator configuration cannot throw. Moves, including self-move assignment,
+leave an empty domain; it can receive insertions (no-ops) or be assigned a new
+tree. Configuration follows the [move conventions](conventions.md).
+
+For nonthrowing function copies/moves, evaluations and comparisons, a failed
+node-pool allocation in dynamic insertion leaves the original domain and all
+previously inserted coverage intact. A failed whole-line insertion adds nothing;
+a failed segment insertion may retain part of the new segment. The tree remains
+queryable and accepts further insertions. Node count may include nodes created
+before the failure. Each line descent and clipped-leaf expansion reserves its
+at most two new nodes before changing existing functions; pool growth remains
+geometric. `reserve` failure leaves the domain, envelope and node count unchanged.
+Exceptions from user function or comparator operations have no specified rollback
+guarantee.
+
 ## Measured performance
 
 `benchmarks/ds/li_chao_tree.cpp` replays the same insertion/query streams

@@ -48,8 +48,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr sparse_table(sparse_table const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr sparse_table &operator=(sparse_table const &) = default;
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr sparse_table &operator=(sparse_table const &other)
+			requires(std::is_copy_constructible_v<Op> && std::is_copy_assignable_v<Op>)
+		{
+			if (this != std::addressof(other)) {
+				sparse_table copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr sparse_table(sparse_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&sparse_table::op_>>)
@@ -144,8 +152,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr disjoint_sparse_table(disjoint_sparse_table const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr disjoint_sparse_table &operator=(disjoint_sparse_table const &) = default;
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr disjoint_sparse_table &operator=(disjoint_sparse_table const &other)
+			requires(std::is_copy_constructible_v<Op> && std::is_copy_assignable_v<Op>)
+		{
+			if (this != std::addressof(other)) {
+				disjoint_sparse_table copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr disjoint_sparse_table(disjoint_sparse_table &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&disjoint_sparse_table::op_>>)

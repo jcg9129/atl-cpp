@@ -43,6 +43,16 @@ and `std::convertible_to<std::ranges::range_reference_t<R const>, Value>`.
 The persistent storage is O(n) values; range construction uses an O(n)
 temporary difference array. Operation costs count constant-time group calls.
 
+## Copy assignment and allocation failure
+
+Copy assignment stages a complete copy before transferring it into the destination.
+Its configuration types must be copy constructible and copy assignable. Failure
+while constructing that copy (including allocation for values or configuration)
+leaves both objects unchanged. Committing the copy has the same exception behavior
+as move assignment: the strong guarantee holds when the selected configuration
+assignments cannot throw. Recovery from exceptions in throwing configuration
+assignments is unspecified. Self-copy leaves the object unchanged.
+
 ## Preconditions
 
 Asserted with `atl_assert` when `ATL_ASSERT` is enabled:

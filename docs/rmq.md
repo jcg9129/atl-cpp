@@ -49,6 +49,17 @@ Ranges are half-open. Under `-DATL_ASSERT`, both queries assert `l < r` and
 `r <= size()` (so `[l, r)` is non-empty and in bounds). A deduction guide lets
 `atl::direct_rmq(a)` deduce `T` and `Compare` from the range.
 
+## Copy assignment and allocation failure
+
+Copy assignment stages a complete copy of the view, directories and comparator
+before transferring it into the destination; the borrowed array is not copied.
+Its configuration types must be copy constructible and copy assignable. Failure
+while constructing that copy (including allocation for directories or comparator state)
+leaves both objects unchanged. Committing the copy has the same exception behavior
+as move assignment: the strong guarantee holds when the selected configuration
+assignments cannot throw. Recovery from exceptions in throwing configuration
+assignments is unspecified. Self-copy leaves the object unchanged.
+
 ## Complexity
 
 Writing m = ceil(n/64), construction takes O(n + m log m) operations and

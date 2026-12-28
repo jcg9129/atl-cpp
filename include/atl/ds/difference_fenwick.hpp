@@ -115,8 +115,17 @@ namespace atl {
 	public:
 		/** @brief Copy the container state. */
 		constexpr difference_fenwick(difference_fenwick const &) = default;
-		/** @brief Copy the container state. */
-		constexpr difference_fenwick &operator=(difference_fenwick const &) = default;
+
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr difference_fenwick &operator=(difference_fenwick const &other)
+			requires(std::is_copy_assignable_v<Op> && std::is_copy_constructible_v<Inverse> && std::is_copy_assignable_v<Inverse> && atl::detail::keep_assignable<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_move_assignable_v<atl::detail::member_type<&difference_fenwick::diff_>>)
+		{
+			if (this != std::addressof(other)) {
+				difference_fenwick copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage and keep nothrow-copyable configuration in the source. */
 		constexpr difference_fenwick(difference_fenwick &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&difference_fenwick::inverse_>> && std::is_nothrow_move_constructible_v<atl::detail::member_type<&difference_fenwick::diff_>>)

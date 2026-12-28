@@ -416,6 +416,29 @@ static_assert([] {
 
 namespace ds2_checks {
 	static_assert([] {
+		std::array const input{1, 2, 4};
+		atl::binary_indexed_tree<int> const bit(input);
+		atl::binary_indexed_tree<int> bit_copy(std::size_t(0));
+		bit_copy = bit;
+		atl::difference_fenwick<int> const diff(input, 0);
+		atl::difference_fenwick<int> diff_copy(std::size_t(0), 0, 0);
+		diff_copy = diff;
+		atl::sparse_table<int, std::bit_or<>> const sparse(input);
+		atl::sparse_table<int, std::bit_or<>> sparse_copy;
+		sparse_copy = sparse;
+		atl::disjoint_sparse_table<int, std::plus<>> const disjoint(input);
+		atl::disjoint_sparse_table<int, std::plus<>> disjoint_copy;
+		disjoint_copy = disjoint;
+		atl::direct_rmq<int> const rmq(input);
+		atl::direct_rmq<int> rmq_copy;
+		rmq_copy = rmq;
+		return bit_copy.size() == 3 && bit_copy.prefix_fold(3) == 7
+			&& diff_copy.size() == 3 && diff_copy.at(2) == 4
+			&& sparse_copy.size() == 3 && sparse_copy.fold(0, 3) == 7
+			&& disjoint_copy.size() == 3 && disjoint_copy.fold(0, 3) == 7
+			&& rmq_copy.size() == 3 && rmq_copy.position(0, 3) == 0;
+	}());
+	static_assert([] {
 		atl::binary_indexed_tree<int> bit(5);
 		bit.update(3, 0);
 		bit.update(5, 2);

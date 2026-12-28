@@ -71,8 +71,16 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr li_chao_tree(li_chao_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr li_chao_tree &operator=(li_chao_tree const &) = default;
+		/** @brief Copy into a temporary, then commit; failed allocation leaves this object unchanged when configuration assignment cannot throw. */
+		constexpr li_chao_tree &operator=(li_chao_tree const &other)
+			requires(std::is_copy_constructible_v<Compare> && atl::detail::keep_constructible<Compare> && atl::detail::keep_assignable<Compare> && atl::detail::keep_assignable<Coordinate>)
+		{
+			if (this != std::addressof(other)) {
+				li_chao_tree copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr li_chao_tree(li_chao_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&li_chao_tree::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&li_chao_tree::lo_>>)
