@@ -31,10 +31,10 @@ Costs assume constant-time algebra and fill calls.
 | `constexpr void apply(std::size_t l, std::size_t r, Tag f)` | tag every element in `[l, r)` | amortized O(log n) time; O(log n) new nodes worst case |
 | `constexpr void apply(std::size_t i, Tag f)` | tag one element | amortized O(log n) time; O(log n) new nodes worst case |
 | `constexpr void set(std::size_t i, Value x)` | assign one element | amortized O(log n) time; O(log n) new nodes worst case |
-| `constexpr Value fold(std::size_t l, std::size_t r) const` | ordered fold, identity if empty | O(log n), no allocation |
+| `constexpr Value fold(std::size_t l, std::size_t r) const` | ordered fold, identity if empty | O(log n), creates no nodes |
 | `constexpr Value const& fold() const` | whole-domain fold | O(1) |
-| `constexpr Value at(std::size_t i) const` | value under all pending tags | O(log n), no allocation |
-| `template<typename Pred> requires std::predicate<Pred&, Value const&> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n), no allocation |
+| `constexpr Value at(std::size_t i) const` | value under all pending tags | O(log n), creates no nodes |
+| `template<typename Pred> requires std::predicate<Pred&, Value const&> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n), creates no nodes |
 | `constexpr std::size_t size() const noexcept`, `constexpr bool empty() const noexcept` | domain size and emptiness | O(1) |
 | `constexpr std::size_t node_count() const noexcept` | pool entries including the null sentinel | O(1) |
 | `constexpr void reserve(std::size_t ops)` | conservative node-capacity hint for more mutations | O(current entries) if reallocated |
@@ -78,6 +78,11 @@ interval must agree with combining its fills. Width-only fill obeys
 The domain fits `size_t`, and user arithmetic and reserve estimates must not
 overflow. Allocation failure propagates an exception; mutations are not
 transactional when an allocation or callable throws.
+
+If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+
+Node ids are 32-bit, allowing at most 2^32 - 2 nodes (plus the null sentinel); reads create no nodes, but returned values can allocate.
+Copy assignment builds a complete copy before replacing the destination, so a failed pool copy leaves it unchanged.
 
 ## Measured performance
 

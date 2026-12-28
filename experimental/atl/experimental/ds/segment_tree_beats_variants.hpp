@@ -600,7 +600,7 @@ namespace atl::experimental {
 		/** @brief Apply a pushed composite @p t to child @p c, which by the push law absorbs it. */
 		constexpr void settle(std::size_t c, tag const &t) {
 			if (nodes_[c].width == 0) return;
-			if (t.add != 0) shift(c, t.add);
+			if (t.add != 0) shift(c, atl::detail::beats_narrow<Element>(t.add));
 			value const &s = nodes_[c];
 			if (t.upper <= s.min) {
 				flatten(c, t.upper);
@@ -725,7 +725,7 @@ namespace atl::experimental {
 				shift(k, x);
 				if (k < size_) {
 					tag &t = tags_[k];
-					if (t.lower != t.upper) t.add += x;
+					if (t.lower != t.upper) t.add = atl::detail::beats_add(t.add, atl::detail::beats_work_t<Element>(x));
 					t.lower = atl::detail::beats_shift_bound(t.lower, x), t.upper = atl::detail::beats_shift_bound(t.upper, x);
 				}
 			});

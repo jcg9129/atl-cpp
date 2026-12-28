@@ -722,6 +722,22 @@ namespace segment_family_checks {
 			&& st.min_left(5, [](auto const &v) { return v.max <= 6; }) == 2 && none.empty();
 	}());
 	static_assert([] {
+		using tag = atl::beats::clamp_add<int>;
+		using tree = atl::segment_tree_beats<atl::beats::extremes<int, long long>, tag>;
+		tree shifted(std::array{(std::numeric_limits<int>::max)() - 1, 0});
+		shifted.chmin(0, 2, 1);
+		shifted.add(0, 2, 3);
+		if (shifted.element(0) != 4) return false;
+		tree constant(std::size_t(2));
+		constant.add(0, 2, 1200000000);
+		constant.chmin(0, 2, 0);
+		constant.add(0, 2, 1200000000);
+		if (constant.element(0) != 1200000000) return false;
+		atl::segment_tree_beats<atl::beats::extremes<int>, tag> adjusted(std::array{-2000000000, 1000000000});
+		adjusted.chmax(0, 2, 500000000);
+		return adjusted.sum(0, 2) == 1500000000;
+	}());
+	static_assert([] {
 		atl::segment_tree_beats<atl::beats::mod_sum<int>, atl::beats::assign<int>> st(std::array{9, 4, 15, 7});
 		st.modulo(0, 4, 5);
 		st.assign(1, 3, 8);

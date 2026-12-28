@@ -122,6 +122,8 @@ Documented only:
 - In the [commutative mode](#commutative-mode), every pair of tags commutes. It
   is never checked; a non-commuting algebra returns wrong values.
 
+If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
+
 ## Measured performance
 
 `benchmarks/ds/dual_segment_tree.cpp`: n=1e6, 1e6 operations,

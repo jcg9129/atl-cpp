@@ -28,9 +28,9 @@ elements and returns a result convertible to `T`. `value_type` is `T`;
 | `constexpr dynamic_segment_tree(std::size_t n, T identity, Op op = Op{})` | domain `[0, n)`, only a null sentinel allocated | O(1) |
 | `constexpr void set(std::size_t i, T x)` | assign one position | amortized O(log n) time; O(log n) new nodes worst case |
 | `template<update_function<T> Update> constexpr void update(std::size_t i, Update&& f)` | replace by `f(current)`; invoke exactly once, including at an untouched position | amortized O(log n) time; O(log n) new nodes worst case |
-| `constexpr T fold(std::size_t l, std::size_t r) const` | ordered fold; identity when empty | O(log n), no allocation |
+| `constexpr T fold(std::size_t l, std::size_t r) const` | ordered fold; identity when empty | O(log n), creates no nodes |
 | `constexpr T const& fold() const` | current whole-domain fold | O(1) |
-| `constexpr T const& at(std::size_t i) const` | stored value, or identity if untouched | O(log n), no allocation |
+| `constexpr T const& at(std::size_t i) const` | stored value, or identity if untouched | O(log n), creates no nodes |
 | `template<typename Pred> requires std::predicate<Pred&, T const&> constexpr std::size_t max_right(std::size_t l, Pred pred) const` | largest accepted right endpoint | O(log n) |
 | `template<typename Pred> requires std::predicate<Pred&, T const&> constexpr std::size_t min_left(std::size_t r, Pred pred) const` | smallest accepted left endpoint | O(log n) |
 | `constexpr std::size_t size() const noexcept`, `constexpr bool empty() const noexcept` | domain size and emptiness | O(1) |
@@ -60,6 +60,9 @@ The domain fits `size_t`; 10^18-sized domains require a sufficiently wide
 platform. Element arithmetic must stay within the operation's own bounds.
 Allocation failure propagates the allocator exception; mutations offer no
 transactional rollback if a callable or allocation throws.
+
+Node ids are 32-bit, allowing at most 2^32 - 2 nodes (plus the null sentinel); reads create no nodes, but returned values can allocate.
+Copy assignment builds a complete copy before replacing the destination, so a failed pool copy leaves it unchanged.
 
 ## Measured performance
 

@@ -35,7 +35,9 @@ namespace atl {
 	 * Pool growth can additionally relocate O(P) constructed nodes in one call.
 	 *
 	 * Same monoid vocabulary as @ref atl::segment_tree. Reads (`fold`,
-	 * `at`) never allocate.
+	 * `at`) create no nodes (returned values can allocate).
+	 *
+	 * Node ids are 32-bit, allowing at most 2^32 - 2 nodes (plus the null sentinel).
 	 *
 	 * @tparam T  The element type.
 	 * @tparam Op Element fold: any `op(T, T)` convertible to `T`.
@@ -184,8 +186,29 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr dynamic_segment_tree(dynamic_segment_tree const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr dynamic_segment_tree &operator=(dynamic_segment_tree const &) = default;
+		/**
+		 * @brief Build a full copy before replacing the destination; a failed copy leaves it unchanged.
+		 * If assigning an identity or callable throws, the basic guarantee remains: the destination
+		 * is valid but may hold a mix of old and new configuration. Storage is replaced only after
+		 * all potentially throwing member assignments succeed.
+		 */
+		constexpr dynamic_segment_tree &operator=(dynamic_segment_tree const &other)
+			requires(std::is_copy_assignable_v<atl::detail::member_type<&dynamic_segment_tree::op_>> && std::is_copy_assignable_v<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
+		{
+			if (this != std::addressof(other)) {
+				dynamic_segment_tree copy(other);
+				using std::swap;
+				if constexpr (std::is_move_assignable_v<atl::detail::member_type<&dynamic_segment_tree::op_>>)
+					op_ = std::move(copy.op_);
+				else
+					op_ = copy.op_;
+				element_identity_ = std::move(copy.element_identity_);
+				swap(n_, copy.n_);
+				swap(nodes_, copy.nodes_);
+				swap(root_, copy.root_);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr dynamic_segment_tree(dynamic_segment_tree &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_segment_tree::op_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&dynamic_segment_tree::element_identity_>>)
@@ -256,7 +279,7 @@ namespace atl {
 		}
 
 		/**
-		 * @brief Fold of `[l, r)`, or `identity` if empty — never allocates.
+		 * @brief Fold of `[l, r)`, or `identity` if empty — creates no nodes.
 		 * @pre `l <= r <= size()` @complexity O(log n)
 		 */
 		[[nodiscard]] constexpr T fold(std::size_t l, std::size_t r) const {
@@ -292,7 +315,7 @@ namespace atl {
 		/**
 		 * @brief Largest `r` in `[l, size()]` with `pred(fold(l, r))` true. Requires
 		 * `pred` monotone in `r` and `pred(identity)`; untouched positions are
-		 * skipped without being visited. Const and allocation-free.
+		 * skipped without being visited. Const; reads create no nodes.
 		 * @pre `l <= size()` @complexity O(log n)
 		 */
 		template<typename Pred>
@@ -306,7 +329,7 @@ namespace atl {
 
 		/**
 		 * @brief Smallest `l` in `[0, r]` with `pred(fold(l, r))` true. Requires `pred`
-		 * monotone in `l` and `pred(identity)`. Const and allocation-free.
+		 * monotone in `l` and `pred(identity)`. Const; reads create no nodes.
 		 * @pre `r <= size()` @complexity O(log n)
 		 */
 		template<typename Pred>

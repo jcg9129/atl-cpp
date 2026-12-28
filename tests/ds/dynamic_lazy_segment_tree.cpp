@@ -4,6 +4,7 @@
 #include <catch2/catch.hpp>
 #include <functional>
 #include <limits>
+#include <memory_resource>
 #include <random>
 #include <type_traits>
 #include <vector>
@@ -282,4 +283,22 @@ TEST_CASE("dynamic_lazy_segment_tree: overflowing reserve estimate aborts", "[dy
 		atl::dynamic_lazy_segment_tree library(8, item{0, 0}, aff{1, 0}, sum_op, affine_mapping, affine_compose, zero_fill);
 		library.reserve((std::numeric_limits<std::size_t>::max)());
 	}));
+}
+
+TEST_CASE("dynamic_lazy_segment_tree: copy assignment preserves unequal identity allocators", "[dynamic_lazy_segment_tree][regression]") {
+	using V = std::pmr::vector<int>;
+	std::pmr::monotonic_buffer_resource pool;
+	auto const op = [](V const &a, V const &b) { return V{a[0] + b[0]}; };
+	auto const mapping = [](int, V const &x) { return x; };
+	auto const fill = [](std::size_t) { return V{0}; };
+	atl::dynamic_lazy_segment_tree dst(1, V(1, 0, &pool), 0, op, mapping, std::plus<int>{}, fill);
+	atl::dynamic_lazy_segment_tree src(1, V{0}, 0, op, mapping, std::plus<int>{}, fill);
+	src.set(0, V{7});
+	dst = src;
+	REQUIRE(dst.at(0)[0] == 7);
+	REQUIRE(src.at(0)[0] == 7);
+	REQUIRE(dst.fold(0, 0)[0] == 0);
+	dst.set(0, V{9});
+	REQUIRE(dst.at(0)[0] == 9);
+	REQUIRE(src.at(0)[0] == 7);
 }

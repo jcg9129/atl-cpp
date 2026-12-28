@@ -278,18 +278,34 @@ nonnegative; `divide`: `d >= 1` and range bounds checked even when `d == 1`;
 every sum, product and value shift checked for overflow using portable range comparisons (free without asserts). Both trees of the
 clamp-add algebra share all of these.
 
+`sum(l, r)` uses widened accumulation and is exact whenever the result fits `Sum`;
+128-bit sums still require intermediate partial sums to fit because no wider type exists.
+
 Documented only:
-- Overflow bounds of the clamp-add algebra: let `M` bound every `|a[i]|` at
-  all times plus the total `|x|` of the `add` calls (a node's pending add is
-  the sum of the adds since its last push); `2M` must fit `Element` and
-  `n · 2M` must fit `Sum`. `beats_segment_tree` needs less when a stream keeps
-  `|a[i]| <= A` at all times, however large the adds sum up to: `3A` strictly
-  inside `Element` and `4nA` inside `Sum`. For example,
-  `|a[i]| <= 1e12` throughout with n = 2e5 gives `4 · 2e5 · 1e12` within
-  int64, so no int128 is needed.
+- `fold(l, r)` merges whole summaries, so every partial merge's sum must fit
+  `Sum`, even when the final sum fits. Use `sum(l, r)` for an exact range sum.
+- Generic `extremes<Element, Sum>` requires representable elements (strictly inside
+  the sentinel endpoints) and every stored or queried sum representable in `Sum`.
+  For `Element` narrower than 64 bits, pending adds and shifts use the next wider
+  type, and sum adjustments use at least 64 bits, preserving exact narrow arithmetic.
+  For 64-bit or wider types, pending adds and shifts use `Element` itself, and sum
+  adjustments use `Sum` itself when it is at least 64 bits. Every pending add
+  (the total add a subtree is owed since its last push), shifted extremum and sum
+  adjustment must fit its working type: the user's responsibility, asserted under
+  `ATL_ASSERT`. For example, with int64 elements `{-9e18, 0}`, `add(+8e18)`,
+  `chmin(0)`, `add(+8e18)` keeps every element representable, but the owed add is
+  `1.6e19`, which exceeds int64. Representable values alone are insufficient.
+  Range `sum(l, r)` still uses widened accumulation and is exact whenever the
+  result fits `Sum`, subject to the 128-bit partial-sum limit above.
+  The other generic beats algebras also use at least 64 bits for width-scaled
+  sum adjustments; intermediate arithmetic must fit its working type, and stored
+  sums and accumulated tags must fit their declared types.
+- `beats_segment_tree` retains its arithmetic bounds: for `|a[i]| <= A` throughout,
+  `3A` strictly inside `Element` and `4nA` inside `Sum` suffice.
 - `sqrt_add_sum<Element, Sum>` with `add<Element>`: every accumulated pending
   delta, including derived floor-sqrt/divide deltas, must fit `Element`.
-  Every intermediate sum and delta-times-width product must fit `Sum`.
+  Stored sums must fit `Sum`; intermediate sum adjustments use int64 for `Sum`
+  narrower than 64 bits and `Sum` itself otherwise, and must fit that working type.
   Representable element values and final sums alone do not ensure this.
 - User algebras: a leaf never fails; a tag that succeeded on a node succeeds
   on both children's current summaries (the push law). Successful pending
@@ -301,6 +317,8 @@ Documented only:
   node's pending tag and later applied to its children, so a mapping that
   "succeeds" by an effect depending on the node's values (turning a floor
   sqrt into an add) corrupts the children. Use `apply_derived` for those.
+
+If mapping, composition or fold throws (including value-copy allocation) during an update or a read that pushes tags, only clear, assignment or destruction is valid.
 
 ## Measured performance
 
@@ -365,10 +383,7 @@ advantage for any collapse policy.
 
 - **Class or engine.** `beats_segment_tree` unless a generic action is needed on
   the clamp-add algebra (`apply` with a general tag or `apply_derived`),
-  or another algebra is. Past the bound `2M` above, the engine can abort under
-  `ATL_ASSERT` and go wrong without it where the class is right: elements near
-  `max()` flattened by a low chmin, then a large add, overflow in the engine's push
-  and not in the class's.
+  or another algebra is.
 - **Not beats.** Chmin / chmax with only min / max queries: `lazy_segment_tree`
   with a max (min) aggregate, because chmin distributes over max. Chmin with
   only point reads: `dual_segment_tree` with `commutative_tags` (chmin tags
@@ -400,7 +415,7 @@ law), and skips an identity tag (the lazy tree's measured skip). The named
 queries `sum` / `min` / `max` read one field off each canonical node instead
 of folding whole summaries.
 
-**Clamp-add on extremes.** The add moves every field. The clamp then
+**Clamp-add on extremes.** Shifted extrema are computed in a wider type before clamping. The clamp then
 succeeds in two cases. Either it is constant on `[min, max]` (the upper bound
 at or below the minimum, the lower bound at or above the maximum, or
 `lower == upper`): the node flattens into one value, and assignment is this
@@ -413,7 +428,14 @@ parent, and its children may hold several values at either end, which the
 one-class rule would reject; the oracle tests found this. Composition adds
 the adds, shifts the older clamp bounds by the newer add (saturating at the
 sentinels) and clamps them into the newer bounds; a constant composite drops
-its add, so assignments do not accumulate one.
+its add, so assignments do not accumulate one. With the standard mapping and
+composition, a uniform node stores an assignment instead of composing its add.
+The hot path still takes O(1) arithmetic with no allocation: 32-bit elements use
+native 64-bit shifts, and 64-bit elements use their own type. Sum adjustments use
+at least 64 bits, with 64-bit or wider sums using their own type; clamp-only
+updates skip shifts and add-times-width multiplication, and each
+successful internal update adds one uniformity comparison. These are operation costs,
+not new timing measurements.
 
 **`beats_segment_tree`.** The same layout and the same extremes per node, but
 the only pending tag is an add: a clamp is implied by the node's own extremes. A

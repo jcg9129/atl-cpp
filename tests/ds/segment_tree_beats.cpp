@@ -8,6 +8,8 @@
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -175,6 +177,129 @@ static_assert(has_a_generic_member<clamp_add_engine<int64>>);
 static_assert(!has_a_generic_member<atl::beats_segment_tree<int64>>);
 static_assert(!std::same_as<atl::beats_segment_tree<int64>, clamp_add_engine<int64>>);
 static_assert(std::same_as<atl::beats_segment_tree<int64>::value_type, atl::beats::extremes<int64>>);
+static_assert(std::same_as<decltype(atl::beats::clamp_add<std::int64_t>::add), std::int64_t>);
+static_assert(std::same_as<decltype(atl::beats::clamp_add<std::int32_t>::add), std::int64_t>);
+
+TEMPLATE_TEST_CASE("segment_tree_beats: range sums ignore partial accumulation order", "[segment_tree_beats][regression]",
+				   atl::beats_segment_tree<long long>, clamp_add_engine<long long>) {
+	constexpr long long h = 5'000'000'000'000'000'000LL;
+	std::vector<long long> const a{-h, h, -h, h, -h, 0, h, -h};
+	TestType tree(a);
+	REQUIRE(tree.sum(1, 7) == h);
+	for (std::size_t l = 0; l <= a.size(); ++l) {
+		wide want = 0;
+		for (std::size_t r = l; r <= a.size(); ++r) {
+			if (r != l) want += wide(a[r - 1]);
+			if (wide((std::numeric_limits<long long>::lowest)()) <= want && want <= wide((std::numeric_limits<long long>::max)())) {
+				CAPTURE(l, r);
+				REQUIRE(tree.sum(l, r) == static_cast<long long>(want));
+			}
+		}
+	}
+}
+
+TEMPLATE_TEST_CASE("segment_tree_beats: narrow clamp-add updates and queries", "[segment_tree_beats][regression]", std::int8_t, std::int16_t) {
+	using Element = TestType;
+	using Tag = atl::beats::clamp_add<Element>;
+	constexpr Element lowest = (std::numeric_limits<Element>::lowest)(), highest = (std::numeric_limits<Element>::max)();
+	std::vector<Element> a{-40, -40, 40, 40, -20, -10, 10, 20};
+	clamp_add_engine<Element, int64> engine(a);
+	atl::beats_segment_tree<Element, int64> tree(a);
+	auto const check = [&] {
+		for (std::size_t l = 0; l <= a.size(); ++l) {
+			int64 sum = 0;
+			Element low = highest, high = lowest;
+			for (std::size_t r = l; r <= a.size(); ++r) {
+				if (r != l) {
+					sum += int64(a[r - 1]);
+					low = (std::min)(low, a[r - 1]);
+					high = (std::max)(high, a[r - 1]);
+				}
+				CAPTURE(l, r);
+				REQUIRE(engine.sum(l, r) == sum);
+				REQUIRE(tree.sum(l, r) == sum);
+				if (l != r) {
+					REQUIRE(engine.min(l, r) == low);
+					REQUIRE(engine.max(l, r) == high);
+					REQUIRE(tree.min(l, r) == low);
+					REQUIRE(tree.max(l, r) == high);
+				}
+			}
+		}
+	};
+	auto const update = [&](std::size_t l, std::size_t r, Tag const &f) {
+		engine.apply(l, r, f);
+		tree.add(l, r, Element(f.add));
+		if (f.lower != lowest) tree.chmax(l, r, f.lower);
+		if (f.upper != highest) tree.chmin(l, r, f.upper);
+		for (std::size_t i = l; i < r; ++i) a[i] = Element((std::clamp)(int64(a[i]) + int64(f.add), int64(f.lower), int64(f.upper)));
+	};
+	check();
+	update(0, 8, Tag{10, lowest, highest});
+	update(0, 8, Tag{15, lowest, highest}); // Compose nonconstant pending adds before reading.
+	check();
+	update(1, 7, Tag{-20, -35, 30});
+	check();
+	update(2, 6, Tag{0, 5, 5});
+	check();
+	update(0, 8, Tag{3, -30, 45});
+	check();
+
+	// A nonconstant composition can have an add outside Element's range.
+	Tag const g{100, -60, 60}, f{100, -60, 60};
+	auto const composed = atl::beats::compose{}(f, g);
+	REQUIRE(composed.add == 200);
+	REQUIRE(composed.lower == 40);
+	REQUIRE(composed.upper == 60);
+	auto const assigned = atl::beats::compose{}(Tag{100, 5, 5}, composed);
+	REQUIRE(assigned.add == 0);
+	REQUIRE(assigned.lower == 5);
+	REQUIRE(assigned.upper == 5);
+	REQUIRE(atl::detail::beats_shift_bound(Element(highest - 1), decltype(g.add){100}) == highest);
+	REQUIRE(atl::detail::beats_shift_bound(Element(lowest + 1), decltype(g.add){-100}) == lowest);
+}
+
+// Match the private-member access technique used by the sequence storage fixtures.
+// MSVC cannot use this friend injection; the public behavior is checked on every compiler.
+#if !defined(_MSC_VER)
+namespace {
+	struct pending_tags_tag {
+		using tree_type = clamp_add_engine<int64>;
+		friend auto const &pending_tags_of(pending_tags_tag, tree_type const &);
+	};
+
+	template<auto Member>
+	struct pending_tags_access {
+		friend auto const &pending_tags_of(pending_tags_tag, pending_tags_tag::tree_type const &tree) { return tree.*Member; }
+	};
+
+	template struct pending_tags_access<&pending_tags_tag::tree_type::pending_tags_>;
+}
+#endif
+
+TEST_CASE("segment_tree_beats: identity tags stay identity on uniform nodes", "[segment_tree_beats][regression]") {
+	using Tag = atl::beats::clamp_add<int64>;
+	Tag const identity{0, (std::numeric_limits<int64>::lowest)(), (std::numeric_limits<int64>::max)()};
+	clamp_add_engine<int64> tree(std::vector<int64>{4, 4, 4, 4, 1, 2, 3, 5});
+	auto const check_pending = [&] {
+#if !defined(_MSC_VER)
+		for (auto const &tag : pending_tags_of(pending_tags_tag{}, tree)) REQUIRE(tag == identity);
+#endif
+	};
+	tree.apply(0, 4, identity); // Uniform internal node 2 must retain its identity tag.
+	check_pending();
+	tree.add(0, 4, 0);
+	check_pending();
+	REQUIRE(tree.sum(0, 4) == 16);
+	REQUIRE(tree.min(0, 4) == 4);
+	REQUIRE(tree.max(0, 4) == 4);
+	for (std::size_t i = 0; i < 4; ++i) REQUIRE(tree.element(i) == 4);
+	check_pending();
+	tree.add(4, 8, 3);
+	REQUIRE(tree.sum(0, 8) == 39);
+	REQUIRE(tree.element(0) == 4);
+	REQUIRE(tree.element(7) == 8);
+}
 
 TEMPLATE_TEST_CASE("segment_tree_beats: preset vs brute force on narrow values (ties)", "[segment_tree_beats]", atl::beats_segment_tree<int64>,
 				   clamp_add_engine<int64>) {
@@ -558,23 +683,24 @@ TEST_CASE("segment_tree_beats: the class agrees with the engine, Sum equal to El
 // The add of a single-valued node is void: only the two trees' single-value shortcuts keep the
 // stale values below it, and the sum of its adds, from overflowing here.
 TEMPLATE_TEST_CASE("segment_tree_beats: adds on an assigned range, up to the sentinels", "[segment_tree_beats]", (atl::beats_segment_tree<int64, wide>),
-				   (clamp_add_engine<int64, wide>)) {
-	int64 const top = (std::numeric_limits<int64>::max)() - 1, bottom = (std::numeric_limits<int64>::lowest)() + 1;
+				   (clamp_add_engine<std::int32_t, int64>)) {
+	using Element = typename TestType::value_type::element_type;
+	Element const top = (std::numeric_limits<Element>::max)() - 1, bottom = (std::numeric_limits<Element>::lowest)() + 1;
 	for (std::size_t const n : {std::size_t(2), std::size_t(5), std::size_t(8), std::size_t(33)}) {
-		std::vector<int64> a(n);
+		std::vector<Element> a(n);
 		for (std::size_t i = 0; i < n; ++i) a[i] = i % 2 ? top : bottom;
 		TestType tree(a);
 		REQUIRE(tree.sum(0, 1) == bottom);
 		tree.assign(0, n, bottom);
 		tree.add(0, n, top);  // -1, past every stale top
-		tree.add(0, n, top);  // the adds now sum past int64
+		tree.add(0, n, top);  // the adds now sum past Element
 		tree.add(0, n, -top); // -1
 		tree.add(0, n, -top + 3);
 		REQUIRE(tree.element(n - 1) == bottom + 3);
 		REQUIRE(tree.max_right(0, [&](auto const &v) { return v.width == 0 || v.max == bottom + 3; }) == n);
 		tree.assign(0, n, top);
 		tree.add(0, n, bottom);
-		tree.add(0, n, bottom + 2); // the adds now sum below int64
+		tree.add(0, n, bottom + 2); // the adds now sum below Element
 		REQUIRE(tree.min(n / 2, n) == top + bottom + bottom + 2);
 		REQUIRE(tree.sum(0, n) == wide(top + bottom + bottom + 2) * wide(n));
 		REQUIRE(tree.element(0) == top + bottom + bottom + 2);
@@ -694,14 +820,14 @@ TEST_CASE("segment_tree_beats: engine fold and point apply and max_right / min_l
 				int64 const lower = uniform<int64>(rng, 0, 9), upper = uniform<int64>(rng, lower, 9);
 				clamp const f{uniform<int64>(rng, -2, 2), lower, upper};
 				tree.apply(i, f);
-				a[i] = (std::min)((std::max)(a[i] + f.add, lower), upper);
+				a[i] = int64((std::clamp)(wide(a[i]) + f.add, wide(lower), wide(upper)));
 				break;
 			}
 			case 1: { // range apply of a general clamp-add tag
 				int64 const lower = uniform<int64>(rng, 0, 9), upper = uniform<int64>(rng, lower, 9);
 				clamp const f{uniform<int64>(rng, -2, 2), lower, upper};
 				tree.apply(l, r, f);
-				for (std::size_t i = l; i < r; ++i) a[i] = (std::min)((std::max)(a[i] + f.add, lower), upper);
+				for (std::size_t i = l; i < r; ++i) a[i] = int64((std::clamp)(wide(a[i]) + f.add, wide(lower), wide(upper)));
 				break;
 			}
 			case 2: { // largest r' with every value of [l, r') at most t
@@ -1096,6 +1222,31 @@ TEST_CASE("segment_tree_beats: preconditions of the engine alone abort", "[segme
 	}));
 }
 
+TEST_CASE("segment_tree_beats: 64 bit clamp-add working arithmetic must fit", "[segment_tree_beats][regression]") {
+	SECTION("pending add exceeds Element while elements fit") {
+		REQUIRE(atl_test::aborts([] {
+			clamp_add_engine<int64, wide> tree(std::array<int64, 2>{-9'000'000'000'000'000'000LL, 0});
+			tree.add(0, 2, 8'000'000'000'000'000'000LL);
+			tree.chmin(0, 2, 0);
+			tree.add(0, 2, 8'000'000'000'000'000'000LL);
+		}));
+	}
+	SECTION("shift exceeds Element before a representable clamp") {
+		REQUIRE(atl_test::aborts([] {
+			clamp_add_engine<int64, wide> tree(std::array<int64, 2>{(std::numeric_limits<int64>::max)() - 1, 0});
+			tree.chmin(0, 2, 1);
+			tree.add(0, 2, 3);
+			(void)tree.element(0);
+		}));
+	}
+	SECTION("sum adjustment exceeds Sum while final sum fits") {
+		REQUIRE(atl_test::aborts([] {
+			clamp_add_engine<int64> tree(std::array<int64, 2>{-4'000'000'000'000'000'000LL, -4'000'000'000'000'000'000LL});
+			tree.add(0, 2, 5'000'000'000'000'000'000LL);
+		}));
+	}
+}
+
 TEST_CASE("beats_segment_tree: at, fold and empty agree with the engine", "[segment_tree_beats]") {
 	std::mt19937_64 rng(20261101);
 	auto const same = [](auto const &a, auto const &b) {
@@ -1135,4 +1286,78 @@ TEST_CASE("beats_segment_tree: at, fold and empty agree with the engine", "[segm
 		REQUIRE(!tree.empty());
 	}
 	REQUIRE(atl::beats_segment_tree<int64>().empty());
+}
+
+TEST_CASE("segment_tree_beats: custom folds preserve distinct descendants", "[segment_tree_beats][regression]") {
+	using S = atl::beats::extremes<int>;
+	auto first = [](S const &a, S const &b) { return a.width ? a : b; };
+	atl::segment_tree_beats<S, atl::beats::clamp_add<int>, decltype(first)> tree(std::array{1, 2});
+	tree.add(0, 2, 10);
+	REQUIRE(tree.element(0) == 11);
+	REQUIRE(tree.element(1) == 12);
+	tree.add(0, 2, -3);
+	REQUIRE(tree.element(1) == 9);
+}
+
+TEST_CASE("segment_tree_beats: range sum widens partial sums", "[segment_tree_beats][regression]") {
+	clamp_add_engine<std::int8_t> tree(std::array<std::int8_t, 8>{-80, 80, 40, 40, -40, -40, -80, 80});
+	REQUIRE(tree.sum(1, 7) == 0);
+}
+
+namespace {
+	struct signed_values_summary {
+		using element_type = int;
+		int max;
+		std::vector<int> values;
+		static inline std::size_t of_calls = 0;
+
+		static signed_values_summary identity() { return {0, {}}; }
+
+		static signed_values_summary of(int x) {
+			++of_calls;
+			return {std::abs(x), {x}};
+		}
+
+		bool operator==(signed_values_summary const &) const = default;
+	};
+}
+
+TEST_CASE("segment_tree_beats: custom leaf summaries define their own structure", "[segment_tree_beats][regression]") {
+	using S = signed_values_summary;
+	auto const op = [](S const &a, S const &b) {
+		auto values = a.values;
+		values.insert(values.end(), b.values.begin(), b.values.end());
+		return S{(std::max)(a.max, b.max), std::move(values)};
+	};
+	auto const mapping = [](int, S &) { return true; };
+	atl::segment_tree_beats tree(std::size_t(1), S::identity(), 0, op, mapping, std::plus<int>{});
+	S const leaf = S::of(-3);
+	auto const calls = S::of_calls;
+	tree.set(0, leaf);
+	REQUIRE(tree.at(0) == leaf);
+	REQUIRE(S::of_calls == calls);
+
+	std::array const leaves{leaf, S::of(-5)};
+	auto const range_calls = S::of_calls;
+	atl::segment_tree_beats from_summaries(leaves, S::identity(), 0, op, mapping, std::plus<int>{});
+	REQUIRE(from_summaries.at(0) == leaf);
+	REQUIRE(from_summaries.fold().values == std::vector<int>{-3, -5});
+	REQUIRE(S::of_calls == range_calls);
+}
+
+TEST_CASE("segment_tree_beats: width products widen before narrowing", "[segment_tree_beats][regression]") {
+	SECTION("sqrt add") {
+		atl::segment_tree_beats<atl::beats::sqrt_add_sum<std::int8_t>, atl::beats::add<std::int8_t>> tree(128);
+		tree.set(0, 1);
+		tree.add(0, 128, -1);
+		REQUIRE(tree.sum(0, 128) == -127);
+		REQUIRE(tree.element(0) == 0);
+		REQUIRE(tree.element(127) == -1);
+	}
+	SECTION("mod assign") {
+		atl::segment_tree_beats<atl::beats::mod_sum<std::int8_t>, atl::beats::assign<std::int8_t>> tree(128);
+		tree.assign(0, 128, -1);
+		REQUIRE(tree.sum(0, 128) == -128);
+		REQUIRE(tree.element(127) == -1);
+	}
 }
