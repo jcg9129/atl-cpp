@@ -1285,6 +1285,24 @@ namespace link_cut_tree_checks {
 	static_assert(lazy_paths_and_edges());
 }
 
+namespace link_cut_copy_checks {
+	constexpr bool staged_copy_assignment() {
+		atl::link_cut_tree source(3);
+		source.link(0, 1);
+		atl::link_cut_tree destination(1);
+		destination = source;
+		source.cut(0, 1);
+		atl::subtree_link_cut_tree values(std::vector<long long>{2, 3, 5}, 0LL, std::plus<>{}, std::negate<>{});
+		values.assign_parents(std::vector<atl::uint32>{atl::graph::none, 0, 0});
+		atl::subtree_link_cut_tree copy(1, 0LL, std::plus<>{}, std::negate<>{});
+		copy = values;
+		values.set(0, 9);
+		return destination.root(0) == 1 && !source.connected(0, 1) && copy.subtree_fold(0) == 10 && copy.component_size(1) == 3;
+	}
+
+	static_assert(staged_copy_assignment());
+}
+
 namespace subtree_link_cut_tree_checks {
 	constexpr bool subtree_queries() {
 		atl::subtree_link_cut_tree t(std::vector<long long>{1, 2, 4, 8}, 0LL, std::plus<>{}, std::negate<>{});

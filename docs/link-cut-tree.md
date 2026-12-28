@@ -281,7 +281,15 @@ establish stable layout or push-strategy rankings.
   reallocates after construction: it stays valid but follows later `set`,
   `update` and `apply` on that vertex or edge. A cut followed by a link may
   reuse an edge id and overwrite the slot observed by an existing reference.
-  Mutations offer no rollback guarantee if allocation or an algebra callable throws.
+  Mutations, and queries that splay, offer no rollback guarantee if allocation or an
+  algebra callable throws; the object remains destructible, and before further
+  queries it must be replaced: assign a freshly constructed forest when the type is
+  assignable (capturing-lambda policies are not), otherwise destroy and reconstruct it.
+  Copy assignment constructs a complete copy before replacing the destination: if
+  constructing that copy throws, the destination is unchanged (replacement itself can
+  still throw only if assigning a stored policy or tag throws). Copying leaves the
+  source unchanged. Successful copy or move assignment invalidates references
+  returned by `at` on the destination.
 - Offline edge lifetimes can be handled by [`time_divide_and_conquer`](time-divide-and-conquer.md) with a rollback DSU.
 - Subtree folds and sizes (commutative groups): [`subtree_link_cut_tree`](subtree-link-cut-tree.md).
 
