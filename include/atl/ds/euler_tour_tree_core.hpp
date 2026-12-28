@@ -587,9 +587,12 @@ namespace atl {
 			atl_assert(edges_.entry_count() == 0);
 			std::vector<uint32> p;
 			p.reserve(n_);
+			// A local, not the member: with asserts off the lambda names it only in an unevaluated
+			// operand, where GCC <= 15.2 does not capture `this` (and `[&, this]` is an unused capture).
+			auto const n = n_;
 			atl::detail::for_each_range(parents, [&](auto const v) {
-				atl_assert(p.size() < n_);
-				atl_assert(detail::is_parent_id(v, n_));
+				atl_assert(p.size() < n);
+				atl_assert(detail::is_parent_id(v, n));
 				uint32 const parent = uint32(v);
 				p.push_back(parent);
 			});
