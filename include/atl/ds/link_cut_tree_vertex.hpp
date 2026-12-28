@@ -614,8 +614,16 @@ namespace atl {
 			/** @brief Copy the container state. */
 			constexpr link_cut_tree_impl(link_cut_tree_impl const &) = default;
 
-			/** @brief Copy the container state. */
-			constexpr link_cut_tree_impl &operator=(link_cut_tree_impl const &) = default;
+			/** @brief Stage a complete copy before replacing storage and configuration. */
+			constexpr link_cut_tree_impl &operator=(link_cut_tree_impl const &other)
+				requires(std::is_copy_constructible_v<store_type> && std::is_copy_assignable_v<store_type>)
+			{
+				if (this != &other) {
+					link_cut_tree_impl copy(other);
+					*this = std::move(copy);
+				}
+				return *this;
+			}
 
 			/** @brief Transfer storage, leaving the source valid and empty. */
 			constexpr link_cut_tree_impl(link_cut_tree_impl &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&link_cut_tree_impl::s_>>)

@@ -63,6 +63,12 @@ total, two `uint32` counts and a flag: 64 bytes for `long long`.
 this forest (including `component_size` or subtree folds); its result is
 materialized before a fresh access and assignment repair all affected totals.
 
+Copy assignment and recovery after a throwing mutation or query follow
+[`link_cut_tree`](link-cut-tree.md): if constructing the copy throws, the
+destination is unchanged; after a failed mutation, replace the forest (assign a
+fresh one when the type is assignable, otherwise destroy and reconstruct it)
+before further queries.
+
 `Value` must satisfy `std::default_initializable`. The inherited
 `assign_parents` requires `std::ranges::forward_range<Parents const> &&
 graph::vertex_range<Parents const>`.
