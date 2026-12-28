@@ -37,7 +37,8 @@ A persistent front-oriented sequence with O(1) push/pop at the front and O(log n
 Versions use shared pool ownership and are runtime-only (`std::shared_ptr`).
 Copying a version costs O(1). Version-returning members have `const &` and `&&`
 overloads: the latter consumes the handle; the moved-from object is valid, empty
-and reusable. Allocation failure propagates an exception; mutations
+and reusable. Semiregular types with explicit default constructors are supported.
+Allocation failure propagates an exception; mutations
 are not transactional if allocation, element operations or callables throw.
 
 ## Complexity

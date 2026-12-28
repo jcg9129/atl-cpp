@@ -87,7 +87,7 @@ namespace atl {
 						return consumed < size;
 				};
 				while (available()) {
-					std::array<T, Radix> cell{};
+					auto cell = std::array<T, Radix>();
 					std::size_t count = 0;
 					for (; count < Radix && available(); ++count) {
 						if constexpr (!std::ranges::forward_range<Range>) {

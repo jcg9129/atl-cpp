@@ -11,6 +11,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -115,7 +116,7 @@ namespace atl {
 				uint32 size = 0;		///< Logical element count.
 			};
 
-			persistent_arena<leaf> leaves{leaf{}};		 ///< Leaf arena with null id zero.
+			persistent_arena<leaf> leaves{leaf()};		 ///< Leaf arena with null id zero.
 			persistent_arena<branch> branches{branch{}}; ///< Branch arena with null id zero.
 
 			/** @brief A handle with the given fields and @c version left at 0 (unused by this pool). */
@@ -136,7 +137,7 @@ namespace atl {
 
 			/** @brief A fresh leaf holding only @p x. */
 			uint32 new_singleton_leaf(T &&x) {
-				leaf nd{};
+				leaf nd = leaf();
 				nd.count = 1;
 				nd.value[0] = std::move(x);
 				return leaves.make(std::move(nd));
@@ -145,7 +146,7 @@ namespace atl {
 			/** @brief A fresh leaf holding copies of the @p n values at @p src. */
 			uint32 new_leaf(T const *src, uint32 n) {
 				atl_assert(n <= Radix);
-				leaf nd{};
+				leaf nd = leaf();
 				nd.count = n;
 				// The Radix bound is redundant with the assert; it tells GCC the copy stays in the leaf.
 				for (uint32 j = 0; j < n && j < Radix; ++j) nd.value[j] = src[j];
@@ -155,7 +156,7 @@ namespace atl {
 			/** @brief As `new_leaf`, but moves from @p src, for buffers the caller owns. */
 			uint32 new_leaf_move(T *src, uint32 n) {
 				atl_assert(n <= Radix);
-				leaf nd{};
+				leaf nd = leaf();
 				nd.count = n;
 				for (uint32 j = 0; j < n && j < Radix; ++j) nd.value[j] = std::move(src[j]);
 				return leaves.make(std::move(nd));
@@ -435,7 +436,8 @@ namespace atl {
 						}
 					}
 				}
-				std::conditional_t<IsLeaf, std::array<T, Radix>, branch> buffer{};
+				using buffer_type = std::conditional_t<IsLeaf, std::array<T, Radix>, branch>;
+				buffer_type buffer = buffer_type();
 				uint32 used = 0;
 				auto emit = [&](uint32 id, uint32 start, uint32 n) {
 					while (n) {
@@ -793,7 +795,7 @@ namespace atl {
 			trie trie_build(Range &&values) {
 				atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
 				std::vector<T> buf;
-				buf.reserve(std::ranges::size(values));
+				buf.reserve(static_cast<std::size_t>(std::ranges::size(values)));
 				atl::detail::for_each_range(values, [&](auto &&v) { buf.push_back(static_cast<T>(atl::detail::forward_element<Range>(std::forward<decltype(v)>(v)))); });
 				if (buf.empty()) return {};
 				std::vector<uint32> level = chunk_leaves(buf);
@@ -1131,7 +1133,7 @@ namespace atl {
 			template<typename Node>
 				requires std::same_as<Node, leaf> || std::same_as<Node, branch>
 			static Node make_blank() {
-				Node nd{};
+				Node nd = Node();
 				nd.box_version = -1;
 				return nd;
 			}
@@ -1290,6 +1292,11 @@ namespace atl {
 			ATL_COLD_NOINLINE handle push_back_slow(handle v, T &&x) {
 				atl_assert(v.size < (std::numeric_limits<uint32>::max)());
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
+				uint32 tc = atl::detail::trie_count<Radix>(v.size), ts = v.size - tc;
+				// Reserve the whole update before publishing timestamps or filling boxes.
+				// With non-throwing elements, nothing after this point can allocate.
+				if (v.size == 0 || ts == Radix || leaves[v.tail].box_version >= 0) leaves.reserve_extra(1);
+				if (ts == Radix) branches.reserve_extra(radix::height_for(tc) + 1);
 				int32 t = ++latest_version;
 				bool is_fresh = v.size >= high_water;
 				if (v.size >= high_water) high_water = v.size + 1;
@@ -1298,9 +1305,8 @@ namespace atl {
 					leaves[id].value[0] = std::move(x);
 					return {0, id, 1, t};
 				}
-				uint32 tc = atl::detail::trie_count<Radix>(v.size), ts = v.size - tc;
 				if (ts < Radix) return {v.root, leaf_set(v.tail, ts, std::move(x), t, is_fresh), v.size + 1, t};
-				uint32 nr = push_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), tc, v.tail, v.version).first;
+				uint32 nr = push_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), tc, v.tail, t).first;
 				uint32 id = new_leaf();
 				leaves[id].value[0] = std::move(x);
 				return {nr, id, v.size + 1, t};
@@ -1331,17 +1337,29 @@ namespace atl {
 			 */
 			handle pop_back(handle v) {
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
-				int32 t = ++latest_version;
+				int32 t = latest_version + 1;
 				uint32 tc = atl::detail::trie_count<Radix>(v.size), ts = v.size - tc;
-				if (ts > 1) return {v.root, v.tail, v.size - 1, t};
-				if (tc == 0) return {0, 0, 0, t};
+				if (ts > 1) {
+					latest_version = t;
+					return {v.root, v.tail, v.size - 1, t};
+				}
+				if (tc == 0) {
+					latest_version = t;
+					return {0, 0, 0, t};
+				}
 				uint32 num_leaves = tc / uint32(Radix);
-				uint32 newtail = leaf_at(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), num_leaves - 1, v.version);
-				if (num_leaves == 1) return {0, newtail, v.size - 1, t};
-				uint32 nr = remove_leaf(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), num_leaves - 1, t, v.version);
-				std::size_t nh = radix::height_for(atl::detail::trie_count<Radix>(v.size)), target = 0;
+				std::size_t height = radix::height_for(tc);
+				uint32 newtail = leaf_at(v.root, height, num_leaves - 1, v.version);
+				if (num_leaves == 1) {
+					latest_version = t;
+					return {0, newtail, v.size - 1, t};
+				}
+				branches.reserve_extra(height);
+				uint32 nr = remove_leaf(v.root, height, num_leaves - 1, t, v.version);
+				std::size_t nh = height, target = 0;
 				for (uint32 cap = 1; cap < num_leaves - 1; cap *= uint32(Radix)) ++target;
 				while (nh > target) nr = branch_read(nr, 0, t), --nh;
+				latest_version = t;
 				return {nr, newtail, v.size - 1, t};
 			}
 
@@ -1356,17 +1374,38 @@ namespace atl {
 				return branch_set(node, d, nc, t, false);
 			}
 
+			/** @brief Count copies only when capacity is low; reserve before any box is filled. */
+			ATL_COLD_NOINLINE void reserve_set(handle v, uint32 i, std::size_t height) {
+				std::size_t branch_copies = 0;
+				uint32 node = v.root;
+				for (std::size_t level = height; level > 0; --level) {
+					branch_copies += std::size_t(branches[node].box_version >= 0);
+					node = branch_read(node, uint32(radix::digit(i, level)), v.version);
+				}
+				leaves.reserve_extra(std::size_t(leaves[node].box_version >= 0));
+				branches.reserve_extra(branch_copies);
+			}
+
 			/**
 			 * @brief Point update returning a new version.
 			 * @complexity O(log_Radix n), with arena growth amortised over allocations.
 			 */
 			handle set(handle v, uint32 i, T &&x) {
 				atl_assert(latest_version < (std::numeric_limits<int32>::max)());
-				int32 t = ++latest_version;
 				uint32 tc = atl::detail::trie_count<Radix>(v.size);
-				if (i >= tc)
-					return {v.root, leaf_set(v.tail, uint32(i - tc), std::move(x), t, false), v.size, t};
-				return {update_trie(v.root, radix::height_for(atl::detail::trie_count<Radix>(v.size)), i, std::move(x), t, v.version), v.tail, v.size, t};
+				int32 t = latest_version + 1;
+				if (i >= tc) {
+					// A tail write cannot allocate after filling a box, so publish last.
+					uint32 tail = leaf_set(v.tail, uint32(i - tc), std::move(x), t, false);
+					latest_version = t;
+					return {v.root, tail, v.size, t};
+				}
+				std::size_t height = radix::height_for(tc);
+				if (leaves.size() == leaves.capacity() || branches.capacity() - branches.size() < height) [[unlikely]]
+					reserve_set(v, i, height);
+				uint32 root = update_trie(v.root, height, i, std::move(x), t, v.version);
+				latest_version = t;
+				return {root, v.tail, v.size, t};
 			}
 
 			/** @brief O(n) build from a range. */
@@ -1593,7 +1632,7 @@ namespace atl {
 			/** @brief Element type. */
 			using value_type = T;
 			/** @brief Signed iterator distance type. */
-			using difference_type = std::ptrdiff_t;
+			using difference_type = std::int64_t;
 			/** @brief Read-only element reference. */
 			using reference = T const &;
 			/** @brief Read-only element pointer. */

@@ -59,6 +59,9 @@ namespace atl::detail {
 		/** @brief Number of nodes, including the sentinel. */
 		constexpr std::size_t size() const noexcept { return nodes_.size(); }
 
+		/** @brief Number of nodes that fit without relocating existing nodes. */
+		constexpr std::size_t capacity() const noexcept { return nodes_.capacity(); }
+
 		/**
 		 * @brief Reserve room for @p more further nodes, so a burst of @ref make
 		 *        calls cannot reallocate mid-run.

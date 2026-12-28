@@ -54,7 +54,7 @@ namespace atl {
 				uint32 tree, size, next;
 			};
 
-			persistent_arena<tree> trees{tree{}}; // id 0 = null
+			persistent_arena<tree> trees{tree{T{}, 0, 0}}; // id 0 = null
 			persistent_arena<cell> spine{cell{}};
 
 			/** @brief Room for @p pushes further `push_front`s: each makes one tree node and one spine cell. */
@@ -259,7 +259,7 @@ namespace atl {
 		explicit persistent_list(Range &&values) : pool_(std::make_shared<pool>()) {
 			atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
 			std::vector<T> buffer;
-			buffer.reserve(std::ranges::size(values));
+			buffer.reserve(static_cast<std::size_t>(std::ranges::size(values)));
 			pool_->reserve(buffer.capacity());
 			atl::detail::for_each_range(values, [&](auto &&v) { buffer.push_back(static_cast<T>(detail::forward_element<Range>(std::forward<decltype(v)>(v)))); });
 			for (std::size_t i = buffer.size(); i-- > 0;) head_ = pool_->push_front(head_, std::move(buffer[i]));
