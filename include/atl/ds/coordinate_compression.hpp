@@ -92,7 +92,10 @@ namespace atl {
 			std::size_t const offset = out.size();
 			atl_assert(offset <= (std::numeric_limits<uint32>::max)());
 			std::vector<std::pair<query_type, uint32>> keyed;
-			if constexpr (std::ranges::sized_range<R>) keyed.reserve(std::ranges::size(queries));
+			if constexpr (std::ranges::sized_range<R>) {
+				atl_assert(std::ranges::size(queries) <= (std::numeric_limits<uint32>::max)() - offset);
+				keyed.reserve(static_cast<std::size_t>(std::ranges::size(queries)));
+			}
 			atl::detail::for_each_range(queries, [&](auto &&x) {
 				atl_assert(keyed.size() < (std::numeric_limits<uint32>::max)() - offset);
 				keyed.emplace_back(x, uint32(keyed.size()));
@@ -168,8 +171,17 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr coordinate_compression(coordinate_compression const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr coordinate_compression &operator=(coordinate_compression const &) = default;
+		/** @brief Stage a complete copy before committing; copy-construction failure leaves this object unchanged. */
+		constexpr coordinate_compression &operator=(coordinate_compression const &other)
+			requires(std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>
+					 && std::is_copy_constructible_v<Compare> && std::is_copy_assignable_v<Compare>)
+		{
+			if (this != std::addressof(other)) {
+				coordinate_compression copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr coordinate_compression(coordinate_compression &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&coordinate_compression::comp_>>)
@@ -222,7 +234,10 @@ namespace atl {
 				  && requires { static_cast<T>(std::invoke(std::declval<Proj &>(), std::declval<atl::detail::forwarded_element_t<R>>())); }
 				  && std::is_constructible_v<Compare, Compare &&>
 		constexpr explicit coordinate_compression(R &&values, Proj proj, Compare comp = {}) : comp_(std::move(comp)) {
-			if constexpr (std::ranges::sized_range<R>) values_.reserve(std::ranges::size(values));
+			if constexpr (std::ranges::sized_range<R>) {
+				atl_assert(std::ranges::size(values) <= (std::numeric_limits<std::size_t>::max)());
+				values_.reserve(static_cast<std::size_t>(std::ranges::size(values)));
+			}
 			atl::detail::for_each_range(values, [&](auto &&e) { values_.push_back(static_cast<T>(std::invoke(proj, detail::forward_element<R>(std::forward<decltype(e)>(e))))); });
 			std::ranges::sort(values_, [&](T const &a, T const &b) { return std::invoke(std::as_const(comp_), a, b); });
 			auto const dup =
@@ -298,7 +313,7 @@ namespace atl {
 			std::vector<uint32> out;
 			if constexpr (std::ranges::sized_range<R>) {
 				atl_assert(std::ranges::size(queries) <= (std::numeric_limits<uint32>::max)());
-				out.reserve(std::ranges::size(queries));
+				out.reserve(static_cast<std::size_t>(std::ranges::size(queries)));
 			}
 			if constexpr (std::ranges::forward_range<R>) {
 				std::size_t const count = [&] {
@@ -317,7 +332,7 @@ namespace atl {
 				}();
 				atl_assert(count <= (std::numeric_limits<uint32>::max)());
 				std::size_t const min_merge_count = values_.size() / 64 + (values_.size() % 64 != 0);
-				if (count < min_merge_count) {
+				if (count < min_merge_count || values_.empty()) { // an empty universe answers 0 without comparing
 					detail::ranks_by_search(values_, comp_, queries, out);
 					return out;
 				}
@@ -421,7 +436,7 @@ namespace atl {
 			std::vector<detail::keyed_position<key_type>> keyed;
 			if constexpr (std::ranges::sized_range<R>) {
 				atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
-				keyed.reserve(std::ranges::size(values));
+				keyed.reserve(static_cast<std::size_t>(std::ranges::size(values)));
 			}
 			uint32 position = 0;
 			atl::detail::for_each_range(values, [&](auto &&e) {
@@ -445,7 +460,7 @@ namespace atl {
 			std::vector<std::pair<value_type, uint32>> keyed;
 			if constexpr (std::ranges::sized_range<R>) {
 				atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)());
-				keyed.reserve(std::ranges::size(values));
+				keyed.reserve(static_cast<std::size_t>(std::ranges::size(values)));
 			}
 			uint32 position = 0;
 			atl::detail::for_each_range(values, [&](auto &&e) {

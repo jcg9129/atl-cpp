@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <ranges>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace atl {
@@ -34,8 +35,14 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr hierarchical_bitset(hierarchical_bitset const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr hierarchical_bitset &operator=(hierarchical_bitset const &) = default;
+		/** @brief Copy the container state; allocation failure leaves *this unchanged. */
+		constexpr hierarchical_bitset &operator=(hierarchical_bitset const &other) {
+			if (this != &other) {
+				hierarchical_bitset copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr hierarchical_bitset(hierarchical_bitset &&other) noexcept

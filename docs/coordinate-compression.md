@@ -19,7 +19,11 @@ Expected stdout:
 
 Copy construction preserves the stored comparator and coordinate ordering, including
 when the source is a non-const lvalue. An explicit projection still rebuilds a
-universe from another compression object.
+universe from another compression object. Copy assignment stages a complete copy
+before replacing the destination, so failure while copying coordinates or the
+comparator leaves the destination unchanged. Committing uses move assignment and
+inherits the comparator assignment's exception behavior. Copy assignment requires
+copy-constructible and copy-assignable coordinates and comparator.
 
 ```cpp
 template<std::movable T, typename Compare = std::ranges::less>
@@ -92,7 +96,8 @@ auto [universe, ranks] = atl::compress(xs);   // ranks[i] is xs[i]'s compressed 
 ```
 
 `compress(R&& values, Proj proj = {}, Compare comp = {})` returns
-`compressed<T, Compare>{universe, ranks}`: the universe plus every input value's rank
+`compressed<T, Compare>{universe, ranks}`, a plain record with memberwise assignment (after a failed copy
+assignment, assign it again before reading `ranks` against `universe`): the universe plus every input value's rank
 in input order (`std::vector<uint32>`), from fixed 11-bit LSD radix passes for integral keys under `<`
 (including 128-bit integers, except `bool`) from 2^11 values, otherwise a comparison sort of (value, position) pairs, then a linear walk, with no per-value search. It is the "collect, compress, map everything"
 step of an offline solution; moves elements out of an owning rvalue range like the
@@ -116,6 +121,9 @@ holds n keyed positions, radix scratch, and n ranks during construction. `ranks`
 returns q 32-bit ranks and can use O(q) scratch for sort-merge.
 
 ## Preconditions
+
+A sized constructor input must have a count representable in `std::size_t`
+(asserted before narrowing on 32-bit targets).
 
 Asserted (`atl_assert`, active only under `-DATL_ASSERT`; the benchmarks run without it):
 

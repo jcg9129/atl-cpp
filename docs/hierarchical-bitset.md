@@ -42,6 +42,10 @@ The bulk constructor retains
 `std::remove_reference_t<std::ranges::range_reference_t<Range>>&`, matching its loop.
 Explicit lvalue conversions work; rvalue-only conversions do not.
 
+Copy assignment builds a temporary copy before replacing the destination. If an
+allocation fails, the destination is unchanged. Moves leave the source valid and
+empty; self-move assignment also empties the object.
+
 ## Complexity
 
 For universe size N, storage and construction cost O(1 + N/64) words and word

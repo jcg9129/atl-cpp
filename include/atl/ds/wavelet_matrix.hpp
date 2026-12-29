@@ -55,10 +55,13 @@ namespace atl {
 		}
 
 		/** @brief Validate the source size before converting to size_t on a 32-bit target. */
-		template<integral Size>
+		template<typename Size>
 		static constexpr std::size_t checked_size(Size n) {
-			atl_assert(n <= (std::numeric_limits<uint32>::max)());
-			return std::size_t(n);
+			if constexpr (integral<Size>)
+				atl_assert(n <= (std::numeric_limits<uint32>::max)());
+			else // a library integer-like size class, at least as wide as size_t
+				atl_assert(n <= Size((std::numeric_limits<uint32>::max)()));
+			return static_cast<std::size_t>(n);
 		}
 
 		/** @brief Width through 64-bit limbs, including class-based uint128 values. */
@@ -75,8 +78,14 @@ namespace atl {
 		/** @brief Copy the container state. */
 		constexpr wavelet_matrix(wavelet_matrix const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr wavelet_matrix &operator=(wavelet_matrix const &) = default;
+		/** @brief Copy the container state; allocation failure leaves *this unchanged. */
+		constexpr wavelet_matrix &operator=(wavelet_matrix const &other) {
+			if (this != &other) {
+				wavelet_matrix copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr wavelet_matrix(wavelet_matrix &&other) noexcept

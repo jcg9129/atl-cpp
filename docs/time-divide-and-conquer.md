@@ -74,7 +74,7 @@ policy or `by_copy`. `by_copy_t` has `explicit by_copy_t() = default;`.
 | restore mode | how a tree node is left | requirement |
 |---|---|---|
 | `by_rollback{save, restore}` | `token = save(s)` before the node's inserts, `restore(s, std::move(token))` after its subtree | `save` invocable on `Structure &`, `restore` on `Structure &` and an rvalue of the decayed stored-token type; both through `std::invoke`, so lambdas, free functions and member pointers work |
-| `by_copy` | the node's inserts go into a copy of the parent's state, dropped after its subtree | `std::copyable<Structure>` |
+| `by_copy` | the node's inserts go into a copy of the parent's state, dropped after its subtree; inserts never reach `structure`, but a visit at a time with no active item runs on it | `std::copyable<Structure>` |
 | omitted (`default_restore_t<Structure>`) | `by_rollback{&Structure::time, &Structure::rollback}` if both members exist and are not overloaded, else `by_copy` | as above |
 
 The stored token must be constructible from `save(s)`, move-constructible and destructible; assignment is
