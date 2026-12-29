@@ -24,6 +24,7 @@
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace atl {
 	namespace detail {
@@ -65,7 +66,16 @@ namespace atl {
 			uint32 random_left = 0;
 
 			constexpr persistent_heap_pool(persistent_heap_pool const &) = default;
-			constexpr persistent_heap_pool &operator=(persistent_heap_pool const &) = default;
+
+			constexpr persistent_heap_pool &operator=(persistent_heap_pool const &other)
+				requires std::is_copy_constructible_v<Compare> && std::is_copy_assignable_v<Compare>
+			{
+				if (this != std::addressof(other)) {
+					persistent_heap_pool copy(other);
+					*this = std::move(copy);
+				}
+				return *this;
+			}
 
 			constexpr persistent_heap_pool(persistent_heap_pool &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&persistent_heap_pool::comp>>)
 				requires(atl::detail::keep_constructible<atl::detail::member_type<&persistent_heap_pool::comp>>)
@@ -167,14 +177,32 @@ namespace atl {
 			constexpr uint32 heapify(R &&values) {
 				ensure_sentinel();
 				uint32 const base = node_count();
+				// New pools have no exposed values to alias. A sized input also needs no
+				// snapshot when all its nodes already fit without relocating the arena.
+				bool direct = base == 1;
 				if constexpr (std::ranges::sized_range<R>) {
-					atl_assert(std::ranges::size(values) < (std::numeric_limits<uint32>::max)() - base);
-					nodes.reserve_extra(std::ranges::size(values));
+					auto const count = std::ranges::size(values);
+					atl_assert(count < (std::numeric_limits<uint32>::max)() - base);
+					direct = direct || count <= nodes.capacity() - nodes.size();
 				}
-				atl::detail::for_each_range(values, [&](auto &&v) {
-					atl_assert(nodes.size() + 1 < (std::numeric_limits<uint32>::max)());
-					nodes.make(node{static_cast<T>(atl::detail::forward_element<R>(std::forward<decltype(v)>(v))), {0, 0}});
-				});
+				if (direct) {
+					if constexpr (std::ranges::sized_range<R>) nodes.reserve_extra(static_cast<std::size_t>(std::ranges::size(values)));
+					atl::detail::for_each_range(values, [&](auto &&v) {
+						atl_assert(nodes.size() + 1 < (std::numeric_limits<uint32>::max)());
+						nodes.make(node{static_cast<T>(atl::detail::forward_element<R>(std::forward<decltype(v)>(v))), {0, 0}});
+					});
+				} else {
+					// An existing pool may be borrowed by an arbitrary input range. Read
+					// it completely before reserve/make can invalidate any of its elements.
+					std::vector<T> buffer;
+					if constexpr (std::ranges::sized_range<R>) buffer.reserve(static_cast<std::size_t>(std::ranges::size(values)));
+					atl::detail::for_each_range(values, [&](auto &&v) {
+						atl_assert(buffer.size() + 1 < (std::numeric_limits<uint32>::max)() - base);
+						buffer.push_back(static_cast<T>(atl::detail::forward_element<R>(std::forward<decltype(v)>(v))));
+					});
+					nodes.reserve_extra(buffer.size());
+					for (auto &&value : buffer) nodes.make(node{static_cast<T>(std::move(value)), {0, 0}});
+				}
 				uint32 const count = node_count() - base;
 				if (count == 0) return 0;
 				for (uint32 i = count; i > 0; --i) {

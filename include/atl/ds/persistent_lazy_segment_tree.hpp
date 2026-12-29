@@ -142,10 +142,14 @@ namespace atl {
 			 */
 			template<update_function<Value> Leaf>
 			uint32 rebuild(uint32 x, std::size_t lo, std::size_t hi, std::size_t i, Leaf &&leaf) {
-				node const nd = nodes[x]; // copied out per the arena's reallocation contract
-				if (hi - lo == 1) return make(leaf(nd.aggregate), tag_identity, 0, 0);
+				// the leaf's value is consumed before make runs (arguments are sequenced
+				// before the call); internal levels copy out only the ids and the tag that
+				// with_tag needs across arena growth (the arena's reallocation contract)
+				if (hi - lo == 1) return make(std::invoke(leaf, std::as_const(nodes[x].aggregate)), tag_identity, 0, 0);
 				std::size_t const mid = lo + (hi - lo) / 2;
-				uint32 lc = with_tag(nd.left, nd.tag), rc = with_tag(nd.right, nd.tag);
+				uint32 const left = nodes[x].left, right = nodes[x].right;
+				Tag const tag = nodes[x].tag;
+				uint32 lc = with_tag(left, tag), rc = with_tag(right, tag);
 				if (i < mid)
 					lc = rebuild(lc, lo, mid, i, leaf);
 				else
@@ -288,7 +292,7 @@ namespace atl {
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), detail::move_or_copy(mapping), detail::move_or_copy(compose),
 										   std::move(identity), std::move(tag_identity))) {
 			atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)() / 2 + 1);
-			pool_->n = std::ranges::size(values);
+			pool_->n = static_cast<std::size_t>(std::ranges::size(values));
 			if (pool_->n > 0) {
 				std::vector<Value> buf;
 				buf.reserve(pool_->n);

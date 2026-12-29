@@ -29,6 +29,9 @@ and frees popped nodes.
 The class is runtime-only (`std::shared_ptr`); the forest is constexpr.
 Allocation failures propagate; mutations are not transactional when a callable,
 element operation or allocation throws.
+Comparators, algebra callables and input ranges may read any version, but must not
+create versions or reserve in the same pool while an operation runs. A handle consumed
+by an `&&` overload is unreadable from the start of that call; read a copy instead.
 
 `T` is `std::semiregular`: the pool's null node holds a `T{}`, and path
 copying copies elements. `top` is the comp-largest element, as in
@@ -60,6 +63,17 @@ Every version-returning member is `[[nodiscard]]` and has a `const &` and a
 `&&` overload; the `&&` one moves the pool handle instead of copying it, so
 the linear idiom `h = std::move(h).push(x)` skips the atomic refcount traffic
 ([conventions](conventions.md)). The consumed heap may only be destroyed or assigned to.
+
+`push_range` accepts borrowed ranges referring to values in the same pool.
+It snapshots the input into O(k) temporary storage only when the pool already
+has values and the range is unsized or does not fit in the remaining arena
+capacity. Bulk construction in a new pool and sized insertions that fit use
+the direct path without a temporary buffer.
+
+Forest copy assignment constructs a replacement pool before replacing the
+old one. Allocation failure while constructing that replacement preserves the
+destination's existing ids and values; committing it needs a comparator whose
+assignment does not throw.
 
 Move construction and assignment leave the source empty while sharing its pool,
 so its comparator is kept, including on self-move.
@@ -181,10 +195,7 @@ Asserted (`atl_assert`, active under `-DATL_ASSERT`):
 - `persistent_heap::meld(other)`: non-empty operands share one pool, that is, both
   derive from one heap. A default-constructed heap starts a new pool, so build
   a family of heaps from one empty heap: `std::vector<persistent_heap<T>> h(n,
-  empty)`. Empty operands, including null-pool versions, are identities.
-  On a null-pool heap, call `reserve(0)` before copying or branching from it
-  to establish a shared arena; each edit of a null handle otherwise starts its
-  own arena.
+  empty)`. Empty operands, including consumed versions, are identities.
 - Operations accessing nodes check forest ids (`id < arena_size()`).
   `empty(id)` only compares with zero; callers still supply a valid id.
 - A class version holds fewer than 2^32-1 elements; the pool holds fewer than
@@ -373,8 +384,9 @@ coin-picked child; the coins come from one splitmix64 output spent a bit at a
 time. A node made by the running operation (the pushed leaf, the block of a
 `push_range`) is changed in place instead of copied again . `push_range` and the range constructor build their block
 directly in consecutive arena nodes, then link the implicit complete binary
-tree and sift values down by holes in a descending pass. No temporary value
-vector is allocated; one meld joins the fresh block to the version.
+tree and sift values down by holes in a descending pass. A temporary value
+vector is used only in the aliasing case described above; one meld joins the
+fresh block to the version.
 
 For k shortest walks, reversed-edge Dijkstra builds a tree toward the target.
 Each non-tree edge has extra cost `weight + distance[head] - distance[tail]`.

@@ -197,7 +197,7 @@ namespace atl {
 		persistent_segment_tree(R &&values, std::type_identity_t<T> identity, Op op = Op{})
 			: pool_(std::make_shared<pool>(detail::move_or_copy(op), std::move(identity))) {
 			atl_assert(std::ranges::size(values) <= (std::numeric_limits<uint32>::max)() / 2 + 1);
-			pool_->n = std::ranges::size(values);
+			pool_->n = static_cast<std::size_t>(std::ranges::size(values));
 			if (pool_->n > 0) {
 				std::vector<T> buf;
 				buf.reserve(pool_->n);

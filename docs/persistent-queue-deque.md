@@ -48,7 +48,7 @@ operations. Persistence is inherited from `Backing`.
 | parameter | meaning |
 |---|---|
 | `T` | element type (default-constructible) |
-| `Backing` | the persistent array storing the elements (default `persistent_array<T>`); must satisfy `detail::persistent_ring_backing`: copyable, constructible from a capacity, `size()`, a version-returning `set(i, v)`, and `b[i]` returning `T const&` into the backing (the references `front`/`back`/`[]` return) |
+| `Backing` | the persistent array storing the elements (default `persistent_array<T>`); must satisfy `detail::persistent_ring_backing`: copyable, constructible from a capacity, `size()`, a version-returning `set(i, v)` callable on both a `const &` and an rvalue backing, and `b[i]` returning `T const&` into the backing (the references `front`/`back`/`[]` return) |
 
 #### Member functions
 

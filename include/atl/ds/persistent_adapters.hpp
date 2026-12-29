@@ -31,10 +31,11 @@ namespace atl {
 		template<typename Backing, typename T>
 		concept persistent_ring_backing =
 			std::copyable<Backing> && std::constructible_from<Backing, std::size_t>
-			&& requires(Backing const &b, std::size_t i, T v) {
+			&& requires(Backing const &b, Backing &&r, std::size_t i, T v) {
 				   { b[i] } -> std::same_as<T const &>;
 				   { b.size() } -> std::convertible_to<std::size_t>;
 				   { b.set(i, std::move(v)) } -> std::convertible_to<Backing>;
+				   { std::move(r).set(i, std::move(v)) } -> std::convertible_to<Backing>;
 			   };
 	}
 
