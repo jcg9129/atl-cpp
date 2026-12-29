@@ -122,6 +122,9 @@ Asserted (`-DATL_ASSERT`): `l <= r <= size()`, `i < size()`, and that
 must remain representable. APIs are runtime-only because versions use
 std::shared_ptr ownership. Allocation failures propagate; mutations are not
 transactional if an allocation, element operation or callable throws.
+Algebra callables and input ranges may read any version, but must not
+create versions or reserve in the same pool while an operation runs. A handle consumed
+by an `&&` overload is unreadable from the start of that call; read a copy instead.
 
 Documented only:
 

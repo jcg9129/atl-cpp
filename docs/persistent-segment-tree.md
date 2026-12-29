@@ -37,6 +37,9 @@ Copying a version costs O(1). Version-returning members have `const &` and `&&`
 overloads: the latter consumes the handle; the consumed object may only be
 destroyed or assigned to. Allocation failure propagates an exception; mutations
 are not transactional if allocation, element operations or callables throw.
+Algebra callables and input ranges may read any version, but must not
+create versions or reserve in the same pool while an operation runs. A handle consumed
+by an `&&` overload is unreadable from the start of that call; read a copy instead.
 
 ## Complexity
 
