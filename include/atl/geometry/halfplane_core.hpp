@@ -256,7 +256,7 @@ namespace atl::geometry {
 	 *      Under exact, expansion intermediates and `|r| + |p x| + |q y|`
 	 *      must remain finite (absolute sum and rounded residual asserted).
 	 */
-	// is_floating_point_v, not the concept: GCC 16 rejects a concept-id inside a requires-expression parameter type.
+	// is_floating_point_v, not the concept: GCC 16 rejects a concept-id inside a requires-expression parameter type (https://gcc.gnu.org/PR130042).
 	template<coordinate T, sign_policy<T> Policy = exact>
 		requires requires(Policy const &policy, std::conditional_t<std::is_floating_point_v<T>, float64, int128> residual) {
 			{ policy.sign(residual) } -> std::same_as<int>;
