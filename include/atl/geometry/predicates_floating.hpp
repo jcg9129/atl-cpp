@@ -33,9 +33,33 @@ namespace atl::geometry::detail {
 	 * @{
 	 */
 
+// Excess precision for float64 and x87 precision control. The architecture tests sit in
+// #if lines of their own, so a target known to do binary64 arithmetic in SSE2 or NEON never
+// reads FLT_EVAL_METHOD (float.h may spell it through another macro). FLT_EVAL_METHOD 16
+// concerns only _Float16, so those targets still round float64 operations once.
+#if (defined(__x86_64__) && defined(__SSE2_MATH__)) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+/** @brief 1 when float64 operations may carry excess precision (an internal configuration macro). */
+#define ATL_DETAIL_FLOAT64_EXCESS_PRECISION 0
+#else
+#if FLT_EVAL_METHOD != 0
+/** @brief 1 when float64 operations may carry excess precision (an internal configuration macro). */
+#define ATL_DETAIL_FLOAT64_EXCESS_PRECISION 1
+#else
+/** @brief 1 when float64 operations may carry excess precision (an internal configuration macro). */
+#define ATL_DETAIL_FLOAT64_EXCESS_PRECISION 0
+#endif
+#endif
+#if defined(__i386__) && (defined(__GNUC__) || defined(__clang__))
+/** @brief 1 when error-free transforms switch x87 precision control (an internal configuration macro). */
+#define ATL_DETAIL_X87_PRECISION_CONTROL ATL_DETAIL_FLOAT64_EXCESS_PRECISION
+#else
+/** @brief 1 when error-free transforms switch x87 precision control (an internal configuration macro). */
+#define ATL_DETAIL_X87_PRECISION_CONTROL 0
+#endif
+
 	/** @brief Whether runtime error-free transforms switch x87 precision control (32-bit x86 GCC/Clang). */
 	inline constexpr bool x87_precision_control =
-#if defined(__i386__) && FLT_EVAL_METHOD != 0 && (defined(__GNUC__) || defined(__clang__))
+#if ATL_DETAIL_X87_PRECISION_CONTROL
 		true;
 #else
 		false;
@@ -50,7 +74,7 @@ namespace atl::geometry::detail {
 	 *        without excess precision, including SSE2 and MSVC x86.
 	 */
 	class binary64_rounding_scope {
-#if defined(__i386__) && FLT_EVAL_METHOD != 0 && (defined(__GNUC__) || defined(__clang__))
+#if ATL_DETAIL_X87_PRECISION_CONTROL
 		unsigned short saved_ = 0; ///< Control word on entry.
 
 	public:
@@ -76,7 +100,7 @@ namespace atl::geometry::detail {
 
 	/** @brief Force binary64 rounding on targets with excess evaluation precision. */
 	constexpr float64 rounded_binary64(float64 const value) {
-#if FLT_EVAL_METHOD != 0
+#if ATL_DETAIL_FLOAT64_EXCESS_PRECISION
 		if consteval {
 			return value;
 		} else {
