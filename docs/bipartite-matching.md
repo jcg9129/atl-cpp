@@ -190,7 +190,8 @@ shortest length strictly increases. After O(sqrt(V)) phases, each augmenting
 path uses Omega(sqrt(V)) vertices. The symmetric difference with a maximum
 matching then contains only O(sqrt(V)) disjoint augmenting paths, so at most
 that many more productive phases remain. Each phase scans edges a constant
-number of times over at most m nonisolated lefts. The initial scans cost O(V).
+number of times over at most m nonisolated lefts. The initial vertex scans cost O(V)
+and the greedy start O(V + m): it can pass every already-matched neighbour of a row.
 Phase initialization and root selection visit only active lefts; skipping a
 stored gap list also costs O(active), because the gap count is at most a
 quarter of the active count. B consequently takes O(V + m sqrt(V)) time,

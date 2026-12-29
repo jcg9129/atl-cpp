@@ -358,8 +358,10 @@ namespace atl::graph {
 					for (uint32 a = net.offset[v]; a < net.offset[v + 1]; ++a) {
 						if (net.capacity[a] <= 0 || reduced(v, a) >= C(0)) continue;
 						F const amount = net.capacity[a];
-						graph::detail::add_flow(excess[v], F(-amount));
-						graph::detail::add_flow(excess[net.head[a]], amount);
+						if (net.head[a] != v) { // a saturated self-loop leaves the excess unchanged
+							graph::detail::add_flow(excess[v], F(-amount));
+							graph::detail::add_flow(excess[net.head[a]], amount);
+						}
 						net.capacity[net.mate[a]] += amount;
 						net.capacity[a] = 0;
 					}
