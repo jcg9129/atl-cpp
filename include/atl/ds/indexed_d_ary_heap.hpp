@@ -43,7 +43,16 @@ namespace atl {
 		constexpr indexed_d_ary_heap(indexed_d_ary_heap const &) = default;
 
 		/** @brief Copy the container state. */
-		constexpr indexed_d_ary_heap &operator=(indexed_d_ary_heap const &) = default;
+		constexpr indexed_d_ary_heap &operator=(indexed_d_ary_heap const &other)
+			requires(std::is_copy_constructible_v<Key> && std::is_copy_assignable_v<Key>
+					 && std::is_copy_constructible_v<Compare> && std::is_copy_assignable_v<Compare>)
+		{
+			if (this != &other) {
+				indexed_d_ary_heap copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr indexed_d_ary_heap(indexed_d_ary_heap &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&indexed_d_ary_heap::compare_>>)
@@ -183,7 +192,9 @@ namespace atl {
 			if (n == position_.size())
 				clear();
 			else {
-				heap_.clear();
+				// mark every id absent first: if the new table cannot be allocated, the
+				// queue is empty over its old domain instead of keeping stale positions
+				clear();
 				position_.assign(n, absent);
 			}
 		}

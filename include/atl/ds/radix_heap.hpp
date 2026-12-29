@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -70,6 +71,30 @@ namespace atl {
 			return buckets_[0].empty() ? std::size_t(std::countr_zero(occupied_)) + 1 : 0;
 		}
 
+		/**
+		 * @brief Undo a redistribution of bucket @p i that failed to allocate after
+		 *        processing its first @p done entries, restoring the insertion bound
+		 *        @p previous_last.
+		 *
+		 * The lower buckets were empty before, so they hold exactly the entries moved
+		 * so far. Dropping the processed prefix (moved-from or rejected entries) frees
+		 * room for them in bucket @p i, so the restore does not allocate.
+		 */
+		ATL_COLD_NOINLINE constexpr void undo_redistribution(std::size_t i, std::size_t done, unsigned_key previous_last) {
+			auto &home = buckets_[i];
+			home.erase(home.begin(), home.begin() + static_cast<std::ptrdiff_t>(done));
+			for (std::size_t j = 0; j < i; ++j) {
+				for (auto &e : buckets_[j]) home.push_back(std::move(e));
+				buckets_[j].clear();
+				minimum_[j] = (std::numeric_limits<unsigned_key>::max)();
+				if (j != 0) occupied_ &= unsigned_key(~(unsigned_key(1) << (j - 1)));
+			}
+			last_ = previous_last;
+			minimum_[i] = (std::numeric_limits<unsigned_key>::max)();
+			for (auto const &e : home) minimum_[i] = (std::min)(minimum_[i], ordered(e.first));
+			if (home.empty()) occupied_ &= unsigned_key(~(unsigned_key(1) << (i - 1)));
+		}
+
 		[[nodiscard]] constexpr std::size_t minimum(std::size_t i) const {
 			std::size_t best = 0;
 			for (std::size_t j = 1; j < buckets_[i].size(); ++j)
@@ -82,7 +107,15 @@ namespace atl {
 		constexpr radix_heap(radix_heap const &) = default;
 
 		/** @brief Copy the container state. */
-		constexpr radix_heap &operator=(radix_heap const &) = default;
+		constexpr radix_heap &operator=(radix_heap const &other)
+			requires(std::is_copy_constructible_v<Value> && std::is_copy_assignable_v<Value>)
+		{
+			if (this != &other) {
+				radix_heap copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr radix_heap(radix_heap &&other) noexcept(std::is_nothrow_move_constructible_v<atl::detail::member_type<&radix_heap::minimum_>>)
@@ -149,12 +182,20 @@ namespace atl {
 					--size_;
 					return result;
 				}
+				auto const previous_last = last_;
 				last_ = minimum_[i];
-				for (auto &e : buckets_[i]) {
-					auto j = bucket(e.first);
-					minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
-					if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
-					buckets_[j].push_back(std::move(e));
+				std::size_t done = 0;
+				try {
+					for (auto &e : buckets_[i]) {
+						auto j = bucket(e.first);
+						minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
+						if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
+						buckets_[j].push_back(std::move(e));
+						++done;
+					}
+				} catch (std::bad_alloc const &) {
+					undo_redistribution(i, done, previous_last);
+					throw;
 				}
 				buckets_[i].clear();
 				minimum_[i] = (std::numeric_limits<unsigned_key>::max)();
@@ -177,16 +218,25 @@ namespace atl {
 			while (!empty()) {
 				if (buckets_[0].empty()) {
 					auto i = first_bucket();
+					auto const previous_last = last_;
 					last_ = minimum_[i];
-					for (auto &e : buckets_[i]) {
-						if (!static_cast<bool>(std::invoke(accepts, std::as_const(e)))) {
-							--size_;
-							continue;
+					std::size_t done = 0;
+					try {
+						for (auto &e : buckets_[i]) {
+							if (!static_cast<bool>(std::invoke(accepts, std::as_const(e)))) {
+								--size_;
+								++done;
+								continue;
+							}
+							auto j = bucket(e.first);
+							minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
+							if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
+							buckets_[j].push_back(std::move(e));
+							++done;
 						}
-						auto j = bucket(e.first);
-						minimum_[j] = (std::min)(minimum_[j], ordered(e.first));
-						if (j != 0) occupied_ |= unsigned_key(unsigned_key(1) << (j - 1));
-						buckets_[j].push_back(std::move(e));
+					} catch (std::bad_alloc const &) {
+						undo_redistribution(i, done, previous_last);
+						throw;
 					}
 					buckets_[i].clear();
 					minimum_[i] = (std::numeric_limits<unsigned_key>::max)();

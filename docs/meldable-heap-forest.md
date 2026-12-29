@@ -66,9 +66,15 @@ A handle is invalid after erase/pop/release and can be reused by a later push.
 
 Documented laws: comparator ordering, associative composition with the supplied
 identity, identity mapping, mapping respecting composition, and shifts preserving
-heap order. Default shift identity Shift{} must actually be neutral. User
+heap order. Default shift identity Shift{} must actually be neutral. The
+comparator, mapping and composition must not read the forest while an operation runs. User
 arithmetic must remain representable. Later pushes are not affected by earlier
 shifts; meld keeps each element's shifted value.
+
+With non-throwing element and callable operations, allocation failure leaves the
+forest valid and usable. Copy assignment constructs a replacement first, so
+`std::bad_alloc` leaves the destination unchanged. Moves leave the source with
+zero heaps; use `add_heap()` before inserting again. Self-move also leaves zero heaps.
 
 ## Measured performance
 

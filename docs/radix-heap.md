@@ -51,7 +51,7 @@ Top scans without redistribution, so repeated top calls can cost linear time.
 `pop_valid` accepts a predicate invocable with `entry_type const &`. It can
 also reject entries during redistribution, before they reach the minimum
 bucket. A predicate can be called repeatedly on a retained entry; it must not
-mutate the heap. Discarded bucket minima may advance the insertion bound,
+mutate the heap or read it: entries are between buckets while it runs. Discarded bucket minima may advance the insertion bound,
 even when no entry is returned. Clear/reset restore the entire key domain.
 
 ## Preconditions
@@ -61,6 +61,14 @@ Asserted under `ATL_ASSERT`: top/pop require a nonempty queue; push requires
 non-NaN key is accepted. Floating NaNs are rejected under `ATL_ASSERT`.
 Emptying by popping does not reset the insertion bound. Equal keys and
 duplicate payloads are allowed; their extraction order is unspecified.
+
+With non-throwing payload operations and predicates, allocation failure leaves the
+queue valid and usable. Copy assignment constructs a replacement first, so
+`std::bad_alloc` leaves the destination unchanged. If allocation fails during
+redistribution in `pop` or `pop_valid`, the queue keeps all its entries and its
+insertion bound as of the failed redistribution step; `pop_valid` may already have
+discarded rejected entries, and earlier steps of the same call may have advanced the bound. Moves (including
+self-move) leave the source empty and accepting the entire key domain.
 
 ## Measured performance
 
