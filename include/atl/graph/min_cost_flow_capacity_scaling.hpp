@@ -169,8 +169,10 @@ namespace atl::graph {
 						uint32 const w = net.head[a];
 						if (reduced(net.cost[a], pi[v], pi[w]) >= C(0)) continue;
 						F const amount = net.capacity[a];
-						graph::detail::add_flow(excess[v], F(-amount));
-						graph::detail::add_flow(excess[w], amount);
+						if (w != v) { // a saturated self-loop leaves the excess unchanged
+							graph::detail::add_flow(excess[v], F(-amount));
+							graph::detail::add_flow(excess[w], amount);
+						}
 						net.capacity[net.mate[a]] += amount;
 						net.capacity[a] = 0;
 					}

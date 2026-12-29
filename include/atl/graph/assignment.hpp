@@ -247,7 +247,7 @@ namespace atl::graph {
 						if (dist[j1] + step >= dist[j2]) continue;
 						dist[j2] = Sum(dist[j1] + step);
 						from_row[j2] = i2;
-						if (step == 0) { // same plateau: promote on the spot
+						if (step == Sum(0)) { // same plateau: promote on the spot
 							if (r.col_to_row[j2] == none) {
 								open = j2;
 								break;

@@ -53,7 +53,12 @@ namespace atl::graph {
 		// Division checks the product without first forming an overflowing bound.
 		template<cost_arithmetic Value>
 		[[nodiscard]] constexpr Value cost_product(Value a, Value b) {
-			if (a > 0) {
+			if constexpr (std::is_floating_point_v<Value>) {
+				// dividing an extremum by |b| < 1 would itself overflow: check the product
+				Value const product = a * b;
+				atl_assert(product <= (std::numeric_limits<Value>::max)() && product >= std::numeric_limits<Value>::lowest());
+				return product;
+			} else if (a > 0) {
 				atl_assert(b > 0 ? a <= (std::numeric_limits<Value>::max)() / b
 								 : b >= std::numeric_limits<Value>::lowest() / a);
 			} else if (a < 0) {

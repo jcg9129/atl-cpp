@@ -507,6 +507,7 @@ namespace atl::graph {
 				auto const &e = *it;
 				F const l = lower_of(e);
 				atl_assert(graph::source(e) < n && graph::target(e) < n && l >= 0 && F(graph::capacity(e)) >= l);
+				atl_assert(C(graph::cost(e)) != std::numeric_limits<C>::lowest());
 			}
 #endif
 			return std::nullopt;

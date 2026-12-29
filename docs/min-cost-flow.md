@@ -159,7 +159,8 @@ Asserted with `ATL_ASSERT`:
   negated adjusted demand, every objective product and every partial objective
   sum must fit their selected types; checks precede those operations.
 
-Documented-only: conversions to F and C are exact; values and every intermediate
+Documented-only: conversions to F and C are exact, including every returned edge flow
+converted to C for the objective; values and every intermediate
 are finite and exactly representable. All vector lengths fit their `max_size`.
 Widen C for objective sums as well as potentials: a sufficient objective bound
 is `sum capacity(e)*abs(cost(e)) <= max(C)`. F must cover every individual

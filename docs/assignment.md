@@ -54,7 +54,8 @@ Every row is matched when rows <= columns; every column is matched otherwise.
 `none` appears only for unmatched vertices on the larger side. The matrix is
 neither modified nor retained, and all returned vectors own their storage.
 The matching has no promised tie order. An empty smaller dimension gives
-zero cost, no matches and zero duals.
+zero cost, no matches and zero duals. An empty outer range is a 0×0 matrix, even when
+its row type has a fixed width, so the column vectors are empty too.
 
 The dual certificate is `row_potential[i]+col_potential[j] <= costs[i][j]`,
 with equality on matched pairs. For rectangular matrices, the larger side's
