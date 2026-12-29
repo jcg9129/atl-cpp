@@ -57,8 +57,16 @@ and reusable. A moved-from or consumed `semi_persistent_vector` belongs to no
 family: each update from it starts a new independent family, so the newest-version
 rule applies only to the results. Updates copy whole leaves (`Radix` elements) through
 local variables, so store very large element types by handle or pointer. Allocation
-failure propagates an exception. Mutations
-are not transactional if allocation, element operations or callables throw.
+failure propagates an exception. For non-throwing element types, `std::bad_alloc`
+leaves containers valid and all previously existing versions unchanged. A failed
+semi-persistent update leaves the last successful version latest and usable for
+retrying the update or performing a different one. A consuming (`&&`) update may
+leave its source empty on failure; a saved copy of the latest handle remains usable.
+Throwing element operations or callables do not have a transactional guarantee.
+Explicit default constructors are supported for semiregular element types.
+
+The full vector's forward iterator uses `std::int64_t` as its `difference_type`,
+so distances cover the entire uint32 logical size domain on 32-bit targets too.
 
 ## Complexity
 

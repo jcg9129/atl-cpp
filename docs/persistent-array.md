@@ -96,8 +96,14 @@ Iterators do not own the pool, so a family handle must outlive them. References
 and iterators may be invalidated by `set` **or `reserve` on any shared version**.
 Copy a value out before updating. A version consumed by an `&&` overload is
 valid, empty and reusable. Concurrent updates require external synchronization.
-Allocation and element-operation failures propagate; partial updates do not promise
-transactional recovery after a throwing element operation.
+Allocation and element-operation failures propagate. For non-throwing element
+types, `std::bad_alloc` leaves containers valid and previously existing versions
+unchanged. A failed semi-persistent update leaves the last successful version
+latest and usable for either a retry or a different update. A consuming (`&&`)
+update may leave its source empty on failure; a saved copy of the latest handle
+remains usable. Partial updates do not promise transactional recovery after a
+throwing element operation. Semiregular types with explicit default constructors
+are supported.
 
 ## Measured performance
 
