@@ -27,6 +27,10 @@ are `value_type = T` and `size_type = std::size_t`; all operations are constexpr
 | `constexpr std::size_t count_less(std::size_t l, std::size_t r, T upper) const` | count values < upper in [l,r) |
 | `constexpr std::size_t count(std::size_t l, std::size_t r, T lo, T hi) const` | count values in [lo,hi) among positions [l,r) |
 
+Copy assignment builds a temporary copy before replacing the destination. If an
+allocation fails, the destination is unchanged. Moves leave the source valid and
+empty; self-move assignment also empties the object.
+
 ## Complexity
 
 Let B = max(1, bit_width(maximum)). Build takes O(n B) time and

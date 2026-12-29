@@ -260,8 +260,15 @@ namespace atl {
 
 			/** @brief Close the innermost open node: undo its insertions (and everything below it). */
 			constexpr void pop() {
-				std::invoke(mode_.restore, structure_, std::move(tokens_.back()));
-				tokens_.pop_back();
+				if constexpr (std::same_as<token, bool>) {
+					// vector<bool> hands out a proxy; restore receives a real bool
+					bool const saved = tokens_.back();
+					tokens_.pop_back();
+					std::invoke(mode_.restore, structure_, bool(saved));
+				} else {
+					std::invoke(mode_.restore, structure_, std::move(tokens_.back()));
+					tokens_.pop_back();
+				}
 			}
 		};
 
@@ -446,7 +453,8 @@ namespace atl {
 	 *   bound in the **worst case**: the walk undoes and redoes, which defeats
 	 *   amortized bounds (path compression, say).
 	 * - `by_copy`: copy `s` at every node with items and insert into the copy.
-	 *   O(T) copies in total, O(log T) alive at once; `structure` is left unchanged.
+	 *   O(T) copies in total, O(log T) alive at once; `structure`'s represented state is
+	 *   left unchanged, though a visit at a time with no active item runs on `structure` itself.
 	 *
 	 * Without `mode`, a structure with `time()` / `rollback(token)` members uses
 	 * `by_rollback{&Structure::time, &Structure::rollback}`, and a copyable one
@@ -556,7 +564,8 @@ namespace atl {
 			 time_visit<Structure> Visit, restore_mode<Structure> Mode>
 	constexpr void time_divide_and_conquer(Structure &structure, std::size_t time_count, Lifetimes const &lifetimes,
 										   Insert insert, Visit visit, Mode mode) {
-		atl::time_divide_and_conquer(structure, time_count, lifetimes, std::move(insert), std::move(visit), every_time{},
+		// by reference: the callbacks need not be movable
+		atl::time_divide_and_conquer(structure, time_count, lifetimes, std::ref(insert), std::ref(visit), every_time{},
 									 std::move(mode));
 	}
 
@@ -622,8 +631,8 @@ namespace atl {
 		std::vector<uint32> oldest, newest, next_live;
 		if constexpr (std::ranges::sized_range<Events const>) {
 			atl_assert(uint64(std::ranges::size(events)) < uint64(none));
-			lifetimes.reserve(std::ranges::size(events));
-			next_live.reserve(std::ranges::size(events));
+			lifetimes.reserve(static_cast<std::size_t>(std::ranges::size(events)));
+			next_live.reserve(static_cast<std::size_t>(std::ranges::size(events)));
 		}
 		uint32 t = 0;
 		atl::detail::for_each_range(events, [&](auto const &event) {

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace atl {
@@ -57,8 +58,14 @@ namespace atl::detail {
 		/** @brief Copy the container state. */
 		constexpr bit_vector(bit_vector const &) = default;
 
-		/** @brief Copy the container state. */
-		constexpr bit_vector &operator=(bit_vector const &) = default;
+		/** @brief Copy the container state; allocation failure leaves *this unchanged. */
+		constexpr bit_vector &operator=(bit_vector const &other) {
+			if (this != &other) {
+				bit_vector copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr bit_vector(bit_vector &&other) noexcept
