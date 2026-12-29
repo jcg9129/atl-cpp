@@ -154,6 +154,9 @@ geometric. `reserve` failure leaves the domain, envelope and node count unchange
 Exceptions from user function or comparator operations have no specified rollback
 guarantee.
 
+`int128` lines are 32 bytes: 64-bit Windows GCC with AVX enabled can crash on them
+through a compiler bug; see [int128 pitfalls](int128.md#pitfalls-and-notes).
+
 ## Measured performance
 
 `benchmarks/ds/li_chao_tree.cpp` replays the same insertion/query streams
