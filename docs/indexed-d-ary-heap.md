@@ -50,6 +50,15 @@ key requires a present id; top/pop require a nonempty queue.
 Documented only: `Compare` is a strict weak order on the keys used. In
 particular, floating keys must not be NaN. There is no monotonicity restriction on insertion.
 
+With non-throwing key and comparator operations, allocation failure leaves the
+queue valid and usable. Copy assignment constructs a replacement before changing
+the destination, so `std::bad_alloc` leaves it unchanged. Failed `reset` can clear
+the queue; call `reset` successfully to establish its id domain before reuse.
+The comparator must not read the queue: entries move between slots while it runs.
+After `std::move(h).key_comp()` the queue may only be destroyed, assigned or reset.
+Moves leave the source empty with no id domain; use `reset(n)` before inserting.
+Self-move also empties the queue.
+
 ## Measured performance
 
 Numbers pending for the public heap on the benchmark server. The

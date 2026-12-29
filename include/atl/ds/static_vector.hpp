@@ -32,7 +32,8 @@ namespace atl {
 	 */
 	template<std::semiregular T, std::size_t Capacity>
 	class static_vector {
-		std::array<T, Capacity> data_{};
+		// Value-initialization accepts an explicit default constructor on T.
+		std::array<T, Capacity> data_ = std::array<T, Capacity>();
 		std::size_t size_ = 0;
 
 		/**
@@ -137,7 +138,16 @@ namespace atl {
 		 * @brief Grow to @p count elements with value-initialized ones appended, or
 		 *        shrink to the first @p count. @pre `count <= Capacity`
 		 */
-		constexpr void resize(std::size_t count) { resize(count, T{}); }
+		constexpr void resize(std::size_t count) {
+			atl_assert(count <= Capacity);
+			if (count < size_) {
+				// shrinking resets slots exactly like the copying overload
+				resize(count, data_[0]);
+				return;
+			}
+			// each appended element is its own value-initialized T, not a copy of one
+			while (size_ < count) data_[size_++] = T{};
+		}
 
 		/**
 		 * @brief Grow to @p count elements with copies of @p value appended, or

@@ -135,7 +135,7 @@ namespace atl {
 				return *this;
 			}
 
-			/** @pre `heap_count < 2^32` (asserted) */
+			/** @pre `heap_count < 2^32 - 1` (asserted) */
 			constexpr explicit heap_directory(std::size_t heap_count) {
 				atl_assert(heap_count < (std::numeric_limits<uint32>::max)());
 				heaps_.resize(heap_count);
@@ -412,7 +412,21 @@ namespace atl {
 		constexpr meldable_heap_forest(meldable_heap_forest const &) = default;
 
 		/** @brief Copy the container state. */
-		constexpr meldable_heap_forest &operator=(meldable_heap_forest const &) = default;
+		constexpr meldable_heap_forest &operator=(meldable_heap_forest const &other)
+			requires(std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>
+					 && std::is_copy_constructible_v<Compare> && std::is_copy_assignable_v<Compare>
+					 && std::is_copy_constructible_v<atl::detail::member_type<&meldable_heap_forest::mapping_>>
+					 && std::is_copy_assignable_v<atl::detail::member_type<&meldable_heap_forest::mapping_>>
+					 && std::is_copy_constructible_v<atl::detail::member_type<&meldable_heap_forest::compose_>>
+					 && std::is_copy_assignable_v<atl::detail::member_type<&meldable_heap_forest::compose_>>
+					 && std::is_copy_constructible_v<tag_type> && std::is_copy_assignable_v<tag_type>)
+		{
+			if (this != &other) {
+				meldable_heap_forest copy(other);
+				*this = std::move(copy);
+			}
+			return *this;
+		}
 
 		/** @brief Transfer storage, leaving the source valid and empty. */
 		constexpr meldable_heap_forest(meldable_heap_forest &&other) noexcept(atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::comp_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::mapping_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::compose_>> && atl::detail::nothrow_keep_constructible<atl::detail::member_type<&meldable_heap_forest::shift_identity_>>)
@@ -461,7 +475,7 @@ namespace atl {
 			requires(!has_shift
 					 || (std::default_initializable<Shift> && std::default_initializable<Mapping>
 						 && std::default_initializable<Compose>))
-			: heap_directory(heap_count), comp_(atl::detail::move_or_copy(comp)) {}
+			: heap_directory(heap_count), comp_(atl::detail::move_or_copy(comp)), mapping_{}, compose_{} {}
 
 		/**
 		 * @brief `heap_count` empty heaps with the lazy add given by its

@@ -33,7 +33,7 @@ All members are `constexpr`; observers listed as `noexcept` do not call element 
 | `void push_back(T const& value)`, `void push_back(T&& value)` | Append by assignment |
 | `template<typename... Args> void emplace_back(Args&&... args)` | Require `std::constructible_from<T, Args...>`; construct a temporary, then assign |
 | `void pop_back()`, `void clear()` | Remove the last or all live elements |
-| `void resize(std::size_t count)`, `void resize(std::size_t count, T const& value)` | Grow with `T{}` or copies of `value`, or shrink |
+| `void resize(std::size_t count)`, `void resize(std::size_t count, T const& value)` | Grow with separately value-initialized elements or copies of `value`, or shrink |
 | `T& front()`, `T const& front() const`, `T& back()`, `T const& back() const` | First or last live element |
 | `T& operator[](std::size_t index)`, `T const& operator[](std::size_t index) const` | Live element at `index` |
 | `T* data() noexcept`, `T const* data() const noexcept` | Inline storage pointer |
@@ -69,6 +69,12 @@ requires at most `Capacity` inputs; `resize` requires `count <= Capacity`;
 Documented only: element operations must satisfy their concepts' semantic laws.
 A removed slot is reset to `T{}` only for nontrivially destructible types; resource
 release follows `T`'s assignment semantics. Throwing assignments have no rollback guarantee.
+
+An explicit default constructor on `T` is supported. Copy/move construction and
+assignment transfer the whole array; moving retains the source's size, with
+valid moved-from element values (also for self-move). The source can be cleared
+and reused. Throwing element operations do not roll back prior assignments,
+but all slots remain constructed and are destroyed exactly once.
 
 ## Measured performance
 
