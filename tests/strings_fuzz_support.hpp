@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "fuzz_support.hpp"
 
@@ -73,6 +74,47 @@ namespace atl_test::strings_fuzz {
 	template<typename Symbol>
 	std::vector<Symbol> slice(std::vector<Symbol> const &values, std::size_t start, std::size_t length) {
 		return {values.begin() + std::ptrdiff_t(start), values.begin() + std::ptrdiff_t(start + length)};
+	}
+
+	/** @brief Small multisets with duplicates, nested prefixes/suffixes and independent shaped words. */
+	inline auto words(std::mt19937_64 &random, std::uint64_t step) {
+		std::vector<std::vector<std::uint32_t>> result;
+		if (step % 12 == 0) return result;
+		auto const stem = text(random, step, 8);
+		result.push_back(stem);
+		for (std::size_t index = 0, count = std::size_t(random() % 6); index < count; ++index) {
+			auto const length = std::size_t(random() % (stem.size() + 1));
+			switch (index % 4) {
+			case 0:
+				result.push_back(stem);
+				break;
+			case 1:
+				result.push_back(slice(stem, 0, length));
+				break;
+			case 2:
+				result.push_back(slice(stem, stem.size() - length, length));
+				break;
+			default:
+				result.push_back(text(random, step + index, 8));
+				break;
+			}
+		}
+		return result;
+	}
+
+	template<typename Symbol>
+	bool starts_with(std::vector<Symbol> const &word, std::vector<Symbol> const &prefix) {
+		return prefix.size() <= word.size() && std::equal(prefix.begin(), prefix.end(), word.begin());
+	}
+
+	/** @brief Scan sorted words; on a miss return the query's lexicographic insertion position. */
+	template<typename Symbol>
+	std::pair<std::uint32_t, std::uint32_t> prefix_interval(std::vector<std::vector<Symbol>> const &sorted, std::vector<Symbol> const &query) {
+		std::uint32_t begin = 0;
+		while (begin < sorted.size() && std::lexicographical_compare(sorted[begin].begin(), sorted[begin].end(), query.begin(), query.end())) ++begin;
+		auto end = begin;
+		while (end < sorted.size() && starts_with(sorted[end], query)) ++end;
+		return {begin, end};
 	}
 
 	/** @brief Compare symbols with operator<, including signed char (unlike memcmp string ordering). */
