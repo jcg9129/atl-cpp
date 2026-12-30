@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atl/graph/max_flow.hpp>
+#include <atl/graph/partition.hpp>
 #include <atl/types/int128.hpp>
 #include <algorithm>
 #include <cstddef>
@@ -552,6 +553,118 @@ namespace atl_test::graph_fuzz {
 		for (V u = 0; u < rows.size(); ++u)
 			for (auto v : rows[u]) arcs.push_back({u, v, int(arcs.size())});
 		return arcs;
+	}
+
+	/** @brief One edge id per undirected copy, plus independently shuffled symmetric rows. */
+	struct undirected_sample {
+		Rows rows;
+		std::vector<g::arc<>> edges;
+	};
+
+	/** @brief Extend the shared shapes with cacti and trees with extra chords; preserve loops and copies. */
+	inline undirected_sample shaped_undirected(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 8) {
+		auto const shape = step % 16;
+		Rows source;
+		if (shape < 12) {
+			source = shaped_rows(random, shape, maximum);
+		} else {
+			source.resize(2 + std::size_t(random() % (maximum - 1)));
+			for (V v = 1; v < source.size(); ++v) {
+				V const p = shape == 12 ? v - 1 : V(random() % v);
+				source[p].push_back(v);
+				if (shape == 12 && v % 2 == 0) source[v].push_back(v - 2); // chain of triangles
+			}
+			if (shape >= 13)
+				for (unsigned i = 0; i < shape - 12; ++i)
+					source[random() % source.size()].push_back(V(random() % source.size()));
+		}
+		std::vector<V> labels(source.size());
+		std::iota(labels.begin(), labels.end(), V(0));
+		std::ranges::shuffle(labels, random);
+		undirected_sample sample{Rows(source.size()), {}};
+		for (V u = 0; u < source.size(); ++u)
+			for (auto v : source[u]) {
+				auto const a = labels[u], b = labels[v];
+				sample.edges.push_back({a, b});
+				sample.rows[a].push_back(b);
+				sample.rows[b].push_back(a);
+			}
+		for (auto &row : sample.rows) std::ranges::shuffle(row, random);
+		return sample;
+	}
+
+	/** @brief BFS by scanning the edge list; deletion is by edge id, so parallel copies remain distinct. */
+	inline std::vector<V> undirected_labels(std::size_t n, std::vector<g::arc<>> const &edges, V removed = g::none, std::vector<bool> const &deleted = {}) {
+		std::vector<V> labels(n, g::none);
+		for (V s = 0; s < n; ++s) {
+			if (s == removed || labels[s] != g::none) continue;
+			std::vector<V> queue{s};
+			labels[s] = s;
+			for (std::size_t head = 0; head < queue.size(); ++head)
+				for (std::size_t i = 0; i < edges.size(); ++i) {
+					if (!deleted.empty() && deleted[i]) continue;
+					auto const &e = edges[i];
+					if (e.from == removed || e.to == removed) continue;
+					V const v = e.from == queue[head] ? e.to : e.to == queue[head] ? e.from
+																				   : g::none;
+					if (v != g::none && labels[v] == g::none) {
+						labels[v] = s;
+						queue.push_back(v);
+					}
+				}
+		}
+		return labels;
+	}
+
+	/** @brief BFS roots are the minimum vertex of each part; removed vertices have the sentinel label. */
+	inline std::size_t label_count(std::vector<V> const &labels) {
+		std::size_t count = 0;
+		for (std::size_t v = 0; v < labels.size(); ++v) count += labels[v] == v;
+		return count;
+	}
+
+	inline std::vector<bool> deletion_bridges(std::size_t n, std::vector<g::arc<>> const &edges) {
+		auto const baseline = label_count(undirected_labels(n, edges));
+		std::vector<bool> deleted(edges.size()), result(edges.size());
+		for (std::size_t i = 0; i < edges.size(); ++i) {
+			deleted[i] = true;
+			result[i] = label_count(undirected_labels(n, edges, g::none, deleted)) > baseline;
+			deleted[i] = false;
+		}
+		return result;
+	}
+
+	/** @brief Check dense ids, same(), and the complete owning flat-group interface against BFS-style roots. */
+	inline void check_partition(g::vertex_partition const &out, std::vector<V> const &labels) {
+		REQUIRE(out.component.size() == labels.size());
+		REQUIRE(out.count() == label_count(labels));
+		for (V u = 0; u < labels.size(); ++u) {
+			REQUIRE(out.component[u] < out.count());
+			bool agrees = true;
+			for (V v = 0; v < labels.size(); ++v) agrees &= out.same(u, v) == (labels[u] == labels[v]);
+			REQUIRE(agrees);
+		}
+		auto const groups = out.groups();
+		REQUIRE(groups.count() == out.count());
+		REQUIRE(groups.size() == out.count());
+		REQUIRE(groups.empty() == (out.count() == 0));
+		REQUIRE(groups.offsets.size() == out.count() + 1);
+		REQUIRE(groups.offsets.front() == 0);
+		REQUIRE(groups.offsets.back() == labels.size());
+		REQUIRE(groups.members.size() == labels.size());
+		std::size_t c = 0;
+		for (auto group : groups) {
+			std::vector<V> expected;
+			for (V v = 0; v < labels.size(); ++v)
+				if (out.component[v] == c) expected.push_back(v);
+			REQUIRE_FALSE(expected.empty());
+			REQUIRE(std::ranges::equal(group, expected));
+			REQUIRE(std::ranges::equal(groups[c], expected));
+			REQUIRE(std::ranges::equal(groups.begin()[std::ptrdiff_t(c)], expected));
+			++c;
+		}
+		REQUIRE(c == out.count());
+		REQUIRE(groups.end() - groups.begin() == std::ptrdiff_t(out.count()));
 	}
 
 	/** @brief Sized input-only input for APIs that explicitly accept a single pass. */
