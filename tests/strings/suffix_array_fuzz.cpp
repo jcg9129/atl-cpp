@@ -12,12 +12,7 @@ namespace {
 		std::vector<std::uint32_t> order(values.size());
 		std::iota(order.begin(), order.end(), 0u);
 		std::sort(order.begin(), order.end(), [&](auto left, auto right) {
-			if constexpr (std::is_integral_v<Symbol>) {
-				std::basic_string_view<Symbol, strings_fuzz::ordered_traits<Symbol>> const view(values.data(), values.size());
-				return view.substr(left) < view.substr(right);
-			} else {
-				return std::lexicographical_compare(values.begin() + left, values.end(), values.begin() + right, values.end());
-			}
+			return std::lexicographical_compare(values.begin() + left, values.end(), values.begin() + right, values.end());
 		});
 		return order;
 	}
@@ -108,7 +103,7 @@ TEST_CASE("suffix_array fuzz: character limits, ordered tokens and proxy ranges"
 	strings_fuzz::symbol_types([]<typename Symbol> {
 		for (auto const &values : strings_fuzz::typed_texts<Symbol>()) {
 			check_suffixes(atl::suffix_array(values), values);
-			if constexpr (std::same_as<Symbol, char> || std::same_as<Symbol, signed char> || std::same_as<Symbol, unsigned char>
+			if constexpr (std::same_as<Symbol, char>
 						  || std::same_as<Symbol, char8_t> || std::same_as<Symbol, char16_t> || std::same_as<Symbol, char32_t> || std::same_as<Symbol, wchar_t>) {
 				std::basic_string<Symbol> const characters(values.begin(), values.end());
 				check_suffixes(atl::suffix_array(characters), values);

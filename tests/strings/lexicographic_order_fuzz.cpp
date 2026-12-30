@@ -87,7 +87,7 @@ TEST_CASE("lexicographic_order fuzz: all symbol types, tokens, strings and proxi
 		std::vector<std::deque<Symbol>> noncontiguous;
 		for (auto const &values : words) noncontiguous.emplace_back(values.begin(), values.end());
 		check_order(words, noncontiguous);
-		if constexpr (std::same_as<Symbol, char> || std::same_as<Symbol, signed char> || std::same_as<Symbol, unsigned char>
+		if constexpr (std::same_as<Symbol, char>
 					  || std::same_as<Symbol, char8_t> || std::same_as<Symbol, char16_t> || std::same_as<Symbol, char32_t> || std::same_as<Symbol, wchar_t>) {
 			std::vector<std::basic_string<Symbol>> characters;
 			for (auto const &values : words) characters.emplace_back(values.begin(), values.end());

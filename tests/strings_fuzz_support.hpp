@@ -160,16 +160,4 @@ namespace atl_test::strings_fuzz {
 		}
 		return samples;
 	}
-
-	/** @brief A string_view oracle using symbol order rather than char_traits<char>'s unsigned byte order. */
-	template<typename Symbol>
-	struct ordered_traits : std::char_traits<Symbol> {
-		static int compare(Symbol const *left, Symbol const *right, std::size_t length) {
-			for (std::size_t index = 0; index < length; ++index) {
-				if (left[index] < right[index]) return -1;
-				if (right[index] < left[index]) return 1;
-			}
-			return 0;
-		}
-	};
 }

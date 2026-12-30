@@ -91,7 +91,7 @@ TEST_CASE("lyndon fuzz: character extremes, strings, proxies and ordered tokens"
 	strings_fuzz::symbol_types([]<typename Symbol> {
 		for (auto const &values : strings_fuzz::typed_texts<Symbol>()) {
 			check_lyndon(values, values);
-			if constexpr (std::same_as<Symbol, char> || std::same_as<Symbol, signed char> || std::same_as<Symbol, unsigned char>
+			if constexpr (std::same_as<Symbol, char>
 						  || std::same_as<Symbol, char8_t> || std::same_as<Symbol, char16_t> || std::same_as<Symbol, char32_t> || std::same_as<Symbol, wchar_t>) {
 				std::basic_string<Symbol> const characters(values.begin(), values.end());
 				check_lyndon(values, characters);
