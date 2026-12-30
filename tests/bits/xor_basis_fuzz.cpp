@@ -1,3 +1,9 @@
+// GCC 15 at -O3 on aarch64 reports out-of-bounds writes from std::ranges::reverse on short vector<unsigned char>
+// word lists below (sizes 0 to 6); the vectorized swap path is never reached for those sizes. A false positive of
+// GCC's -Wstringop-overflow.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
 #include <atl/bits/xor_basis.hpp>
 #include <atl/types/int128.hpp>
 #include <algorithm>
