@@ -167,7 +167,8 @@ TEMPLATE_TEST_CASE("power series fuzz: dense cutoffs, truncation and reused call
 		REQUIRE(divided.quotient == expected.first);
 		REQUIRE(divided.remainder == expected.second);
 		// Retain caller capacity while shrinking both the input and result precision.
-		input.resize(1);
+		// erase, not resize(1): GCC -O3 misreads resize's growth path here (-Warray-bounds, -Wstringop-overflow).
+		input.erase(input.begin() + 1, input.end());
 		numerator.clear();
 		compare_inverse(input, numerator, 1);
 		compare_log_exp(input, 1);
