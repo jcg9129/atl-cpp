@@ -66,7 +66,7 @@ namespace {
 			Engine::template forward<Element>(first.data(), height, stop);
 			Engine::template inverse<Element>(first.data(), height, stop);
 			for (std::size_t index = 0; index < count; ++index)
-				REQUIRE(first[index] % Element::mod() == nf::multiply(left[index].value(), std::size_t(1) << (height - stop), Element::mod()));
+				REQUIRE(first[index] % Element::mod() == nf::multiply(left[index].value(), std::uint64_t(1) << (height - stop), Element::mod()));
 		}
 		if constexpr (std::same_as<Engine, atl::conv8_ntt>) {
 			if (height < 3) return; // the fused products require at least eight entries
