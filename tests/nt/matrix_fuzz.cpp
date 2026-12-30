@@ -84,7 +84,8 @@ TEMPLATE_LIST_TEST_CASE("matrix fuzz: shapes, access, arithmetic and reuse", "[n
 		auto const expected = lf::apply(left, std::span<TestType const>(vector));
 		auto const actual = left * std::span<TestType const>(vector);
 		REQUIRE(actual == expected);
-		auto const contiguous = vector | std::views::take(inner);
+		// A subrange, not views::take: libc++ rejects take over __int128 elements (iota_view difference type).
+		auto const contiguous = std::ranges::subrange(vector.begin(), vector.begin() + std::ptrdiff_t(inner));
 		auto const from_view = left * std::span<TestType const>(contiguous);
 		REQUIRE(from_view == expected);
 
