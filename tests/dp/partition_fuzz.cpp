@@ -154,24 +154,27 @@ TEST_CASE("partition fuzz: allocating solvers and reconstruction can be retried"
 	auto const cost = [](atl::uint32 begin, atl::uint32 end) { auto const distance = std::int64_t(end - begin); return distance * distance; };
 	for (unsigned kind = 0; kind < 6; ++kind) {
 		auto run = [&](std::vector<atl::uint32> &output) {
+			// Build into a local and move: a failed std::vector copy may already have freed the target (libc++, MSVC).
+			std::vector<atl::uint32> next;
 			if (kind == 0) {
 				auto const result = atl::optimal_partition(8, 3, cost);
-				output = {atl::uint32(result.back())};
+				next = {atl::uint32(result.back())};
 			}
-			if (kind == 1) output = atl::optimal_partition_cuts(8, 3, cost).boundaries;
+			if (kind == 1) next = atl::optimal_partition_cuts(8, 3, cost).boundaries;
 			if (kind == 2) {
 				auto const result = atl::optimal_segmentation(8, cost);
-				output = result.decision;
+				next = result.decision;
 			}
-			if (kind == 3) output = atl::optimal_segmentation(8, cost).boundaries();
+			if (kind == 3) next = atl::optimal_segmentation(8, cost).boundaries();
 			if (kind == 4) {
 				auto const result = atl::optimal_interval_merge(8, cost);
-				output = {atl::uint32(result.value(0, 8))};
+				next = {atl::uint32(result.value(0, 8))};
 			}
 			if (kind == 5) {
 				auto const order = atl::optimal_merge_order(atl::optimal_interval_merge(8, cost));
-				output = {atl::uint32(order.size())};
+				next = {atl::uint32(order.size())};
 			}
+			output = std::move(next);
 		};
 		std::vector<atl::uint32> expected;
 		run(expected);

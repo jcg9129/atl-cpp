@@ -36,7 +36,8 @@ TEMPLATE_LIST_TEST_CASE("forest fuzz: weighted operations and destructive merges
 	atl::convex_piecewise_linear_forest<TestType> forest;
 	fz::sequence([&](auto &random, auto step) {
 		forest = atl::convex_piecewise_linear_forest<TestType>(2);
-		REQUIRE(forest.add_function() == forest.id(2));
+		auto const added = forest.add_function(); // before id(2): the operands of == are unsequenced
+		REQUIRE(added == forest.id(2));
 		std::array<sf::table_function, 3> models{};
 		check_forest(forest, models);
 		unsigned const count = step % 5 == 0 ? 1u : 12u;
