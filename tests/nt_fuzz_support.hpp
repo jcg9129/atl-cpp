@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atl/config.hpp>
+#include <atl/nt/sieve.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/traits/integral.hpp>
@@ -9,9 +10,62 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <utility>
+#include <vector>
 #include "fuzz_support.hpp"
 
 namespace atl_test::nt_fuzz {
+	/** @brief Trial division; intended for small inputs (and cheap, known large factors). */
+	inline bool trial_prime(std::uint64_t input) {
+		if (input < 2) return false;
+		for (std::uint64_t divisor = 2; divisor <= input / divisor; ++divisor)
+			if (input % divisor == 0) return false;
+		return true;
+	}
+
+	/** @brief Divide out each candidate in ascending order, recording its multiplicity. */
+	inline std::vector<atl::prime_factor> trial_factors(std::uint64_t input) {
+		std::vector<atl::prime_factor> result;
+		if (input < 2) return result;
+		for (std::uint64_t divisor = 2; divisor <= input / divisor; ++divisor) {
+			std::uint64_t count = 0;
+			while (input % divisor == 0) {
+				input /= divisor;
+				++count;
+			}
+			if (count != 0) result.push_back({divisor, count});
+		}
+		if (input != 1) result.push_back({input, 1});
+		return result;
+	}
+
+	inline std::vector<atl::uint32> trial_primes(std::size_t bound) {
+		std::vector<atl::uint32> result;
+		for (std::size_t input = 2; input < bound; ++input)
+			if (trial_prime(input)) result.push_back(atl::uint32(input));
+		return result;
+	}
+
+	/** @brief Direct divisor enumeration, deliberately separate from factor expansion. */
+	inline std::vector<atl::uint32> trial_divisors(std::uint32_t input) {
+		std::vector<atl::uint32> result;
+		for (std::uint32_t divisor = 1; divisor <= input; ++divisor)
+			if (input % divisor == 0) result.push_back(divisor);
+		return result;
+	}
+
+	/** @brief Publish a vector only after construction succeeds; retry after every injected failure. */
+	template<typename Call, typename Element>
+	void sweep_vector(Call const &call, std::vector<Element> const &expected) {
+		fuzz::allocation_sweep([] { return std::vector<Element>{}; }, [&](auto &state) {
+			auto next = call();
+			state = std::move(next); }, [&](auto &state, bool failed) {
+			if (failed) REQUIRE(state.empty());
+			else REQUIRE(state == expected);
+			auto const retried = call();
+			REQUIRE(retried == expected); });
+	}
+
 	inline constexpr atl::uint128 wide_even = atl::uint128(1) << 100;
 	inline constexpr atl::uint128 wide_odd = wide_even + 277;
 	inline constexpr atl::uint128 wide_full = ~atl::uint128(0);
