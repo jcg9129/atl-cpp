@@ -83,7 +83,9 @@ TEMPLATE_TEST_CASE("predicates fuzz: fast and approximate policies on exactly ev
 		REQUIRE(geo::fast{}.cross_sign(first, second, third, fourth) == gf::sign(edges));
 		REQUIRE(policy.orientation(first, second, third) == dead_sign(turn));
 		REQUIRE(policy.cross_sign(first, second, third, fourth) == dead_sign(edges));
-		REQUIRE(policy.equal(first, second) == (gf::rounded(gf::norm(gf::lift(first) - gf::lift(second))) <= tolerance * tolerance));
+		auto const squared_distance = gf::rounded(gf::norm(gf::lift(first) - gf::lift(second)));
+		CAPTURE(double(first.x), double(first.y), double(second.x), double(second.y), tolerance, double(squared_distance));
+		REQUIRE(policy.equal(first, second) == (squared_distance <= tolerance * tolerance));
 		double const scalar = double(gf::small(random));
 		REQUIRE(policy.sign(scalar) == (int(scalar > tolerance) - int(scalar < -tolerance)));
 		REQUIRE(geo::exact{}.sign(scalar) == (int(scalar > 0) - int(scalar < 0)));
