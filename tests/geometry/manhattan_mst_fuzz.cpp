@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -51,10 +52,12 @@ TEMPLATE_TEST_CASE("Manhattan MST fuzz: complete-graph exact Kruskal, duplicates
 						value = {gf::random_coordinate<TestType>(random, step), gf::random_coordinate<TestType>(random, step + 1)};
 				}
 		} else {
-			// Quarter-grid values keep both sweeps and the oracle exact.
+			// Quarter-grid values keep both sweeps and the oracle exact. The shared
+			// generator perturbs some coordinates by one ulp, so round them first:
+			// rounded floating keys may otherwise order near-ties either way.
 			for (auto &value : points) {
-				value.x /= TestType(4);
-				value.y /= TestType(4);
+				value.x = std::round(value.x) / TestType(4);
+				value.y = std::round(value.y) / TestType(4);
 			}
 		}
 		auto const edges = geo::manhattan_mst(points);
