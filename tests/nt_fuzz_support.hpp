@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <random>
 #include <utility>
 #include <vector>
@@ -221,6 +222,202 @@ namespace atl_test::nt_fuzz {
 			if (exponent != 0) base = multiply(base, base, modulus);
 		}
 		return result;
+	}
+
+	/** @brief Sweep a structured/scalar result without publishing partially constructed test state. */
+	template<typename Call, typename Check>
+	void sweep_checked(Call const &call, Check const &check) {
+		using Result = std::invoke_result_t<Call>;
+		fuzz::allocation_sweep([] { return std::optional<Result>{}; }, [&](auto &state) {
+			auto next = call();
+			state.emplace(std::move(next)); }, [&](auto &state, bool failed) {
+			if (failed) REQUIRE(!state.has_value());
+			else check(*state);
+			auto const retried = call();
+			check(retried); });
+	}
+
+	// The polynomial oracles below use only the integer residue helpers, never
+	// atl's field division, convolution, series, or polynomial algorithms.
+	template<typename Element>
+	Element field_add(Element first, Element second) {
+		return Element(add(first.value(), second.value(), Element::mod()));
+	}
+
+	template<typename Element>
+	Element field_subtract(Element first, Element second) {
+		return Element(subtract(first.value(), second.value(), Element::mod()));
+	}
+
+	template<typename Element>
+	Element field_multiply(Element first, Element second) {
+		return Element(multiply(first.value(), second.value(), Element::mod()));
+	}
+
+	/** @brief Scalar Euclid, tracking the coefficient of input modulo p to avoid signed overflow. */
+	template<typename Element>
+	Element field_inverse(Element input) {
+		REQUIRE(input.value() != 0);
+		std::uint64_t earlier = Element::mod(), later = input.value();
+		std::uint64_t earlier_cofactor = 0, later_cofactor = 1;
+		while (later != 0) {
+			auto const quotient = earlier / later;
+			auto const rest = earlier % later;
+			auto const cofactor = subtract(earlier_cofactor, multiply(quotient % Element::mod(), later_cofactor, Element::mod()), Element::mod());
+			earlier = later;
+			later = rest;
+			earlier_cofactor = later_cofactor;
+			later_cofactor = cofactor;
+		}
+		return Element(earlier_cofactor);
+	}
+
+	/** @brief Cauchy product with exactly count coefficients, including zeros for empty inputs. */
+	template<typename Element>
+	std::vector<Element> truncated_product(std::vector<Element> const &first, std::vector<Element> const &second, std::size_t count) {
+		std::vector<Element> result(count);
+		for (std::size_t left = 0; left < first.size() && left < count; ++left) {
+			if (first[left].value() == 0) continue;
+			for (std::size_t right = 0; right < second.size() && right < count - left; ++right)
+				if (second[right].value() != 0)
+					result[left + right] = field_add(result[left + right], field_multiply(first[left], second[right]));
+		}
+		return result;
+	}
+
+	template<typename Element>
+	void trim_polynomial(std::vector<Element> &input) {
+		while (!input.empty() && input.back().value() == 0) input.pop_back();
+	}
+
+	template<typename Element>
+	std::vector<Element> polynomial_sum(std::vector<Element> first, std::vector<Element> const &second) {
+		first.resize((std::max)(first.size(), second.size()));
+		for (std::size_t index = 0; index < second.size(); ++index) first[index] = field_add(first[index], second[index]);
+		trim_polynomial(first);
+		return first;
+	}
+
+	/** @brief Descending field long division; the zero polynomial is represented by an empty vector. */
+	template<typename Element>
+	std::pair<std::vector<Element>, std::vector<Element>> long_division(std::vector<Element> dividend, std::vector<Element> divisor) {
+		trim_polynomial(dividend);
+		trim_polynomial(divisor);
+		REQUIRE(!divisor.empty());
+		std::vector<Element> quotient(dividend.size() < divisor.size() ? 0 : dividend.size() - divisor.size() + 1);
+		auto const reciprocal = field_inverse(divisor.back());
+		while (!dividend.empty() && dividend.size() >= divisor.size()) {
+			auto const offset = dividend.size() - divisor.size();
+			auto const scale = field_multiply(dividend.back(), reciprocal);
+			quotient[offset] = scale;
+			for (std::size_t index = 0; index < divisor.size(); ++index)
+				dividend[offset + index] = field_subtract(dividend[offset + index], field_multiply(scale, divisor[index]));
+			trim_polynomial(dividend);
+		}
+		trim_polynomial(quotient);
+		return {std::move(quotient), std::move(dividend)};
+	}
+
+	/** @brief Plain Euclid, followed by scaling the last nonzero remainder to monic. */
+	template<typename Element>
+	std::vector<Element> euclidean_gcd(std::vector<Element> first, std::vector<Element> second) {
+		trim_polynomial(first);
+		trim_polynomial(second);
+		while (!second.empty()) {
+			auto next = long_division(first, second).second;
+			first = std::move(second);
+			second = std::move(next);
+		}
+		if (!first.empty()) {
+			auto const scale = field_inverse(first.back());
+			for (auto &value : first) value = field_multiply(value, scale);
+		}
+		return first;
+	}
+
+	/** @brief Forward substitution in denominator * result = numerator modulo x^count. */
+	template<typename Element>
+	std::vector<Element> series_quotient(std::vector<Element> const &numerator, std::vector<Element> const &denominator, std::size_t count) {
+		std::vector<Element> result(count);
+		if (count == 0) return result;
+		REQUIRE(!denominator.empty());
+		auto const reciprocal = field_inverse(denominator[0]);
+		for (std::size_t degree = 0; degree < count; ++degree) {
+			auto residual = degree < numerator.size() ? numerator[degree] : Element(0);
+			for (std::size_t index = 1; index < denominator.size() && index <= degree; ++index)
+				residual = field_subtract(residual, field_multiply(denominator[index], result[degree - index]));
+			result[degree] = field_multiply(residual, reciprocal);
+		}
+		return result;
+	}
+
+	template<typename Element>
+	std::vector<Element> derivative(std::vector<Element> const &input) {
+		std::vector<Element> result(input.empty() ? 0 : input.size() - 1);
+		for (std::size_t degree = 1; degree < input.size(); ++degree) result[degree - 1] = field_multiply(input[degree], Element(degree));
+		return result;
+	}
+
+	template<typename Element>
+	std::vector<Element> integral(std::vector<Element> const &input) {
+		std::vector<Element> result(input.size() + 1);
+		for (std::size_t degree = 1; degree < result.size(); ++degree) result[degree] = field_multiply(input[degree - 1], field_inverse(Element(degree)));
+		return result;
+	}
+
+	/** @brief Triangular solution of g' = f' g, with g(0) = 1. Requires count <= p. */
+	template<typename Element>
+	std::vector<Element> exponential(std::vector<Element> const &input, std::size_t count) {
+		std::vector<Element> result(count);
+		if (count != 0) result[0] = Element(1);
+		for (std::size_t degree = 1; degree < count; ++degree) {
+			for (std::size_t index = 1; index < input.size() && index <= degree; ++index)
+				result[degree] = field_add(result[degree], field_multiply(field_multiply(Element(index), input[index]), result[degree - index]));
+			result[degree] = field_multiply(result[degree], field_inverse(Element(degree)));
+		}
+		return result;
+	}
+
+	/** @brief Horner substitution of the entire finite outer polynomial. */
+	template<typename Element>
+	std::vector<Element> compose(std::vector<Element> const &outer, std::vector<Element> const &inner, std::size_t count) {
+		std::vector<Element> result(count);
+		if (count == 0) return result;
+		for (std::size_t index = outer.size(); index > 0; --index) {
+			result = truncated_product(result, inner, count);
+			result[0] = field_add(result[0], outer[index - 1]);
+		}
+		return result;
+	}
+
+	template<typename Element>
+	Element horner(std::vector<Element> const &input, Element point) {
+		Element result(0);
+		for (std::size_t index = input.size(); index > 0; --index) result = field_add(field_multiply(result, point), input[index - 1]);
+		return result;
+	}
+
+	/** @brief O(n^2) Lagrange: form the nodal product once, then synthetically divide by each linear factor. */
+	template<typename Element>
+	std::vector<Element> lagrange(std::vector<Element> const &points, std::vector<Element> const &values) {
+		REQUIRE(points.size() == values.size());
+		std::vector<Element> nodal{Element(1)}, result(points.size());
+		for (auto point : points) nodal = schoolbook(nodal, std::vector<Element>{field_subtract(Element(0), point), Element(1)});
+		for (std::size_t index = 0; index < points.size(); ++index) {
+			std::vector<Element> basis(points.size());
+			basis.back() = nodal.back();
+			for (std::size_t degree = basis.size() - 1; degree > 0; --degree)
+				basis[degree - 1] = field_add(nodal[degree], field_multiply(points[index], basis[degree]));
+			auto const scale = field_multiply(values[index], field_inverse(horner(basis, points[index])));
+			for (std::size_t degree = 0; degree < basis.size(); ++degree) result[degree] = field_add(result[degree], field_multiply(scale, basis[degree]));
+		}
+		return result;
+	}
+
+	/** @brief Small random shapes plus deterministic lengths at the polynomial algorithm cutoffs. */
+	inline std::size_t series_size(std::mt19937_64 &random, std::uint64_t step) {
+		constexpr std::array<std::size_t, 24> boundaries{0, 1, 2, 3, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 127, 128, 129};
+		return step % 32 == 0 ? boundaries[std::size_t(step / 32 % boundaries.size())] : std::size_t(random() % 14);
 	}
 
 	template<atl::integral Integer>
