@@ -25,7 +25,8 @@ namespace {
 		int const where = gf::location(polygon, query);
 		auto const expected = gf::tangent_indices(polygon, query);
 		REQUIRE(int(geo::contains_convex(polygon, query)) == where);
-		REQUIRE(int(geo::convex_contains(std::span(polygon), query)) == where);
+		if (!polygon.empty()) // convex_contains requires a nonempty hull.
+			REQUIRE(int(geo::convex_contains(std::span(polygon), query)) == where);
 		auto values = polygon | std::views::transform([](auto value) { return value; });
 		auto const actual = geo::tangents_from(values, query);
 		REQUIRE(int(actual.where) == where);

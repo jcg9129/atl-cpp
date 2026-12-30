@@ -36,7 +36,8 @@ namespace {
 			REQUIRE(geo::convex_hull(points, geo::keep_collinear, geo::fast{}) == boundary);
 		}
 		auto const query = points.empty() ? geo::point<Coord>{} : points.back();
-		REQUIRE(int(geo::convex_contains(strict, query)) == gf::location(strict, query));
+		if (!strict.empty()) // convex_contains requires a nonempty hull.
+			REQUIRE(int(geo::convex_contains(strict, query)) == gf::location(strict, query));
 		// Merge accepts strict lexicographic hulls, including empty inputs.
 		std::size_t const middle = points.size() / 2;
 		std::vector<geo::point<Coord>> first(points.begin(), points.begin() + std::ptrdiff_t(middle));
