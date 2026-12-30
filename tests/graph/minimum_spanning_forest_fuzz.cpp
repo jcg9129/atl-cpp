@@ -1,3 +1,9 @@
+// GCC 15 at -O3 reports maybe-uninitialized reads of dense_prim keys for the __int128 and optional-payload
+// instantiations below. dense_prim reads a key only after setting parent[v], which is where the key is stored;
+// GCC loses that link through std::optional (GCC PR80635), so the warning is a false positive here.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #include <atl/graph/boruvka.hpp>
 #include <atl/graph/dense_prim.hpp>
 #include <atl/graph/kruskal.hpp>
@@ -12,20 +18,20 @@ namespace {
 	namespace gf = atl_test::graph_fuzz;
 	namespace fuzz = atl_test::fuzz;
 	using gf::V;
-	using gf::W;
+	using Wide = gf::W;
 
 	/** @brief Removing each tree edge gives its fundamental cut; BFS gives every fundamental cycle. */
 	template<typename Weight, typename Compare>
 	void certify(V n, std::vector<g::arc<Weight>> const &edges, std::vector<V> const &ids, gf::forest_answer const &expected, Compare comp) {
 		gf::forest_labels selected(n);
-		W total = 0;
+		Wide total = 0;
 		std::vector<bool> included(edges.size());
 		for (auto i : ids) {
 			REQUIRE(i < edges.size());
 			REQUIRE_FALSE(included[i]);
 			included[i] = true;
 			REQUIRE(selected.join(edges[i].from, edges[i].to));
-			total += W(edges[i].weight);
+			total += Wide(edges[i].weight);
 		}
 		REQUIRE(selected.count == expected.components);
 		REQUIRE(total == expected.total);
@@ -162,7 +168,7 @@ namespace {
 			REQUIRE(brute.first == expected.components);
 			REQUIRE(brute.second == expected.total);
 		}
-		auto const kruskal = g::kruskal<W>(n, edges, comp);
+		auto const kruskal = g::kruskal<Wide>(n, edges, comp);
 		REQUIRE(kruskal.components == expected.components);
 		REQUIRE(kruskal.total == expected.total);
 		REQUIRE(kruskal.edge_ids == expected.ids);
@@ -182,7 +188,7 @@ namespace {
 			REQUIRE(next == best.size());
 			for (auto const &entry : best) REQUIRE_FALSE(entry);
 			oracle_body(component, best, order); });
-		auto const boruvka = g::boruvka<Weight, W>(n, oracle, comp);
+		auto const boruvka = g::boruvka<Weight, Wide>(n, oracle, comp);
 		REQUIRE(boruvka.components == expected.components);
 		REQUIRE(boruvka.total == expected.total);
 		auto const implicit_ids = selected_ids(edges, boruvka.edges);
@@ -197,7 +203,7 @@ namespace {
 			REQUIRE(v < n);
 			REQUIRE(++calls[std::size_t(u) * n + v] == 1u);
 			return table[u][v]; });
-		auto const prim = g::dense_prim<W>(n, cost, comp);
+		auto const prim = g::dense_prim<Wide>(n, cost, comp);
 		REQUIRE(prim.components == expected.components);
 		REQUIRE(prim.total == expected.total);
 		REQUIRE(prim.parent == frontier_prim(n, edges, comp));
@@ -225,21 +231,21 @@ namespace {
 		auto const selected_capacity = selected.capacity();
 		auto plain_cost = [&](V u, V v) { return table[u][v]; };
 		for (int repeat = 0; repeat < 2; ++repeat) {
-			auto const ki = g::kruskal<W>(n, edges, out, comp);
+			auto const ki = g::kruskal<Wide>(n, edges, out, comp);
 			REQUIRE(ki.total == expected.total);
 			REQUIRE(ki.components == expected.components);
 			REQUIRE(out == expected.ids);
 			REQUIRE(g::kruskal(n, edges, out, comp).components == expected.components);
 			REQUIRE(out == expected.ids);
 			REQUIRE(g::kruskal(n, edges, comp).edge_ids == expected.ids);
-			auto const pi = g::dense_prim<W>(n, plain_cost, out, comp);
+			auto const pi = g::dense_prim<Wide>(n, plain_cost, out, comp);
 			REQUIRE(pi.total == expected.total);
 			REQUIRE(pi.components == expected.components);
 			REQUIRE(out == prim.parent);
 			REQUIRE(g::dense_prim(n, plain_cost, out, comp).components == expected.components);
 			REQUIRE(out == prim.parent);
 			REQUIRE(g::dense_prim(n, plain_cost, comp).parent == prim.parent);
-			auto const bi = g::boruvka<Weight, W>(n, oracle_body, selected, comp);
+			auto const bi = g::boruvka<Weight, Wide>(n, oracle_body, selected, comp);
 			REQUIRE(bi.total == expected.total);
 			REQUIRE(bi.components == expected.components);
 			REQUIRE(selected_ids(edges, selected) == implicit_ids);
@@ -249,17 +255,17 @@ namespace {
 		}
 		std::vector<g::arc<Weight>> const tiny{{0, 1, Weight(0)}};
 		auto tiny_oracle = edge_oracle(tiny);
-		auto const tiny_k = g::kruskal<W>(2, tiny, out);
+		auto const tiny_k = g::kruskal<Wide>(2, tiny, out);
 		REQUIRE(tiny_k.components == 1u);
-		REQUIRE(tiny_k.total == W(0));
+		REQUIRE(tiny_k.total == Wide(0));
 		REQUIRE(out == std::vector<V>{0});
-		auto const tiny_p = g::dense_prim<W>(2, [](V, V) { return Weight(0); }, out);
+		auto const tiny_p = g::dense_prim<Wide>(2, [](V, V) { return Weight(0); }, out);
 		REQUIRE(tiny_p.components == 1u);
-		REQUIRE(tiny_p.total == W(0));
+		REQUIRE(tiny_p.total == Wide(0));
 		REQUIRE(out == std::vector<V>{g::none, 0});
-		auto const tiny_b = g::boruvka<Weight, W>(2, tiny_oracle, selected);
+		auto const tiny_b = g::boruvka<Weight, Wide>(2, tiny_oracle, selected);
 		REQUIRE(tiny_b.components == 1u);
-		REQUIRE(tiny_b.total == W(0));
+		REQUIRE(tiny_b.total == Wide(0));
 		REQUIRE(selected_ids(tiny, selected) == std::vector<V>{0});
 		REQUIRE(out.capacity() == capacity);
 		REQUIRE(selected.capacity() == selected_capacity);
@@ -306,9 +312,9 @@ TEST_CASE("forest fuzz: ranges sorters and read-only comparators", "[graph][fuzz
 		auto const [n, edges] = gf::shaped_weighted<int>(random, step, 7, 24);
 		auto const expected = gf::label_kruskal(n, edges);
 		auto exercise = [&](auto const &range) {
-			REQUIRE(g::kruskal<W>(n, range).edge_ids == expected.ids);
-			REQUIRE(g::kruskal<W>(n, range, std::ranges::stable_sort).edge_ids == expected.ids);
-			auto arbitrary = g::kruskal<W>(n, range, std::ranges::sort);
+			REQUIRE(g::kruskal<Wide>(n, range).edge_ids == expected.ids);
+			REQUIRE(g::kruskal<Wide>(n, range, std::ranges::stable_sort).edge_ids == expected.ids);
+			auto arbitrary = g::kruskal<Wide>(n, range, std::ranges::sort);
 			REQUIRE(arbitrary.components == expected.components);
 			REQUIRE(arbitrary.total == expected.total);
 			certify(n, edges, arbitrary.edge_ids, expected, std::less<>{});
@@ -343,12 +349,12 @@ TEST_CASE("forest fuzz: ranges sorters and read-only comparators", "[graph][fuzz
 		auto sorter = [&](std::span<V> ids, std::ranges::less less, auto projection) { callback(ids, less, projection); };
 		auto const reversed = gf::label_kruskal(n, edges, std::less<>{}, true);
 		std::vector<V> out(30, 42);
-		auto const info = g::kruskal<W>(n, edges, out, sorter);
+		auto const info = g::kruskal<Wide>(n, edges, out, sorter);
 		REQUIRE(info.total == reversed.total);
 		REQUIRE(info.components == reversed.components);
 		REQUIRE(out == reversed.ids);
 		REQUIRE(g::kruskal(n, edges, sorter).edge_ids == reversed.ids);
-		REQUIRE(g::kruskal<W>(n, edges, sorter).edge_ids == reversed.ids);
+		REQUIRE(g::kruskal<Wide>(n, edges, sorter).edge_ids == reversed.ids);
 		REQUIRE(g::kruskal(n, edges, out, sorter).components == reversed.components);
 		REQUIRE(out == reversed.ids);
 		REQUIRE(calls == (n > 1 && !edges.empty() ? 4u : 0u));
@@ -378,17 +384,17 @@ TEMPLATE_TEST_CASE("forest fuzz: weight widths extreme complete costs and wider 
 		auto cost = [&](V u, V v) { return Weight(table[u][v]); };
 		auto check = [&](auto comp) {
 			auto const expected = gf::label_kruskal(n, complete, comp);
-			auto const result = g::dense_prim<W>(n, cost, comp);
+			auto const result = g::dense_prim<Wide>(n, cost, comp);
 			REQUIRE(result.components == expected.components);
 			REQUIRE(result.total == expected.total);
 			REQUIRE(result.parent == frontier_prim(n, complete, comp));
 			auto general_compare = [&](Weight const &a, Weight const &b) { return comp(a, b); };
-			auto const general = g::dense_prim<W>(n, cost, general_compare);
+			auto const general = g::dense_prim<Wide>(n, cost, general_compare);
 			REQUIRE(general.parent == result.parent);
 			REQUIRE(general.total == expected.total);
 			REQUIRE(general.components == expected.components);
 			std::vector<V> out(10, 42);
-			REQUIRE(g::dense_prim<W>(n, cost, out, comp).total == expected.total);
+			REQUIRE(g::dense_prim<Wide>(n, cost, out, comp).total == expected.total);
 			REQUIRE(out == result.parent);
 			REQUIRE(g::dense_prim(n, cost, out, comp).components == expected.components);
 			REQUIRE(out == result.parent);
@@ -465,14 +471,14 @@ TEST_CASE("forest fuzz: allocation sweeps for every owning and caller-output ent
 		sweep_output<std::vector<V>>([&](auto &out) { return g::dense_prim<Sum>(n, complete_cost, out); }, check_complete);
 	};
 	exercise.operator()<void>();
-	exercise.operator()<W>();
+	exercise.operator()<Wide>();
 
 	std::forward_list<g::arc<int>> const forward(edges.begin(), edges.end());
-	gf::allocation_retry([&] { return g::kruskal<W>(n, forward); }, [&](auto const &r) { REQUIRE(r.edge_ids == expected.ids); REQUIRE(r.total == expected.total); });
+	gf::allocation_retry([&] { return g::kruskal<Wide>(n, forward); }, [&](auto const &r) { REQUIRE(r.edge_ids == expected.ids); REQUIRE(r.total == expected.total); });
 	std::vector<g::arc<int>> radix;
 	for (unsigned i = 0; i < 320; ++i) radix.push_back({V(i % n), V((i + 1) % n), i % 2 ? int(i * 65537) : -int(i * 257)});
 	auto const radix_expected = gf::label_kruskal(n, radix);
-	gf::allocation_retry([&] { return g::kruskal<W>(n, radix); }, [&](auto const &r) { REQUIRE(r.edge_ids == radix_expected.ids); REQUIRE(r.total == radix_expected.total); });
+	gf::allocation_retry([&] { return g::kruskal<Wide>(n, radix); }, [&](auto const &r) { REQUIRE(r.edge_ids == radix_expected.ids); REQUIRE(r.total == radix_expected.total); });
 }
 
 namespace {
@@ -482,7 +488,7 @@ namespace {
 
 		explicit forest_payload(int x) : value(x) {}
 
-		explicit operator W() const { return W(value); }
+		explicit operator Wide() const { return Wide(value); }
 
 		auto operator<=>(forest_payload const &) const = default;
 	};
@@ -506,11 +512,11 @@ TEST_CASE("forest fuzz: nonnumeric weights extended integers and acceptance-orde
 	gf::weighted_sample<forest_payload> const payloads{5, {{0, 1, forest_payload(-3)}, {1, 2, forest_payload(2)}, {2, 0, forest_payload(-3)}, {3, 3, forest_payload(-9)}}};
 	compare_all(payloads, std::less<>{}, true);
 	compare_all(payloads, std::greater<>{}, true);
-	W const huge = W(1) << 80;
-	gf::weighted_sample<W> const extended{4, {{0, 1, huge}, {1, 2, -huge}, {2, 3, huge + 1}, {0, 3, huge - 1}, {0, 0, -huge}}};
+	Wide const huge = Wide(1) << 80;
+	gf::weighted_sample<Wide> const extended{4, {{0, 1, huge}, {1, 2, -huge}, {2, 3, huge + 1}, {0, 3, huge - 1}, {0, 0, -huge}}};
 	compare_all(extended, std::less<>{}, true);
 	compare_all(extended, std::greater<>{}, true);
-	gf::weighted_sample<W> const extended_limits{2, {{0, 1, (std::numeric_limits<W>::lowest)()}, {1, 0, (std::numeric_limits<W>::max)()}}};
+	gf::weighted_sample<Wide> const extended_limits{2, {{0, 1, (std::numeric_limits<Wide>::lowest)()}, {1, 0, (std::numeric_limits<Wide>::max)()}}};
 	compare_all(extended_limits, std::less<>{}, true);
 	compare_all(extended_limits, std::greater<>{}, true);
 
@@ -547,7 +553,7 @@ TEST_CASE("forest fuzz: nonnumeric weights extended integers and acceptance-orde
 		for (auto &entry : best)
 			if (entry) entry->id = g::none;
 	};
-	auto const selected = g::boruvka<int, W>(4, anonymous);
+	auto const selected = g::boruvka<int, Wide>(4, anonymous);
 	auto const order = phase_boruvka(4, edges, std::less<>{});
 	REQUIRE(selected.edges.size() == order.size());
 	REQUIRE(selected.total == gf::label_kruskal(4, edges).total);

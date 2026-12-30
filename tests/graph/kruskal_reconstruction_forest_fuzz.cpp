@@ -10,7 +10,7 @@ namespace {
 	namespace gf = atl_test::graph_fuzz;
 	namespace fuzz = atl_test::fuzz;
 	using gf::V;
-	using gf::W;
+	using Wide = gf::W;
 
 	/** @brief Union all edges at each distinct threshold; record the first connection of every pair. */
 	template<typename Weight, typename Compare>
@@ -40,7 +40,7 @@ namespace {
 		gf::forest_labels labels(n);
 		std::vector<V> top(n), parent(std::size_t(n) + forest.merges.size(), g::none);
 		std::iota(top.begin(), top.end(), V(0));
-		W total = 0;
+		Wide total = 0;
 		for (std::size_t i = 0; i < forest.merges.size(); ++i) {
 			CAPTURE(i);
 			auto const &merge = forest.merges[i];
@@ -63,7 +63,7 @@ namespace {
 			REQUIRE(labels.join(e.from, e.to));
 			for (V v = 0; v < n; ++v)
 				if (labels.label[v] == labels.label[e.from]) top[v] = node;
-			total += W(merge.weight);
+			total += Wide(merge.weight);
 		}
 		REQUIRE(total == optimum.total);
 		std::vector<V> expected_roots = top;
@@ -235,8 +235,8 @@ TEST_CASE("reconstruction fuzz: allocation retries materialization radix and res
 TEST_CASE("reconstruction fuzz: wide count validation before narrowing on 32-bit hosts", "[graph][fuzz]") {
 	REQUIRE(g::detail::forest_checked_count(std::uint64_t(g::none)) == std::size_t(g::none));
 	std::vector<g::arc<int>> const empty;
-	REQUIRE(g::kruskal<W>(g::none, empty).components == g::none);
-	REQUIRE(g::kruskal<W>(g::none, empty).total == W(0));
+	REQUIRE(g::kruskal<Wide>(g::none, empty).components == g::none);
+	REQUIRE(g::kruskal<Wide>(g::none, empty).total == Wide(0));
 	singleton_count_range range;
 	range.count = std::uint64_t(g::none) + 1;
 	REQUIRE(atl_test::aborts([&] { (void)g::kruskal_reconstruction_forest(1, range); }));
