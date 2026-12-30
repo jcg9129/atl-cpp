@@ -42,8 +42,7 @@ namespace atl {
 		 * needs one more bit than `value_type` has, so it reduces like any other
 		 * modulus.
 		 */
-		static constexpr bool is_mersenne =
-			Mod > 1 && value_type(Mod + 1) != 0 && (value_type(Mod + 1) & Mod) == 0;
+		static constexpr bool is_mersenne = Mod > 1 && Mod != (std::numeric_limits<value_type>::max)() && (Mod & (Mod >> 1)) == (Mod >> 1);
 
 		/**
 		 * @brief `(a + b) mod Mod`.
