@@ -12,7 +12,7 @@ namespace {
 	namespace gf = atl_test::graph_fuzz;
 	using gf::V;
 	using Permutation = std::array<unsigned, 3>;
-	constexpr Permutation identity{0, 1, 2};
+	constexpr Permutation identity_permutation{0, 1, 2};
 
 	struct Compose {
 		Permutation operator()(Permutation const &a, Permutation const &b) const {
@@ -66,7 +66,7 @@ namespace {
 	g::functional_graph_walk_result<Permutation> direct(std::vector<V> const &next, std::vector<Permutation> const &values,
 														V start, atl::uint64 steps) {
 		std::vector<g::functional_graph_walk_result<Permutation>> states;
-		Permutation fold = identity;
+		Permutation fold = identity_permutation;
 		V at = start;
 		for (;;) {
 			if (states.size() == steps) return {at, fold};
@@ -84,12 +84,12 @@ namespace {
 
 TEST_CASE("functional graph fuzz: canonical cycles, tails and ordered huge walks", "[graph][fuzz][functional]") {
 	g::functional_graph_successor_index reused(std::vector<V>{});
-	Walk reused_walk(std::vector<V>{}, std::vector<Permutation>{}, identity, {});
+	Walk reused_walk(std::vector<V>{}, std::vector<Permutation>{}, identity_permutation, {});
 	f::sequence([&](auto &random, auto step) {
 		std::size_t const n = step % 12 == 0 ? 0 : step % 12 == 1 ? 1
 																  : 2 + std::size_t(random() % 11);
 		std::vector<V> next(n);
-		std::vector<Permutation> values(n, identity);
+		std::vector<Permutation> values(n, identity_permutation);
 		for (V v = 0; v < n; ++v) {
 			next[v] = step % 6 == 0 ? v : step % 6 == 1 ? V((v + 1) % n)
 									: step % 6 == 2		? (v + 1 < n ? v + 1 : v)
@@ -102,7 +102,7 @@ TEST_CASE("functional graph fuzz: canonical cycles, tails and ordered huge walks
 		check_metadata(next, g::functional_graph_decomposition_of(next));
 		check_metadata(next, g::functional_graph_decomposition_of(gf::SizedInput<V>{{{span}}}));
 		g::functional_graph_successor_index index(span);
-		Walk walk(input, gf::SizedInput<Permutation>{{{values}}}, identity, {});
+		Walk walk(input, gf::SizedInput<Permutation>{{{values}}}, identity_permutation, {});
 		REQUIRE(index.size() == n);
 		REQUIRE(walk.size() == n);
 		REQUIRE(input.begin_calls == 1);
@@ -162,12 +162,12 @@ TEST_CASE("functional graph fuzz: allocation sweeps for construction and copying
 				for (V v = 0; v < next.size(); ++v) REQUIRE(out.successor(v, 21) == direct(next, values, v, 21).vertex);
 			});
 	}
-	Walk const source(next, values, identity, {});
+	Walk const source(next, values, identity_permutation, {});
 	for (int operation = 0; operation < 3; ++operation) {
 		f::allocation_sweep(
-			[] { return Walk(std::vector<V>{}, std::vector<Permutation>{}, identity, {}); },
+			[] { return Walk(std::vector<V>{}, std::vector<Permutation>{}, identity_permutation, {}); },
 			[&](auto &out) {
-				if (operation == 0) out = Walk(next, values, identity, {});
+				if (operation == 0) out = Walk(next, values, identity_permutation, {});
 				if (operation == 1) out = source;
 				if (operation == 2) {
 					auto copy = source;
