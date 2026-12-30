@@ -111,7 +111,7 @@ TEST_CASE("two-sat fuzz: all helpers, repeated solves and assignments against en
 		std::size_t const n = step % 17 == 0 ? 12 : std::size_t(random() % 7);
 		g::two_sat solver(n);
 		constraint_list constraints;
-		unsigned const planted = unsigned(random() % (1u << n));
+		unsigned const planted = unsigned(random() % (std::uint64_t(1) << n));
 		std::size_t const operations = std::size_t(random() % 15);
 		for (std::size_t i = 0; i < operations; ++i) {
 			formula_constraint c{n == 0 ? 5u : unsigned((i + step) % 6), {}};
@@ -128,7 +128,7 @@ TEST_CASE("two-sat fuzz: all helpers, repeated solves and assignments against en
 		check_formula(solver, n, constraints);
 		// Pin a random complete assignment on a copy: this checks the accepted
 		// truth table as well as existence and leaves the original reusable.
-		unsigned const fixed = unsigned(random() % (1u << n));
+		unsigned const fixed = unsigned(random() % (std::uint64_t(1) << n));
 		auto branch = solver;
 		auto const pinned = pin_assignment(branch, n, fixed, constraints);
 		check_answer(branch.solve(), n, pinned, formula_accepts(constraints, fixed));
