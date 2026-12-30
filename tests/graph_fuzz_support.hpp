@@ -8,6 +8,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -337,6 +338,175 @@ namespace atl_test::graph_fuzz {
 	};
 
 	using Rows = std::vector<std::vector<V>>;
+
+	/** @brief Small trees with shuffled labels and adjacency order, including uniform Prüfer trees. */
+	inline Rows shaped_tree(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 12) {
+		auto const shape = step % 9;
+		std::size_t const n = shape == 0 ? 1 : shape == 1 ? 2
+														  : 3 + std::size_t(random() % (maximum - 2));
+		Rows rows(n);
+		std::vector<V> labels(n);
+		std::iota(labels.begin(), labels.end(), V(0));
+		std::ranges::shuffle(labels, random);
+		auto link = [&](V u, V v) {
+			rows[labels[u]].push_back(labels[v]);
+			rows[labels[v]].push_back(labels[u]);
+		};
+		if (shape == 7) {
+			std::vector<V> code(n - 2), degree(n, 1);
+			for (auto &v : code) {
+				v = V(random() % n);
+				++degree[v];
+			}
+			for (auto v : code) {
+				V leaf = 0;
+				while (degree[leaf] != 1) ++leaf;
+				link(leaf, v);
+				--degree[leaf];
+				--degree[v];
+			}
+			V a = 0, b = 0;
+			while (degree[a] != 1) ++a;
+			b = a + 1;
+			while (degree[b] != 1) ++b;
+			link(a, b);
+		} else {
+			for (V v = 1; v < n; ++v) {
+				V p = V(random() % v);
+				if (shape == 2 || shape == 3) p = v - 1;
+				if (shape == 4) p = 0;
+				if (shape == 5) p = v % 2 ? v - 1 : v - 2;
+				if (shape == 6) p = (v - 1) / 2;
+				link(p, v);
+			}
+		}
+		for (auto &row : rows) std::ranges::shuffle(row, random);
+		return rows;
+	}
+
+	/** @brief Delete symmetric edges to exercise disconnected forests without a second generator. */
+	inline Rows tree_forest(Rows rows, std::mt19937_64 &random) {
+		for (V u = 0; u < rows.size(); ++u)
+			for (auto v : std::vector<V>(rows[u]))
+				if (u < v && random() % 3 == 0) {
+					std::erase(rows[u], v);
+					std::erase(rows[v], u);
+				}
+		return rows;
+	}
+
+	/** @brief Plain BFS parent/depth arrays; every reference query walks parents, with no library traversal. */
+	struct tree_model {
+		std::vector<V> parent, depth, root;
+
+		explicit tree_model(Rows const &rows, V first = g::none)
+			: parent(rows.size(), g::none), depth(rows.size(), 0), root(rows.size(), g::none) {
+			auto grow = [&](V s) {
+				std::vector<V> queue{s};
+				root[s] = s;
+				for (std::size_t i = 0; i < queue.size(); ++i)
+					for (auto v : rows[queue[i]])
+						if (root[v] == g::none) {
+							parent[v] = queue[i];
+							depth[v] = depth[queue[i]] + 1;
+							root[v] = s;
+							queue.push_back(v);
+						}
+			};
+			if (first != g::none) grow(first);
+			for (V v = 0; v < rows.size(); ++v)
+				if (root[v] == g::none) grow(v);
+		}
+
+		V ancestor(V v, V k) const {
+			while (k != 0 && v != g::none) {
+				v = parent[v];
+				--k;
+			}
+			return v;
+		}
+
+		V common(V u, V v) const {
+			if (root[u] != root[v]) return g::none;
+			while (depth[u] > depth[v]) u = parent[u];
+			while (depth[v] > depth[u]) v = parent[v];
+			while (u != v) {
+				u = parent[u];
+				v = parent[v];
+			}
+			return u;
+		}
+
+		std::vector<V> path(V u, V v) const {
+			V const top = common(u, v);
+			if (top == g::none) return {};
+			std::vector<V> result, tail;
+			for (; u != top; u = parent[u]) result.push_back(u);
+			result.push_back(top);
+			for (; v != top; v = parent[v]) tail.push_back(v);
+			result.insert(result.end(), tail.rbegin(), tail.rend());
+			return result;
+		}
+	};
+
+	/** @brief Components of the induced forest after removing a candidate; used to brute-force centroids. */
+	inline std::vector<std::vector<V>> tree_components(Rows const &rows, std::vector<bool> allowed, V removed = g::none) {
+		if (removed != g::none) allowed[removed] = false;
+		std::vector<std::vector<V>> result;
+		for (V s = 0; s < rows.size(); ++s) {
+			if (!allowed[s]) continue;
+			std::vector<V> queue{s};
+			allowed[s] = false;
+			for (std::size_t i = 0; i < queue.size(); ++i)
+				for (auto v : rows[queue[i]])
+					if (allowed[v]) {
+						allowed[v] = false;
+						queue.push_back(v);
+					}
+			result.push_back(std::move(queue));
+		}
+		return result;
+	}
+
+	inline std::vector<V> brute_centroids(Rows const &rows, std::vector<bool> const &allowed) {
+		std::size_t best = rows.size();
+		std::vector<V> result;
+		for (V v = 0; v < rows.size(); ++v) {
+			if (!allowed[v]) continue;
+			std::size_t largest = 0;
+			for (auto const &part : tree_components(rows, allowed, v)) largest = (std::max)(largest, part.size());
+			if (largest < best) {
+				best = largest;
+				result.clear();
+			}
+			if (largest == best) result.push_back(v);
+		}
+		return result;
+	}
+
+	using WeightedRows = std::vector<std::vector<g::edge<int>>>;
+
+	/** @brief Symmetric signed weights, including zero; labels make distinct edge payloads easy to inspect. */
+	inline WeightedRows tree_weights(Rows const &rows) {
+		WeightedRows result(rows.size());
+		for (V u = 0; u < rows.size(); ++u)
+			for (auto v : rows[u]) result[u].push_back({v, int(((std::min)(u, v) * 7 + (std::max)(u, v)) % 9) - 4});
+		return result;
+	}
+
+	inline int tree_edge_weight(WeightedRows const &rows, V u, V v) {
+		for (auto const &edge : rows[u])
+			if (edge.to == v) return edge.weight;
+		FAIL("reference edge missing");
+		return 0;
+	}
+
+	inline int tree_path_weight(tree_model const &model, WeightedRows const &rows, V u, V v) {
+		auto const path = model.path(u, v);
+		int result = 0;
+		for (std::size_t i = 1; i < path.size(); ++i) result += tree_edge_weight(rows, path[i - 1], path[i]);
+		return result;
+	}
 
 	/** @brief Replayable shapes shared by traversal, shortest paths, ordering and storage tests. */
 	inline Rows shaped_rows(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 12) {
