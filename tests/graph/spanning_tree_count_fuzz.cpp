@@ -172,7 +172,7 @@ TEST_CASE("tree count fuzz: zero is rejected singleton is one and wide sizes are
 		REQUIRE(atl_test::aborts([&] { (void)g::count_spanning_trees<count_prime_three>(65537, empty); }));
 	}
 	if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t)) {
-		auto const oversized = std::size_t(std::uint64_t(1) << 32);
+		auto const oversized = std::size_t(1) << (sizeof(std::size_t) * 4); // 2^32 here, without a constant that truncates on 32-bit
 		REQUIRE(atl_test::aborts([&] { (void)g::count_spanning_trees<count_prime_three>(oversized, empty); }));
 	}
 }
