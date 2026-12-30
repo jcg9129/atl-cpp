@@ -5,6 +5,7 @@
 #include <atl/types/alias.hpp>
 #include <atl/types/concepts.hpp>
 #include <atl/types/traits/integral.hpp>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -133,6 +134,73 @@ namespace atl_test::nt_fuzz {
 #else
 		return remainder(product(first, second), modulus);
 #endif
+	}
+
+	/** @brief Independent Cauchy sum, reducing after every product and addition. Missing inputs are zero. */
+	template<typename Element>
+	std::uint64_t cauchy(std::vector<Element> const &left, std::vector<Element> const &right, std::size_t degree) {
+		std::uint64_t result = 0;
+		for (std::size_t index = 0; index < left.size() && index <= degree; ++index)
+			if (degree - index < right.size())
+				result = add(result, multiply(left[index].value(), right[degree - index].value(), Element::mod()), Element::mod());
+		return result;
+	}
+
+	/** @brief Schoolbook polynomial product; only the final wrapping uses the library coefficient type. */
+	template<typename Element>
+	std::vector<Element> schoolbook(std::vector<Element> const &left, std::vector<Element> const &right) {
+		if (left.empty() || right.empty()) return {};
+		std::vector<std::uint64_t> coefficients(left.size() + right.size() - 1);
+		for (std::size_t first = 0; first < left.size(); ++first)
+			for (std::size_t second = 0; second < right.size(); ++second)
+				coefficients[first + second] = add(coefficients[first + second], multiply(left[first].value(), right[second].value(), Element::mod()), Element::mod());
+		std::vector<Element> result;
+		result.reserve(coefficients.size());
+		for (auto coefficient : coefficients) result.emplace_back(coefficient);
+		return result;
+	}
+
+	/** @brief Exact unsigned schoolbook product. Callers keep the sufficient bound below 2^64. */
+	template<typename Left, typename Right>
+	std::vector<std::uint64_t> schoolbook_integer(std::vector<Left> const &left, std::vector<Right> const &right) {
+		if (left.empty() || right.empty()) return {};
+		std::vector<std::uint64_t> result(left.size() + right.size() - 1);
+		for (std::size_t first = 0; first < left.size(); ++first)
+			for (std::size_t second = 0; second < right.size(); ++second)
+				result[first + second] += std::uint64_t(left[first]) * std::uint64_t(right[second]);
+		return result;
+	}
+
+	/** @brief Zero, maximal, sparse and uniform residues; callers may cap coefficients for Garner's bound. */
+	template<typename Element>
+	std::vector<Element> polynomial(std::mt19937_64 &random, std::size_t count, std::uint64_t shape, std::uint64_t ceiling = Element::mod() - 1) {
+		std::vector<Element> result(count);
+		for (std::size_t index = 0; index < count; ++index) {
+			auto value = random() % (ceiling + 1);
+			if (shape % 5 == 0) value = 0;
+			if (shape % 5 == 1) value = ceiling;
+			if (shape % 5 == 2 && index % 17 != 0) value = 0;
+			result[index] = Element(value);
+		}
+		return result;
+	}
+
+	/** @brief Short randomized products, frequently crossing the schoolbook and radix boundaries. */
+	inline std::pair<std::size_t, std::size_t> product_sizes(std::mt19937_64 &random, std::uint64_t step) {
+		switch (step % 8) {
+		case 0:
+			return {0, std::size_t(random() % 70)};
+		case 1:
+			return {std::size_t(random() % 70), 1};
+		case 2:
+			return {47 + std::size_t(random() % 3), 49};
+		case 3:
+			return {63 + std::size_t(random() % 3), 65};
+		case 4:
+			return {127 + std::size_t(random() % 3), 49};
+		default:
+			return {std::size_t(random() % 75), std::size_t(random() % 75)};
+		}
 	}
 
 	inline std::uint64_t gcd(std::uint64_t first, std::uint64_t second) {
