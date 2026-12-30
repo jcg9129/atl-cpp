@@ -4,6 +4,7 @@
 #include <atl/graph/partition.hpp>
 #include <atl/types/int128.hpp>
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -591,6 +592,110 @@ namespace atl_test::graph_fuzz {
 			}
 		for (auto &row : sample.rows) std::ranges::shuffle(row, random);
 		return sample;
+	}
+
+	/** @brief Small weighted multigraph shared by forest and counting tests. */
+	template<typename Weight = I>
+	struct weighted_sample {
+		V n;
+		std::vector<g::arc<Weight>> edges;
+	};
+
+	/** @brief Weight the existing shapes, shuffle input IDs, and bound exhaustive subset enumeration. */
+	template<typename Weight = I>
+	weighted_sample<Weight> shaped_weighted(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 8, std::size_t edge_limit = 10) {
+		auto sample = shaped_undirected(random, step, maximum);
+		std::ranges::shuffle(sample.edges, random);
+		if (sample.edges.size() > edge_limit) sample.edges.resize(edge_limit);
+		weighted_sample<Weight> result{V(sample.rows.size()), {}};
+		for (auto const &e : sample.edges) {
+			Weight value = Weight(I(random() % 9) - 4);
+			switch ((step / 16) % 5) {
+			case 0:
+				value = Weight(0);
+				break;
+			case 1:
+				value = Weight(random() % 3);
+				break;
+			case 2:
+				value = random() % 2 ? (std::numeric_limits<Weight>::lowest)() : (std::numeric_limits<Weight>::max)();
+				break;
+			case 3:
+				value = random() % 2 ? Weight((std::numeric_limits<Weight>::lowest)() + 1) : Weight((std::numeric_limits<Weight>::max)() - 1);
+				break;
+			default:
+				break;
+			}
+			result.edges.push_back({e.from, e.to, value});
+		}
+		return result;
+	}
+
+	/** @brief Independent union by relabeling every vertex; no library DSU or graph algorithms. */
+	struct forest_labels {
+		std::vector<V> label;
+		V count;
+
+		explicit forest_labels(V n) : label(n), count(n) { std::iota(label.begin(), label.end(), V(0)); }
+
+		bool join(V a, V b) {
+			V const old = label[b], replacement = label[a];
+			if (old == replacement) return false;
+			for (auto &entry : label)
+				if (entry == old) entry = replacement;
+			--count;
+			return true;
+		}
+	};
+
+	struct forest_answer {
+		V components;
+		W total = 0;
+		std::vector<V> ids;
+	};
+
+	/** @brief Sort by weight and input ID, then O(V E) relabeling; reverse_ties models custom sorters. */
+	template<typename Weight, typename Compare = std::less<>>
+	forest_answer label_kruskal(V n, std::vector<g::arc<Weight>> const &edges, Compare comp = {}, bool reverse_ties = false) {
+		std::vector<V> order(edges.size());
+		std::iota(order.begin(), order.end(), V(0));
+		std::sort(order.begin(), order.end(), [&](V a, V b) {
+			if (comp(edges[a].weight, edges[b].weight)) return true;
+			if (comp(edges[b].weight, edges[a].weight)) return false;
+			return reverse_ties ? a > b : a < b;
+		});
+		forest_labels labels(n);
+		forest_answer result{n, 0, {}};
+		for (auto i : order)
+			if (labels.join(edges[i].from, edges[i].to)) {
+				result.ids.push_back(i);
+				result.total += W(edges[i].weight);
+			}
+		result.components = labels.count;
+		return result;
+	}
+
+	/** @brief Every acyclic subset spanning all original components; at most ten edges in callers. */
+	template<typename Weight>
+	std::pair<V, W> subset_forest(V n, std::vector<g::arc<Weight>> const &edges, bool maximum = false) {
+		REQUIRE(edges.size() <= 10);
+		forest_labels all(n);
+		for (auto const &e : edges) all.join(e.from, e.to);
+		std::optional<W> best;
+		for (std::uint64_t mask = 0; mask < (std::uint64_t(1) << edges.size()); ++mask) {
+			if (std::size_t(std::popcount(mask)) != std::size_t(n - all.count)) continue;
+			forest_labels selected(n);
+			bool acyclic = true;
+			W sum = 0;
+			for (std::size_t i = 0; i < edges.size(); ++i)
+				if ((mask >> i) & 1u) {
+					acyclic &= selected.join(edges[i].from, edges[i].to);
+					sum += W(edges[i].weight);
+				}
+			if (acyclic && selected.count == all.count && (!best || (maximum ? sum > *best : sum < *best))) best = sum;
+		}
+		REQUIRE(best.has_value());
+		return {all.count, *best};
 	}
 
 	/** @brief BFS by scanning the edge list; deletion is by edge id, so parallel copies remain distinct. */
