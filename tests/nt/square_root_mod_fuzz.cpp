@@ -34,7 +34,7 @@ TEMPLATE_TEST_CASE("square root fuzz: brute residues, known squares and Euler cr
 		auto const field = atl::square_root_mod(RootField(input));
 		REQUIRE(field.has_value() == raw.has_value());
 		if (field) REQUIRE(field->value() == *raw);
-		if (prime <= 257) {
+		if constexpr (prime <= 257) {
 			auto const expected = direct_root(input, prime);
 			REQUIRE(raw == expected);
 		} else {
