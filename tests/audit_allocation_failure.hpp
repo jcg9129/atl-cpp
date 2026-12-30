@@ -54,4 +54,22 @@ ATL_TEST_NOINLINE void operator delete[](void *memory) noexcept { ::operator del
 
 ATL_TEST_NOINLINE void operator delete[](void *memory, std::size_t) noexcept { ::operator delete(memory); }
 
+// Standard algorithms such as std::stable_sort take their buffers from the nothrow forms; pair them with the
+// replacements above so those buffers come from and return to the same allocator.
+ATL_TEST_NOINLINE void *operator new(std::size_t bytes, std::nothrow_t const &) noexcept {
+	try {
+		return ::operator new(bytes);
+	} catch (std::bad_alloc const &) {
+		return nullptr;
+	}
+}
+
+ATL_TEST_NOINLINE void operator delete(void *memory, std::nothrow_t const &) noexcept { ::operator delete(memory); }
+
+ATL_TEST_NOINLINE void *operator new[](std::size_t bytes, std::nothrow_t const &) noexcept {
+	return ::operator new(bytes, std::nothrow);
+}
+
+ATL_TEST_NOINLINE void operator delete[](void *memory, std::nothrow_t const &) noexcept { ::operator delete(memory); }
+
 #undef ATL_TEST_NOINLINE

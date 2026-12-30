@@ -335,4 +335,66 @@ namespace atl_test::graph_fuzz {
 
 		iterator end() const { return {values.data() + values.size()}; }
 	};
+
+	using Rows = std::vector<std::vector<V>>;
+
+	/** @brief Replayable shapes shared by traversal, shortest paths, ordering and storage tests. */
+	inline Rows shaped_rows(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 12) {
+		auto const shape = step % 12;
+		std::size_t const n = shape == 0 ? 0 : shape == 1 ? 1
+														  : 2 + std::size_t(random() % (maximum - 1));
+		Rows rows(n);
+		for (V u = 0; u < n; ++u) {
+			if (shape == 2 && u + 1 < n) rows[u].push_back(u + 1); // path
+			if (shape == 3 && u == 0)
+				for (V v = 1; v < n; ++v) rows[u].push_back(v); // star
+			if (shape == 4) rows[u].push_back(V((u + 1) % n));	// cycle
+			if (shape == 5) rows[u].push_back(u);				// separate loops
+			if (shape >= 6 || shape == 1)
+				for (V v = 0; v < n; ++v) {
+					if (shape == 6 && u >= v) continue; // DAG
+					if (shape == 7 && (u < n / 2) != (v < n / 2)) continue;
+					if (random() % (shape == 8 ? 2 : 5) == 0) {
+						rows[u].push_back(v);
+						if (shape == 9 || random() % 7 == 0) rows[u].push_back(v);
+					}
+				}
+		}
+		return rows;
+	}
+
+	/** @brief Reflexive transitive closure, independent of the traversal algorithms. */
+	inline std::vector<std::vector<bool>> reachability(Rows const &rows) {
+		std::vector<std::vector<bool>> reach(rows.size(), std::vector<bool>(rows.size()));
+		for (std::size_t u = 0; u < rows.size(); ++u) {
+			reach[u][u] = true;
+			for (auto v : rows[u]) reach[u][v] = true;
+		}
+		for (std::size_t k = 0; k < rows.size(); ++k)
+			for (std::size_t u = 0; u < rows.size(); ++u)
+				for (std::size_t v = 0; v < rows.size(); ++v) reach[u][v] = reach[u][v] || (reach[u][k] && reach[k][v]);
+		return reach;
+	}
+
+	/** @brief An edge list preserving each source row's order, with distinguishable parallel weights. */
+	inline std::vector<g::arc<int>> numbered_arcs(Rows const &rows) {
+		std::vector<g::arc<int>> arcs;
+		for (V u = 0; u < rows.size(); ++u)
+			for (auto v : rows[u]) arcs.push_back({u, v, int(arcs.size())});
+		return arcs;
+	}
+
+	/** @brief Sized input-only input for APIs that explicitly accept a single pass. */
+	template<typename E>
+	struct SizedInput : InputOnly<E> {
+		mutable std::size_t begin_calls = 0;
+
+		auto begin() const {
+			REQUIRE(begin_calls++ == 0);
+			return InputOnly<E>::begin();
+		}
+
+		std::size_t size() const { return this->values.size(); }
+	};
+
 }
