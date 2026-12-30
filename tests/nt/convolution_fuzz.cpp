@@ -104,8 +104,11 @@ TEMPLATE_TEST_CASE("convolution fuzz: allocation failure and retry in every modu
 		nf::sweep_vector([&] { return atl::convolution(left, right); }, expected);
 		auto const square = nf::schoolbook(left, left);
 		nf::sweep_vector([&] { return atl::convolution(left, left); }, square);
-		if constexpr (atl::detail::ntt_modulus<TestType>)
-			nf::sweep_vector([&] { return atl::convolution_ntt(left, right); }, expected);
+		if constexpr (atl::detail::ntt_modulus<TestType>) {
+			// convolution_ntt requires the planned length to divide mod - 1 (not true for 10^9 + 7 here).
+			if ((TestType::mod() - 1) % atl::detail::planned_ntt_size(first, second) == 0)
+				nf::sweep_vector([&] { return atl::convolution_ntt(left, right); }, expected);
+		}
 	}
 }
 
