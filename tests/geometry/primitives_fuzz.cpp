@@ -326,7 +326,7 @@ TEMPLATE_TEST_CASE("primitives fuzz: compressed-cell union area with zero area, 
 
 TEMPLATE_TEST_CASE("primitives fuzz: coefficient reconstruction accepts extended scalar types", "[geometry][fuzz][line]",
 				   short, int, long long, atl::int128, float, double, long double) {
-	atl_test::fuzz::sequence([](auto &random, auto step) {
+	atl_test::fuzz::sequence([](auto &random, [[maybe_unused]] auto step) {
 		using Scalar = TestType;
 		Scalar const first = Scalar(1 + random() % 8), second = Scalar(gf::small(random)), third = Scalar(gf::small(random));
 		auto const line = geo::line_from_coefficients(std::array<Scalar, 3>{first, second, third});

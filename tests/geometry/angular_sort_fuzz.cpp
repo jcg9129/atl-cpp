@@ -118,7 +118,7 @@ namespace {
 		};
 		for (std::size_t first = 0; first < points.size(); ++first) {
 			auto const anchor = points[first];
-			consider(anchor.x, anchor.y, points.size(), points.size());
+			consider(static_cast<long double>(anchor.x), static_cast<long double>(anchor.y), points.size(), points.size());
 			for (std::size_t second = 0; second < first; ++second) {
 				long double const dx = static_cast<long double>(points[second].x) - anchor.x;
 				long double const dy = static_cast<long double>(points[second].y) - anchor.y;

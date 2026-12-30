@@ -101,7 +101,11 @@ namespace atl::geometry {
 																atl::geometry::to_float64(c),
 																atl::geometry::to_float64(q));
 			} else {
-				if !consteval {
+				// Every branch returns, so no statement is unreachable for coordinates
+				// below 2^32 (MSVC C4702).
+				if consteval {
+					return incircle_sign_int256(a, b, c, q);
+				} else {
 					// Preserve the adaptive fast path for coordinates below 2^32.
 					if constexpr (sizeof(T) < 8) {
 						return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
@@ -112,9 +116,9 @@ namespace atl::geometry {
 						};
 						if (fits(a) && fits(b) && fits(c) && fits(q))
 							return atl::geometry::detail::adaptive_incircle(atl::geometry::to_float64(a), atl::geometry::to_float64(b), atl::geometry::to_float64(c), atl::geometry::to_float64(q));
+						return incircle_sign_int256(a, b, c, q);
 					}
 				}
-				return incircle_sign_int256(a, b, c, q);
 			}
 		}
 	}
