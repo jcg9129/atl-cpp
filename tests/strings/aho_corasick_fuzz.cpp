@@ -1,3 +1,10 @@
+// GCC 15 at -O3 reports an out-of-bounds memcpy when the allocation sweep copy-assigns a built automaton into a
+// default one: it takes the default automaton's one-node buffer as the destination size, although
+// vector::operator= reallocates first when the source is larger. A false positive of GCC's -Warray-bounds and -Wstringop-overflow.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
 #include <atl/strings/aho_corasick.hpp>
 #include <optional>
 #include <set>

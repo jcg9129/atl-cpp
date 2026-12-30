@@ -1,3 +1,9 @@
+// On 32-bit targets GCC 15 at -O3 reports that the memcmp inside std::sort's vector<char8_t> comparisons may read
+// up to 2^32 - 1 bytes, more than the largest object. The lengths come from small test words, so this is a false
+// positive of GCC's -Wstringop-overread.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wstringop-overread"
+#endif
 #include <atl/strings/sorted_dictionary.hpp>
 #include <deque>
 #include <optional>
