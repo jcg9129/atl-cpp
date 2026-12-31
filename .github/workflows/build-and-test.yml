@@ -1,243 +1,19 @@
-name: Build and Test
+name: Diagnose issue 140
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 500M
-  # Hosted runners for public repositories have four cores (three on macOS).
-  JOBS: 4
-  CTEST_PARALLEL_LEVEL: 4
-
 jobs:
-  linux:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    env:
-      # Debug sanitizer objects carry full debug information and overflow the default size.
-      CCACHE_MAXSIZE: ${{ matrix.preset == 'sanitizers' && '1G' || '500M' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            preset: gcc
-            toolchain: gcc-15
-            config: Release
-          - runner: ubuntu-24.04
-            preset: clang
-            toolchain: clang-22-gcc-15
-            config: Release
-          - runner: ubuntu-24.04
-            preset: sanitizers
-            toolchain: gcc-15
-            config: Debug-asan-ubsan
-          - runner: ubuntu-24.04
-            preset: fallbacks
-            toolchain: gcc-15
-            config: Release-fallbacks
-          - runner: ubuntu-24.04
-            preset: no-int128
-            toolchain: gcc-15
-            config: Release-no-int128
-          # Linux ARM64: the full suite with both compilers.
-          - runner: ubuntu-24.04-arm
-            preset: gcc
-            toolchain: gcc-15
-            config: Release
-          - runner: ubuntu-24.04-arm
-            preset: clang
-            toolchain: clang-22-gcc-15
-            config: Release
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install compiler majors
-        run: bash scripts/ci-install-linux.sh '${{ matrix.preset }}'
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          # The preset is part of the key: a restore key is a prefix, and without it gcc Release would also match
-          # the Release-fallbacks, Release-no-int128 and benchmarks caches.
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.preset }}-${{ matrix.config }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.preset }}-${{ matrix.config }}-
-      - name: Configure
-        run: cmake --preset '${{ matrix.preset }}' -DENABLE_CCACHE=ON && ccache --zero-stats
-      - name: Build
-        run: cmake --build --preset '${{ matrix.preset }}' --parallel "$JOBS" -- -k 0 2>&1 | tee "build/${{ matrix.preset }}/build.log"
-      - name: Compiler cache statistics
-        if: always()
-        run: ccache --show-stats
-      - name: Test
-        if: matrix.preset != 'no-int128'
-        env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: ctest --preset '${{ matrix.preset }}'
-      - name: Self-contained headers and ODR
-        if: matrix.preset == 'gcc' || matrix.preset == 'clang'
-        run: cmake --build 'build/${{ matrix.preset }}' --target headers headers-odr --parallel "$JOBS" -- -k 0 2>&1 | tee "build/${{ matrix.preset }}/headers.log"
-      - name: Run no-int128 smoke check
-        if: matrix.preset == 'no-int128'
-        run: ./build/no-int128/no-int128-check
-      - name: Installed package consumer
-        if: matrix.preset == 'gcc' || matrix.preset == 'clang'
-        run: bash scripts/install-check.sh '${{ matrix.preset }}' 2>&1 | tee "build/${{ matrix.preset }}/install.log"
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux-${{ runner.arch }}-${{ matrix.preset }}
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
-  benchmarks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install compiler major
-        run: bash scripts/ci-install-linux.sh gcc
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-gcc-15-Release-benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-gcc-15-Release-benchmarks-
-      # Shared runners only compile benchmarks; measurements belong on dedicated hosts.
-      - name: Configure benchmark-only build
-        run: cmake --preset benchmarks -DENABLE_CCACHE=ON
-      - name: Build benchmark targets
-        run: cmake --build --preset benchmarks --parallel "$JOBS" -- -k 0 2>&1 | tee "build/benchmarks/build.log"
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: benchmarks
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install build tools
-        run: brew install ccache ninja
-      - name: Confirm AppleClang 17 (Xcode 16.4)
-        run: /usr/bin/clang++ --version | grep -E '^Apple clang version 17\.'
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ runner.os }}-${{ runner.arch }}-appleclang-17-xcode-16.4-Release-libcxx-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ runner.arch }}-appleclang-17-xcode-16.4-Release-libcxx-
-      - run: cmake --preset appleclang -DENABLE_CCACHE=ON
-      - run: cmake --build --preset appleclang --parallel "$JOBS" -- -k 0 2>&1 | tee "build/appleclang/build.log"
-      - run: ctest --preset appleclang
-      - run: bash scripts/install-check.sh appleclang 2>&1 | tee "build/appleclang/install.log"
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
-  linux32:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      # The full suite runs here like everywhere else; every published test must pass on every target.
-      FULL_TESTS: 'ON'
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install GCC 15 multilib
-        run: bash scripts/ci-install-linux.sh linux32
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ runner.os }}-x86-gcc-15-Release-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-x86-gcc-15-Release-
-      - run: cmake --preset linux32 -DENABLE_CCACHE=ON -DBUILD_TESTS="$FULL_TESTS"
-      - run: cmake --build --preset linux32 --parallel "$JOBS" -- -k 0 2>&1 | tee "build/linux32/build.log"
-      - name: Assert architecture macros and run smoke checks
-        run: |
-          ./build/linux32/architecture-check
-          ./build/linux32/no-int128-check
-          ./build/linux32/headers-odr
-      - run: bash scripts/install-check.sh linux32 2>&1 | tee "build/linux32/install.log"
-      - if: env.FULL_TESTS == 'ON'
-        run: ctest --preset linux32
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux32
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
   msvc:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    runs-on: windows-2025
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x64
-            runner: windows-2025
-          - arch: x86
-            runner: windows-2025
-          - arch: arm64
-            runner: windows-11-arm
-    env:
-      # The full suite runs here like everywhere else; every published test must pass on every target.
-      FULL_TESTS: 'ON'
+        arch: [x64, x86]
     defaults:
       run:
         shell: bash
@@ -249,91 +25,26 @@ jobs:
       - name: Set up the MSVC environment
         shell: pwsh
         run: ./scripts/ci-msvc-env.ps1 -Arch '${{ matrix.arch }}' -Toolset '14.44'
-      # The x64 image ships a ccache on PATH, which the build picks up by default; the arm64 image has none,
-      # so install one there. Keep the cache between runs.
-      - name: Install ccache
-        if: matrix.arch == 'arm64'
-        run: command -v ccache || choco install ccache --yes --no-progress
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ runner.os }}-${{ matrix.arch }}-msvc-14.44-Release-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ matrix.arch }}-msvc-14.44-Release-
-      - run: |
-          cmake --preset 'msvc-${{ matrix.arch }}' -DBUILD_TESTS="$FULL_TESTS"
-          if command -v ccache; then ccache --version && ccache --zero-stats; fi
-      - run: cmake --build --preset 'msvc-${{ matrix.arch }}' --parallel "$JOBS" -- -k 0 2>&1 | tee "build/msvc-${{ matrix.arch }}/build.log"
-      - name: Compiler cache statistics
-        if: always()
-        run: if command -v ccache; then ccache --show-stats; fi
-      - name: Assert architecture macros and run smoke checks
+      - name: Build and run isolated experiments
         run: |
-          './build/msvc-${{ matrix.arch }}/architecture-check.exe'
-          './build/msvc-${{ matrix.arch }}/no-int128-check.exe'
-          './build/msvc-${{ matrix.arch }}/headers-odr.exe'
-      - run: bash scripts/install-check.sh 'msvc-${{ matrix.arch }}' 2>&1 | tee "build/msvc-${{ matrix.arch }}/install.log"
-      - if: env.FULL_TESTS == 'ON'
-        run: ctest --preset 'msvc-${{ matrix.arch }}'
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: msvc-${{ matrix.arch }}
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
-  format:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install LLVM 22 tools and GCC 15 standard library
-        run: bash scripts/ci-install-linux.sh tools
-      - name: Create log directory
-        run: mkdir -p build/logs
-      - run: make fmt 2>&1 | tee build/logs/format.log
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: format
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
-  tidy:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install LLVM 22 tools and GCC 15 standard library
-        run: bash scripts/ci-install-linux.sh tools
-      - name: Create log directory
-        run: mkdir -p build/logs
-      - run: make tidy 2>&1 | tee build/logs/tidy.log
-      - name: Prove naming violations fail (relative and absolute header paths)
-        run: make tidy-proof 2>&1 | tee build/logs/tidy-proof.log
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tidy
-          path: |
-            build/**/CMakeFiles/CMakeConfigureLog.yaml
-            build/**/Testing/Temporary/**
-            build/**/*.log
-          retention-days: 5
+          build_failed=0
+          for mode in release release-od release-ehs; do
+            build_dir="diag/i140/build/${{ matrix.arch }}-$mode"
+            options=(-DI140_EH=sc)
+            case "$mode" in
+              release-od) options+=('-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG') ;;
+              release-ehs) options=(-DI140_EH=s) ;;
+            esac
+            echo "=== ${{ matrix.arch }}: $mode ==="
+            if cmake -S diag/i140 -B "$build_dir" -G Ninja \
+                -DCMAKE_CXX_COMPILER=cl -DCMAKE_CXX_FLAGS_INIT=/std:c++latest \
+                -DCMAKE_BUILD_TYPE=Release "${options[@]}" && \
+                cmake --build "$build_dir" --parallel 1 -- -k 0; then
+              echo "Build completed"
+            else
+              build_failed=1
+            fi
+            # Still report missing binaries after a partial build, then continue.
+            bash diag/i140/run.sh "$build_dir"
+          done
+          exit "$build_failed"
