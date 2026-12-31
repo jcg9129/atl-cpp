@@ -103,7 +103,14 @@ namespace atl::graph::detail {
 		template<typename Parents>
 			requires vertex_range<Parents const> && std::convertible_to<std::ranges::range_reference_t<Parents const>, vertex_id>
 		constexpr explicit long_path_layout(Parents const &parents) {
-			for (auto &&p : parents) parent_.push_back(tree_vertex_id(std::forward<decltype(p)>(p)));
+			{
+				auto parents_it = std::ranges::begin(parents);
+				auto parents_last = std::ranges::end(parents);
+				for (; parents_it != parents_last; ++parents_it) {
+					auto &&p = *parents_it;
+					parent_.push_back(tree_vertex_id(std::forward<decltype(p)>(p)));
+				}
+			}
 			std::size_t const n = size();
 			atl_assert(n > 0 && n < (std::size_t(1) << 31));
 			std::vector<uint32> offset(n + 1, 0);

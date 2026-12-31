@@ -4,7 +4,8 @@
  * and peak heap memory: full ladder jumps (library), leaf-only jumps, and
  * linear-space macro/micro jumps, versus heavy-light LCA and binary lifting.
  * n=q=500000; random recursive, path, star, caterpillar, binary, broom,
- * distinct chain lengths and a deep spine with short branches. Every query
+ * branches of distinct lengths 1, 2, 3, ... from the root, and a deep spine
+ * with short branches. Every query
  * is checked against binary lifting before timing. Build probes include
  * temporary storage; inputs and already-built query indexes are excluded.
  * Dedicated-server measurements pending; local sanity timings are noise.
@@ -112,7 +113,7 @@ TEST_CASE("long path decomposition", "[long_path_decomposition]") {
 		--remaining;
 	}
 	race("distinct chain lengths", parents, random);
-	// One third of the vertices form a spine; two short branches per spine vertex.
+	// One third of the vertices form a spine; about two short branches per spine vertex.
 	constexpr uint32 spine = n / 3;
 	for (uint32 v = 1; v < n; ++v) parents[v] = v < spine ? v - 1 : (v - spine) % spine;
 	race("deep spine short branches", parents, random);

@@ -254,4 +254,18 @@ TEST_CASE("long paths fuzz: deep heap traversal and high micro mask bits", "[gra
 			}
 		}
 	}
+	// 2^17 vertices give 17-bit micro masks; a 17-vertex star sets bit 16 at its last child.
+	std::vector<V> star(std::size_t(1) << 17, g::none);
+	for (V v = 1; v <= 16; ++v) star[v] = 0;
+	g::long_path_decomposition const full(star);
+	ex::long_path_decomposition_by_leaf_jumps const leaves(star);
+	ex::long_path_decomposition_by_macro_micro const linear(star);
+	for (V v = 0; v <= 17; ++v)
+		for (V k = 0; k <= 2; ++k) {
+			V const expected = k == 0 ? v : k == 1 && v >= 1 && v <= 16 ? 0
+																		: g::none;
+			REQUIRE(full.ancestor(v, k) == expected);
+			REQUIRE(leaves.ancestor(v, k) == expected);
+			REQUIRE(linear.ancestor(v, k) == expected);
+		}
 }
