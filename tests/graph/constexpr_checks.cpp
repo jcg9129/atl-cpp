@@ -376,6 +376,44 @@ namespace graph_tree_checks {
 			&& parent == atl::experimental::centroid_decomposition_by_component_sweep(rows);
 	}
 
+	constexpr bool chain_end_outputs(lca const &anc) {
+		auto const ends = anc.chain_ends();
+		std::vector<atl::uint32> reused(anc.size() + 3, none);
+		auto const capacity = reused.capacity();
+		anc.chain_ends(reused);
+		if (reused != ends || reused.size() != anc.size() || reused.capacity() != capacity) return false;
+		for (vertex_id v = 0; v < anc.size(); ++v) {
+			vertex_id bottom = v;
+			while (anc.exit_time(bottom) > anc.entry_time(bottom) + 1)
+				bottom = anc.order()[anc.entry_time(bottom) + 1];
+			if (ends[v] != anc.entry_time(bottom) + 1) return false;
+		}
+		return true;
+	}
+
+	constexpr bool heavy_chains(lca const &anc) {
+		// 0 -> {1, 2}, 1 -> {3, 4}, 2 -> {5}: 0's chain runs through 1; 2 heads its own.
+		auto const ends = anc.chain_ends();
+		return chain_end_outputs(anc) && anc.head(0) == 0 && anc.head(1) == 0 && anc.head(2) == 2 && anc.head(5) == 2
+			&& ends[0] == anc.entry_time(0) + 3 && ends[1] == ends[0]
+			&& ends[2] == anc.entry_time(2) + 2 && ends[5] == ends[2];
+	}
+
+	constexpr bool heavy_chain_queries() {
+		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0, 3, 4}, {0, 5}, {1}, {1}, {2}};
+		lca const forest(std::array<atl::uint32, 8>{4, 0, none, 2, none, 0, 4, none});
+		lca const singleton(std::array<atl::uint32, 1>{none});
+		std::vector<std::vector<vertex_id>> const forest_rows{{4, 1, 5}, {0}, {3}, {2}, {0, 6}, {0}, {4}, {}};
+		std::vector<std::vector<vertex_id>> const singleton_rows(1);
+		auto const forest_ends = forest.chain_ends();
+		return heavy_chains(lca(std::array<atl::uint32, 6>{none, 0, 0, 1, 1, 2})) && heavy_chains(lca(rows, 0))
+			&& heavy_chains(lca(rows)) && forest.head(0) == 4 && forest.head(3) == 2
+			&& forest_ends[4] == forest.entry_time(4) + 3 && forest_ends[3] == forest.entry_time(2) + 2
+			&& singleton.head(0) == 0 && singleton.chain_ends()[0] == 1
+			&& chain_end_outputs(forest) && chain_end_outputs(lca(forest_rows)) && chain_end_outputs(lca(forest_rows, 4))
+			&& chain_end_outputs(singleton) && chain_end_outputs(lca(singleton_rows)) && chain_end_outputs(lca(singleton_rows, 0));
+	}
+
 	constexpr bool graph_queries() {
 		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0, 3, 4}, {0, 5}, {1}, {1}, {2}};
 		lca const rooted(rows, 0), rootless(rows);
@@ -419,6 +457,7 @@ namespace graph_tree_checks {
 	static_assert(virtual_sorts());
 	static_assert(separators());
 	static_assert(graph_queries());
+	static_assert(heavy_chain_queries());
 	static_assert(bounded_degree());
 	static_assert(balanced_pairs());
 }
@@ -430,6 +469,7 @@ TEST_CASE("tree algorithms evaluate the same contracts at compile time and runti
 	REQUIRE(graph_tree_checks::virtual_sorts());
 	REQUIRE(graph_tree_checks::separators());
 	REQUIRE(graph_tree_checks::graph_queries());
+	REQUIRE(graph_tree_checks::heavy_chain_queries());
 	REQUIRE(graph_tree_checks::bounded_degree());
 	REQUIRE(graph_tree_checks::balanced_pairs());
 }

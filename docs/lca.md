@@ -33,6 +33,9 @@ from the [graph vocabulary](graph.md); `path_segment_event<F>` checks
 | `constexpr vertex_id ancestor(vertex_id v, uint32 k) const` | k-th ancestor, starting at v; `none` past the root |
 | `constexpr vertex_id path_vertex(vertex_id u, vertex_id v, uint32 k) const` | k-th vertex from u toward v; `none` past v or across components |
 | `template<path_segment_event F> constexpr void path(vertex_id u, vertex_id v, F f, bool includes_top = true) const` | emit nonempty `[l,r)` segments in path order, with a reverse-direction flag |
+| `constexpr vertex_id head(vertex_id v) const` | top vertex of v's heavy chain |
+| `constexpr std::vector<uint32> chain_ends() const` | allocate exclusive chain ends in `order()`, indexed by vertex id |
+| `constexpr void chain_ends(std::vector<uint32> &out) const` | resize and overwrite `out` with chain ends, reusing capacity |
 | `constexpr uint32 entry_time(vertex_id v) const` | position in heavy-first preorder |
 | `constexpr uint32 exit_time(vertex_id v) const` | exclusive subtree end |
 | `constexpr std::vector<uint32> const &order() const` | borrowed preorder, invalidated by assignment or destruction |
@@ -40,6 +43,10 @@ from the [graph vocabulary](graph.md); `path_segment_event<F>` checks
 `path` includes every path vertex once. Set `includes_top = false` to omit
 the LCA when storing edge values at child positions. For noncommutative folds,
 store both segment directions and select the reverse fold when the flag is true.
+Call `auto ends = tree.chain_ends()` once; the chain containing v is
+`[entry_time(head(v)), ends[v])` in `order()`. Ends are equal along a chain.
+See [Heavy-light decomposition](heavy-light.md) for segment-tree patterns,
+rerooted subtrees, heavy children and per-chain structures.
 
 \include lca/path-sum.cpp
 
@@ -71,12 +78,16 @@ component. The rootless form agrees with rootless `lca`, including cross-tree
 ## Complexity
 
 `lca` builds in O(n) time and storage on a forest. LCA, depth, parent, root,
-distance, ancestry and preorder access take O(1); ancestor, path_vertex and
-path take O(log n), with O(log n) segments. Graph-access and callback costs
+distance, ancestry, head and preorder access take O(1); ancestor,
+path_vertex and path take O(log n), with O(log n) segments. Graph-access and callback costs
 are additional. `offline_lca` takes O((n + q) log n) time in the worst case and
 O(n + q) space; empty batches return in O(1) without traversal or allocation.
 Heap buffers replace per-vertex recursion; `path` uses a fixed 33-entry
-segment buffer. Allocation failures propagate.
+segment buffer. `chain_ends()` takes O(n) time in one pass and allocates an
+n-element uint32 result vector (4n bytes), with no other allocation.
+`chain_ends(out)` resizes and overwrites `out`, reusing capacity and allocating
+only if it is insufficient; it uses O(1) auxiliary storage beyond the output.
+Allocation failures propagate.
 
 ## Preconditions
 
@@ -90,6 +101,10 @@ Documented only: graph inputs are symmetric forests with valid targets and
 stable adjacency during traversal. Parent ids must fit vertex_id when converted; signed -1 also denotes none.
 Do not mutate the graph from a callback. Heavy-child ties are unspecified;
 depend on subtree intervals and path order, not one constructor's exact preorder.
+A non-leaf satisfies `exit_time(v) > entry_time(v) + 1`; its heavy child is
+`order()[entry_time(v) + 1]`. No separate heavy-child accessor is needed.
+DSU on tree (sack) keeps that child's data; dynamic tree DP can aggregate
+light children separately from the heavy-chain transition.
 
 ## Measured performance
 
@@ -223,6 +238,7 @@ Analysis of Set Union Algorithms*.
 ## See also
 
 - [Graph vocabulary and traversal](graph.md).
+- [Heavy-light decomposition](heavy-light.md).
 - [Virtual trees](virtual-tree.md).
 - [Centroid decomposition](centroid-decomposition.md).
 - [Segment tree](segment-tree.md) and [lazy segment tree](lazy-segment-tree.md).

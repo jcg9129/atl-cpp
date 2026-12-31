@@ -1,4 +1,5 @@
 #include <atl/graph/lca.hpp>
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <span>
@@ -15,6 +16,11 @@ namespace {
 		auto const n = model.parent.size();
 		REQUIRE(index.size() == n);
 		REQUIRE(index.order().size() == n);
+		auto const ends = index.chain_ends();
+		std::vector<V> reused;
+		index.chain_ends(reused);
+		REQUIRE(ends.size() == n);
+		REQUIRE(reused == ends);
 		for (V u = 0; u < n; ++u) {
 			CAPTURE(u);
 			REQUIRE(index.parent(u) == model.parent[u]);
@@ -24,6 +30,31 @@ namespace {
 			REQUIRE(index.exit_time(u) <= n);
 			REQUIRE(index.entry_time(u) < index.exit_time(u));
 			REQUIRE(index.order()[index.entry_time(u)] == u);
+			// Heavy chains: contiguous, depth-ordered, the top is a root or a light child,
+			// the next preorder vertex of a non-leaf is its heavy (a largest) child.
+			V const chain_top = index.head(u), chain_stop = ends[u], first = index.entry_time(chain_top);
+			CAPTURE(chain_top, chain_stop);
+			REQUIRE(index.head(chain_top) == chain_top);
+			REQUIRE(ends[chain_top] == chain_stop);
+			REQUIRE((index.parent(chain_top) == g::none || index.head(index.parent(chain_top)) != chain_top));
+			REQUIRE(first <= index.entry_time(u));
+			REQUIRE(index.entry_time(u) < chain_stop);
+			REQUIRE(chain_stop <= index.exit_time(chain_top));
+			REQUIRE(index.entry_time(u) - first == model.depth[u] - model.depth[chain_top]);
+			REQUIRE(index.ancestor(u, model.depth[u] - model.depth[chain_top]) == chain_top);
+			V const bottom = index.order()[chain_stop - 1];
+			REQUIRE(index.exit_time(bottom) == index.entry_time(bottom) + 1);
+			REQUIRE(index.head(bottom) == chain_top);
+			if (index.exit_time(u) > index.entry_time(u) + 1) {
+				V const heavy = index.order()[index.entry_time(u) + 1];
+				REQUIRE(index.parent(heavy) == u);
+				REQUIRE(index.head(heavy) == chain_top);
+				for (V w = 0; w < n; ++w)
+					if (w != heavy && index.parent(w) == u) {
+						REQUIRE(index.head(w) == w);
+						REQUIRE(index.exit_time(w) - index.entry_time(w) <= index.exit_time(heavy) - index.entry_time(heavy));
+					}
+			}
 			for (V k = 0; k <= model.depth[u] + 1; ++k) REQUIRE(index.ancestor(u, k) == model.ancestor(u, k));
 			REQUIRE(index.ancestor(u, g::none) == g::none);
 			for (V v = 0; v < n; ++v) {
@@ -78,15 +109,46 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 			return g::lca(parents | std::views::transform([](int v) { return v; }));
 		}();
 		check_index(index, model);
+		// The other builder chains the same forest independently.
+		if (step % 3 != 2)
+			check_index(g::lca(model.parent), model);
+		else
+			check_index(g::lca(rows, model.root[chosen]), model);
+		auto const same_chains = [&](g::lca const &other) {
+			REQUIRE(other.order() == index.order());
+			REQUIRE(other.chain_ends() == index.chain_ends());
+			for (V v = 0; v < rows.size(); ++v) {
+				REQUIRE(other.head(v) == index.head(v));
+			}
+		};
+		g::lca const copied(index);
+		same_chains(copied);
 		reused = index;
-		REQUIRE(reused.order() == index.order());
+		same_chains(reused);
 		for (V v = 0; v < rows.size(); ++v) REQUIRE(reused.ancestor(v, model.depth[v]) == model.root[v]);
 		auto moved = std::move(index);
+		auto const same_as_copy = [&](g::lca const &other) {
+			REQUIRE(other.order() == copied.order());
+			REQUIRE(other.chain_ends() == copied.chain_ends());
+			for (V v = 0; v < rows.size(); ++v) {
+				REQUIRE(other.head(v) == copied.head(v));
+			}
+		};
+		same_as_copy(moved);
 		REQUIRE(index.size() == 0);
 		REQUIRE(index.order().empty());
-		index = std::move(moved);
+		REQUIRE(index.chain_ends().empty());
+		std::vector<V> empty_ends(rows.size(), g::none);
+		index.chain_ends(empty_ends);
+		REQUIRE(empty_ends.empty());
+		g::lca assigned(std::vector<V>{g::none});
+		assigned = std::move(moved);
+		same_as_copy(assigned);
+		index = std::move(assigned);
+		same_as_copy(index);
 		REQUIRE(moved.size() == 0);
 		REQUIRE(moved.order().empty());
+		REQUIRE(moved.chain_ends().empty());
 		std::vector<std::pair<V, V>> queries;
 		std::vector<V> want_rooted, want_rootless;
 		for (V u = 0; u < rows.size(); ++u)

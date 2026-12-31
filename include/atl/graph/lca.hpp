@@ -45,7 +45,8 @@ namespace atl::graph {
 	/**
 	 * @brief Lowest common ancestors on a rooted tree or forest, plus the
 	 *        tree queries that fall out of the same preprocessing: depth,
-	 *        distance, ancestry tests, k-th ancestors and path jumps.
+	 *        distance, ancestry tests, k-th ancestors, path jumps and heavy-light
+	 *        path decomposition with O(1) chain heads and on-demand chain ends.
 	 *
 	 * Construct from an undirected adjacency graph (with a root, or rootless
 	 * for a forest — every component gets rooted at its smallest vertex), or
@@ -55,8 +56,11 @@ namespace atl::graph {
 	 *
 	 * Schieber-Vishkin labels answer LCA in O(1); heavy-path chains answer
 	 * ancestor and path_vertex in O(log n). The exposed heavy-first preorder
-	 * makes subtrees half-open intervals and heavy chains contiguous.
-	 * See docs/lca.md for the algorithm and layout comparisons.
+	 * makes subtrees half-open intervals and heavy chains contiguous. With
+	 * `ends = chain_ends()`, `order()[entry_time(head(v)), ends[v])` is v's
+	 * chain. A non-leaf (`exit_time(v) > entry_time(v) + 1`) has heavy child
+	 * `order()[entry_time(v) + 1]`. Heavy-child ties are unspecified.
+	 * See docs/lca.md for the API and docs/heavy-light.md for composition patterns.
 	 * @pre The input is a nonempty forest with fewer than 2^31 vertices.
 	 * Graphs are symmetric and acyclic (documented only); parent arrays must
 	 * form a forest (asserted). Every query vertex is below size() (asserted).
@@ -285,10 +289,10 @@ namespace atl::graph {
 		constexpr void grow(Graph const &g, uint32 r) {
 			std::size_t const n = parent_.size();
 			root_[r] = r;
-			std::size_t head = order_.size();
+			std::size_t next = order_.size();
 			order_.push_back(r);
-			for (; head < order_.size(); ++head) {
-				uint32 const u = order_[head];
+			for (; next < order_.size(); ++next) {
+				uint32 const u = order_[next];
 				{
 					auto &&e_row = graph::out_edges(g, u);
 					auto e_row_it = std::ranges::begin(e_row);
@@ -595,6 +599,43 @@ namespace atl::graph {
 
 		/** @brief Heavy-first preorder; borrowed until assignment or destruction. @complexity O(1) */
 		[[nodiscard]] constexpr std::vector<uint32> const &order() const { return order_; }
+
+		/**
+		 * @brief Top vertex of v's heavy chain; v itself when it is a root or a
+		 * light child. @pre v < size() (asserted). @complexity O(1)
+		 */
+		[[nodiscard]] constexpr vertex_id head(vertex_id v) const {
+			atl_assert(v < size());
+			return head_[v];
+		}
+
+		/**
+		 * @brief Compute exclusive heavy-chain ends in order(), indexed by vertex id.
+		 * @param out Resized to size() and overwritten, reusing capacity. The chain
+		 * of v is `order()[entry_time(head(v)), out[v])`, top to bottom, one vertex
+		 * per depth. Ends are equal along a chain.
+		 * @complexity O(n) time, O(1) auxiliary storage beyond out. Allocates only
+		 * when out's capacity is insufficient.
+		 */
+		constexpr void chain_ends(std::vector<uint32> &out) const {
+			std::size_t const n = size();
+			out.resize(n);
+			for (std::size_t i = n; i-- > 0;) {
+				uint32 const v = order_[i];
+				out[v] = i + 1 < n && head_[order_[i + 1]] == head_[v] ? out[order_[i + 1]] : entry_time_[v] + 1;
+			}
+		}
+
+		/**
+		 * @brief Owning heavy-chain ends in order(), indexed by vertex id.
+		 * @return Exclusive ends: v's chain is `order()[entry_time(head(v)), ends[v])`.
+		 * @complexity O(n) time and O(n) allocated result storage, no other allocation.
+		 */
+		[[nodiscard]] constexpr std::vector<uint32> chain_ends() const {
+			std::vector<uint32> out;
+			chain_ends(out);
+			return out;
+		}
 	};
 
 	namespace detail {
