@@ -725,6 +725,9 @@ static_assert([] {
 }());
 
 TEST_CASE("lca: chain boundaries on singleton, path, star and binary trees", "[graph][lca]") {
+	std::vector<uint32> reused(2048, g::none);
+	auto const *storage = reused.data();
+	auto const capacity = reused.capacity();
 	for (int shape = 0; shape < 4; ++shape) {
 		uint32 const n = shape == 0 ? 1u : shape == 3 ? 1023u
 													  : 65u;
@@ -733,15 +736,21 @@ TEST_CASE("lca: chain boundaries on singleton, path, star and binary trees", "[g
 																					: (v - 1) / 2;
 		auto const rows = adjacency(parents);
 		for (g::lca const &index : {g::lca(parents), g::lca(rows, 0)}) {
+			auto const ends = index.chain_ends();
+			index.chain_ends(reused);
+			REQUIRE(reused == ends);
+			REQUIRE(reused.data() == storage);
+			REQUIRE(reused.capacity() == capacity);
+			REQUIRE(ends.size() == n);
 			for (uint32 v = 0; v < n; ++v) {
-				uint32 const h = index.head(v), end = index.chain_end(v);
+				uint32 const h = index.head(v), end = ends[v];
 				REQUIRE(index.head(h) == h);
 				REQUIRE(index.entry_time(h) <= index.entry_time(v));
 				REQUIRE(index.entry_time(v) < end);
 				for (uint32 i = index.entry_time(h); i < end; ++i) {
 					uint32 const w = index.order()[i];
 					REQUIRE(index.head(w) == h);
-					REQUIRE(index.chain_end(w) == end);
+					REQUIRE(ends[w] == end);
 					if (i != index.entry_time(h)) REQUIRE(index.parent(w) == index.order()[i - 1]);
 				}
 				uint32 const bottom = index.order()[end - 1];

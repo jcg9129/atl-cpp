@@ -16,7 +16,7 @@ change but edges do not; changing topology needs a dynamic forest.
 ## API
 
 Use the constructors and contracts in [Lowest common ancestors](lca.md).
-All positions below index `order()`, rather than vertex ids.
+Positions below index `order()`; `chain_ends()` returns those positions indexed by vertex id.
 
 | Signature | Meaning |
 |---|---|
@@ -24,23 +24,28 @@ All positions below index `order()`, rather than vertex ids.
 | `constexpr uint32 exit_time(vertex_id v) const` | exclusive subtree end |
 | `constexpr std::vector<uint32> const &order() const` | vertex ids in heavy-first preorder |
 | `constexpr vertex_id head(vertex_id v) const` | highest vertex of v's heavy chain |
-| `constexpr uint32 chain_end(vertex_id v) const` | exclusive chain end; equal for all vertices in a chain |
+| `constexpr std::vector<uint32> chain_ends() const` | allocate exclusive chain ends indexed by vertex id; equal along each chain |
+| `constexpr void chain_ends(std::vector<uint32> &out) const` | resize and overwrite `out`, reusing its capacity |
 | `template<path_segment_event F> constexpr void path(vertex_id u, vertex_id v, F f, bool includes_top = true) const` | call `f(lower, upper, reversed)` for each nonempty path segment, in u-to-v order |
 
-Initialize `ordered[tree.entry_time(v)] = value[v]`. A chain is
-`[entry_time(head(v)), chain_end(v))`; a subtree is
+Initialize `ordered[tree.entry_time(v)] = value[v]`. Call
+`auto ends = tree.chain_ends()` once; a chain is
+`[entry_time(head(v)), ends[v])` and a subtree is
 `[entry_time(v), exit_time(v))`. `reversed` means walking a segment from
 `upper - 1` down to `lower`. All functions above are constexpr.
 
 ## Complexity
 
-Preprocessing takes O(n) time and storage. Chain heads, chain ends and subtree
-bounds take O(1); `path` takes O(log n), plus callback costs, without allocation.
+Preprocessing takes O(n) time and storage. Chain heads and subtree bounds take
+O(1); `path` takes O(log n), plus callback costs, without allocation.
 Each light edge at least halves the remaining subtree size.
 With [segment_tree](segment-tree.md) or
 [lazy_segment_tree](lazy-segment-tree.md), path operations take O(log² n)
 and subtree operations O(log n), assuming constant-time algebra operations.
-Chain ends cost one additional n-element uint32 array (4n bytes).
+`chain_ends()` takes O(n) time in one pass and allocates an n-element uint32
+result vector (4n bytes), with no other allocation. `chain_ends(out)` resizes
+and overwrites `out`, reusing capacity and allocating only if it is insufficient;
+it uses O(1) auxiliary storage beyond the output. Indexing the result takes O(1).
 
 ## Preconditions
 
@@ -61,6 +66,11 @@ different valid orders; initialize values using the particular index you query.
 The decomposition is the LCA index: build latency and `path` segment
 throughput are measured in [Lowest common ancestors](lca.md)
 from [benchmarks/graph/lca.cpp](../benchmarks/graph/lca.cpp).
+
+On a dedicated 4-vCPU x86-64 server, GCC 15.2.0, 2026-12-31, with 500000 path
+folds over 500000 vertices, the benchmark's inline range was slower than the
+callback on every shape (plain flags 3-15%, `-march=native` 9-45%), so the
+callback is the only path API.
 
 ## Patterns and pitfalls
 
@@ -120,10 +130,13 @@ For forests, the component interval is
 
 ### Chains, heavy children and sack
 
-`head(v)` identifies v's chain. Its local offset is
+Call `auto ends = tree.chain_ends()` once before constructing per-chain
+structures. `head(v)` identifies v's chain. Its local offset is
 `entry_time(v) - entry_time(head(v))`, and its length is
-`chain_end(v) - entry_time(head(v))`. Allocate a structure only at chain heads;
-process each distinct head once to keep initialization linear.
+`ends[v] - entry_time(head(v))`. Allocate a structure only at chain heads;
+process each distinct head once to keep initialization linear. Keep the returned
+ends vector for later queries, or call `tree.chain_ends(ends)` to refill it while
+reusing capacity.
 
 \include heavy-light/chains-reroot.cpp
 
@@ -152,9 +165,11 @@ contiguous and depth-ordered while every subtree remains an interval.
 The graph constructor roots by BFS, computes sizes and heavy children in
 reverse order, then assigns preorder slots in a forward sweep. The parent-array
 constructor builds child CSR, moves a heavy child first, and emits preorder
-with an explicit DFS stack. Both compute downward chain lengths during the
-size pass. `chain_end(v)` adds that length to `entry_time(v)`, so preprocessing
-needs no conversion writes or additional traversal for chain ends.
+with an explicit DFS stack. Chain ends are computed only when requested:
+`chain_ends` scans preorder backwards. If the next vertex shares v's head,
+it copies that vertex's already computed end; otherwise v ends its chain at
+`entry_time(v) + 1`. Chains are contiguous, and component boundaries always
+change the head, so the same pass handles forests.
 
 `path` emits u-side chains immediately and buffers v-side chains to flush in
 reverse encounter order. Once both endpoints share a head, it emits their

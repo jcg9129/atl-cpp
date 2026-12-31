@@ -546,6 +546,7 @@ namespace {
 		}
 
 		BENCHMARK(name + " | build SV (library)") { return g::lca(adj)(0, 1); };
+		BENCHMARK(name + " | chain_ends (library)") { return sh.chain_ends(); };
 		BENCHMARK(name + " | build SV (by children DFS)") { return ex::children_dfs::lca_by_children_dfs(adj)(0, 1); };
 		BENCHMARK(name + " | build SV rooted (library)") { return g::lca(adj, 0)(0, 1); };
 		BENCHMARK(name + " | build SV rooted (by children DFS)") { return ex::children_dfs::lca_by_children_dfs(adj, 0)(0, 1); };

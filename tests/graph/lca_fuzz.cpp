@@ -16,6 +16,11 @@ namespace {
 		auto const n = model.parent.size();
 		REQUIRE(index.size() == n);
 		REQUIRE(index.order().size() == n);
+		auto const ends = index.chain_ends();
+		std::vector<V> reused;
+		index.chain_ends(reused);
+		REQUIRE(ends.size() == n);
+		REQUIRE(reused == ends);
 		for (V u = 0; u < n; ++u) {
 			CAPTURE(u);
 			REQUIRE(index.parent(u) == model.parent[u]);
@@ -27,10 +32,10 @@ namespace {
 			REQUIRE(index.order()[index.entry_time(u)] == u);
 			// Heavy chains: contiguous, depth-ordered, the top is a root or a light child,
 			// the next preorder vertex of a non-leaf is its heavy (a largest) child.
-			V const chain_top = index.head(u), chain_stop = index.chain_end(u), first = index.entry_time(chain_top);
+			V const chain_top = index.head(u), chain_stop = ends[u], first = index.entry_time(chain_top);
 			CAPTURE(chain_top, chain_stop);
 			REQUIRE(index.head(chain_top) == chain_top);
-			REQUIRE(index.chain_end(chain_top) == chain_stop);
+			REQUIRE(ends[chain_top] == chain_stop);
 			REQUIRE((index.parent(chain_top) == g::none || index.head(index.parent(chain_top)) != chain_top));
 			REQUIRE(first <= index.entry_time(u));
 			REQUIRE(index.entry_time(u) < chain_stop);
@@ -111,9 +116,9 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 			check_index(g::lca(rows, model.root[chosen]), model);
 		auto const same_chains = [&](g::lca const &other) {
 			REQUIRE(other.order() == index.order());
+			REQUIRE(other.chain_ends() == index.chain_ends());
 			for (V v = 0; v < rows.size(); ++v) {
 				REQUIRE(other.head(v) == index.head(v));
-				REQUIRE(other.chain_end(v) == index.chain_end(v));
 			}
 		};
 		g::lca const copied(index);
@@ -124,14 +129,18 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 		auto moved = std::move(index);
 		auto const same_as_copy = [&](g::lca const &other) {
 			REQUIRE(other.order() == copied.order());
+			REQUIRE(other.chain_ends() == copied.chain_ends());
 			for (V v = 0; v < rows.size(); ++v) {
 				REQUIRE(other.head(v) == copied.head(v));
-				REQUIRE(other.chain_end(v) == copied.chain_end(v));
 			}
 		};
 		same_as_copy(moved);
 		REQUIRE(index.size() == 0);
 		REQUIRE(index.order().empty());
+		REQUIRE(index.chain_ends().empty());
+		std::vector<V> empty_ends(rows.size(), g::none);
+		index.chain_ends(empty_ends);
+		REQUIRE(empty_ends.empty());
 		g::lca assigned(std::vector<V>{g::none});
 		assigned = std::move(moved);
 		same_as_copy(assigned);
@@ -139,6 +148,7 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 		same_as_copy(index);
 		REQUIRE(moved.size() == 0);
 		REQUIRE(moved.order().empty());
+		REQUIRE(moved.chain_ends().empty());
 		std::vector<std::pair<V, V>> queries;
 		std::vector<V> want_rooted, want_rootless;
 		for (V u = 0; u < rows.size(); ++u)

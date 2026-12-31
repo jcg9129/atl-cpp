@@ -14,11 +14,12 @@ int main() {
 	// One local segment tree per heavy chain, indexed by its head vertex.
 	using chain_tree = atl::segment_tree<int, std::plus<>>;
 	std::vector<chain_tree> chains(tree.size());
+	auto const ends = tree.chain_ends();
 	int chain_count = 0, chain_sum = 0;
 	for (vertex_id h = 0; h < tree.size(); ++h) {
 		if (tree.head(h) != h) continue;
 		std::vector<int> values;
-		for (auto i = tree.entry_time(h); i < tree.chain_end(h); ++i) values.push_back(ordered[i]);
+		for (auto i = tree.entry_time(h); i < ends[h]; ++i) values.push_back(ordered[i]);
 		chains[h] = chain_tree(values, 0);
 		++chain_count;
 		chain_sum += chains[h].fold();
@@ -26,7 +27,7 @@ int main() {
 	std::cout << chain_count << ' ' << chain_sum << '\n';
 	// A vertex's local chain index is entry_time(v) - entry_time(head(v)).
 	vertex_id const v = 1, h = tree.head(v);
-	std::cout << chains[h].at(tree.entry_time(v) - tree.entry_time(h)) << '\n';
+	std::cout << chains[h].at(tree.entry_time(v) - tree.entry_time(h)) << ' ' << ends[v] - tree.entry_time(h) << '\n';
 	auto rerooted_sum = [&](vertex_id root, vertex_id vertex) {
 		if (root == vertex) return sums.fold();
 		if (!tree.is_ancestor(vertex, root)) return sums.fold(tree.entry_time(vertex), tree.exit_time(vertex));
