@@ -120,10 +120,21 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 		same_chains(reused);
 		for (V v = 0; v < rows.size(); ++v) REQUIRE(reused.ancestor(v, model.depth[v]) == model.root[v]);
 		auto moved = std::move(index);
+		auto const same_as_copy = [&](g::lca const &other) {
+			REQUIRE(other.order() == copied.order());
+			for (V v = 0; v < rows.size(); ++v) {
+				REQUIRE(other.head(v) == copied.head(v));
+				REQUIRE(other.chain_end(v) == copied.chain_end(v));
+			}
+		};
+		same_as_copy(moved);
 		REQUIRE(index.size() == 0);
 		REQUIRE(index.order().empty());
-		index = std::move(moved);
-		same_chains(copied);
+		g::lca assigned(std::vector<V>{g::none});
+		assigned = std::move(moved);
+		same_as_copy(assigned);
+		index = std::move(assigned);
+		same_as_copy(index);
 		REQUIRE(moved.size() == 0);
 		REQUIRE(moved.order().empty());
 		std::vector<std::pair<V, V>> queries;

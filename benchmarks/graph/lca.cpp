@@ -318,7 +318,7 @@ namespace {
 	 * Kept benchmark-only: the allocation-free range has not met the callback performance gate.
 	 */
 	inline_path_segments lca_path_segments_by_inline_buffer(g::lca const &index, uint32 u, uint32 v, bool includes_top = true) {
-		inline_path_segments result;
+		inline_path_segments result{}; // a by-value range must initialize every slot it may copy
 		std::size_t back = inline_path_segments::capacity;
 		while (index.head(u) != index.head(v)) {
 			if (index.depth(index.head(u)) >= index.depth(index.head(v))) {
