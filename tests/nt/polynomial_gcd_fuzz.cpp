@@ -214,8 +214,11 @@ TEMPLATE_TEST_CASE("polynomial gcd fuzz: allocation failures at every allocating
 		std::vector<TestType> input(count, TestType(1));
 		auto const check_pade = [](auto const &result) {
 			REQUIRE(result.has_value());
-			REQUIRE(result->numerator == std::vector<TestType>{1});
-			REQUIRE(result->denominator == std::vector<TestType>{1, TestType(TestType::mod() - 1)});
+			std::vector<TestType> const one(1, TestType(1));
+			auto const leading = result->numerator.empty() ? std::uint64_t(0) : std::uint64_t(result->numerator.front().value());
+			CAPTURE(result->numerator.size(), result->denominator.size(), leading);
+			REQUIRE(result->numerator == one);
+			REQUIRE(result->denominator == std::vector<TestType>{TestType(1), TestType(TestType::mod() - 1)});
 		};
 		nf::sweep_checked([&] { return atl::pade_approximant(input, count / 2, count / 2); }, check_pade);
 	}
