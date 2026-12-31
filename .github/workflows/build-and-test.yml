@@ -8,12 +8,14 @@ permissions:
 
 jobs:
   msvc:
+    name: msvc x64 toolset=${{ matrix.toolset }} fh4=${{ matrix.fh4 }}
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, x86]
+        toolset: ['14.44', 'latest']
+        fh4: ['on', 'off']
     defaults:
       run:
         shell: bash
@@ -22,25 +24,34 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Set up the MSVC environment
+      - name: Pick the toolset
         shell: pwsh
-        run: ./scripts/ci-msvc-env.ps1 -Arch '${{ matrix.arch }}' -Toolset '14.44'
-      - name: Configure with debug info
-        env:
-          MSYS2_ARG_CONV_EXCL: '*'
-        run: cmake --preset 'msvc-${{ matrix.arch }}' -DBUILD_TESTS=ON "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF"
-      - run: cmake --build --preset 'msvc-${{ matrix.arch }}' --target tests-ds-btree_map_fuzz --parallel 2
-      - name: Run the failing case alone, then under cdb
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $installation = & $vswhere -latest -products * -property installationPath
+          $all = Get-ChildItem (Join-Path $installation 'VC\Tools\MSVC') | ForEach-Object { $_.Name } | Sort-Object { [version]$_ }
+          Write-Host "Installed MSVC toolsets: $($all -join ', ')"
+          $pick = if ('${{ matrix.toolset }}' -eq 'latest') { $all[-1] } else { '${{ matrix.toolset }}' }
+          ./scripts/ci-msvc-env.ps1 -Arch x64 -Toolset $pick
+      - name: Configure
         env:
           MSYS2_ARG_CONV_EXCL: '*'
         run: |
-          exe=$(find "build/msvc-${{ matrix.arch }}" -name "ds-btree_map_fuzz.exe" | head -1)
-          echo "exe=$exe"
+          extra=''; link=''
+          if [ '${{ matrix.fh4 }}' = off ]; then extra=' /d2FH4-'; link=' /d2:-FH4-'; fi
+          cl 2>&1 | head -1
+          cmake --preset msvc-x64 -DBUILD_TESTS=ON "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG$extra" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO$link"
+      - run: cmake --build --preset msvc-x64 --target tests-ds-btree_map_fuzz tests-ds-splay_map_fuzz --parallel 2
+      - name: Run the failing case
+        env:
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: |
           set +e
-          "$exe" "btree map allocation failure sweeps" -c "allocating strings" --reporter compact; echo "RESULT plain rc=$?"
-          cdb=$(find "/c/Program Files (x86)/Windows Kits/10/Debuggers" -iname cdb.exe 2>/dev/null | grep -i "/${{ matrix.arch }}/" | head -1)
-          echo "cdb=$cdb"
-          if [ -n "$cdb" ]; then
-            "$cdb" -g -G -lines -y "$(dirname "$exe")" -c "sxd eh; sxe av; g; .echo ===FAULT===; .ecxr; r; kP 30; .echo ===CODE===; ub @$ip L30; u @$ip L12; .echo ===LOCALS===; .frame 0; dv /t /v; .frame 1; dv /t /v; .frame 2; dv /t /v; q" "$exe" "btree map allocation failure sweeps" -c "allocating strings" --reporter compact 2>&1 | tail -400
-          fi
-          exit 0
+          status=0
+          for t in btree_map_fuzz splay_map_fuzz; do
+            exe=$(find build/msvc-x64 -name "ds-$t.exe" | head -1)
+            "$exe" --reporter compact; rc=$?
+            echo "RESULT $t rc=$rc"
+            [ $rc -ne 0 ] && status=1
+          done
+          exit $status
