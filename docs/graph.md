@@ -825,6 +825,7 @@ iterators; generated rows are owned and resumed by index.
 - [Matrices and matrix-tree counts](matrix.md): spanning trees and directed arborescences.
 - [Lowest common ancestors](lca.md).
 - [Heavy-light decomposition](heavy-light.md).
+- [Long-path decomposition](long-path-decomposition.md).
 - [Functional graphs](functional-graphs.md).
 - [Virtual trees](virtual-tree.md).
 - [Centroid decomposition](centroid-decomposition.md).

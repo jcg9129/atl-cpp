@@ -6,6 +6,7 @@
 #include <atl/experimental/graph/functional_graph_variants.hpp>
 #include <atl/experimental/graph/k_shortest_walks.hpp>
 #include <atl/experimental/graph/lca_variants.hpp>
+#include <atl/experimental/graph/long_path_decomposition_variants.hpp>
 #include <atl/experimental/graph/max_flow_variants.hpp>
 #include <atl/experimental/graph/offline_bipartiteness.hpp>
 #include <atl/experimental/graph/offline_dynamic_connectivity.hpp>
@@ -21,6 +22,7 @@
 #include <atl/graph/dijkstra.hpp>
 #include <atl/graph/functional_graph.hpp>
 #include <atl/graph/lca.hpp>
+#include <atl/graph/long_path_decomposition.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <atl/graph/min_cost_flow.hpp>
 #include <atl/graph/partition.hpp>
@@ -1132,4 +1134,55 @@ namespace bfs_cursor_checks {
 
 TEST_CASE("BFS cursor destruction, sharing and pending seeds constant-evaluate", "[graph][constexpr]") {
 	CHECK(bfs_cursor_checks::roundtrip());
+}
+
+namespace long_path_checks {
+	template<typename Index>
+	constexpr bool queries(Index const &index) {
+		if (index.size() != 6 || index.order().size() != 6) return false;
+		auto const post = index.postorder();
+		std::vector<atl::uint32> reused{99};
+		index.postorder(reused);
+		if (post != reused) return false;
+		for (atl::uint32 v = 0; v < index.size(); ++v) {
+			if (index.root(v) != 0 || index.order()[index.slot(v)] != v || index.exit_slot(v) <= index.slot(v)) return false;
+			if (index.ancestor(v, 0) != v || index.ancestor(v, index.depth(v)) != 0
+				|| index.ancestor(v, index.depth(v) + 1) != atl::graph::none || index.ancestor(v, atl::graph::none) != atl::graph::none) return false;
+			auto const child = index.long_child(v);
+			if (child != atl::graph::none && (index.height(child) + 1 != index.height(v) || index.slot(child) != index.slot(v) + 1 || index.parent(child) != v || index.top(child) != index.top(v))) return false;
+		}
+		return index.height(0) == 4 && index.ancestor(5, 2) == 1 && post.back() == 0;
+	}
+
+	template<typename Index>
+	constexpr bool builders() {
+		std::array<int, 6> const parents{-1, 0, 0, 1, 1, 3};
+		std::vector<std::vector<atl::uint32>> const rows{{1, 2}, {0, 3, 4}, {0}, {1, 5}, {1}, {3}};
+		Index from_parents(parents), rooted(rows, 0), rootless(rows);
+		if (!queries(from_parents) || !queries(rooted) || !queries(rootless)) return false;
+		Index copy(from_parents);
+		rooted = copy;
+		Index moved(std::move(copy));
+		rootless = std::move(moved);
+		if (copy.size() != 0 || moved.size() != 0 || !copy.order().empty() || !moved.postorder().empty()) return false;
+		return queries(rooted) && queries(rootless);
+	}
+
+	constexpr bool lifting_ancestors() {
+		std::vector<std::vector<atl::uint32>> const rows{{1}, {0, 2}, {1}};
+		atl::experimental::lca_by_binary_lifting const index(rows, 0);
+		return index.ancestor(2, 0) == 2 && index.ancestor(2, 1) == 1 && index.ancestor(2, 2) == 0
+			&& index.ancestor(2, 3) == atl::graph::none && index.ancestor(2, atl::graph::none) == atl::graph::none;
+	}
+
+	static_assert(lifting_ancestors());
+	static_assert(builders<atl::graph::long_path_decomposition>());
+	static_assert(builders<atl::experimental::long_path_decomposition_by_leaf_jumps>());
+	static_assert(builders<atl::experimental::long_path_decomposition_by_macro_micro>());
+}
+
+TEST_CASE("long path engines and both builders support constant evaluation", "[graph][constexpr]") {
+	REQUIRE(long_path_checks::builders<atl::graph::long_path_decomposition>());
+	REQUIRE(long_path_checks::builders<atl::experimental::long_path_decomposition_by_leaf_jumps>());
+	REQUIRE(long_path_checks::builders<atl::experimental::long_path_decomposition_by_macro_micro>());
 }

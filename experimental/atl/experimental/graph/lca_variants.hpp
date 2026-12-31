@@ -25,6 +25,7 @@
  * checked against a brute-force parent walk in tests/graph/lca.cpp (n = 1 to
  * 400, so FCB and direct_rmq blocks are crossed) and against binary lifting
  * in the benchmark binary.
+ * Binary lifting additionally exposes ancestor(v, k) for the long-path benchmark.
  */
 namespace atl::experimental {
 	/**
@@ -66,6 +67,14 @@ namespace atl::experimental {
 
 		/** @brief Hop distance from the root. @pre v is a valid vertex. */
 		[[nodiscard]] constexpr uint32 depth(graph::vertex_id v) const { return depth_[v]; }
+
+		/** @brief k-th ancestor, or none past the root. @pre v < n. @complexity O(log n). */
+		[[nodiscard]] constexpr graph::vertex_id ancestor(graph::vertex_id v, uint32 k) const {
+			atl_assert(v < n_);
+			if (k > depth_[v]) return graph::none;
+			for (; k != 0; k &= k - 1) v = up_[std::size_t(std::countr_zero(k)) * n_ + v];
+			return v;
+		}
 
 		/** @brief Lowest common ancestor of valid vertices. */
 		[[nodiscard]] constexpr graph::vertex_id operator()(graph::vertex_id u, graph::vertex_id v) const {
