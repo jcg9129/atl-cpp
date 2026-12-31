@@ -609,6 +609,19 @@ TEST_CASE("lca contenders", "[lca]") {
 			for (auto const &[u, v] : queries) sh.path(u, v, [&](uint32, uint32, bool) { ++segments; });
 			return segments;
 		};
+		// The same fold through the callback and through the inline segment range.
+		BENCHMARK(name + " | 5e5 path segment lengths (library callback)") {
+			uint64 sum = 0;
+			for (auto const &[u, v] : queries)
+				sh.path(u, v, [&](uint32 lower, uint32 upper, bool reversed) { sum += upper - lower + reversed; });
+			return sum;
+		};
+		BENCHMARK(name + " | 5e5 path segment lengths (library range)") {
+			uint64 sum = 0;
+			for (auto const &[u, v] : queries)
+				for (auto const &[lower, upper, reversed] : sh.path_segments(u, v)) sum += upper - lower + reversed;
+			return sum;
+		};
 	};
 
 	{

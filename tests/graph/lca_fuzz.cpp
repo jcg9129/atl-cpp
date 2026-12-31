@@ -1,4 +1,5 @@
 #include <atl/graph/lca.hpp>
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <span>
@@ -24,6 +25,31 @@ namespace {
 			REQUIRE(index.exit_time(u) <= n);
 			REQUIRE(index.entry_time(u) < index.exit_time(u));
 			REQUIRE(index.order()[index.entry_time(u)] == u);
+			// Heavy chains: contiguous, depth-ordered, the top is a root or a light child,
+			// the next preorder vertex of a non-leaf is its heavy (a largest) child.
+			V const chain_top = index.head(u), chain_stop = index.chain_end(u), first = index.entry_time(chain_top);
+			CAPTURE(chain_top, chain_stop);
+			REQUIRE(index.head(chain_top) == chain_top);
+			REQUIRE(index.chain_end(chain_top) == chain_stop);
+			REQUIRE((index.parent(chain_top) == g::none || index.head(index.parent(chain_top)) != chain_top));
+			REQUIRE(first <= index.entry_time(u));
+			REQUIRE(index.entry_time(u) < chain_stop);
+			REQUIRE(chain_stop <= index.exit_time(chain_top));
+			REQUIRE(index.entry_time(u) - first == model.depth[u] - model.depth[chain_top]);
+			REQUIRE(index.ancestor(u, model.depth[u] - model.depth[chain_top]) == chain_top);
+			V const bottom = index.order()[chain_stop - 1];
+			REQUIRE(index.exit_time(bottom) == index.entry_time(bottom) + 1);
+			REQUIRE(index.head(bottom) == chain_top);
+			if (index.exit_time(u) > index.entry_time(u) + 1) {
+				V const heavy = index.order()[index.entry_time(u) + 1];
+				REQUIRE(index.parent(heavy) == u);
+				REQUIRE(index.head(heavy) == chain_top);
+				for (V w = 0; w < n; ++w)
+					if (w != heavy && index.parent(w) == u) {
+						REQUIRE(index.head(w) == w);
+						REQUIRE(index.exit_time(w) - index.entry_time(w) <= index.exit_time(heavy) - index.entry_time(heavy));
+					}
+			}
 			for (V k = 0; k <= model.depth[u] + 1; ++k) REQUIRE(index.ancestor(u, k) == model.ancestor(u, k));
 			REQUIRE(index.ancestor(u, g::none) == g::none);
 			for (V v = 0; v < n; ++v) {
@@ -52,6 +78,13 @@ namespace {
 								for (V i = lo; i < hi; ++i) actual.push_back(index.order()[i]);
 						});
 					index.path(u, v, std::ref(visitor), include_top);
+					std::vector<g::path_segment> emitted;
+					index.path(u, v, [&](V lo, V hi, bool reverse) { emitted.push_back({lo, hi, reverse}); }, include_top);
+					auto const listed = index.path_segments(u, v, include_top);
+					REQUIRE(listed.size() == emitted.size());
+					REQUIRE(listed.empty() == emitted.empty());
+					REQUIRE(std::ranges::equal(listed, emitted));
+					for (std::size_t i = 0; i < listed.size(); ++i) REQUIRE(listed[i] == emitted[i]);
 					auto wanted = expected;
 					if (!include_top) std::erase(wanted, top);
 					REQUIRE(actual == wanted);

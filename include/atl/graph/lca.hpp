@@ -43,6 +43,59 @@ namespace atl::graph {
 	concept path_segment_event = std::invocable<F &, uint32, uint32, bool>;
 
 	/**
+	 * @brief One contiguous heavy-first preorder segment of a tree path:
+	 *        positions `[lower, upper)`, walked from `upper - 1` down to
+	 *        `lower` when `reversed`.
+	 */
+	struct path_segment {
+		uint32 lower, upper;
+		bool reversed;
+
+		friend constexpr bool operator==(path_segment const &, path_segment const &) = default;
+	};
+
+	/**
+	 * @brief The segments of one path in path order, stored inline (no
+	 *        allocation): a sized contiguous range of @ref path_segment,
+	 *        returned by @ref atl::graph::lca::path_segments.
+	 */
+	class path_segment_list {
+		// A side of a path crosses at most floor(log2(n)) <= 30 light edges
+		// for n < 2^31, so a path has at most 2 * 31 - 1 = 61 segments.
+		static constexpr std::size_t capacity = 61;
+		path_segment segments_[capacity]; // only [0, size_) is written at run time
+		std::size_t size_ = 0;
+
+		friend class lca;
+
+		constexpr void push_back(path_segment segment) {
+			atl_assert(size_ < capacity);
+			segments_[size_++] = segment;
+		}
+
+	public:
+		/** @brief Empty list. Constant evaluation fills every slot, since it may not copy unwritten ones. */
+		constexpr path_segment_list() {
+			if consteval {
+				for (auto &segment : segments_) segment = {};
+			}
+		}
+		/** @brief Number of segments. @complexity O(1) */
+		[[nodiscard]] constexpr std::size_t size() const { return size_; }
+		/** @brief Whether the list holds no segment. @complexity O(1) */
+		[[nodiscard]] constexpr bool empty() const { return size_ == 0; }
+		/** @brief The i-th segment in path order. @pre i < size() (asserted). @complexity O(1) */
+		[[nodiscard]] constexpr path_segment const &operator[](std::size_t i) const {
+			atl_assert(i < size_);
+			return segments_[i];
+		}
+		/** @brief First segment. @complexity O(1) */
+		[[nodiscard]] constexpr path_segment const *begin() const { return segments_; }
+		/** @brief Past the last segment. @complexity O(1) */
+		[[nodiscard]] constexpr path_segment const *end() const { return segments_ + size_; }
+	};
+
+	/**
 	 * @brief Lowest common ancestors on a rooted tree or forest, plus the
 	 *        tree queries that fall out of the same preprocessing: depth,
 	 *        distance, ancestry tests, k-th ancestors and path jumps.
@@ -66,6 +119,7 @@ namespace atl::graph {
 	class lca {
 		std::vector<uint32> parent_, depth_, head_, root_;
 		std::vector<uint32> entry_time_, exit_time_, order_; // heavy-first preorder
+		std::vector<uint32> chain_end_;						 // exclusive order() end of the vertex's heavy chain
 
 		/**
 		 * @brief The Schieber-Vishkin pair of a vertex: `label` is its path
@@ -115,6 +169,7 @@ namespace atl::graph {
 			root_.resize(n);
 			entry_time_.resize(n);
 			exit_time_.resize(n);
+			chain_end_.resize(n);
 			order_.clear();
 			order_.reserve(n);
 
@@ -153,6 +208,8 @@ namespace atl::graph {
 					if (size[child[a]] > size[child[heavy]]) heavy = a;
 				}
 				if (offset[v] != offset[v + 1]) std::swap(child[offset[v]], child[heavy]);
+				// chain length below v until the preorder pass turns it into the chain's end
+				chain_end_[v] = offset[v] == offset[v + 1] ? 1 : chain_end_[child[offset[v]]] + 1;
 			}
 
 			std::vector<uint32> at(n);
@@ -162,6 +219,7 @@ namespace atl::graph {
 				stack.push_back(r);
 				at[r] = offset[r];
 				entry_time_[r] = uint32(order_.size());
+				chain_end_[r] += entry_time_[r];
 				order_.push_back(r);
 				while (!stack.empty()) {
 					uint32 const v = stack.back();
@@ -171,9 +229,11 @@ namespace atl::graph {
 						continue;
 					}
 					uint32 const w = child[at[v]++];
-					head_[w] = at[v] - 1 == offset[v] ? head_[v] : w;
+					bool const is_heavy = at[v] - 1 == offset[v];
+					head_[w] = is_heavy ? head_[v] : w;
 					at[w] = offset[w];
 					entry_time_[w] = uint32(order_.size());
+					chain_end_[w] = is_heavy ? chain_end_[v] : chain_end_[w] + entry_time_[w];
 					order_.push_back(w);
 					stack.push_back(w);
 				}
@@ -223,8 +283,12 @@ namespace atl::graph {
 			is_single_tree_ = tree_count == 1;
 
 			std::vector<uint32> size(n, 1), heavy(n, none);
+			// chain length below v until the preorder pass turns it into the chain's end;
+			// BFS order is reversed, so v's children, and its final heavy child, come first
+			chain_end_.resize(n);
 			for (std::size_t i = n; i-- > 0;) {
 				uint32 const v = order_[i], p = parent_[v];
+				chain_end_[v] = heavy[v] == none ? 1 : chain_end_[heavy[v]] + 1;
 				if (p == none) continue;
 				size[p] += size[v];
 				if (heavy[p] == none || size[v] > size[heavy[p]]) heavy[p] = v;
@@ -249,13 +313,16 @@ namespace atl::graph {
 					entry = next_tree;
 					next_tree += subtree;
 					head_[v] = v;
+					chain_end_[v] += entry;
 				} else if (heavy[p] == v) {
 					entry = entry_time_[p] + 1;
 					head_[v] = head_[p];
+					chain_end_[v] = chain_end_[p];
 				} else {
 					entry = cursor[p];
 					cursor[p] += subtree;
 					head_[v] = v;
+					chain_end_[v] += entry;
 				}
 				entry_time_[v] = entry;
 				exit_time_[v] = entry + subtree;
@@ -353,6 +420,7 @@ namespace atl::graph {
 			entry_time_.swap(copy.entry_time_);
 			exit_time_.swap(copy.exit_time_);
 			order_.swap(copy.order_);
+			chain_end_.swap(copy.chain_end_);
 			sv_.swap(copy.sv_);
 			path_head_.swap(copy.path_head_);
 			std::swap(is_single_tree_, copy.is_single_tree_);
@@ -376,6 +444,8 @@ namespace atl::graph {
 			other.exit_time_.clear();
 			order_ = std::move(other.order_);
 			other.order_.clear();
+			chain_end_ = std::move(other.chain_end_);
+			other.chain_end_.clear();
 			sv_ = std::move(other.sv_);
 			other.sv_.clear();
 			path_head_ = std::move(other.path_head_);
@@ -593,8 +663,42 @@ namespace atl::graph {
 			return exit_time_[v];
 		}
 
+		/**
+		 * @brief The segments of the u -> v path as an inline range, the same
+		 * segments in the same order as @ref path emits them. @pre u and v are in
+		 * the same component (asserted).
+		 * @param u First vertex of the path.
+		 * @param v Last vertex of the path.
+		 * @param includes_top Whether to include the LCA vertex.
+		 * @complexity O(log n) segments, no allocation
+		 */
+		[[nodiscard]] constexpr path_segment_list path_segments(vertex_id u, vertex_id v, bool includes_top = true) const {
+			path_segment_list segments;
+			path(u, v, [&](uint32 lower, uint32 upper, bool reversed) { segments.push_back({lower, upper, reversed}); }, includes_top);
+			return segments;
+		}
+
 		/** @brief Heavy-first preorder; borrowed until assignment or destruction. @complexity O(1) */
 		[[nodiscard]] constexpr std::vector<uint32> const &order() const { return order_; }
+
+		/**
+		 * @brief Top vertex of v's heavy chain; v itself when it is a root or a
+		 * light child. @pre v < size() (asserted). @complexity O(1)
+		 */
+		[[nodiscard]] constexpr vertex_id head(vertex_id v) const {
+			atl_assert(v < size());
+			return head_[v];
+		}
+
+		/**
+		 * @brief Exclusive end of v's heavy chain in order(): the chain is
+		 * `order()[entry_time(head(v)), chain_end(v))`, top to bottom, one vertex
+		 * per depth. Equal along a chain. @pre v < size() (asserted). @complexity O(1)
+		 */
+		[[nodiscard]] constexpr uint32 chain_end(vertex_id v) const {
+			atl_assert(v < size());
+			return chain_end_[v];
+		}
 	};
 
 	namespace detail {

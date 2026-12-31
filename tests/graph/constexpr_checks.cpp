@@ -376,6 +376,25 @@ namespace graph_tree_checks {
 			&& parent == atl::experimental::centroid_decomposition_by_component_sweep(rows);
 	}
 
+	constexpr bool heavy_chains(lca const &anc) {
+		// 0 -> {1, 2}, 1 -> {3, 4}, 2 -> {5}: 0's chain runs through 1; 2 heads its own.
+		auto const segments = anc.path_segments(3, 5);
+		std::vector<path_segment> emitted;
+		anc.path(3, 5, [&](atl::uint32 l, atl::uint32 r, bool reversed) { emitted.push_back({l, r, reversed}); });
+		bool same = segments.size() == emitted.size();
+		for (std::size_t i = 0; same && i < segments.size(); ++i) same = segments[i] == emitted[i];
+		return same && anc.head(0) == 0 && anc.head(1) == 0 && anc.head(2) == 2 && anc.head(5) == 2
+			&& anc.chain_end(0) == anc.entry_time(0) + 3 && anc.chain_end(1) == anc.chain_end(0)
+			&& anc.chain_end(2) == anc.entry_time(2) + 2 && anc.chain_end(5) == anc.chain_end(2)
+			&& anc.path_segments(3, 3).size() == 1 && anc.path_segments(3, 3, false).empty();
+	}
+
+	constexpr bool heavy_chain_queries() {
+		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0, 3, 4}, {0, 5}, {1}, {1}, {2}};
+		return heavy_chains(lca(std::array<atl::uint32, 6>{none, 0, 0, 1, 1, 2})) && heavy_chains(lca(rows, 0))
+			&& heavy_chains(lca(rows));
+	}
+
 	constexpr bool graph_queries() {
 		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0, 3, 4}, {0, 5}, {1}, {1}, {2}};
 		lca const rooted(rows, 0), rootless(rows);
@@ -419,6 +438,7 @@ namespace graph_tree_checks {
 	static_assert(virtual_sorts());
 	static_assert(separators());
 	static_assert(graph_queries());
+	static_assert(heavy_chain_queries());
 	static_assert(bounded_degree());
 	static_assert(balanced_pairs());
 }
@@ -430,6 +450,7 @@ TEST_CASE("tree algorithms evaluate the same contracts at compile time and runti
 	REQUIRE(graph_tree_checks::virtual_sorts());
 	REQUIRE(graph_tree_checks::separators());
 	REQUIRE(graph_tree_checks::graph_queries());
+	REQUIRE(graph_tree_checks::heavy_chain_queries());
 	REQUIRE(graph_tree_checks::bounded_degree());
 	REQUIRE(graph_tree_checks::balanced_pairs());
 }
