@@ -8,7 +8,7 @@
  * with short branches. Every query
  * is checked against binary lifting before timing. Build probes include
  * temporary storage; inputs and already-built query indexes are excluded.
- * Dedicated-server measurements pending; local sanity timings are noise.
+ * Dedicated-server results are in docs/long-path-decomposition.md.
  * See docs/long-path-decomposition.md for memory bounds and engine details.
  */
 #include <atl/experimental/graph/lca_variants.hpp>

@@ -85,9 +85,8 @@ On a depth-499999 path L = 19, so the respective bounds are 31, approximately 13
 and at most 21 words per vertex. These are storage bounds, not measurements.
 
 Full jumps avoid the leaf redirection and micro/macro dispatch on the query
-path. That is the reason for the provisional default; it is a hypothesis, pending
-a dedicated-server build/query/memory comparison. The default uses O(n log n)
-space even though the layout and the macro/micro contender need only O(n).
+path; measured below, they are the fastest of the three on most shapes. The default
+uses O(n log n) space even though the layout and the macro/micro contender need only O(n).
 
 ## Preconditions
 
@@ -103,8 +102,59 @@ different valid tied children; depend on layout invariants, not an exact order.
 
 ## Measured performance
 
-Dedicated-server measurements are pending; see
-[benchmarks/graph/long_path_decomposition.cpp](../benchmarks/graph/long_path_decomposition.cpp).
+[benchmarks/graph/long_path_decomposition.cpp](../benchmarks/graph/long_path_decomposition.cpp)
+builds each engine on 500000 vertices and answers 500000 random `(v, k)`
+queries with k uniform in `[0, depth(v)]`. Every answer is checked against
+binary lifting before timing. The alternative engines are defined in
+[`long_path_decomposition_variants.hpp`](../experimental/atl/experimental/graph/long_path_decomposition_variants.hpp);
+`by heavy-light lca` is `lca::ancestor` (O(log n)).
+
+Intel Xeon Platinum 8168 (4 dedicated vCPU), x86-64 Linux,
+GCC 15.2.0, RelWithDebInfo, assertions off, 2026-12-31.
+Flags: `-O2 -g -DNDEBUG -std=c++23` (plain),
+`-march=native -O2 -g -DNDEBUG -std=c++23` (native).
+Minimum of the per-run means, milliseconds; 3 runs of 25 samples per row.
+
+Throughput of 500000 ancestor queries, plain / native ms:
+
+| contender | random recursive | path | star | caterpillar | binary tree | broom | distinct chain lengths | deep spine short branches |
+|---|---|---|---|---|---|---|---|---|
+| library (full jumps) | 11.3 / 10.9 | 16.8 / 16.1 | 2.9 / 2.8 | 15.5 / 16.1 | 12.0 / 10.5 | 14.5 / 14.3 | 14.8 / 14.9 | 14.1 / 13.4 |
+| by leaf jumps | 17.0 / 18.8 | 7.7 / 7.5 | 7.6 / 7.5 | 19.0 / 19.5 | 17.5 / 17.6 | 16.5 / 15.5 | 11.6 / 11.7 | 20.2 / 19.1 |
+| by macro micro | 27.9 / 24.4 | 22.6 / 23.5 | 26.6 / 16.6 | 27.9 / 27.1 | 22.3 / 20.1 | 21.7 / 20.2 | 24.1 / 24.6 | 26.3 / 25.2 |
+| by heavy-light lca | 26.5 / 27.0 | 5.7 / 6.0 | 9.7 / 10.4 | 10.5 / 11.1 | 48.7 / 52.0 | 8.8 / 9.3 | 6.7 / 6.8 | 9.7 / 10.0 |
+| by binary lifting | 6.7 / 6.3 | 118 / 110 | 2.8 / 2.5 | 106 / 99.4 | 6.7 / 6.8 | 67.3 / 61.5 | 26.4 / 23.1 | 49.6 / 47.7 |
+
+Build latency, plain / native ms:
+
+| contender | random recursive | path | star | caterpillar | binary tree | broom | distinct chain lengths | deep spine short branches |
+|---|---|---|---|---|---|---|---|---|
+| library (full jumps) | 199 / 198 | 56.7 / 56.7 | 14.9 / 15.1 | 56.7 / 56.5 | 23.8 / 23.6 | 54.2 / 53.8 | 141 / 145 | 53.0 / 52.7 |
+| by leaf jumps | 188 / 190 | 13.6 / 14.8 | 15.4 / 16.2 | 23.6 / 23.5 | 22.3 / 22.8 | 24.1 / 24.0 | 131 / 137 | 25.8 / 25.5 |
+| by macro micro | 195 / 199 | 18.0 / 19.3 | 17.9 / 18.4 | 18.4 / 19.3 | 25.1 / 26.3 | 17.8 / 18.9 | 134 / 141 | 17.1 / 17.9 |
+| by heavy-light lca | 152 / 156 | 10.1 / 9.7 | 10.3 / 10.5 | 9.7 / 9.7 | 12.1 / 12.4 | 10.1 / 10.7 | 123 / 127 | 9.4 / 9.2 |
+| by binary lifting | 62.0 / 63.9 | 40.0 / 40.5 | 4.4 / 4.2 | 37.5 / 38.3 | 7.6 / 7.8 | 38.1 / 39.1 | 61.1 / 62.2 | 37.2 / 37.8 |
+
+Peak heap during construction, MB (plain):
+
+| contender | random recursive | path | star | caterpillar | binary tree | broom | distinct chain lengths | deep spine short branches |
+|---|---|---|---|---|---|---|---|---|
+| library (full jumps) | 36 | 64 | 28 | 62 | 36 | 62 | 44 | 62 |
+| by leaf jumps | 31 | 26 | 28 | 44 | 31 | 44 | 24 | 50 |
+| by macro micro | 36 | 38 | 36 | 37 | 37 | 37 | 35 | 37 |
+| by heavy-light lca | 26 | 26 | 26 | 26 | 26 | 26 | 26 | 26 |
+| by binary lifting | 14 | 42 | 6 | 40 | 14 | 40 | 24 | 40 |
+
+Full jumps answer fastest among the constant-time engines on six of the eight
+shapes and are the default. Leaf jumps win on paths and chains and build
+2-4x faster on deep trees with up to 2.5x less memory; macro/micro saves memory
+only on deep trees and never answers fastest. On deep trees (path, caterpillar,
+broom, spine, distinct chains), `lca::ancestor` answered faster than every
+constant-time engine while building faster in less memory: its heavy-path walk
+crosses few chains there. When only k-th ancestors are needed, prefer
+[`lca`](lca.md); use `long_path_decomposition` for the depth-DP layout, or for
+k-th ancestors on shallow, bushy trees (random recursive, binary), where its
+full jumps answered 2.3-4x faster than `lca`.
 
 ## Pitfalls and notes
 
