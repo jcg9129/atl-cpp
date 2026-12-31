@@ -105,8 +105,10 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 		}();
 		check_index(index, model);
 		// The other builder chains the same forest independently.
-		if (step % 3 != 2) check_index(g::lca(model.parent), model);
-		else check_index(g::lca(rows, model.root[chosen]), model);
+		if (step % 3 != 2)
+			check_index(g::lca(model.parent), model);
+		else
+			check_index(g::lca(rows, model.root[chosen]), model);
 		auto const same_chains = [&](g::lca const &other) {
 			REQUIRE(other.order() == index.order());
 			for (V v = 0; v < rows.size(); ++v) {

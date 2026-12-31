@@ -748,4 +748,3 @@ TEST_CASE("lca offline adversarial batches", "[lca]") {
 		};
 	}
 }
-
