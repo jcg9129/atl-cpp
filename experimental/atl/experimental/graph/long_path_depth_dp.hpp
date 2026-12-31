@@ -9,10 +9,10 @@
 namespace atl::experimental {
 	namespace detail {
 		template<typename Callback, typename T>
-		concept depth_dp_vertex_callback = std::invocable<Callback &, graph::vertex_id, std::span<T>>;
+		concept depth_dp_vertex_callback = std::invocable<Callback &, graph::vertex_id const &, std::span<T> const &>;
 
 		template<typename Callback, typename T>
-		concept depth_dp_merge_callback = std::invocable<Callback &, graph::vertex_id, graph::vertex_id, std::span<T>, std::span<T const>>;
+		concept depth_dp_merge_callback = std::invocable<Callback &, graph::vertex_id const &, graph::vertex_id const &, std::span<T> const &, std::span<T const>>;
 	}
 
 	/**

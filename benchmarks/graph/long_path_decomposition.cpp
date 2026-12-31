@@ -26,10 +26,12 @@
 #include <atl/graph/lca.hpp>
 #include <atl/graph/long_path_decomposition.hpp>
 #include <atl/types/alias.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <random>
 #include <span>
 #include <string>
@@ -288,8 +290,10 @@ namespace {
 		auto small_mode = [&] { return dominant_depth_by_small_to_large(tree, children, answers); };
 		auto const mode_checksum = hand_mode();
 		auto const modes = answers;
+		std::ranges::fill(answers, g::none);
 		REQUIRE(driver_mode() == mode_checksum);
 		REQUIRE(answers == modes);
+		std::ranges::fill(answers, g::none);
 		REQUIRE(small_mode() == mode_checksum);
 		REQUIRE(answers == modes);
 
@@ -315,8 +319,10 @@ namespace {
 		};
 		auto const query_checksum = hand_queries();
 		auto const expected_queries = query_answers;
+		std::ranges::fill(query_answers, g::none);
 		REQUIRE(driver_queries() == query_checksum);
 		REQUIRE(query_answers == expected_queries);
+		std::ranges::fill(query_answers, g::none);
 		REQUIRE(small_queries() == query_checksum);
 		REQUIRE(query_answers == expected_queries);
 
@@ -332,8 +338,10 @@ namespace {
 		};
 		auto const sums_checksum = hand_sums();
 		auto const expected_sums = sums;
+		std::ranges::fill(sums, std::numeric_limits<int64>::min());
 		REQUIRE(driver_sums() == sums_checksum);
 		REQUIRE(sums == expected_sums);
+		std::ranges::fill(sums, std::numeric_limits<int64>::min());
 		REQUIRE(small_sums() == sums_checksum);
 		REQUIRE(sums == expected_sums);
 

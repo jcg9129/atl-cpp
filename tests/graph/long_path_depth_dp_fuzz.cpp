@@ -168,11 +168,56 @@ TEST_CASE("depth DP: deep path and wide star allocate nothing", "[graph][long_pa
 			++merges;
 			for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d];
 		};
-		auto finish = [&](V v, std::span<int64> a) { ++finishes; third_level[v] = a.size() > 3 ? a[3] : 0; };
+		int64 root_children = 0;
+		auto finish = [&](V v, std::span<int64> a) {
+			++finishes;
+			third_level[v] = a.size() > 3 ? a[3] : 0;
+			if (v == 0) root_children = a.size() > 1 ? a[1] : 0;
+		};
 		REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { ex::depth_dp(tree, std::span(buffer), init, merge, finish); }));
 		REQUIRE(inits == n);
 		REQUIRE(finishes == n);
 		REQUIRE(merges == (is_path ? 0 : n - 2));
 		for (V v = 0; v < n; ++v) REQUIRE(third_level[v] == (is_path && v + 3 < n ? 1 : 0));
+		REQUIRE(root_children == (is_path ? 1 : n - 1));
 	}
+}
+
+namespace depth_dp_callback_checks {
+	using span = std::span<int>;
+	using const_span = std::span<int const>;
+	// Callbacks that take the driver's actual argument categories, and ones that cannot.
+	inline constexpr auto by_const_ref = [](V const &, span const &) {};
+	inline constexpr auto by_rvalue = [](V &&, span) {};
+	inline constexpr auto merge_by_const_ref = [](V const &, V const &, span const &, const_span &&) {};
+	inline constexpr auto merge_by_rvalue_id = [](V &&, V, span, const_span) {};
+	static_assert(ex::detail::depth_dp_vertex_callback<decltype(by_const_ref), int>);
+	static_assert(!ex::detail::depth_dp_vertex_callback<decltype(by_rvalue), int>);
+	static_assert(ex::detail::depth_dp_merge_callback<decltype(merge_by_const_ref), int>);
+	static_assert(!ex::detail::depth_dp_merge_callback<decltype(merge_by_rvalue_id), int>);
+
+	/** @brief Noncopyable callback with an lvalue-only call operator: the driver must borrow it. */
+	struct counter {
+		int calls = 0;
+		counter() = default;
+		counter(counter const &) = delete;
+		counter &operator=(counter const &) = delete;
+
+		void operator()(V, span a) & {
+			++calls;
+			a[0] = 1;
+		}
+	};
+}
+
+TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_depth_dp]") {
+	using namespace depth_dp_callback_checks;
+	g::long_path_decomposition const tree(std::vector<V>{g::none, 0, 0, 1});
+	std::vector<int> buffer(tree.size());
+	counter init, finish;
+	ex::depth_dp(tree, std::span(buffer), init, [](V, V, span a, const_span c) {
+		for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, finish);
+	REQUIRE(init.calls == 4);
+	REQUIRE(finish.calls == 4);
+	ex::depth_dp(tree, std::span(buffer), by_const_ref, merge_by_const_ref, by_const_ref);
 }

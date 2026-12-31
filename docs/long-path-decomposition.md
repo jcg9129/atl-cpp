@@ -63,6 +63,7 @@ is available with the experimental include directory:
 ```cpp
 #include <atl/experimental/graph/long_path_depth_dp.hpp>
 
+// Synopsis; the header constrains Init, Merge and Finish as described below.
 template<typename T, typename Init, typename Merge, typename Finish>
 constexpr void atl::experimental::depth_dp(
     atl::graph::long_path_decomposition const &lpd, std::span<T> buffer,
@@ -70,7 +71,8 @@ constexpr void atl::experimental::depth_dp(
 ```
 
 The constraints `depth_dp_vertex_callback` and `depth_dp_merge_callback` require
-lvalue invocation with these arguments:
+lvalue invocation with these arguments (ids and the parent span as const
+lvalues, the child span as a temporary):
 
 - `init(v, std::span<T> a)`: once per vertex, with `height(v)` entries indexed
   by depth below v. `a[1..]` is the finished long-child array; write `a[0]`.
@@ -88,7 +90,7 @@ invoked as lvalues, and must preserve the index and buffer storage. Spans carry
 lengths directly; this candidate has no separate raw-pointer API.
 
 The driver walks `order()` backwards, finishing every child before its parent.
-Each vertex's slice is exactly its long chain, disjoint from short subtrees, so
+Each vertex's slice is the suffix of its long chain starting at that vertex, disjoint from short subtrees, so
 short subtrees may finish first. It enumerates short children by skipping the
 long subtree and jumping across subtree intervals. Driver overhead is O(n)
 callbacks and O(1) auxiliary space, with no allocation, recursion, or materialized
