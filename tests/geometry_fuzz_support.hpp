@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -19,6 +20,24 @@
 #include "fuzz_support.hpp"
 
 namespace atl_test::geometry_fuzz {
+	// Small test-owned components: merging relabels every vertex. This keeps
+	// the complete-graph oracle independent of the production DSU and sweeps.
+	struct components {
+		std::vector<std::size_t> labels;
+
+		explicit components(std::size_t count) : labels(count) {
+			for (std::size_t index = 0; index < count; ++index) labels[index] = index;
+		}
+
+		bool join(std::size_t first, std::size_t second) {
+			auto const old = labels[second], replacement = labels[first];
+			if (old == replacement) return false;
+			for (auto &label : labels)
+				if (label == old) label = replacement;
+			return true;
+		}
+	};
+
 	namespace geo = atl::geometry;
 
 	// Test-owned signed schoolbook integers, base 2^32, least significant limb
@@ -939,6 +958,119 @@ namespace atl_test::geometry_fuzz {
 			REQUIRE(result == 0);
 			result = std::uint32_t(face_index);
 		}
+		return result;
+	}
+}
+
+namespace atl_test::geometry_fuzz {
+	inline dyadic absolute(dyadic value) { return sign(value) < 0 ? -value : value; }
+
+	template<geo::coordinate Coord>
+	dyadic metric_key(geo::point<Coord> first, geo::point<Coord> second, bool manhattan) {
+		auto const delta = lift(first) - lift(second);
+		return manhattan ? absolute(delta.x) + absolute(delta.y) : norm(delta);
+	}
+
+	// All pairs, exact keys, and deliberately quadratic component relabeling.
+	// Euclidean MSTs have the same sorted squared-edge keys, even on ties:
+	// Kruskal takes a fixed number of edges from every equal-weight class.
+	template<geo::coordinate Coord>
+	std::vector<dyadic> kruskal_keys(std::vector<geo::point<Coord>> const &points, bool manhattan) {
+		struct weighted_pair {
+			std::size_t first, second;
+			dyadic key;
+		};
+
+		std::vector<weighted_pair> pairs;
+		for (std::size_t first = 0; first < points.size(); ++first)
+			for (std::size_t second = first + 1; second < points.size(); ++second)
+				pairs.push_back({first, second, metric_key(points[first], points[second], manhattan)});
+		std::ranges::sort(pairs, [](auto const &first, auto const &second) { return sign(first.key - second.key) < 0; });
+		components groups(points.size());
+		std::vector<dyadic> result;
+		for (auto const &pair : pairs)
+			if (groups.join(pair.first, pair.second)) result.push_back(pair.key);
+		return result;
+	}
+
+	template<geo::coordinate Coord>
+	std::vector<dyadic> tree_keys(std::vector<geo::point<Coord>> const &points, std::vector<std::array<geo::vertex_index, 2>> const &edges, bool manhattan) {
+		REQUIRE(!points.empty());
+		REQUIRE(edges.size() == points.size() - 1);
+		components groups(points.size());
+		std::vector<dyadic> result;
+		for (auto const &edge : edges) {
+			REQUIRE(edge[0] < points.size());
+			REQUIRE(edge[1] < points.size());
+			bool const joined = groups.join(edge[0], edge[1]);
+			REQUIRE(joined);
+			result.push_back(metric_key(points[edge[0]], points[edge[1]], manhattan));
+		}
+		REQUIRE(std::ranges::all_of(groups.labels, [&](auto label) { return label == groups.labels[0]; }));
+		return result;
+	}
+
+	using mesh_edge = std::pair<geo::vertex_index, geo::vertex_index>;
+	using mesh_incidence = std::map<mesh_edge, std::vector<std::array<std::size_t, 2>>>;
+
+	inline mesh_edge undirected(geo::vertex_index first, geo::vertex_index second) { return {(std::min)(first, second), (std::max)(first, second)}; }
+
+	// Record triangle/slot owners, verifying exact positive orientation and
+	// opposite directions on each interior edge. Boundary is checked by callers.
+	template<geo::coordinate Coord>
+	mesh_incidence mesh(std::vector<geo::point<Coord>> const &points, std::vector<std::array<geo::vertex_index, 3>> const &triangles, dyadic const &expected_area) {
+		mesh_incidence result;
+		dyadic total;
+		for (std::size_t index = 0; index < triangles.size(); ++index) {
+			auto const &triangle = triangles[index];
+			for (auto vertex : triangle) REQUIRE(vertex < points.size());
+			auto const area = turn(points[triangle[0]], points[triangle[1]], points[triangle[2]]);
+			REQUIRE(sign(area) > 0);
+			total = total + area;
+			for (std::size_t slot = 0; slot < 3; ++slot)
+				result[undirected(triangle[slot], triangle[(slot + 1) % 3])].push_back({index, slot});
+		}
+		REQUIRE(equal(total, absolute(expected_area)));
+		for (auto const &[edge, owners] : result) {
+			REQUIRE(owners.size() <= 2);
+			if (owners.size() != 2) continue;
+			auto const &first = triangles[owners[0][0]], &second = triangles[owners[1][0]];
+			REQUIRE(first[owners[0][1]] == second[(owners[1][1] + 1) % 3]);
+			REQUIRE(first[(owners[0][1] + 1) % 3] == second[owners[1][1]]);
+		}
+		return result;
+	}
+
+	// Separating-axis certificate: interiors of two positive CCW triangles
+	// are disjoint iff an edge of either has the other entirely on its right.
+	template<geo::coordinate Coord>
+	bool separated(std::vector<geo::point<Coord>> const &points, std::array<geo::vertex_index, 3> const &first, std::array<geo::vertex_index, 3> const &second) {
+		for (int side = 0; side < 2; ++side) {
+			auto const &one = side == 0 ? first : second, &two = side == 0 ? second : first;
+			for (std::size_t slot = 0; slot < 3; ++slot) {
+				bool outside = true;
+				for (auto vertex : two)
+					outside &= sign(turn(points[one[slot]], points[one[(slot + 1) % 3]], points[vertex])) <= 0;
+				if (outside) return true;
+			}
+		}
+		return false;
+	}
+
+	// A rectangle with downward notches. Distinct x intervals keep all teeth
+	// disjoint; varying their depths yields many reflex and straight vertices.
+	template<geo::coordinate Coord>
+	std::vector<geo::point<Coord>> comb_polygon(std::mt19937_64 &random, std::size_t teeth, bool straight = false) {
+		std::vector<geo::point<Coord>> result{{0, 0}, {Coord(4 * teeth + 2), 0}, {Coord(4 * teeth + 2), 8}};
+		for (std::size_t index = teeth; index != 0; --index) {
+			Coord const right = Coord(4 * index), left = Coord(4 * index - 2), depth = Coord(2 + random() % 4);
+			result.push_back({right, 8});
+			if (straight) result.push_back({right, 6});
+			result.push_back({right, depth});
+			result.push_back({left, depth});
+			result.push_back({left, 8});
+		}
+		result.push_back({0, 8});
 		return result;
 	}
 }
