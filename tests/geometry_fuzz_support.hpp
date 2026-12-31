@@ -11,7 +11,9 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "fuzz_support.hpp"
 
@@ -431,5 +433,259 @@ namespace atl_test::geometry_fuzz {
 	dyadic distance_numerator(rational_point const &center, geo::point<Coord> query) {
 		auto const offset = exact_point{center.x - number(query.x) * center.denominator, center.y - number(query.y) * center.denominator};
 		return norm(offset);
+	}
+}
+
+namespace atl_test::geometry_fuzz {
+	// Short replayable clouds. The limit mode deliberately uses original
+	// coordinates, never point subtraction in a possibly narrow storage type.
+	template<geo::coordinate Coord>
+	std::vector<geo::point<Coord>> cloud(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 7, bool limits = true, int limit_bits = 62) {
+		std::vector<geo::point<Coord>> result;
+		std::size_t const count = std::size_t(random() % (maximum + 1));
+		std::size_t const circle_offset = std::size_t(random() % 8);
+		constexpr std::array<std::array<int, 2>, 8> circle{{{5, 0}, {3, 4}, {0, 5}, {-3, 4}, {-5, 0}, {-3, -4}, {0, -5}, {3, -4}}};
+		for (std::size_t index = 0; index < count; ++index) {
+			auto value = grid_point<Coord>(random);
+			switch (step % 8) {
+			case 0: // Dense grid and duplicates.
+				value = {Coord(small(random, 1)), Coord(small(random, 1))};
+				break;
+			case 1:
+				value.y = value.x;
+				break;
+			case 2:
+				value = {Coord(index), Coord(index * index)};
+				break;
+			case 3: {
+				auto const &entry = circle[(index + circle_offset) % 8];
+				value = {Coord(entry[0]), Coord(entry[1])};
+				break;
+			}
+			case 4:
+				if (limits) value = {random_coordinate<Coord>(random, step + index, limit_bits), random_coordinate<Coord>(random, step + index + 1, limit_bits)};
+				break;
+			case 5:
+				value = {Coord(2), Coord(-3)};
+				break;
+			case 6:
+				if constexpr (std::floating_point<Coord>) {
+					value.y = value.x;
+					if (index % 2 == 0 && value.y != Coord(0)) value.y = std::nextafter(value.y, std::numeric_limits<Coord>::infinity());
+				}
+				break;
+			default:
+				break;
+			}
+			result.push_back(value);
+		}
+		std::shuffle(result.begin(), result.end(), random);
+		return result;
+	}
+
+	// Jarvis wrapping with exact test-owned arithmetic; unlike the production
+	// monotone chain it chooses a supporting line by scanning all sites.
+	// Sorting is used only for duplicates and ordering a straight boundary edge.
+	template<geo::coordinate Coord>
+	std::vector<geo::point<Coord>> hull(std::vector<geo::point<Coord>> points, bool keep = false) {
+		std::ranges::sort(points);
+		points.erase(std::unique(points.begin(), points.end()), points.end());
+		if (points.size() <= 2) return points;
+		std::vector<geo::point<Coord>> strict;
+		std::size_t current = 0;
+		do {
+			strict.push_back(points[current]);
+			std::size_t next = current == 0 ? 1 : 0;
+			for (std::size_t candidate = 0; candidate < points.size(); ++candidate) {
+				if (candidate == current) continue;
+				int const side = sign(turn(points[current], points[next], points[candidate]));
+				if (side < 0 || (side == 0 && sign(norm(lift(points[candidate]) - lift(points[current])) - norm(lift(points[next]) - lift(points[current]))) > 0)) next = candidate;
+			}
+			current = next;
+		} while (current != 0);
+		if (!keep) return strict;
+		if (strict.size() == 2) return points; // Entirely collinear.
+		std::vector<geo::point<Coord>> boundary;
+		for (std::size_t index = 0; index < strict.size(); ++index) {
+			auto const first = strict[index], last = strict[(index + 1) % strict.size()];
+			std::vector<geo::point<Coord>> edge;
+			for (auto const value : points)
+				if (value != last && on(path<Coord>{first, last, domain::segment}, value)) edge.push_back(value);
+			if (last < first) std::ranges::reverse(edge);
+			boundary.insert(boundary.end(), edge.begin(), edge.end());
+		}
+		return boundary;
+	}
+
+	template<geo::coordinate Coord>
+	std::vector<geo::vertex_index> hull_ids(std::vector<geo::point<Coord>> const &points, bool keep = false) {
+		std::vector<geo::vertex_index> result;
+		for (auto const vertex : hull(points, keep)) result.push_back(geo::vertex_index(std::ranges::find(points, vertex) - points.begin()));
+		return result;
+	}
+
+	// -1 outside, 0 boundary, +1 inside; all edges are checked, no fan search.
+	template<geo::coordinate Coord>
+	int location(std::vector<geo::point<Coord>> const &polygon, geo::point<Coord> query) {
+		if (polygon.empty()) return -1;
+		if (polygon.size() <= 2) return on(path<Coord>{polygon.front(), polygon.back(), domain::segment}, query) ? 0 : -1;
+		bool boundary = false;
+		for (std::size_t index = 0; index < polygon.size(); ++index) {
+			int const side = sign(turn(polygon[index], polygon[(index + 1) % polygon.size()], query));
+			if (side < 0) return -1;
+			boundary |= side == 0;
+		}
+		return boundary ? 0 : 1;
+	}
+
+	// Visible-edge transitions encode the documented nearer-end tangent rule.
+	// The pair is unspecified inside, and is represented here by {0,0}.
+	template<geo::coordinate Coord>
+	std::array<std::size_t, 2> tangent_indices(std::vector<geo::point<Coord>> const &polygon, geo::point<Coord> query) {
+		auto const count = polygon.size();
+		int const where = location(polygon, query);
+		if (count == 0 || where > 0) return {0, 0};
+		for (std::size_t index = 0; index < count; ++index)
+			if (polygon[index] == query) return {index, index};
+		if (count == 1) return {0, 0};
+		if (where == 0) {
+			for (std::size_t index = 0; index < count; ++index)
+				if (on(path<Coord>{polygon[index], polygon[(index + 1) % count], domain::segment}, query)) return {index, (index + 1) % count};
+		}
+		if (count == 2) {
+			if (sign(turn(polygon[0], polygon[1], query)) != 0) return {0, 1};
+			std::size_t const nearest = sign(norm(lift(query) - lift(polygon[0])) - norm(lift(query) - lift(polygon[1]))) < 0 ? 0u : 1u;
+			return {nearest, nearest};
+		}
+		std::array<std::size_t, 2> result{count, count};
+		for (std::size_t index = 0; index < count; ++index) {
+			bool const visible = sign(turn(polygon[index], polygon[(index + 1) % count], query)) < 0;
+			bool const previous = sign(turn(polygon[(index + count - 1) % count], polygon[index], query)) < 0;
+			if (visible && !previous) result[0] = index;
+			if (!visible && previous) result[1] = index;
+		}
+		return result;
+	}
+
+	inline rational_point rational(exact_point const &value) { return {value.x, value.y, number(1)}; }
+
+	inline rational_point positive_denominator(rational_point value) {
+		if (sign(value.denominator) < 0) return {-value.x, -value.y, -value.denominator};
+		return value;
+	}
+
+	inline exact_point rational_delta(rational_point const &first, rational_point const &second) {
+		return {first.x * second.denominator - second.x * first.denominator, first.y * second.denominator - second.y * first.denominator};
+	}
+
+	inline int rational_turn(rational_point const &origin, rational_point const &first, rational_point const &second) {
+		return sign(determinant(rational_delta(first, origin), rational_delta(second, origin)));
+	}
+
+	inline bool rational_equal(rational_point const &first, rational_point const &second) {
+		auto const delta = rational_delta(first, second);
+		return sign(delta.x) == 0 && sign(delta.y) == 0;
+	}
+
+	// Every intersection vertex is an input vertex in the other hull, or an
+	// edge/edge crossing. Enumerate these with homogeneous exact coordinates,
+	// then order them by a tiny rational monotone chain. No clipping/deque or
+	// production predicates are involved. Collinear overlaps need only endpoints.
+	template<geo::coordinate Coord>
+	std::vector<rational_point> intersection_vertices(std::vector<geo::point<Coord>> const &first, std::vector<geo::point<Coord>> const &second) {
+		std::vector<rational_point> candidates;
+		for (auto const value : first)
+			if (location(second, value) >= 0) candidates.push_back(rational(lift(value)));
+		for (auto const value : second)
+			if (location(first, value) >= 0) candidates.push_back(rational(lift(value)));
+		for (std::size_t one = 0; one < first.size(); ++one)
+			for (std::size_t two = 0; two < second.size(); ++two) {
+				auto const hit = meet(path<Coord>{first[one], first[(one + 1) % first.size()], domain::segment}, path<Coord>{second[two], second[(two + 1) % second.size()], domain::segment});
+				if (hit.kind == contact_kind::point) candidates.push_back(positive_denominator(hit.at));
+			}
+		std::ranges::sort(candidates, [](auto const &left, auto const &right) {
+			auto const delta = rational_delta(left, right);
+			return sign(delta.x) != 0 ? sign(delta.x) < 0 : sign(delta.y) < 0;
+		});
+		candidates.erase(std::unique(candidates.begin(), candidates.end(), rational_equal), candidates.end());
+		if (candidates.size() <= 2) return candidates;
+		std::vector<rational_point> lower, upper;
+		auto const append = [](auto &chain, auto const &value) {
+			while (chain.size() >= 2 && rational_turn(chain[chain.size() - 2], chain.back(), value) <= 0) chain.pop_back();
+			chain.push_back(value);
+		};
+		for (auto const &value : candidates) append(lower, value);
+		for (auto it = candidates.rbegin(); it != candidates.rend(); ++it) append(upper, *it);
+		lower.pop_back();
+		upper.pop_back();
+		lower.insert(lower.end(), upper.begin(), upper.end());
+		return lower;
+	}
+
+	inline long double rational_area(std::vector<rational_point> const &polygon) {
+		long double result = 0;
+		for (std::size_t index = 0; index < polygon.size(); ++index) {
+			auto const &first = polygon[index], &second = polygon[(index + 1) % polygon.size()];
+			result += quotient(first.x * second.y - first.y * second.x, first.denominator * second.denominator) / 2;
+		}
+		return result;
+	}
+
+	struct squared_ratio {
+		dyadic numerator = number(0), denominator = number(1);
+	};
+
+	inline bool less(squared_ratio const &first, squared_ratio const &second) {
+		return sign(first.numerator * second.denominator - second.numerator * first.denominator) < 0;
+	}
+
+	// Closest points on two disjoint convex polygons occur at a vertex and
+	// its clamped projection onto an edge. Scan every vertex/edge combination.
+	template<geo::coordinate Coord>
+	squared_ratio hull_distance_squared(std::vector<geo::point<Coord>> const &first, std::vector<geo::point<Coord>> const &second, bool overlaps) {
+		if (overlaps) return {};
+		std::optional<squared_ratio> best;
+		auto const scan = [&](auto const &vertices, auto const &edges) {
+			for (auto const query : vertices)
+				for (std::size_t index = 0; index < edges.size(); ++index) {
+					auto const anchor = lift(edges[index]), end = lift(edges[(index + 1) % edges.size()]);
+					auto const delta = end - anchor, offset = lift(query) - anchor;
+					auto const square = norm(delta), along = inner(delta, offset);
+					squared_ratio candidate;
+					if (sign(square) == 0 || sign(along) <= 0)
+						candidate.numerator = norm(offset);
+					else if (sign(along - square) >= 0)
+						candidate.numerator = norm(lift(query) - end);
+					else {
+						auto const area = determinant(delta, offset);
+						candidate = {area * area, square};
+					}
+					if (!best || less(candidate, *best)) best = candidate;
+				}
+		};
+		scan(first, second);
+		scan(second, first);
+		REQUIRE(best.has_value());
+		return *best;
+	}
+
+	// A result-owning sweep never copy-assigns a test vector while allocation
+	// injection is active: libc++/MSVC may discard its old contents on failure.
+	// Re-run outside injection, then call a model-based verifier on both results.
+	template<typename Operation, typename Verify>
+	void allocation_result(Operation operation, Verify verify) {
+		using Result = std::invoke_result_t<Operation &>;
+		fuzz::allocation_sweep([] { return std::optional<Result>{}; },
+							   [&](auto &state) { auto local = operation(); state.emplace(std::move(local)); },
+							   [&](auto const &state, bool failed) {
+								   if (failed)
+									   REQUIRE_FALSE(state.has_value());
+								   else {
+									   REQUIRE(state.has_value());
+									   verify(*state);
+								   }
+								   auto const repeated = operation();
+								   verify(repeated);
+							   });
 	}
 }
