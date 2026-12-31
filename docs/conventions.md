@@ -162,6 +162,14 @@ is the strict O(1) marker reset path, except on epoch wrap. BFS/DFS
 - Every test translation unit has at least one `TEST_CASE`, including files
   of static_assert proofs: CTest reports a unit without one as "No tests
   ran" and fails it.
+- Every new component, and every algorithm change to an existing one, ships
+  in the same PR with a differential randomized test,
+  `tests/<folder>/<name>_fuzz.cpp`: random and degenerate inputs checked
+  against an independent brute-force or exact reference model, over every
+  value type the component supports. Build on `tests/fuzz_support.hpp`
+  (replay with `ATL_FUZZ_SEED` and `ATL_FUZZ_ITERS`) and the shared
+  `tests/*_fuzz_support.hpp` generators and models. Respect documented
+  preconditions instead of testing outside them.
 - Reuse existing library facilities before writing new code (helpers,
   concepts, `ds/` structures, modular helpers); hand-rolled replacements
   only with a measured, stated reason.
