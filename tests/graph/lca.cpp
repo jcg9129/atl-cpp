@@ -723,3 +723,50 @@ static_assert([] {
 	return g::offline_lca(adj, 0, queries) == std::vector<uint32>{0, 1, g::none, g::none}
 		&& g::offline_lca(adj, queries) == std::vector<uint32>{0, 1, g::none, 4};
 }());
+
+TEST_CASE("lca: chain boundaries on singleton, path, star and binary trees", "[graph][lca]") {
+	for (int shape = 0; shape < 4; ++shape) {
+		uint32 const n = shape == 0 ? 1u : shape == 3 ? 1023u
+													  : 65u;
+		std::vector<uint32> parents(n, g::none);
+		for (uint32 v = 1; v < n; ++v) parents[v] = shape == 1 ? v - 1 : shape == 2 ? 0
+																					: (v - 1) / 2;
+		auto const rows = adjacency(parents);
+		for (g::lca const &index : {g::lca(parents), g::lca(rows, 0)}) {
+			for (uint32 v = 0; v < n; ++v) {
+				uint32 const h = index.head(v), end = index.chain_end(v);
+				REQUIRE(index.head(h) == h);
+				REQUIRE(index.entry_time(h) <= index.entry_time(v));
+				REQUIRE(index.entry_time(v) < end);
+				for (uint32 i = index.entry_time(h); i < end; ++i) {
+					uint32 const w = index.order()[i];
+					REQUIRE(index.head(w) == h);
+					REQUIRE(index.chain_end(w) == end);
+					if (i != index.entry_time(h)) REQUIRE(index.parent(w) == index.order()[i - 1]);
+				}
+				uint32 const bottom = index.order()[end - 1];
+				REQUIRE(index.exit_time(bottom) == end);
+			}
+			for (auto const &[u, v] : std::array<std::pair<uint32, uint32>, 5>{{{0, 0}, {n - 1, n - 1}, {0, n - 1}, {n - 1, 0}, {n - 1, n / 2}}}) {
+				uint32 const top = index(u, v);
+				std::vector<uint32> expected, tail;
+				for (uint32 w = u; w != top; w = parents[w]) expected.push_back(w);
+				expected.push_back(top);
+				for (uint32 w = v; w != top; w = parents[w]) tail.push_back(w);
+				for (auto it = tail.rbegin(); it != tail.rend(); ++it) expected.push_back(*it);
+				for (bool includes_top : {true, false}) {
+					std::vector<uint32> actual;
+					index.path(u, v, [&](uint32 lower, uint32 upper, bool reversed) {
+						REQUIRE(lower < upper);
+						if (reversed)
+							for (uint32 i = upper; i-- > lower;) actual.push_back(index.order()[i]);
+						else
+							for (uint32 i = lower; i < upper; ++i) actual.push_back(index.order()[i]); }, includes_top);
+					auto wanted = expected;
+					if (!includes_top) std::erase(wanted, top);
+					REQUIRE(actual == wanted);
+				}
+			}
+		}
+	}
+}

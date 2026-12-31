@@ -2,6 +2,7 @@
  * @file
  * @brief Build and query latency for binary lifting, head jumping, Euler/preorder RMQ,
  * block RMQ, adjacency-preorder labels, children-CSR/DFS builds and label layouts.
+ * Heavy-light rows compare callback folds with a benchmark-only inline-buffer range.
  * Shared query loops measure throughput on random, path, star, caterpillar,
  * binary and forest shapes, plus n=4e6. Untimed queries check agreement.
  * Xeon Platinum 8280 @ 2.70 GHz, GCC 15.2.0, RelWithDebInfo, assertions off,
@@ -13,6 +14,7 @@
 #include <atl/types/alias.hpp>
 #include <atl/utils/counting_sort.hpp>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <catch2/catch.hpp>
 #include <concepts>
@@ -293,6 +295,48 @@ using atl::uint32;
 using atl::uint64;
 
 namespace {
+	struct path_segment {
+		uint32 lower, upper;
+		bool reversed;
+		friend bool operator==(path_segment const &, path_segment const &) = default;
+	};
+
+	// n < 2^31 gives at most 30 light edges per side, plus one shared chain.
+	struct inline_path_segments {
+		static constexpr std::size_t capacity = 61;
+		std::array<path_segment, capacity> segments;
+		std::size_t size = 0;
+
+		auto begin() const { return segments.begin(); }
+
+		auto end() const { return segments.begin() + std::ptrdiff_t(size); }
+
+		void push_back(path_segment segment) { segments[size++] = segment; }
+	};
+
+	/** @brief Fill both sides directly into one inline buffer, then compact the v-side suffix.
+	 * Kept benchmark-only: the allocation-free range has not met the callback performance gate.
+	 */
+	inline_path_segments lca_path_segments_by_inline_buffer(g::lca const &index, uint32 u, uint32 v, bool includes_top = true) {
+		inline_path_segments result;
+		std::size_t back = inline_path_segments::capacity;
+		while (index.head(u) != index.head(v)) {
+			if (index.depth(index.head(u)) >= index.depth(index.head(v))) {
+				result.push_back({index.entry_time(index.head(u)), index.entry_time(u) + 1, true});
+				u = index.parent(index.head(u));
+			} else {
+				result.segments[--back] = {index.entry_time(index.head(v)), index.entry_time(v) + 1, false};
+				v = index.parent(index.head(v));
+			}
+		}
+		bool const reversed = index.depth(u) > index.depth(v);
+		uint32 const lower = index.entry_time(reversed ? v : u) + !includes_top;
+		uint32 const upper = index.entry_time(reversed ? u : v) + 1;
+		if (lower < upper) result.push_back({lower, upper, reversed});
+		for (; back < inline_path_segments::capacity; ++back) result.push_back(result.segments[back]);
+		return result;
+	}
+
 	// Recursively doubled subtrees with unary wrappers, then a new root and
 	// query leaf per step. Selecting the next endpoint rotates the auxiliary
 	// left/right links; it never changes the actual tree edges.
@@ -609,17 +653,25 @@ TEST_CASE("lca contenders", "[lca]") {
 			for (auto const &[u, v] : queries) sh.path(u, v, [&](uint32, uint32, bool) { ++segments; });
 			return segments;
 		};
-		// The same fold through the callback and through the inline segment range.
+		// Equal folds through the callback and the benchmark-only inline range.
+		for (std::size_t i = 0; i < 1000; ++i) {
+			auto const [u, v] = queries[i];
+			for (bool includes_top : {false, true}) {
+				std::vector<path_segment> emitted;
+				sh.path(u, v, [&](uint32 lower, uint32 upper, bool reversed) { emitted.push_back({lower, upper, reversed}); }, includes_top);
+				REQUIRE(std::ranges::equal(emitted, lca_path_segments_by_inline_buffer(sh, u, v, includes_top)));
+			}
+		}
 		BENCHMARK(name + " | 5e5 path segment lengths (library callback)") {
 			uint64 sum = 0;
 			for (auto const &[u, v] : queries)
 				sh.path(u, v, [&](uint32 lower, uint32 upper, bool reversed) { sum += upper - lower + reversed; });
 			return sum;
 		};
-		BENCHMARK(name + " | 5e5 path segment lengths (library range)") {
+		BENCHMARK(name + " | 5e5 path segment lengths (by inline buffer)") {
 			uint64 sum = 0;
 			for (auto const &[u, v] : queries)
-				for (auto const &[lower, upper, reversed] : sh.path_segments(u, v)) sum += upper - lower + reversed;
+				for (auto const &[lower, upper, reversed] : lca_path_segments_by_inline_buffer(sh, u, v)) sum += upper - lower + reversed;
 			return sum;
 		};
 	};
@@ -696,3 +748,4 @@ TEST_CASE("lca offline adversarial batches", "[lca]") {
 		};
 	}
 }
+

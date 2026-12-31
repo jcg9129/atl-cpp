@@ -78,13 +78,6 @@ namespace {
 								for (V i = lo; i < hi; ++i) actual.push_back(index.order()[i]);
 						});
 					index.path(u, v, std::ref(visitor), include_top);
-					std::vector<g::path_segment> emitted;
-					index.path(u, v, [&](V lo, V hi, bool reverse) { emitted.push_back({lo, hi, reverse}); }, include_top);
-					auto const listed = index.path_segments(u, v, include_top);
-					REQUIRE(listed.size() == emitted.size());
-					REQUIRE(listed.empty() == emitted.empty());
-					REQUIRE(std::ranges::equal(listed, emitted));
-					for (std::size_t i = 0; i < listed.size(); ++i) REQUIRE(listed[i] == emitted[i]);
 					auto wanted = expected;
 					if (!include_top) std::erase(wanted, top);
 					REQUIRE(actual == wanted);
@@ -111,13 +104,26 @@ TEST_CASE("lca fuzz: BFS forests, every query and all construction forms", "[gra
 			return g::lca(parents | std::views::transform([](int v) { return v; }));
 		}();
 		check_index(index, model);
+		// The other builder chains the same forest independently.
+		if (step % 3 != 2) check_index(g::lca(model.parent), model);
+		else check_index(g::lca(rows, model.root[chosen]), model);
+		auto const same_chains = [&](g::lca const &other) {
+			REQUIRE(other.order() == index.order());
+			for (V v = 0; v < rows.size(); ++v) {
+				REQUIRE(other.head(v) == index.head(v));
+				REQUIRE(other.chain_end(v) == index.chain_end(v));
+			}
+		};
+		g::lca const copied(index);
+		same_chains(copied);
 		reused = index;
-		REQUIRE(reused.order() == index.order());
+		same_chains(reused);
 		for (V v = 0; v < rows.size(); ++v) REQUIRE(reused.ancestor(v, model.depth[v]) == model.root[v]);
 		auto moved = std::move(index);
 		REQUIRE(index.size() == 0);
 		REQUIRE(index.order().empty());
 		index = std::move(moved);
+		same_chains(copied);
 		REQUIRE(moved.size() == 0);
 		REQUIRE(moved.order().empty());
 		std::vector<std::pair<V, V>> queries;

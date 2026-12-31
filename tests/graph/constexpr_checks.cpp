@@ -378,21 +378,19 @@ namespace graph_tree_checks {
 
 	constexpr bool heavy_chains(lca const &anc) {
 		// 0 -> {1, 2}, 1 -> {3, 4}, 2 -> {5}: 0's chain runs through 1; 2 heads its own.
-		auto const segments = anc.path_segments(3, 5);
-		std::vector<path_segment> emitted;
-		anc.path(3, 5, [&](atl::uint32 l, atl::uint32 r, bool reversed) { emitted.push_back({l, r, reversed}); });
-		bool same = segments.size() == emitted.size();
-		for (std::size_t i = 0; same && i < segments.size(); ++i) same = segments[i] == emitted[i];
-		return same && anc.head(0) == 0 && anc.head(1) == 0 && anc.head(2) == 2 && anc.head(5) == 2
+		return anc.head(0) == 0 && anc.head(1) == 0 && anc.head(2) == 2 && anc.head(5) == 2
 			&& anc.chain_end(0) == anc.entry_time(0) + 3 && anc.chain_end(1) == anc.chain_end(0)
-			&& anc.chain_end(2) == anc.entry_time(2) + 2 && anc.chain_end(5) == anc.chain_end(2)
-			&& anc.path_segments(3, 3).size() == 1 && anc.path_segments(3, 3, false).empty();
+			&& anc.chain_end(2) == anc.entry_time(2) + 2 && anc.chain_end(5) == anc.chain_end(2);
 	}
 
 	constexpr bool heavy_chain_queries() {
 		std::vector<std::vector<vertex_id>> const rows{{1, 2}, {0, 3, 4}, {0, 5}, {1}, {1}, {2}};
+		lca const forest(std::array<atl::uint32, 8>{4, 0, none, 2, none, 0, 4, none});
+		lca const singleton(std::array<atl::uint32, 1>{none});
 		return heavy_chains(lca(std::array<atl::uint32, 6>{none, 0, 0, 1, 1, 2})) && heavy_chains(lca(rows, 0))
-			&& heavy_chains(lca(rows));
+			&& heavy_chains(lca(rows)) && forest.head(0) == 4 && forest.head(3) == 2
+			&& forest.chain_end(4) == forest.entry_time(4) + 3 && forest.chain_end(3) == forest.entry_time(2) + 2
+			&& singleton.head(0) == 0 && singleton.chain_end(0) == 1;
 	}
 
 	constexpr bool graph_queries() {

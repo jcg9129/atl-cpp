@@ -87,6 +87,7 @@ where to put guide prose, executable examples and API comments.
 - [Topological order](topological-order.md): FIFO and priority orders, cycle witnesses and smallest positions.
 - [2-SAT](two-sat.md): binary clauses, implication helpers and sequential at-most-one constraints.
 - [Lowest common ancestors](lca.md): static forest queries and heavy-first path intervals.
+- [Heavy-light decomposition](heavy-light.md): path and subtree operations with segment trees, rerooting and per-chain structures.
 - [Virtual trees](virtual-tree.md): sparse key sets closed under LCA.
 - [Centroid decomposition](centroid-decomposition.md): ranking separators, balanced bisection and ternarization.
 
