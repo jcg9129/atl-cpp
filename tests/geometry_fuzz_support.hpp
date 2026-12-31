@@ -2,6 +2,7 @@
 
 #include <atl/config.hpp>
 #include <atl/geometry/point.hpp>
+#include <atl/geometry/segment_core.hpp>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -587,22 +588,7 @@ namespace atl_test::geometry_fuzz {
 		return sign(delta.x) == 0 && sign(delta.y) == 0;
 	}
 
-	// Every intersection vertex is an input vertex in the other hull, or an
-	// edge/edge crossing. Enumerate these with homogeneous exact coordinates,
-	// then order them by a tiny rational monotone chain. No clipping/deque or
-	// production predicates are involved. Collinear overlaps need only endpoints.
-	template<geo::coordinate Coord>
-	std::vector<rational_point> intersection_vertices(std::vector<geo::point<Coord>> const &first, std::vector<geo::point<Coord>> const &second) {
-		std::vector<rational_point> candidates;
-		for (auto const value : first)
-			if (location(second, value) >= 0) candidates.push_back(rational(lift(value)));
-		for (auto const value : second)
-			if (location(first, value) >= 0) candidates.push_back(rational(lift(value)));
-		for (std::size_t one = 0; one < first.size(); ++one)
-			for (std::size_t two = 0; two < second.size(); ++two) {
-				auto const hit = meet(path<Coord>{first[one], first[(one + 1) % first.size()], domain::segment}, path<Coord>{second[two], second[(two + 1) % second.size()], domain::segment});
-				if (hit.kind == contact_kind::point) candidates.push_back(positive_denominator(hit.at));
-			}
+	inline std::vector<rational_point> rational_hull(std::vector<rational_point> candidates) {
 		std::ranges::sort(candidates, [](auto const &left, auto const &right) {
 			auto const delta = rational_delta(left, right);
 			return sign(delta.x) != 0 ? sign(delta.x) < 0 : sign(delta.y) < 0;
@@ -620,6 +606,25 @@ namespace atl_test::geometry_fuzz {
 		upper.pop_back();
 		lower.insert(lower.end(), upper.begin(), upper.end());
 		return lower;
+	}
+
+	// Every intersection vertex is an input vertex in the other hull, or an
+	// edge/edge crossing. Enumerate these with homogeneous exact coordinates,
+	// then order them by a tiny rational monotone chain. No clipping/deque or
+	// production predicates are involved. Collinear overlaps need only endpoints.
+	template<geo::coordinate Coord>
+	std::vector<rational_point> intersection_vertices(std::vector<geo::point<Coord>> const &first, std::vector<geo::point<Coord>> const &second) {
+		std::vector<rational_point> candidates;
+		for (auto const value : first)
+			if (location(second, value) >= 0) candidates.push_back(rational(lift(value)));
+		for (auto const value : second)
+			if (location(first, value) >= 0) candidates.push_back(rational(lift(value)));
+		for (std::size_t one = 0; one < first.size(); ++one)
+			for (std::size_t two = 0; two < second.size(); ++two) {
+				auto const hit = meet(path<Coord>{first[one], first[(one + 1) % first.size()], domain::segment}, path<Coord>{second[two], second[(two + 1) % second.size()], domain::segment});
+				if (hit.kind == contact_kind::point) candidates.push_back(positive_denominator(hit.at));
+			}
+		return rational_hull(std::move(candidates));
 	}
 
 	inline long double rational_area(std::vector<rational_point> const &polygon) {
@@ -687,5 +692,253 @@ namespace atl_test::geometry_fuzz {
 								   auto const repeated = operation();
 								   verify(repeated);
 							   });
+	}
+}
+
+namespace atl_test::geometry_fuzz {
+	inline bool rational_less(rational_point const &first, rational_point const &second) {
+		auto const delta = rational_delta(first, second);
+		return sign(delta.x) != 0 ? sign(delta.x) < 0 : sign(delta.y) < 0;
+	}
+
+	inline void unique_points(std::vector<rational_point> &points) {
+		std::ranges::sort(points, rational_less);
+		points.erase(std::unique(points.begin(), points.end(), rational_equal), points.end());
+	}
+
+	inline bool rational_on(rational_point const &first, rational_point const &last, rational_point const &query) {
+		return rational_turn(first, last, query) == 0
+			&& sign(inner(rational_delta(query, first), rational_delta(query, last))) <= 0;
+	}
+
+	// Signed winding, using half-open upward/downward crossings. Unlike the
+	// production parity ray this also works on CW hole cycles and slit walks.
+	inline int winding_number(std::vector<rational_point> const &polygon, rational_point const &query) {
+		int result = 0;
+		for (std::size_t index = 0; index < polygon.size(); ++index) {
+			auto const &first = polygon[index], &last = polygon[(index + 1) % polygon.size()];
+			int const low = sign(rational_delta(first, query).y), high = sign(rational_delta(last, query).y);
+			int const side = rational_turn(first, last, query);
+			if (low <= 0 && high > 0 && side > 0) ++result;
+			if (low > 0 && high <= 0 && side < 0) --result;
+		}
+		return result;
+	}
+
+	template<geo::coordinate Coord>
+	std::vector<rational_point> rational_polygon(std::vector<geo::point<Coord>> const &polygon) {
+		std::vector<rational_point> result;
+		for (auto const value : polygon) result.push_back(rational(lift(value)));
+		return result;
+	}
+
+	inline int polygon_location(std::vector<rational_point> const &polygon, rational_point const &query) {
+		for (std::size_t index = 0; index < polygon.size(); ++index)
+			if (rational_on(polygon[index], polygon[(index + 1) % polygon.size()], query)) return 0;
+		return winding_number(polygon, query) == 0 ? -1 : 1;
+	}
+
+	template<geo::coordinate Coord>
+	dyadic area2(std::vector<geo::point<Coord>> const &polygon) {
+		dyadic result;
+		for (std::size_t index = 0; index < polygon.size(); ++index)
+			result = result + determinant(lift(polygon[index]), lift(polygon[(index + 1) % polygon.size()]));
+		return result;
+	}
+
+	template<geo::coordinate Coord>
+	bool simple_polygon(std::vector<geo::point<Coord>> const &polygon) {
+		if (polygon.size() < 3) return false;
+		for (std::size_t first = 0; first < polygon.size(); ++first) {
+			auto const next = (first + 1) % polygon.size();
+			if (polygon[first] == polygon[next]) return false;
+			for (std::size_t second = first + 1; second < polygon.size(); ++second) {
+				auto const hit = meet(path<Coord>{polygon[first], polygon[next], domain::segment},
+									  path<Coord>{polygon[second], polygon[(second + 1) % polygon.size()], domain::segment});
+				bool const adjacent = second == next || (first == 0 && second + 1 == polygon.size());
+				if (adjacent) {
+					auto const shared = rational(lift(polygon[second == next ? second : 0]));
+					if (hit.kind != contact_kind::point || !rational_equal(positive_denominator(hit.at), shared)) return false;
+				} else if (hit.kind != contact_kind::empty)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	// Eight distinct rays spaced by 45 degrees: every edge remains in its
+	// own sector. Random radii give convex and concave simple boundaries
+	// without rejection based on the implementation being tested.
+	template<geo::coordinate Coord>
+	std::vector<geo::point<Coord>> radial_polygon(std::mt19937_64 &random) {
+		constexpr std::array<std::array<int, 2>, 8> rays{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}}};
+		auto const center = grid_point<Coord>(random);
+		std::vector<geo::point<Coord>> result;
+		for (auto const &ray : rays) {
+			int const radius = 1 + int(random() % 4);
+			result.push_back({Coord(center.x + Coord(ray[0] * radius)), Coord(center.y + Coord(ray[1] * radius))});
+		}
+		return result;
+	}
+
+	template<geo::coordinate Coord>
+	std::vector<geo::segment<Coord>> segments(std::mt19937_64 &random, std::uint64_t step, std::size_t maximum = 5) {
+		std::vector<geo::segment<Coord>> result;
+		for (std::size_t index = 0, count = std::size_t(random() % (maximum + 1)); index < count; ++index) {
+			auto first = grid_point<Coord>(random), last = grid_point<Coord>(random);
+			switch (step % 6) {
+			case 0:
+				first.x = last.x = Coord(0);
+				break;
+			case 1:
+				first.y = first.x;
+				last.y = last.x;
+				break;
+			case 2:
+				first = {};
+				break;
+			case 3:
+				last = first;
+				break;
+			case 4:
+				if (!result.empty()) {
+					first = result.front().b;
+					last = result.front().a;
+				}
+				break;
+			default:
+				break;
+			}
+			result.push_back({first, last});
+		}
+		return result;
+	}
+
+	// All endpoints plus isolated pair crossings. Overlap endpoints are
+	// already endpoints; splitting each input at this set handles every
+	// overlap and duplicate with no special sweep/event logic.
+	template<geo::coordinate Coord>
+	std::vector<rational_point> segment_vertices(std::vector<geo::segment<Coord>> const &input) {
+		std::vector<rational_point> result;
+		for (auto const &value : input) {
+			result.push_back(rational(lift(value.a)));
+			result.push_back(rational(lift(value.b)));
+		}
+		for (std::size_t first = 0; first < input.size(); ++first)
+			for (std::size_t second = first + 1; second < input.size(); ++second) {
+				auto const hit = meet(path<Coord>{input[first].a, input[first].b, domain::segment}, path<Coord>{input[second].a, input[second].b, domain::segment});
+				if (hit.kind == contact_kind::point) result.push_back(positive_denominator(hit.at));
+			}
+		unique_points(result);
+		return result;
+	}
+
+	struct model_event {
+		rational_point at;
+		std::vector<std::uint32_t> starting, ending, passing;
+	};
+
+	template<geo::coordinate Coord>
+	std::vector<model_event> segment_events(std::vector<geo::segment<Coord>> const &input) {
+		std::vector<model_event> result;
+		for (auto const &value : segment_vertices(input)) {
+			model_event event{value, {}, {}, {}};
+			std::size_t incident = 0;
+			for (std::size_t index = 0; index < input.size(); ++index) {
+				auto const low = rational(lift((std::min)(input[index].a, input[index].b)));
+				auto const high = rational(lift((std::max)(input[index].a, input[index].b)));
+				if (!rational_on(low, high, value)) continue;
+				++incident;
+				bool const at_low = rational_equal(low, value), at_high = rational_equal(high, value);
+				if (at_low) event.starting.push_back(std::uint32_t(index));
+				if (at_high) event.ending.push_back(std::uint32_t(index));
+				if (!at_low && !at_high) event.passing.push_back(std::uint32_t(index));
+			}
+			if (incident >= 2) result.push_back(std::move(event));
+		}
+		return result;
+	}
+
+	struct model_piece {
+		std::size_t first, last;
+		std::vector<std::uint32_t> supports;
+	};
+
+	struct subdivision {
+		std::vector<rational_point> vertices;
+		std::vector<model_piece> pieces;
+		std::size_t components = 0;
+	};
+
+	template<geo::coordinate Coord>
+	subdivision subdivide(std::vector<geo::segment<Coord>> const &input) {
+		subdivision result{segment_vertices(input), {}, 0};
+		for (std::size_t index = 0; index < input.size(); ++index) {
+			std::optional<std::size_t> previous;
+			for (std::size_t vertex = 0; vertex < result.vertices.size(); ++vertex) {
+				if (!rational_on(rational(lift(input[index].a)), rational(lift(input[index].b)), result.vertices[vertex])) continue;
+				if (previous) {
+					auto found = std::ranges::find_if(result.pieces, [&](auto const &piece) { return piece.first == *previous && piece.last == vertex; });
+					if (found == result.pieces.end())
+						result.pieces.push_back({*previous, vertex, {std::uint32_t(index)}});
+					else
+						found->supports.push_back(std::uint32_t(index));
+				}
+				previous = vertex;
+			}
+		}
+		// Tiny flood fill, including isolated vertices; no production DSU.
+		std::vector<bool> reached(result.vertices.size(), false);
+		for (std::size_t vertex = 0; vertex < reached.size(); ++vertex) {
+			if (reached[vertex]) continue;
+			++result.components;
+			reached[vertex] = true;
+			std::vector<std::size_t> pending{vertex};
+			while (!pending.empty()) {
+				auto const current = pending.back();
+				pending.pop_back();
+				for (auto const &piece : result.pieces) {
+					if (piece.first != current && piece.last != current) continue;
+					auto const other = piece.first == current ? piece.last : piece.first;
+					if (!reached[other]) {
+						reached[other] = true;
+						pending.push_back(other);
+					}
+				}
+			}
+		}
+		return result;
+	}
+}
+
+namespace atl_test::geometry_fuzz {
+	// Use symbolic vertices, never rounded arrangement positions, for face
+	// membership. Bounded faces are outer CCW walks plus CW holes/slits.
+	template<typename Arrangement>
+	std::vector<rational_point> cycle_points(Arrangement const &arr, std::vector<rational_point> const &vertices, std::uint32_t start) {
+		std::vector<rational_point> result;
+		auto current = start;
+		do {
+			REQUIRE(current < arr.next.size());
+			REQUIRE(arr.origin[current] < vertices.size());
+			result.push_back(vertices[arr.origin[current]]);
+			REQUIRE(result.size() <= arr.next.size());
+			current = arr.next[current];
+		} while (current != start);
+		return result;
+	}
+
+	template<typename Arrangement>
+	std::uint32_t containing_face(Arrangement const &arr, std::vector<rational_point> const &vertices, rational_point const &query) {
+		std::uint32_t result = 0;
+		for (std::size_t face_index = 1; face_index < arr.faces.size(); ++face_index) {
+			auto const &face = arr.faces[face_index];
+			int winding_sum = winding_number(cycle_points(arr, vertices, face.outer), query);
+			for (auto const start : face.holes) winding_sum += winding_number(cycle_points(arr, vertices, start), query);
+			if (winding_sum == 0) continue;
+			REQUIRE(result == 0);
+			result = std::uint32_t(face_index);
+		}
+		return result;
 	}
 }
