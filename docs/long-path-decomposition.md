@@ -49,9 +49,65 @@ the most vertices in its subtree, choosing the smallest depth on ties. A saved
 answer survives later parent merges; the child's histogram does not. Each
 short-child merge costs its height. Those children are chain tops, whose heights
 sum to at most n, so total merging time and buffer space are O(n).
-There is no generic DP driver in this component.
+The hand-written loop remains the reference; a candidate generic driver lives
+separately in the experimental tree.
 
 \include long-path-decomposition/depth-mode.cpp
+
+## Depth-DP driver (experimental)
+
+The candidate in
+[`long_path_depth_dp.hpp`](../experimental/atl/experimental/graph/long_path_depth_dp.hpp)
+is available with the experimental include directory:
+
+```cpp
+#include <atl/experimental/graph/long_path_depth_dp.hpp>
+
+template<typename T, typename Init, typename Merge, typename Finish>
+constexpr void atl::experimental::depth_dp(
+    atl::graph::long_path_decomposition const &lpd, std::span<T> buffer,
+    Init &&init, Merge &&merge, Finish &&finish);
+```
+
+The constraints `depth_dp_vertex_callback` and `depth_dp_merge_callback` require
+lvalue invocation with these arguments:
+
+- `init(v, std::span<T> a)`: once per vertex, with `height(v)` entries indexed
+  by depth below v. `a[1..]` is the finished long-child array; write `a[0]`.
+- `merge(v, child, std::span<T> a, std::span<T const> c)`: once per short
+  child, in unspecified order. The disjoint, finished child slice has
+  `height(child)` entries; typically merge `c[d]` into `a[d + 1]`. The child id
+  gives access to user-owned per-vertex state.
+- `finish(v, std::span<T> a)`: once after all merges. Record answers here;
+  ancestors can overwrite this array later. Running best depths and lazy tags
+  remain in user code, which must maintain their meaning on inheritance.
+
+`buffer.size() == lpd.size()` is asserted under `ATL_ASSERT`. Supply live states;
+initial contents need not be identities. Callbacks are borrowed without copies,
+invoked as lvalues, and must preserve the index and buffer storage. Spans carry
+lengths directly; this candidate has no separate raw-pointer API.
+
+The driver walks `order()` backwards, finishing every child before its parent.
+Each vertex's slice is exactly its long chain, disjoint from short subtrees, so
+short subtrees may finish first. It enumerates short children by skipping the
+long subtree and jumping across subtree intervals. Driver overhead is O(n)
+callbacks and O(1) auxiliary space, with no allocation, recursion, or materialized
+postorder. Linear merges cost O(n) total: short children are distinct chain tops
+whose heights sum to at most n. User buffer/state/answers are additional storage.
+
+This remains experimental pending dedicated-server measurements; promotion
+requires matching hand-written speed. The `long path depth dp` case in
+[the benchmark](../benchmarks/graph/long_path_decomposition.cpp) races
+`<shape> | dominant depth (by hand)`, `(by driver)`, `(by small to large)` and
+corresponding `offline depth queries` and `weighted depth sums` rows: eight
+shapes, 500000 vertices, 500000 random queries (including misses), signed int64
+weights, K = 3. Every answer is compared before timing. Layout/child lists/query
+bucketing and hand/driver buffers are excluded. Hand and driver use the same
+reverse traversal and subtree jumps to isolate callback/span overhead. The
+small-to-large baseline moves reversed growable vectors; its O(n) amortized
+element work includes scratch allocation/destruction in timing. Dedicated-server
+rows will be filled from this benchmark; no depth-DP performance verdict is
+recorded yet. The hand-written example above remains the reference.
 
 ## Complexity
 
@@ -167,8 +223,10 @@ require reconstruction. Borrowed order references follow their storage owner.
 A DP may overwrite a long child's slice when processing its parent. Save final
 per-vertex answers separately. Long-first postorder ensures the long child's
 subtree is completely processed before short subtrees; it is not simply the
-reverse of preorder. The linear engine relies on the fixed 32-bit vertex domain;
-it does not claim arbitrary-width bit selection in constant time.
+reverse of preorder. Depth-array DP only needs children before parents, so the
+experimental driver can use reverse preorder instead. The linear engine relies
+on the fixed 32-bit vertex domain; it does not claim arbitrary-width bit
+selection in constant time.
 
 ## How it works
 

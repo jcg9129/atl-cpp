@@ -1,0 +1,178 @@
+#include <atl/experimental/graph/long_path_depth_dp.hpp>
+#include <atl/graph/long_path_decomposition.hpp>
+#include <atl/types/alias.hpp>
+#include <algorithm>
+#include <concepts>
+#include <cstddef>
+#include <random>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+#include "../fuzz_support.hpp"
+#include "../graph_fuzz_support.hpp"
+
+namespace {
+	namespace g = atl::graph;
+	namespace ex = atl::experimental;
+	namespace f = atl_test::fuzz;
+	namespace gf = atl_test::graph_fuzz;
+	using atl::int64;
+	using gf::V;
+
+	struct depth_totals {
+		int64 count = 0, sum = 0;
+		bool operator==(depth_totals const &) const = default;
+	};
+
+	/** @brief Independent subtree walks over adjacency and the BFS reference parent array. */
+	std::vector<std::vector<depth_totals>> brute(gf::Rows const &rows, gf::tree_model const &model, std::vector<int64> const &values) {
+		std::vector<std::vector<depth_totals>> result(rows.size());
+		for (V v = 0; v < rows.size(); ++v) {
+			std::vector<std::pair<V, V>> queue{{v, 0}};
+			for (std::size_t i = 0; i < queue.size(); ++i) {
+				auto const [u, d] = queue[i];
+				result[v].resize((std::max)(result[v].size(), std::size_t(d) + 1));
+				++result[v][d].count;
+				result[v][d].sum += values[u];
+				for (V child : rows[u])
+					if (model.parent[child] == u) queue.emplace_back(child, d + 1);
+			}
+		}
+		return result;
+	}
+
+	template<std::integral Count>
+	void check_counts(g::long_path_decomposition const &tree, std::vector<std::vector<depth_totals>> const &expected) {
+		Count const poison = Count(-37);
+		std::vector<Count> buffer(tree.size(), poison);
+		std::vector<std::vector<Count>> saved(tree.size());
+		std::vector<V> best(tree.size(), g::none), init_count(tree.size()), finish_count(tree.size()), merge_count(tree.size());
+		std::vector<V> answers(tree.size());
+		// Every (v,d), including a depth beyond the subtree, is an offline query.
+		std::vector<std::vector<Count>> query_answers(tree.size(), std::vector<Count>(tree.size() + 1));
+		std::vector<int> stage(tree.size());
+		std::size_t merged_entries = 0, expected_merges = 0;
+		ex::depth_dp(tree, std::span(buffer), [&](V v, std::span<Count> a) {
+				REQUIRE(++init_count[v] == 1);
+				REQUIRE(stage[v] == 0);
+				stage[v] = 1;
+				REQUIRE(a.data() == buffer.data() + tree.slot(v));
+				REQUIRE(a.size() == expected[v].size());
+				REQUIRE(a[0] == poison);
+				V const child = tree.long_child(v);
+				for (V u = 0; u < tree.size(); ++u)
+					if (tree.parent(u) == v) REQUIRE(stage[u] == 2);
+				if (child != g::none) {
+					REQUIRE(tree.slot(child) == tree.slot(v) + 1);
+					REQUIRE(std::ranges::equal(a.subspan(1), saved[child]));
+				} else REQUIRE(a.size() == 1);
+				a[0] = 1;
+				best[v] = child != g::none && a[best[child] + 1] > 1 ? best[child] + 1 : 0; }, [&](V v, V child, std::span<Count> a, std::span<Count const> c) {
+				REQUIRE(stage[v] == 1);
+				REQUIRE(stage[child] == 2);
+				REQUIRE(tree.parent(child) == v);
+				REQUIRE(child != tree.long_child(v));
+				REQUIRE(++merge_count[child] == 1);
+				REQUIRE(c.data() == buffer.data() + tree.slot(child));
+				REQUIRE(c.size() == tree.height(child));
+				REQUIRE(std::ranges::equal(c, saved[child]));
+				REQUIRE(tree.slot(v) + a.size() <= tree.slot(child));
+				merged_entries += c.size();
+				for (std::size_t d = 0; d < c.size(); ++d) {
+					a[d + 1] += c[d];
+					V const candidate = V(d + 1);
+					if (a[candidate] > a[best[v]] || (a[candidate] == a[best[v]] && candidate < best[v])) best[v] = candidate;
+				} }, [&](V v, std::span<Count> a) {
+				REQUIRE(stage[v] == 1);
+				REQUIRE(++finish_count[v] == 1);
+				stage[v] = 2;
+				saved[v].assign(a.begin(), a.end());
+				answers[v] = best[v];
+				for (std::size_t d = 0; d <= tree.size(); ++d) query_answers[v][d] = d < a.size() ? a[d] : 0; });
+		for (V v = 0; v < tree.size(); ++v) {
+			REQUIRE(init_count[v] == 1);
+			REQUIRE(finish_count[v] == 1);
+			bool const is_short = tree.parent(v) != g::none && tree.long_child(tree.parent(v)) != v;
+			REQUIRE(merge_count[v] == V(is_short));
+			expected_merges += std::size_t(is_short);
+			V mode = 0;
+			for (V d = 1; d < expected[v].size(); ++d)
+				if (expected[v][d].count > expected[v][mode].count) mode = d;
+			REQUIRE(answers[v] == mode);
+			for (std::size_t d = 0; d <= tree.size(); ++d)
+				REQUIRE(query_answers[v][d] == (d < expected[v].size() ? Count(expected[v][d].count) : Count(0)));
+		}
+		REQUIRE(merged_entries <= tree.size());
+		REQUIRE(std::ranges::count(merge_count, V(1)) == std::ptrdiff_t(expected_merges));
+	}
+
+	void check_sums(g::long_path_decomposition const &tree, std::vector<int64> const &values, std::vector<std::vector<depth_totals>> const &expected) {
+		std::vector<int64> buffer(tree.size(), -999), answers(tree.size());
+		ex::depth_dp(tree, std::span(buffer), [&](V v, std::span<int64> a) { a[0] = values[v]; }, [](V, V, std::span<int64> a, std::span<int64 const> c) {
+				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](V v, std::span<int64> a) { answers[v] = a.size() > 3 ? a[3] : 0; });
+		for (V v = 0; v < tree.size(); ++v) REQUIRE(answers[v] == (expected[v].size() > 3 ? expected[v][3].sum : 0));
+
+		// A non-scalar user state with both fields merged independently.
+		std::vector<depth_totals> states(tree.size());
+		ex::depth_dp(tree, std::span(states), [&](V v, std::span<depth_totals> a) { a[0] = {1, values[v]}; }, [](V, V, std::span<depth_totals> a, std::span<depth_totals const> c) {
+				for (std::size_t d = 0; d < c.size(); ++d) {
+					a[d + 1].count += c[d].count;
+					a[d + 1].sum += c[d].sum;
+				} }, [&](V v, std::span<depth_totals> a) { REQUIRE(std::ranges::equal(a, expected[v])); });
+	}
+
+	void check(g::long_path_decomposition const &tree, gf::Rows const &rows, gf::tree_model const &model, std::vector<int64> const &values) {
+		auto const expected = brute(rows, model, values);
+		check_counts<atl::uint32>(tree, expected);
+		check_counts<int64>(tree, expected);
+		check_sums(tree, values, expected);
+	}
+
+	void exercise(gf::Rows const &rows, V chosen, std::vector<int64> const &values) {
+		gf::tree_model const model(rows, chosen), rootless(rows);
+		check(g::long_path_decomposition(rows, chosen), rows, model, values);
+		check(g::long_path_decomposition(model.parent), rows, model, values);
+		check(g::long_path_decomposition(rows), rows, rootless, values);
+	}
+}
+
+TEST_CASE("depth DP: singleton, path, star and forest", "[graph][long_path_depth_dp]") {
+	exercise(gf::Rows(1), 0, {7});
+	exercise({{1}, {0, 2}, {1, 3}, {2, 4}, {3}}, 0, {0, -1, 9, -7, 3});
+	exercise({{1, 2, 3, 4}, {0}, {0}, {0}, {0}}, 0, {-9, 1, -2, 3, 0});
+	exercise({{1, 2}, {0, 3}, {0}, {1}, {5}, {4}, {}}, 3, {0, 1, -2, 3, -4, 5, 6});
+}
+
+TEST_CASE("depth DP fuzz: histograms, dominant depth and signed weighted levels", "[graph][fuzz][long_path_depth_dp]") {
+	f::sequence([](auto &random, auto step) {
+		auto rows = gf::shaped_tree(random, step, 35);
+		if (step % 4 == 0) rows = gf::tree_forest(std::move(rows), random);
+		std::vector<int64> values(rows.size());
+		for (auto &value : values) value = int64(random() % 20000000001ULL) - 10000000000LL;
+		exercise(rows, V(random() % rows.size()), values);
+	},
+				400);
+}
+
+TEST_CASE("depth DP: deep path and wide star allocate nothing", "[graph][long_path_depth_dp][allocation]") {
+	constexpr V n = 65537;
+	for (bool is_path : {true, false}) {
+		std::vector<V> parents(n, g::none);
+		for (V v = 1; v < n; ++v) parents[v] = is_path ? v - 1 : 0;
+		g::long_path_decomposition const tree(parents);
+		std::vector<int64> buffer(n), third_level(n);
+		V inits = 0, merges = 0, finishes = 0;
+		auto init = [&](V, std::span<int64> a) { ++inits; a[0] = 1; };
+		auto merge = [&](V, V, std::span<int64> a, std::span<int64 const> c) {
+			++merges;
+			for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d];
+		};
+		auto finish = [&](V v, std::span<int64> a) { ++finishes; third_level[v] = a.size() > 3 ? a[3] : 0; };
+		REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { ex::depth_dp(tree, std::span(buffer), init, merge, finish); }));
+		REQUIRE(inits == n);
+		REQUIRE(finishes == n);
+		REQUIRE(merges == (is_path ? 0 : n - 2));
+		for (V v = 0; v < n; ++v) REQUIRE(third_level[v] == (is_path && v + 3 < n ? 1 : 0));
+	}
+}
