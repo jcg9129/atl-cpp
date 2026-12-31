@@ -543,10 +543,6 @@ namespace atl_test::ordered_fuzz {
 			auto const key = value<T>(9000);
 			auto const payload = value<T>(777);
 			for (unsigned operation = 0; operation < 7; ++operation) {
-#if defined(_MSC_VER) && defined(_M_X64)
-				// MSVC x64 crashes while unwinding a throwing by-value argument copy of a stored element.
-				if (operation == 4) continue;
-#endif
 				INFO("insertion allocation operation=" << operation << " initial size=" << count);
 				auto const failures = fuzz::allocation_sweep([&] { return populate(count); }, [&](auto &values) {
 					switch (operation) {
