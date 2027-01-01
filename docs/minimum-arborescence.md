@@ -80,7 +80,7 @@ All algorithm overloads support constant evaluation.
 
 ## Complexity
 
-For `n` vertices and `m` input edges, O(n + m log n) amortized time and O(n+m)
+For `n` vertices and `m` input edges, O(n + m log(n + 1)) amortized time and O(n+m)
 auxiliary memory, including heap buffers and the contraction forest. All walks,
 heap operations and expansion are iterative. Linear preprocessing retains one
 minimum edge per ordered endpoint pair; this bounds heap sizes by n squared even
@@ -98,24 +98,64 @@ Asserted under `ATL_ASSERT`:
   floating reduced costs and tags remain finite.
 
 Reduced costs use signed 64-bit keys for integers narrower than 64 bits,
-the original type for signed 64-bit and floating weights, and `atl::int128`
-for unsigned 64-bit weights. On platforms without native 128-bit integers,
+the original type for signed 64-bit weights, and `atl::int128` for unsigned
+64-bit weights. Floating weights use the next wider floating type where one
+exists: `double` keys for `float`, and `long double` keys for `double` where
+`long double` has more digits (not on MSVC, where both have 53). On platforms without native 128-bit integers,
 that last case uses the portable implementation. Every intermediate reduced
 key, negation and lazy-tag composition must fit that key type. Overflow remains
 the caller's responsibility when assertions are disabled. Opted-in total
 conversions and sums must be meaningful and representable; they are not checked
 for arbitrary accumulator types. Widen the input weight type when necessary.
-Floating comparisons/reductions and totals are subject to rounding; totals
-from different algorithms may differ in their last bits.
+With integer weights the result is always a minimum arborescence. With
+floating weights it is exact only while every reduced cost and composed lazy
+shift is exactly representable in the key type. Otherwise the contraction
+compares rounded reduced costs, and it can select a tree that is strictly
+heavier than the optimum, not only report a total that differs in its last
+bits: two candidate entering costs that differ mathematically can round to the
+same key. The O(nm) Chu-Liu/Edmonds method has the same property. Widening the
+keys makes this rarer (both known `float` reproducers are exact with `double`
+keys) but does not remove it for `double` inputs with large magnitude
+differences. Scale to integers when the minimum must be exact.
 
 ## Measured performance
 
-Dedicated-server measurements are pending; see
 [`benchmarks/graph/minimum_arborescence.cpp`](../benchmarks/graph/minimum_arborescence.cpp)
-for the reproducible heap comparison and peak-allocation measurements. The
-library currently reuses `meldable_heap_forest`'s pairing heap: it supplies
-constant-time lazy shifts and melds, logarithmic amortized pops, and established
-iterative storage. This is a reuse choice, pending the deciding server run.
+compares the library's pairing heap from `meldable_heap_forest` (constant-time
+lazy shifts and melds, logarithmic amortized pops) with a rank-leftist heap,
+and with O(nm) Chu-Liu/Edmonds at oracle scale. Every total and arborescence is
+validated before timing.
+
+Intel Xeon Platinum 8168 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-01. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Minimum of the
+per-run means from 3 runs of 25 samples; peak heap during the call.
+
+| shape | library (pairing heap), ms plain / native | by leftist heap, ms plain / native | peak MB, library / leftist |
+|---|---:|---:|---:|
+| random sparse n=100000 m=1000000 | 164 / 189 | 275 / 299 | 58 / 66 |
+| complete random n=3000 m=8997000 | 897 / 886 | 2570 / 2469 | 468 / 540 |
+| nested cycles n=100000 m=1000000 | 54.4 / 56.3 | 112 / 114 | 58 / 66 |
+| shared cycles n=100000 m=1000000 | 59.3 / 66.9 | 86.9 / 89.3 | 58 / 66 |
+| all equal n=100000 m=1000000 | 153 / 156 | 255 / 261 | 58 / 66 |
+| heavy star cheap back n=100000 m=1000000 | 55.0 / 58.1 | 79.0 / 78.7 | 58 / 66 |
+| negative weights n=100000 m=1000000 | 152 / 169 | 258 / 282 | 58 / 66 |
+
+| oracle-scale shape | library | by leftist heap | by chu liu edmonds |
+|---|---:|---:|---:|
+| random sparse oracle n=80 | 0.022 | 0.035 | 0.063 |
+| complete random oracle n=60 | 0.078 | 0.139 | 0.117 |
+| nested cycles oracle n=80 | 0.012 | 0.018 | 0.121 |
+| shared cycles oracle n=80 | 0.015 | 0.021 | 0.146 |
+| all equal oracle n=80 | 0.017 | 0.028 | 0.005 |
+| heavy star cheap back oracle n=80 | 0.013 | 0.020 | 0.149 |
+| negative weights oracle n=80 | 0.019 | 0.032 | 0.041 |
+
+The pairing heap is 1.3-2.9x faster than the leftist heap on every shape and
+uses about 12% less memory, so it is the default. The adversarial shapes
+(nested and shared cycles, cheap back edges) run faster than random sparse
+inputs of the same size. Chu-Liu/Edmonds is 1.5-11.5x slower at oracle scale except on
+all-equal weights, where its first pass already finds an arborescence.
 The experimental rank-leftist heap has logarithmic worst-case meld/pop bounds.
 
 The benchmark covers random sparse digraphs with a guaranteed root path

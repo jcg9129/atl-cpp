@@ -215,6 +215,12 @@ TEST_CASE("minimum arborescence adversarial contraction fuzz", "[graph][fuzz][mi
 	REQUIRE(leftist.is_feasible);
 	REQUIRE(pairing.total == n);
 	REQUIRE(leftist.total == n);
+	// The optimum is unique: the root edge into 1, then the chain edge into every v >= 2.
+	for (auto const *r : {&pairing.parent_edge, &leftist.parent_edge}) {
+		REQUIRE((*r)[0] == g::none);
+		REQUIRE((*r)[1] == 0);
+		for (V v = 2; v < n; ++v) REQUIRE((*r)[v] == 2 * v - 3);
+	}
 }
 
 TEST_CASE("minimum arborescence allocation failures and retries", "[graph][fuzz][allocations]") {

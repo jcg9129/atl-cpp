@@ -2,8 +2,8 @@
 #include <atl/ds/dsu.hpp>
 #include <atl/ds/meldable_heap_forest.hpp>
 #include <atl/graph/detail/spanning_forest.hpp>
+#include <atl/types/alias.hpp>
 #include <atl/types/detail/checked_arithmetic.hpp>
-#include <atl/types/int128.hpp>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -18,7 +18,7 @@ namespace atl::graph {
 	template<typename Sum = void>
 	struct arborescence_info {
 		bool is_feasible;
-		Sum total;
+		Sum total{};
 	};
 
 	/** @brief Feasibility without weight accumulation. */
@@ -31,7 +31,7 @@ namespace atl::graph {
 	template<typename Sum = void>
 	struct minimum_arborescence_result {
 		bool is_feasible;
-		Sum total;
+		Sum total{};
 		std::vector<vertex_id> parent_edge;
 	};
 
@@ -49,11 +49,19 @@ namespace atl::graph {
 
 		// Unsigned weights need signed reduced costs. Widen narrow integers too,
 		// so neither integral promotion nor a small lazy tag truncates a shift.
+		// Floating weights use the next wider floating type where one exists
+		// (float -> double, double -> long double when it has more digits), so
+		// reduced costs and composed shifts round less often; see the docs.
+		template<typename W>
+		using arborescence_float_key_t =
+			std::conditional_t<(std::numeric_limits<W>::digits < std::numeric_limits<double>::digits), double,
+							   std::conditional_t<(std::numeric_limits<W>::digits < std::numeric_limits<long double>::digits), long double, W>>;
+
 		template<typename W>
 		using arborescence_key_t = std::conditional_t<std::is_integral_v<W>,
 													  std::conditional_t<(sizeof(W) < sizeof(int64)), int64,
 																		 std::conditional_t<std::is_unsigned_v<W>, int128, W>>,
-													  W>;
+													  arborescence_float_key_t<W>>;
 
 		template<typename Key>
 		concept arborescence_key = std::numeric_limits<Key>::is_specialized && std::numeric_limits<Key>::is_signed;
@@ -129,7 +137,9 @@ namespace atl::graph {
 				atl_assert(std::ranges::size(edges) < (uint32(1) << 31));
 				records.reserve(std::size_t(std::ranges::size(edges)));
 			}
-			for (auto const &e : edges) {
+			auto const last = std::ranges::end(edges);
+			for (auto it = std::ranges::begin(edges); it != last; ++it) {
+				auto const &e = *it;
 				atl_assert(records.size() < (uint32(1) << 31) - 1);
 				auto const from = graph::source(e), to = graph::target(e);
 				auto const w = graph::weight(e);

@@ -3,7 +3,7 @@
  * heaps and repeated-scan Chu-Liu/Edmonds. Complete calls include scratch allocation;
  * generators and structural/total checks are untimed. Shapes include sparse random,
  * dense complete, nested/shared cycles, equal weights, heavy stars and negative weights.
- * Dedicated-server results pending; local sanity numbers are noisy, not a heap decision.
+ * Dedicated-server results are in docs/minimum-arborescence.md.
  * Oracle rows are limited to n <= 160 and m <= 4096 (at most 655360 edge-round visits).
  */
 #include <atl/experimental/graph/minimum_arborescence_variants.hpp>

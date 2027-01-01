@@ -137,3 +137,78 @@ TEST_CASE("minimum arborescence adapts edge records and accumulates in vertex or
 	std::vector<g::arc<std::int64_t>> const extreme{{0, 1, (std::numeric_limits<std::int64_t>::lowest)()}};
 	REQUIRE(g::minimum_arborescence<std::int64_t>(2, extreme, 0).total == (std::numeric_limits<std::int64_t>::lowest)());
 }
+
+namespace arborescence_api_checks {
+	/** @brief Accumulator whose only default constructor is explicit. */
+	struct explicit_sum {
+		int value;
+
+		explicit constexpr explicit_sum(int x = 0) : value(x) {}
+
+		constexpr explicit_sum &operator+=(explicit_sum const &other) {
+			value += other.value;
+			return *this;
+		}
+	};
+
+	/** @brief Const iteration reachable only through ADL begin/end. */
+	struct adl_only_range {
+		g::arc<int> a[2]{{0, 1, 3}, {1, 2, 4}};
+
+		g::arc<int> *begin() { return a; }
+
+		g::arc<int> *end() { return a + 2; }
+
+		friend g::arc<int> const *begin(adl_only_range const &r) { return r.a; }
+
+		friend g::arc<int> const *end(adl_only_range const &r) { return r.a + 2; }
+	};
+
+	namespace app {
+		struct list : std::vector<g::arc<int>> {};
+
+		/** @brief A more specialized user overload that unqualified calls would find by ADL. */
+		template<typename Sum>
+		g::arborescence_info<Sum> minimum_arborescence(g::vertex_id, list const &, g::vertex_id, std::vector<g::vertex_id> &) {
+			return {false};
+		}
+	}
+}
+
+TEST_CASE("minimum arborescence generic API: explicit accumulators, ADL ranges and overloads", "[graph][minimum_arborescence]") {
+	using namespace arborescence_api_checks;
+	std::vector<g::arc<int>> const one{{0, 1, 5}};
+	auto const result = g::minimum_arborescence<explicit_sum>(2, one, 0);
+	REQUIRE(result.is_feasible);
+	REQUIRE(result.total.value == 5);
+	auto const infeasible = g::minimum_arborescence<explicit_sum>(3, one, 0);
+	REQUIRE_FALSE(infeasible.is_feasible);
+	REQUIRE(infeasible.total.value == 0);
+	static_assert(std::ranges::forward_range<adl_only_range const>);
+	auto const adl = g::minimum_arborescence<int>(3, adl_only_range{}, 0);
+	REQUIRE(adl.is_feasible);
+	REQUIRE(adl.total == 7);
+	REQUIRE(adl.parent_edge == std::vector<V>{g::none, 0, 1});
+	app::list singleton;
+	auto const redirected = g::minimum_arborescence(1, singleton, 0);
+	REQUIRE(redirected.is_feasible);
+	REQUIRE(redirected.parent_edge == std::vector<V>{g::none});
+}
+
+TEST_CASE("minimum arborescence widens float keys: rounding reproducers are exact", "[graph][minimum_arborescence]") {
+	constexpr float A = 0x1p26f;
+	// Cycle {1, 2}: the entering costs A and A - 1 tie in float but not in double.
+	std::vector<g::arc<float>> const tie{{2, 1, -A}, {1, 2, 0}, {0, 2, A}, {0, 1, -1}};
+	auto const a = g::minimum_arborescence<double>(3, tie, 0);
+	REQUIRE(a.is_feasible);
+	REQUIRE(a.total == -1);
+	REQUIRE(a.parent_edge == std::vector<V>{g::none, 3, 1});
+	// Two nested contractions: ((A + 16) - A) - 2 = 14, but (A + 16) + (-A - 2) = 16 in float.
+	std::vector<g::arc<float>> const composed{{2, 1, A}, {3, 1, A + 16}, {4, 1, A + 8}, {0, 1, A + 24}, {1, 2, 0}, {4, 2, 2}, {2, 4, 0}, {0, 4, 15}, {0, 3, -A - 16}};
+	auto const b = g::minimum_arborescence<double>(5, composed, 0);
+	REQUIRE(b.is_feasible);
+	REQUIRE(b.total == 0);
+	REQUIRE(b.parent_edge == std::vector<V>{g::none, 1, 4, 8, 6});
+	auto const c = atl::experimental::minimum_arborescence_by_leftist_heap<double>(5, composed, 0);
+	REQUIRE(c.total == 0);
+}
