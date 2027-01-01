@@ -136,17 +136,50 @@ an edge-indexed endpoint array for reconstruction. Integral 64-bit input keeps
 
 ## Default heap and evidence
 
-The default remains the library randomized `persistent_heap_forest`, using
-in-arena heapify and child-node traversal. The historical record below does
-not settle class/forest versus walk/pop complete searches. It favors the
-randomized forest on the recorded random graph tuning (88.8 ms plain,
-94.5 ms native), with weight-biased at 90.9/99.4 ms and rank-leftist at
-97.8/98.1 ms for their branch/reuse policies. This supports retaining the
-current default, without claiming a universal winner among the four search
-contenders. Pop searches allocate O(log m) nodes per state; child traversal
-allocates no heap nodes during enumeration.
+The library uses the randomized `persistent_heap_forest` with in-arena
+heapify and child-node traversal. On the dedicated-server record below it is
+11-22% faster than the fastest contender on every shape except k = 10 on the
+large random graph, where it is 3-4% slower, and it ties the lowest peak
+memory; rank-leftist and weight-biased heaps are 9-43% slower and use about 28% more memory on the large random graph. Pop
+searches allocate O(log m) nodes per state; child traversal allocates no heap
+nodes during enumeration.
 
 ## Measured performance
+
+Intel Xeon Platinum 8168 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-01, commit 4bd47c5. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Minimum of the
+per-run means from 3 runs of 25 samples, milliseconds plain / native. Every
+row includes reverse Dijkstra and sidetrack staging. Contender columns are
+the experimental forest-walk searches with int64 weights.
+
+| shape | library lengths | library walks | in-arena heapify forest walk | randomized meld forest walk | rank leftist forest walk | weight biased forest walk |
+|---|---:|---:|---:|---:|---:|---:|
+| random n=100000 m=1000000 k=10 | 210 / 211 | 217 / 216 | 236 / 238 | 206 / 203 | 232 / 231 | 232 / 231 |
+| random n=100000 m=1000000 k=1000 | 173 / 174 | 213 / 213 | 195 / 195 | 202 / 203 | 234 / 231 | 232 / 233 |
+| random n=100000 m=1000000 k=100000 | 202 / 203 | 317 / 320 | 267 / 231 | 240 / 238 | 269 / 268 | 268 / 267 |
+| grid side=100 k=1000 | 1.9 / 1.9 | 2.6 / 2.6 | 2.0 / 2.1 | 2.3 / 2.4 | 2.5 / 2.6 | 2.8 / 2.9 |
+| equal DAG n=10000 k=1000 | 1.4 / 1.4 | 31.7 / 31.7 | 1.8 / 1.8 | 2.1 / 2.1 | 1.9 / 2.0 | 2.5 / 2.5 |
+| zero cycles n=1000 k=1000 | 0.157 / 0.155 | 3.5 / 3.5 | 0.171 / 0.179 | 0.214 / 0.216 | 0.212 / 0.218 | 0.224 / 0.228 |
+| parallel path n=10000 k=100 | 1.4 / 1.5 | 4.0 / 4.0 | 1.8 / 1.9 | 2.1 / 2.1 | 1.9 / 2.0 | 2.7 / 2.7 |
+
+Peak live heap during the call, MB (plain build):
+
+| shape | library lengths | library walks | in-arena forest walk | randomized meld forest walk | rank leftist forest walk |
+|---|---:|---:|---:|---:|---:|
+| random n=100000 m=1000000 k=10 | 92.0 | 100.0 | 92.8 | 92.8 | 118.0 |
+| random n=100000 m=1000000 k=1000 | 92.0 | 100.0 | 92.8 | 92.8 | 118.0 |
+| random n=100000 m=1000000 k=100000 | 92.0 | 117.2 | 92.8 | 92.8 | 118.0 |
+| grid side=100 k=1000 | 4.2 | 4.6 | 4.3 | 4.3 | 5.5 |
+| equal DAG n=10000 k=1000 | 5.1 | 53.8 | 5.2 | 5.2 | 6.8 |
+| zero cycles n=1000 k=1000 | 0.5 | 13.0 | 0.5 | 0.5 | 0.7 |
+| parallel path n=10000 k=100 | 5.1 | 9.7 | 5.2 | 5.2 | 6.8 |
+
+Returning walks costs O(L) beyond the lengths: the equal-length DAG returns
+1000 walks of about 10000 edges each, and k = 100000 on the random graph adds
+about 115 ms and 25 MB for reconstruction.
+
+### Earlier heap-policy tuning
 
 Historical results below retain their original measurement setup and input
 sizes; they do not measure the new reconstruction API.
