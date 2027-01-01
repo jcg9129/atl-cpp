@@ -119,15 +119,19 @@ namespace {
 		return result;
 	}
 
+	template<typename Value>
+	bool valid_offsets(g::k_shortest_walks_result<Value> const &out) {
+		return out.offsets.size() == out.lengths.size() + 1 && out.offsets.front() == 0
+			&& std::ranges::is_sorted(out.offsets) && out.offsets.back() == out.edge_ids.size();
+	}
+
 	void certify(Workload const &w, g::k_shortest_walks_result<Length> const &out) {
 		REQUIRE(std::ranges::is_sorted(out.lengths));
-		REQUIRE(out.offsets.size() == out.lengths.size() + 1);
-		REQUIRE(out.offsets.front() == 0);
-		REQUIRE(out.offsets.back() == out.edge_ids.size());
+		// Validate every boundary before any edge_ids access, including later walks.
+		REQUIRE(valid_offsets(out));
 		for (std::size_t i = 0; i < out.lengths.size(); ++i) {
 			V v = w.source;
 			Length length = 0;
-			REQUIRE(out.offsets[i] <= out.offsets[i + 1]);
 			for (auto j = out.offsets[i]; j < out.offsets[i + 1]; ++j) {
 				auto const id = out.edge_ids[j];
 				REQUIRE(id < w.edges.size());
@@ -205,4 +209,9 @@ TEST_CASE("k shortest walks production", "[.][pr]") {
 
 TEST_CASE("k shortest walks tiny sanity", "[.][ksw_sanity]") {
 	shapes(true, [](Workload const &w) { rows(w, false); });
+}
+
+TEST_CASE("k shortest walks benchmark certificate boundaries", "[.][ksw_sanity]") {
+	g::k_shortest_walks_result<Length> const malformed{{0, 0}, {0, 1, 0}, {}};
+	REQUIRE_FALSE(valid_offsets(malformed));
 }

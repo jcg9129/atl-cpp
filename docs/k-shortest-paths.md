@@ -31,8 +31,9 @@ nor retained.
 lengths_only{}` is its value. Use `k_shortest_walks<atl::int64>(...)`, for
 example, to accumulate `int` weights in 64 bits. Length types are arithmetic
 or atl integral types (including the native/software 128-bit aliases).
-`Sum` must represent every weight exactly; it controls distances and reduced
-costs as well as output lengths. Its arithmetic is used throughout the search.
+`Sum` must represent every weight exactly and selects the reported length type.
+Integral lengths use that type throughout the search. Floating lengths use
+wider internal keys as described below.
 
 The result is three owning vectors:
 
@@ -61,21 +62,27 @@ Expected output:
 
 `source,target < n < UINT32_MAX`, fewer than `UINT32_MAX` edges, endpoints
 in `[0,n)`, nonnegative weights and finite floating weights are asserted.
-`W` may be any built-in arithmetic type. All conversions and all evaluated
-sums must be representable in `Length`, including non-improving Dijkstra
-relaxations and queue candidates beyond the returned prefix. Integral sums
-and finite floating results are checked where cheap. There is no saturation
-and no bound on the lengths of all possible walks. Pool node counts must
+`W` may be any built-in arithmetic type. Input conversions must preserve each
+weight exactly in `Length`. All evaluated sums must fit the internal key type,
+including non-improving Dijkstra relaxations and queue candidates beyond the
+returned prefix; returned lengths must fit `Length`. For integral lengths the
+key type is `Length`. Integral sums and finite floating results are checked
+where cheap. There is no saturation and no bound on the lengths of all
+possible walks. Pool node counts must
 remain below `UINT32_MAX`. A separate reachability bit allows the maximum
 representable length to be a valid distance.
 
-Floating arithmetic follows the selected `Length` type: reduced costs,
-reassociation and accumulated roundoff can make a reported length differ
-slightly from summing the reconstructed edge weights in walking order.
-Use an appropriate tolerance to compare these sums. Binary fractions are
-useful for exact differential tests; opt into a wider floating `Sum` when
-precision matters. As with floating Dijkstra, ordering of mathematically
-near-equal lengths is subject to rounding.
+Floating distances, sidetrack extras and queue keys use the next wider type:
+`float` lengths use `double`; `double` lengths use `long double` when it has
+more significand digits; otherwise the type is unchanged. This is the same
+widening policy as minimum arborescence. Results are converted back to `Length`.
+Widening reduces cancellation (including positive cycles incorrectly receiving
+zero sidetrack cost), but does not make the search exact. Rounding at the
+widened precision can still misorder or misreport mathematically near-equal
+walks. Reduced costs, reassociation and accumulated roundoff can also make a
+reported length differ from summing the reconstructed edges in walking order.
+Use an appropriate tolerance for these sums; binary fractions are useful for
+exact differential tests. Select a wider floating `Sum` when precision matters.
 
 ## Algorithm and complexity
 
@@ -90,8 +97,10 @@ cost. Heap-node walks allocate no nodes during enumeration; version pops do.
 Eppstein (1998), “Finding the k Shortest Paths”, describes sidetrack enumeration;
 this implementation uses a binary queue and returns walks with multiplicity.
 
-Each emitted state records a link to its preceding sidetrack. Child-heap
-transitions replace the final sidetrack and preserve that prefix; append
+When returning walks, each emitted state records a link to its preceding
+sidetrack. History uses 32-bit indices when `k` fits in 32 bits, otherwise
+`std::size_t`; this halves link storage on 64-bit targets for usual counts.
+Child-heap transitions replace the final sidetrack and preserve that prefix; append
 transitions retain the emitted chain. Reconstruction reverses the chain,
 then follows shortest-tree edges between its sidetracks and to the target,
 in O(walk edge count + 1) time.
@@ -106,7 +115,13 @@ The API is runtime-only: C++23 `std::priority_queue` blocks constant
 evaluation of the target Dijkstra and candidate queue. The persistent heap
 forest itself is constexpr. The target search retains the experimental
 binary-queue algorithm because `dijkstra_view` excludes bool and extended
-integral distances and reserves a maximum-distance sentinel.
+integral distances and reserves a maximum-distance sentinel. Reverse arcs
+store weights beside their tails and original IDs; stale queue keys need no
+separate settlement array. Dijkstra scratch is released before sidetrack and
+heap construction. Sidetracks are staged by rescanning the caller's forward
+range, without copying the weighted edge list. Only returning walks retains
+an edge-indexed endpoint array for reconstruction. Integral 64-bit input keeps
+64-bit distances, extras and queue keys.
 
 ## Default heap and evidence
 

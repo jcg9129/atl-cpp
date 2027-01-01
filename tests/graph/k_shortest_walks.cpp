@@ -1,6 +1,9 @@
 #include <atl/graph/k_shortest_walks.hpp>
 #include <atl/types/alias.hpp>
+#include <algorithm>
 #include <catch2/catch.hpp>
+#include <cfenv>
+#include <cmath>
 #include <cstddef>
 #include <forward_list>
 #include <limits>
@@ -151,4 +154,71 @@ TEST_CASE("k shortest walks character weights and long reconstruction", "[graph]
 	REQUIRE(reused.lengths.empty());
 	REQUIRE(reused.edge_ids.empty());
 	REQUIRE(reused.offsets == std::vector<std::size_t>{0});
+}
+
+TEST_CASE("k shortest walks widens floating distances and sidetracks", "[graph][k_shortest_walks]") {
+	V constexpr cycle = 1024;
+	std::vector<g::arc<float>> edges{{0, cycle, 16777216.0f}, {0, cycle, 16777728.0f}};
+	for (V v = 0; v < cycle; ++v) edges.push_back({v, V((v + 1) % cycle), 1.0f});
+	auto const out = g::k_shortest_walks(cycle + 1, edges, 0, cycle, 2);
+	STATIC_REQUIRE(std::same_as<typename decltype(out.lengths)::value_type, float>);
+	REQUIRE(out.lengths == std::vector<float>{16777216.0f, 16777728.0f});
+	REQUIRE(out.offsets == std::vector<std::size_t>{0, 1, 2});
+	REQUIRE(out.edge_ids == std::vector<V>{0, 1});
+	auto const lengths = g::k_shortest_walks(cycle + 1, edges, 0, cycle, 16385, g::lengths_only);
+	REQUIRE(lengths.size() == 16385);
+	for (std::size_t i = 0; i < lengths.size(); ++i)
+		REQUIRE(lengths[i] == float(16777216 + i * 512));
+	REQUIRE(lengths.back() == 25165824.0f);
+
+	// Also require widened queue keys: rounding each +1 back to float would
+	// keep cycling below the second direct edge instead of emitting it.
+	std::vector<g::arc<float>> const unit_cycle{{0, 1, 16777216.0f}, {0, 1, 16777218.0f}, {0, 0, 1.0f}};
+	auto const unit = g::k_shortest_walks(2, unit_cycle, 0, 1, 4);
+	REQUIRE(std::ranges::count(unit.edge_ids, V(1)) == 1);
+	REQUIRE(unit.lengths.back() == 16777218.0f);
+
+	// The same cancellation at double precision needs long double when wider.
+	if constexpr (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
+		double const base = std::ldexp(1.0, std::numeric_limits<double>::digits);
+		std::vector<g::arc<double>> wide{{0, 1, base}, {0, 1, base + 512}, {0, 0, 1}};
+		auto const r = g::k_shortest_walks(2, wide, 0, 1, 4);
+		REQUIRE(r.offsets == std::vector<std::size_t>{0, 1, 3, 6, 10});
+		REQUIRE(r.edge_ids == std::vector<V>{0, 2, 0, 2, 2, 0, 2, 2, 2, 0});
+	}
+}
+
+#if ATL_HAS_INT128
+TEST_CASE("k shortest walks float to uint128 avoids overflowing its assertion", "[graph][k_shortest_walks]") {
+	struct rounding_guard {
+		int previous = std::fegetround();
+
+		~rounding_guard() { std::fesetround(previous); }
+	} restore;
+
+	for (int mode : {FE_TONEAREST, FE_DOWNWARD}) {
+		REQUIRE(std::fesetround(mode) == 0);
+		std::vector<g::arc<float>> edges{{0, 1, 1.0f}};
+		std::feclearexcept(FE_ALL_EXCEPT);
+		auto const out = g::k_shortest_walks<atl::uint128>(2, edges, 0, 1, 1);
+		REQUIRE(std::fetestexcept(FE_OVERFLOW) == 0);
+		REQUIRE(out.lengths == std::vector<atl::uint128>{1});
+		edges[0].weight = (std::numeric_limits<float>::max)();
+		std::feclearexcept(FE_ALL_EXCEPT);
+		auto const extreme = g::k_shortest_walks<atl::uint128>(2, edges, 0, 1, 1, g::lengths_only);
+		REQUIRE(std::fetestexcept(FE_OVERFLOW) == 0);
+		REQUIRE(extreme == std::vector<atl::uint128>{atl::uint128(edges[0].weight)});
+	}
+}
+#endif
+
+TEST_CASE("k shortest walks keeps size_t counts above the compact history bound", "[graph][k_shortest_walks]") {
+	if constexpr (std::numeric_limits<std::size_t>::digits > std::numeric_limits<atl::uint32>::digits) {
+		std::vector<g::arc<int>> const edges{{0, 1, 1}, {0, 1, 2}};
+		auto const k = std::size_t((std::numeric_limits<atl::uint32>::max)()) + 1;
+		auto const r = g::k_shortest_walks(2, edges, 0, 1, k);
+		REQUIRE(r.lengths == std::vector<int>{1, 2});
+		REQUIRE(r.edge_ids == std::vector<V>{0, 1});
+		REQUIRE(r.offsets == std::vector<std::size_t>{0, 1, 2});
+	}
 }

@@ -40,14 +40,18 @@ namespace {
 		return result;
 	}
 
+	template<typename Length>
+	bool valid_offsets(g::k_shortest_walks_result<Length> const &out) {
+		return out.offsets.size() == out.lengths.size() + 1 && out.offsets.front() == 0
+			&& std::ranges::is_sorted(out.offsets) && out.offsets.back() == out.edge_ids.size();
+	}
+
 	template<typename Weight, typename Length>
 	void certify(std::vector<g::arc<Weight>> const &edges, V source, V target, g::k_shortest_walks_result<Length> const &out) {
 		REQUIRE(std::ranges::is_sorted(out.lengths));
-		REQUIRE(out.offsets.size() == out.lengths.size() + 1);
-		REQUIRE(out.offsets.front() == 0);
-		REQUIRE(out.offsets.back() == out.edge_ids.size());
+		// Validate every boundary before any edge_ids access, including later walks.
+		REQUIRE(valid_offsets(out));
 		for (std::size_t i = 0; i < out.lengths.size(); ++i) {
-			REQUIRE(out.offsets[i] <= out.offsets[i + 1]);
 			auto v = source;
 			long double length = 0;
 			for (auto j = out.offsets[i]; j < out.offsets[i + 1]; ++j) {
@@ -55,7 +59,7 @@ namespace {
 				REQUIRE(id < edges.size());
 				REQUIRE(edges[id].from == v);
 				v = edges[id].to;
-				length += edges[id].weight;
+				length += static_cast<long double>(edges[id].weight);
 			}
 			REQUIRE(v == target);
 			REQUIRE(std::abs(length - static_cast<long double>(out.lengths[i])) <= 1e-5L * (1 + length));
@@ -169,4 +173,85 @@ TEST_CASE("k shortest walks allocation failures and retry", "[graph][fuzz][alloc
 		[&](auto &out) { g::k_shortest_walks(3, edges, 0, 2, 12, out); },
 		[&](auto &out, bool) { g::k_shortest_walks(3, edges, 0, 2, 12, out); REQUIRE(out == std::vector<int>(12, 2)); });
 	REQUIRE(length_allocations > 0);
+}
+
+TEST_CASE("k shortest walks certificate rejects malformed boundaries", "[graph][fuzz][k_shortest_walks]") {
+	g::k_shortest_walks_result<int> out{{0, 0}, {0, 1, 0}, {}};
+	REQUIRE_FALSE(valid_offsets(out));
+	out.offsets = {};
+	REQUIRE_FALSE(valid_offsets(out));
+	out.offsets = {1, 1, 1};
+	REQUIRE_FALSE(valid_offsets(out));
+	out.offsets = {0, 0, 1};
+	REQUIRE_FALSE(valid_offsets(out));
+	out.offsets = {0, 0, 0};
+	REQUIRE(valid_offsets(out));
+	certify(std::vector<g::arc<int>>{}, 0, 0, out);
+}
+
+namespace {
+	// Exhaust every prefix in a DAG, keeping original edge IDs. No heap or
+	// sidetrack representation is shared with the implementation under test.
+	std::vector<std::vector<V>> exhaustive_walks(std::vector<g::arc<int>> const &edges, V source, V target) {
+		struct prefix {
+			V at;
+			std::vector<V> ids;
+		};
+
+		std::vector<prefix> pending{{source, {}}};
+		std::vector<std::vector<V>> result;
+		while (!pending.empty()) {
+			auto state = std::move(pending.back());
+			pending.pop_back();
+			if (state.at == target) result.push_back(state.ids);
+			for (V id = 0; id < edges.size(); ++id) {
+				auto const &e = edges[id];
+				if (e.from != state.at) continue;
+				auto ids = state.ids;
+				ids.push_back(id);
+				pending.push_back({e.to, std::move(ids)});
+			}
+		}
+		std::ranges::sort(result);
+		return result;
+	}
+
+	void compare_identity(std::vector<g::arc<int>> const &edges, V source, V target) {
+		auto const expected = exhaustive_walks(edges, source, target);
+		auto const out = g::k_shortest_walks(4, edges, source, target, expected.size() + 1);
+		certify(edges, source, target, out);
+		std::vector<std::vector<V>> actual;
+		for (std::size_t i = 0; i < out.lengths.size(); ++i) {
+			std::vector<V> ids;
+			for (auto j = out.offsets[i]; j < out.offsets[i + 1]; ++j) ids.push_back(out.edge_ids[j]);
+			actual.push_back(std::move(ids));
+		}
+		std::ranges::sort(actual);
+		// A multiset comparison also rejects repeated valid walks replacing others.
+		REQUIRE(actual == expected);
+	}
+}
+
+TEST_CASE("k shortest walks exhaustive edge-sequence multiplicity", "[graph][fuzz][k_shortest_walks]") {
+	std::vector<g::arc<int>> const parallel{{0, 1, 0}, {0, 1, 0}, {1, 2, 0}, {1, 2, 0}};
+	REQUIRE(exhaustive_walks(parallel, 0, 2) == std::vector<std::vector<V>>{{0, 2}, {0, 3}, {1, 2}, {1, 3}});
+	compare_identity(parallel, 0, 2);
+	// All 3^6 directed four-vertex DAGs with 0, 1 or 2 copies of each arc,
+	// first with all-zero weights, then with mixed weights and equal sums.
+	for (unsigned mask = 0; mask < 729; ++mask) {
+		for (bool zero : {true, false}) {
+			auto choices = mask;
+			std::vector<g::arc<int>> edges;
+			for (V u = 0; u < 4; ++u) {
+				for (V v = u + 1; v < 4; ++v) {
+					for (unsigned copy = 0; copy < choices % 3; ++copy)
+						edges.push_back({u, v, zero ? 0 : int((u + v + copy) % 3)});
+					choices /= 3;
+				}
+			}
+			compare_identity(edges, 0, 3);
+			compare_identity(edges, 1, 3);
+			compare_identity(edges, 2, 2);
+		}
+	}
 }

@@ -6,8 +6,11 @@ namespace atl::graph {
 	 * @brief Up to k shortest directed walks, with repeated vertices/edges and parallel-edge multiplicity.
 	 * @tparam Sum Length type; void uses the input weight type. Conversions must preserve weights.
 	 * @pre source,target < n < UINT32_MAX; fewer than UINT32_MAX edges; endpoints in [0,n).
-	 * Weights are nonnegative finite arithmetic values. All evaluated sums must be representable,
-	 * including queue candidates and non-improving relaxations. Heap pools have fewer than
+	 * Weights are nonnegative finite arithmetic values. All evaluated sums must fit the internal
+	 * key type, including queue candidates and non-improving relaxations; results must fit the length type.
+	 * Floating keys widen float to double, double to long double when more precise. Remaining
+	 * rounding can misorder or misreport near-equal walks; see docs/k-shortest-paths.md.
+	 * Heap pools have fewer than
 	 * UINT32_MAX nodes. Output must not alias input.
 	 * @post out holds nondecreasing lengths and walking-order input edge IDs; ties unspecified.
 	 * The empty source==target walk has length zero; walks may leave and revisit target.
