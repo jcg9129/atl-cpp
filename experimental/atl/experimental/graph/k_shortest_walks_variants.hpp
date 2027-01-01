@@ -5,7 +5,7 @@
  * @brief Search contenders for Eppstein-style k shortest walks.
  * Class and forest forms either walk heap children or pop versions; popping
  * allocates O(log m) nodes per state. Class-versus-forest and walk-versus-pop comparisons are not measured yet.
- * The heap-construction and forest-walk tuning records are in docs/persistent-heap.md.
+ * The heap-construction and forest-walk tuning records are in docs/k-shortest-paths.md.
  */
 
 #include <atl/experimental/graph/k_shortest_walks.hpp>
