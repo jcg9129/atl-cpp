@@ -3,6 +3,7 @@
 #include <atl/experimental/graph/biconnected_components_variants.hpp>
 #include <atl/experimental/graph/centroid_bisect_variants.hpp>
 #include <atl/experimental/graph/centroid_variants.hpp>
+#include <atl/experimental/graph/euler_trail_variants.hpp>
 #include <atl/experimental/graph/functional_graph_variants.hpp>
 #include <atl/experimental/graph/k_shortest_walks.hpp>
 #include <atl/experimental/graph/lca_variants.hpp>
@@ -21,6 +22,7 @@
 #include <atl/graph/condensation.hpp>
 #include <atl/graph/csr.hpp>
 #include <atl/graph/dijkstra.hpp>
+#include <atl/graph/euler_trail.hpp>
 #include <atl/graph/functional_graph.hpp>
 #include <atl/graph/lca.hpp>
 #include <atl/graph/long_path_decomposition.hpp>
@@ -1243,4 +1245,48 @@ namespace arborescence_constexpr_checks {
 
 TEST_CASE("minimum arborescence supports constant evaluation", "[graph][constexpr][minimum_arborescence]") {
 	REQUIRE(arborescence_constexpr_checks::check());
+}
+
+namespace euler_checks {
+	constexpr bool trails() {
+		using namespace atl::graph;
+		std::array<arc<>, 4> const edges{{{2, 1}, {1, 2}, {2, 2}, {2, 0}}};
+		auto const directed = atl::graph::euler_trail(4, edges);
+		auto const undirected = atl::graph::euler_trail_undirected(4, edges);
+		std::vector<vertex_id> ids;
+		auto const info = atl::graph::euler_trail(4, edges, ids);
+
+		struct indexed {
+			vertex_id to{};
+			vertex_id id{};
+		};
+
+		std::array<std::vector<indexed>, 3> rows{{{{1, 0}}, {{0, 0}, {2, 1}}, {{1, 1}}}};
+		auto const adjacency = atl::graph::euler_trail_undirected(rows);
+		auto const direct_rows = std::array<std::vector<indexed>, 2>{{{{1, 0}}, {}}};
+		auto const adjacent_directed = atl::graph::euler_trail(direct_rows, ids);
+		auto const owned_directed = atl::graph::euler_trail(direct_rows);
+		auto const vector_directed = atl::experimental::euler_trail_by_vector_rows(direct_rows);
+		auto const vector_undirected = atl::experimental::euler_trail_undirected_by_vector_rows(rows);
+		auto const adjacent_undirected = atl::graph::euler_trail_undirected(rows, ids);
+		std::array<arc<>, 2> const disconnected{{{0, 0}, {1, 1}}};
+		auto const failure = atl::graph::euler_trail(2, disconnected);
+		auto const empty = atl::graph::euler_trail_undirected(0, std::array<arc<>, 0>{});
+		auto const variant = atl::experimental::euler_trail_by_vector_rows(4, edges);
+		auto const other = atl::experimental::euler_trail_undirected_by_vector_rows(4, edges);
+		return directed.is_feasible && directed.start == 2 && directed.edge_ids.size() == 4
+			&& undirected.is_feasible && undirected.start == 0 && info.is_feasible
+			&& adjacency.is_feasible && adjacency.start == 0 && adjacency.edge_ids == std::vector<vertex_id>{0, 1}
+			&& adjacent_directed.is_feasible && adjacent_undirected.is_feasible && ids.size() == 2
+			&& owned_directed.is_feasible && vector_directed.is_feasible && vector_undirected.is_feasible
+			&& !failure.is_feasible && failure.start == none && failure.edge_ids.empty()
+			&& empty.is_feasible && empty.start == none && empty.edge_ids.empty()
+			&& variant.edge_ids == directed.edge_ids && other.edge_ids == undirected.edge_ids;
+	}
+
+	static_assert(trails());
+}
+
+TEST_CASE("Euler trails constant-evaluate", "[graph][constexpr]") {
+	REQUIRE(euler_checks::trails());
 }

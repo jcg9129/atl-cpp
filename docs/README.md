@@ -76,6 +76,7 @@ where to put guide prose, executable examples and API comments.
 - [Polynomial gcd](polynomial-gcd.md): gcd, extended gcd, modular inverses and Pade approximants of polynomials over prime fields.
 - [Online convolution](online-convolution.md): relaxed products of coefficient streams, with feedback, over prime fields.
 - [Graphs](graph.md): edge vocabulary, CSR and reversal, generated representations, traversal views and visitors, markers and partitions.
+- [Euler trails](euler-trail.md): directed and undirected edge walks with explicit IDs.
 - [Minimum spanning forests](minimum-spanning-forests.md): explicit edge IDs, dense parents, batched cut oracles and reconstruction bottlenecks.
 - [Minimum arborescences](minimum-arborescence.md): fixed-root directed spanning trees, original incoming edge IDs and opt-in totals.
 - [Shortest paths](shortest-paths.md): resumable Dijkstra searches, settled queries and path arcs.
