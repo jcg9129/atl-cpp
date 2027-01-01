@@ -97,7 +97,7 @@ then follows shortest-tree edges between its sidetracks and to the target,
 in O(walk edge count + 1) time.
 
 Lengths only take expected amortized O(n + m log(m+2) + k log(k+2)) time
-and O(n + m log(m+2) + k) storage. Returning walks adds O(L) time and
+and expected O(n + m log(m+2) + k) storage (the randomized heap copies random paths). Returning walks adds O(L) time and
 storage, where L is the total output edge count. L may be much larger than
 k on long paths or zero cycles. Graph traversals and heap melds are iterative.
 Allocation bounds amortize pool growth; see [storage conventions](conventions.md#storage-and-allocation-costs).

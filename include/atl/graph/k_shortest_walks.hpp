@@ -9,12 +9,12 @@ namespace atl::graph {
 	 * Weights are nonnegative finite arithmetic values. All evaluated sums must be representable,
 	 * including queue candidates and non-improving relaxations. Heap pools have fewer than
 	 * UINT32_MAX nodes. Output must not alias input.
-	 * @return Nondecreasing lengths and walking-order input edge IDs; ties unspecified.
+	 * @post out holds nondecreasing lengths and walking-order input edge IDs; ties unspecified.
 	 * The empty source==target walk has length zero; walks may leave and revisit target.
 	 * Clears/refills output retaining capacity; contents unspecified on exception, but reusable.
 	 * @note Runtime-only: C++23 std::priority_queue is not constexpr. Allocation failures propagate.
 	 * @complexity Expected amortized O(n + m log(m+2) + k log(k+2) + L) time,
-	 * O(n + m log(m+2) + k + L) storage, where L is the total returned edge count.
+	 * expected O(n + m log(m+2) + k + L) storage, where L is the total returned edge count.
 	 */
 	template<typename Sum = void, typename R>
 		requires detail::walk_input<R, Sum>
