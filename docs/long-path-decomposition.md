@@ -126,10 +126,12 @@ The driver passes the long child to `init` (it has already loaded it), caches
 the subtree end of the short-child loop, uses the reverse-preorder position as
 `slot(v)`, and takes a separate branch for vertices without short children, so
 the common init-then-finish case carries no merge-loop join. It is declared
-`ATL_ALWAYS_INLINE` so that caller state captured by reference, such as a running
-checksum, stays in registers across the three callbacks. For the same reason,
-keep running scalars (a best depth, a checksum) in locals captured by the
-lambdas, and widen them to `std::size_t` rather than narrowing on every update.
+`ATL_ALWAYS_INLINE` so that the compiler can keep caller state captured by
+reference, such as a running checksum, in registers across the three callbacks;
+inlining makes that possible but does not guarantee it. For the same reason, keep
+running scalars in locals captured by the lambdas. Hold depth indices such as a
+running best depth in `std::size_t` rather than narrowing on every update; give
+sums and checksums a wide enough type of their own (the benchmark uses `int64`).
 Dedicated-server results for this version are pending; see
 [benchmarks/graph/long_path_decomposition.cpp](../benchmarks/graph/long_path_decomposition.cpp).
 

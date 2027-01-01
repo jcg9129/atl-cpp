@@ -223,6 +223,23 @@ namespace depth_dp_callback_checks {
 			a[0] = 1;
 		}
 	};
+
+	/** @brief Temporary-only roles: callable as lvalues, never as rvalues, never copied. */
+	struct lvalue_only {
+		lvalue_only() = default;
+		lvalue_only(lvalue_only const &) = delete;
+		lvalue_only &operator=(lvalue_only const &) = delete;
+
+		void operator()(V, V, span a) & { a[0] = 1; }
+
+		void operator()(V, V, span a, const_span c) & {
+			for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d];
+		}
+
+		void operator()(V, span) & {}
+
+		void operator()(auto &&...) && = delete;
+	};
 }
 
 TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_depth_dp]") {
@@ -235,6 +252,29 @@ TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_depth_d
 	REQUIRE(init.calls == 4);
 	REQUIRE(finish.calls == 4);
 	ex::depth_dp(tree, std::span(buffer), init_by_const_ref, merge_by_const_ref, by_const_ref);
+	// Temporaries are borrowed and invoked as lvalues in every role.
+	ex::depth_dp(tree, std::span(buffer), lvalue_only{}, lvalue_only{}, lvalue_only{});
+	REQUIRE(buffer[tree.slot(0)] == 1);
+	// Exact argument categories the driver passes.
+	auto exact_init = [](auto &&v, auto &&child, auto &&a) {
+		static_assert(std::same_as<decltype(v), V const &>);
+		static_assert(std::same_as<decltype(child), V const &>);
+		static_assert(std::same_as<decltype(a), span const &>);
+		a[0] = 1;
+	};
+	auto exact_merge = [](auto &&v, auto &&child, auto &&a, auto &&c) {
+		static_assert(std::same_as<decltype(v), V const &>);
+		static_assert(std::same_as<decltype(child), V const &>);
+		static_assert(std::same_as<decltype(a), span const &>);
+		static_assert(std::same_as<decltype(c), const_span &&>);
+		for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d];
+	};
+	auto exact_finish = [](auto &&v, auto &&a) {
+		static_assert(std::same_as<decltype(v), V const &>);
+		static_assert(std::same_as<decltype(a), span const &>);
+	};
+	ex::depth_dp(tree, std::span(buffer), exact_init, exact_merge, exact_finish);
+	REQUIRE(buffer[tree.slot(0)] == 1);
 }
 
 TEST_CASE("depth DP: moved-from index invokes no callbacks", "[graph][long_path_depth_dp]") {
