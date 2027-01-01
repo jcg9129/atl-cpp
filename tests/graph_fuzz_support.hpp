@@ -2,7 +2,7 @@
 
 #include <atl/graph/max_flow.hpp>
 #include <atl/graph/partition.hpp>
-#include <atl/types/int128.hpp>
+#include <atl/types/alias.hpp>
 #include <algorithm>
 #include <bit>
 #include <cstddef>

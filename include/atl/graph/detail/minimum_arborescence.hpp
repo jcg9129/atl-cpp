@@ -1,6 +1,7 @@
 #pragma once
 #include <atl/ds/dsu.hpp>
 #include <atl/ds/meldable_heap_forest.hpp>
+#include <atl/graph/detail/floating_key.hpp>
 #include <atl/graph/detail/spanning_forest.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/types/detail/checked_arithmetic.hpp>
@@ -53,15 +54,10 @@ namespace atl::graph {
 		// (float -> double, double -> long double when it has more digits), so
 		// reduced costs and composed shifts round less often; see the docs.
 		template<typename W>
-		using arborescence_float_key_t =
-			std::conditional_t<(std::numeric_limits<W>::digits < std::numeric_limits<double>::digits), double,
-							   std::conditional_t<(std::numeric_limits<W>::digits < std::numeric_limits<long double>::digits), long double, W>>;
-
-		template<typename W>
 		using arborescence_key_t = std::conditional_t<std::is_integral_v<W>,
 													  std::conditional_t<(sizeof(W) < sizeof(int64)), int64,
 																		 std::conditional_t<std::is_unsigned_v<W>, int128, W>>,
-													  arborescence_float_key_t<W>>;
+													  floating_key_t<W>>;
 
 		template<typename Key>
 		concept arborescence_key = std::numeric_limits<Key>::is_specialized && std::numeric_limits<Key>::is_signed;

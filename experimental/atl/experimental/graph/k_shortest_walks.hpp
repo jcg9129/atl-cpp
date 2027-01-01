@@ -4,7 +4,9 @@
  * @file
  * @brief Experimental Eppstein-style k shortest walks using persistent sidetrack heaps.
  * Binary-heap Dijkstra constructs the target tree; forest heap nodes are the
- * states of a best-first search. See docs/persistent-heap.md for contracts and measurements.
+ * states of a best-first search. See docs/k-shortest-paths.md for contracts and measurements.
+ * Library users should include <atl/graph/k_shortest_walks.hpp>; this int64-only
+ * staging interface remains available for heap contenders and compatibility.
  */
 
 #include <atl/ds/persistent_heap.hpp>
@@ -82,7 +84,8 @@ namespace atl::experimental {
 		atl_assert(n < (std::numeric_limits<uint32>::max)() && target < n);
 		std::vector<uint32> offset(n + 1, 0);
 		std::size_t m = 0;
-		for (auto const &e : edges) {
+		for (auto it = std::ranges::begin(edges); it != std::ranges::end(edges); ++it) {
+			auto const &e = *it;
 			atl_assert(atl::graph::source(e) < n && atl::graph::target(e) < n && atl::graph::weight(e) >= 0);
 			using weight_type = std::remove_cvref_t<decltype(graph::weight(e))>;
 			if constexpr (std::floating_point<weight_type>)
@@ -99,12 +102,15 @@ namespace atl::experimental {
 		{
 			std::vector<uint32> fill(offset.begin(), offset.end() - 1);
 			uint32 index = 0;
-			for (auto const &e : edges) incoming[fill[atl::graph::target(e)]++] = {index++, int64(atl::graph::weight(e))};
+			for (auto it = std::ranges::begin(edges); it != std::ranges::end(edges); ++it) {
+				auto const &e = *it;
+				incoming[fill[atl::graph::target(e)]++] = {index++, int64(atl::graph::weight(e))};
+			}
 		}
 		std::vector<vertex_id> tail(m);
 		{
 			uint32 index = 0;
-			for (auto const &e : edges) tail[index++] = atl::graph::source(e);
+			for (auto it = std::ranges::begin(edges); it != std::ranges::end(edges); ++it) tail[index++] = atl::graph::source(*it);
 		}
 
 		shortest_path_tree tree{std::vector<int64>(n, unreachable), std::vector<uint32>(n, no_edge), std::vector<vertex_id>(n, 0), {}};
@@ -194,13 +200,16 @@ namespace atl::experimental {
 		};
 		sidetrack_lists lists{std::vector<uint32>(n + 1, 0), {}};
 		uint32 index = 0;
-		for (auto const &e : edges)
+		for (auto it = std::ranges::begin(edges); it != std::ranges::end(edges); ++it) {
+			auto const &e = *it;
 			if (is_sidetrack(e, index++)) ++lists.offset[atl::graph::source(e) + 1];
+		}
 		for (std::size_t v = 0; v < n; ++v) lists.offset[v + 1] += lists.offset[v];
 		lists.items.resize(lists.offset[n]);
 		std::vector<uint32> fill(lists.offset.begin(), lists.offset.end() - 1);
 		index = 0;
-		for (auto const &e : edges)
+		for (auto it = std::ranges::begin(edges); it != std::ranges::end(edges); ++it) {
+			auto const &e = *it;
 			if (is_sidetrack(e, index++)) {
 				vertex_id const u = atl::graph::source(e), v = atl::graph::target(e);
 				int64 const w = int64(graph::weight(e));
@@ -213,6 +222,7 @@ namespace atl::experimental {
 				}
 				lists.items[fill[u]++] = {extra, v};
 			}
+		}
 		return lists;
 	}
 
@@ -259,10 +269,10 @@ namespace atl::experimental {
 	[[nodiscard]] std::vector<int64> k_shortest_walks(std::size_t n, EdgeList const &edges, vertex_id source, vertex_id target,
 													  std::size_t k) {
 		atl_assert(source < n);
-		shortest_path_tree const tree = shortest_paths_to(n, edges, target);
+		shortest_path_tree const tree = atl::experimental::shortest_paths_to(n, edges, target);
 		std::vector<int64> lengths;
 		if (k == 0 || tree.distance[source] == unreachable) return lengths;
-		sidetrack_lists const lists = sidetracks_of(n, edges, tree);
+		sidetrack_lists const lists = atl::experimental::sidetracks_of(n, edges, tree);
 
 		atl::persistent_heap_forest<sidetrack, cheaper_sidetrack> heaps;
 		auto constexpr none = decltype(heaps)::empty_heap;

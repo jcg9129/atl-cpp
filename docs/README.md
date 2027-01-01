@@ -80,6 +80,7 @@ where to put guide prose, executable examples and API comments.
 - [Minimum spanning forests](minimum-spanning-forests.md): explicit edge IDs, dense parents, batched cut oracles and reconstruction bottlenecks.
 - [Minimum arborescences](minimum-arborescence.md): fixed-root directed spanning trees, original incoming edge IDs and opt-in totals.
 - [Shortest paths](shortest-paths.md): resumable Dijkstra searches, settled queries and path arcs.
+- [K shortest paths](k-shortest-paths.md): Eppstein walks, lengths and reconstructed input edge IDs.
 - [Maximum flow](max-flow.md): maximum flow, minimum-cut certificates and lower bounds.
 - [Min-cost flow](min-cost-flow.md): costs, supplies, lower bounds and dual certificates.
 - [Dense assignment](assignment.md): rectangular matching with exact dual potentials.
