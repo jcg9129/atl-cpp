@@ -63,9 +63,14 @@ namespace atl::graph {
 				atl_assert(count <= 0x7fff'ffffU);
 				return std::size_t(count);
 			} else {
-				auto const count = std::ranges::distance(edges);
-				atl_assert(count >= 0 && count <= 0x7fff'ffff);
-				return std::size_t(count);
+				// Count in std::size_t: the iterator's difference_type may be narrower.
+				std::size_t count = 0;
+				auto const last = std::ranges::end(edges);
+				for (auto it = std::ranges::begin(edges); it != last; ++it) {
+					atl_assert(count < 0x7fff'ffffU);
+					++count;
+				}
+				return count;
 			}
 		}
 
@@ -83,7 +88,7 @@ namespace atl::graph {
 			for (std::size_t v = 1; v <= n; ++v) offsets[v] += offsets[v - 1];
 			std::vector<euler_adjacency> rows(m * (IsUndirected ? 2U : 1U));
 			vertex_id id = 0;
-			for (auto it = std::ranges::begin(edges); it != last; ++it, ++id) {
+			for (auto it = std::ranges::begin(edges); it != last; static_cast<void>(++it), ++id) {
 				auto const u = graph::source(*it), v = graph::target(*it);
 				rows[offsets[u]++] = {v, id};
 				if constexpr (IsUndirected) rows[offsets[v]++] = {u, id};

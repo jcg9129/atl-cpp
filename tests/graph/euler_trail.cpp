@@ -127,3 +127,66 @@ TEST_CASE("Euler trails: signed narrow and wide adjacency identities", "[graph][
 	auto const excessive = std::views::iota(atl::uint64(0), atl::uint64(1) << 40) | std::views::transform([](auto) { return g::arc<>{0, 0}; });
 	REQUIRE(atl_test::aborts([&] { (void)g::euler_trail_undirected(1, excessive); }));
 }
+
+namespace euler_iterator_checks {
+	/** @brief Forward iterator over repeated self-loops with a narrow difference type. */
+	template<typename Difference>
+	struct loop_iterator {
+		using value_type = g::arc<>;
+		using difference_type = Difference;
+		using iterator_concept = std::forward_iterator_tag;
+		int i{};
+
+		constexpr value_type operator*() const { return {0, 0}; }
+
+		constexpr loop_iterator &operator++() {
+			++i;
+			return *this;
+		}
+
+		constexpr loop_iterator operator++(int) {
+			auto old = *this;
+			++*this;
+			return old;
+		}
+
+		constexpr bool operator==(loop_iterator const &) const = default;
+	};
+
+	/** @brief Forward iterator whose comma operator with an id is deleted. */
+	struct comma_iterator : loop_iterator<std::ptrdiff_t> {
+		constexpr comma_iterator &operator++() {
+			++i;
+			return *this;
+		}
+
+		constexpr comma_iterator operator++(int) {
+			auto old = *this;
+			++*this;
+			return old;
+		}
+
+		constexpr bool operator==(comma_iterator const &) const = default;
+		friend void operator,(comma_iterator &, g::vertex_id &) = delete;
+	};
+}
+
+TEST_CASE("Euler trails count unsized ranges in size_t and tolerate hostile comma operators", "[graph][euler]") {
+	using namespace euler_iterator_checks;
+	for (int count : {255, 256, 257, 300}) {
+		auto const edges = std::ranges::subrange(loop_iterator<signed char>{}, loop_iterator<signed char>{count});
+		static_assert(std::ranges::forward_range<decltype(edges)>);
+		static_assert(!std::ranges::sized_range<decltype(edges)>);
+		auto const directed = g::euler_trail(1, edges);
+		REQUIRE(directed.is_feasible);
+		REQUIRE(directed.edge_ids.size() == std::size_t(count));
+		auto const undirected = g::euler_trail_undirected(1, edges);
+		REQUIRE(undirected.is_feasible);
+		REQUIRE(undirected.edge_ids.size() == std::size_t(count));
+	}
+	auto const pair = std::ranges::subrange(comma_iterator{}, comma_iterator{{2}});
+	static_assert(std::forward_iterator<comma_iterator>);
+	REQUIRE(g::euler_trail(1, pair).edge_ids.size() == 2);
+	REQUIRE(g::euler_trail_undirected(1, pair).edge_ids.size() == 2);
+	REQUIRE(atl::experimental::euler_trail_by_vector_rows(1, pair).edge_ids.size() == 2);
+}

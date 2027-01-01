@@ -63,7 +63,7 @@ member. It adds no public edge type or accessor. For example:
 
 struct indexed_edge { atl::graph::vertex_id to{}, id{}; };
 std::vector<std::vector<indexed_edge>> rows{{{1, 0}}, {{0, 0}}};
-auto circuit = atl::graph::euler_trail_undirected(rows);
+auto trail = atl::graph::euler_trail_undirected(rows); // open trail 0 -> 1
 ```
 
 For directed adjacency, every ID in `[0,m)` appears once. For undirected
@@ -89,8 +89,9 @@ caller output remains valid with unspecified contents and can be reused.
 
 ## Complexity
 
-Every overload takes O(n + m) time and heap memory, including construction and
-output. Undirected CSR holds two arcs per edge. The implementation uses an
+Every overload takes O(n + m) time and additional heap memory, including
+construction and output. The caller-output overloads first clear `out`, which
+also costs its previous size, and keep its capacity. Undirected CSR holds two arcs per edge. The implementation uses an
 explicit heap stack, with no recursion or comparison sorting. Adjacency access
 and endpoint/ID conversion costs are additional. All overloads are `constexpr`.
 

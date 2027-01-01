@@ -17,7 +17,7 @@ namespace atl::experimental {
 			std::vector<std::vector<graph::detail::euler_adjacency>> rows(n);
 			graph::vertex_id id = 0;
 			auto const last = std::ranges::end(edges);
-			for (auto it = std::ranges::begin(edges); it != last; ++it, ++id) {
+			for (auto it = std::ranges::begin(edges); it != last; static_cast<void>(++it), ++id) {
 				auto const u = graph::source(*it), v = graph::target(*it);
 				atl_assert(u < n && v < n);
 				rows[u].push_back({v, id});
