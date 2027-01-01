@@ -75,14 +75,23 @@ representable length to be a valid distance.
 Floating distances, sidetrack extras and queue keys use the next wider type:
 `float` lengths use `double`; `double` lengths use `long double` when it has
 more significand digits; otherwise the type is unchanged. This is the same
-widening policy as minimum arborescence. Results are converted back to `Length`.
-Widening reduces cancellation (including positive cycles incorrectly receiving
-zero sidetrack cost), but does not make the search exact. Rounding at the
-widened precision can still misorder or misreport mathematically near-equal
-walks. Reduced costs, reassociation and accumulated roundoff can also make a
-reported length differ from summing the reconstructed edges in walking order.
+widening policy as minimum arborescence. Results are converted back to `Length`
+and checked for finiteness: a widened key slightly above
+`std::numeric_limits<Length>::max()` can still round to that finite maximum.
+Widening reduces cancellation but does not make the search exact. If a weight
+is below the widened rounding unit of a distance it is added to, a positive
+cycle can get zero computed cost. Arbitrarily many walks can then be reported
+at a too-small length while genuinely shorter alternatives are suppressed.
+For example, under IEEE round-to-nearest, let `C = 32768`, `B = 0x1p53f`,
+and use a direct edge `{0, C, B}` plus the unit-weight cycle
+`0 -> 1 -> ... -> C-1 -> 0`. Requesting 32769 lengths from 0 to C reports
+`B` for every walk, although the true last length is `B + 2^30`.
+Rounding can also misorder or misreport mathematically near-equal walks.
+Reduced costs, reassociation and accumulated roundoff can also make a reported
+length differ from summing the reconstructed edges in walking order.
 Use an appropriate tolerance for these sums; binary fractions are useful for
-exact differential tests. Select a wider floating `Sum` when precision matters.
+exact differential tests. Use integral weights (or scale to integers) when
+exact enumeration matters.
 
 ## Algorithm and complexity
 
@@ -109,6 +118,8 @@ Lengths only take expected amortized O(n + m log(m+2) + k log(k+2)) time
 and expected O(n + m log(m+2) + k) storage (the randomized heap copies random paths). Returning walks adds O(L) time and
 storage, where L is the total output edge count. L may be much larger than
 k on long paths or zero cycles. Graph traversals and heap melds are iterative.
+These bounds count range operations (begin/end/increment/dereference) as O(1).
+Storage excludes capacity already held by a caller-output argument.
 Allocation bounds amortize pool growth; see [storage conventions](conventions.md#storage-and-allocation-costs).
 
 The API is runtime-only: C++23 `std::priority_queue` blocks constant

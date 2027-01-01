@@ -9,6 +9,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "../expect_abort.hpp"
 
@@ -220,5 +221,63 @@ TEST_CASE("k shortest walks keeps size_t counts above the compact history bound"
 		REQUIRE(r.lengths == std::vector<int>{1, 2});
 		REQUIRE(r.edge_ids == std::vector<V>{0, 1});
 		REQUIRE(r.offsets == std::vector<std::size_t>{0, 1, 2});
+	}
+}
+
+TEST_CASE("k shortest walks distinguishes cyclic edge sequences", "[graph][k_shortest_walks]") {
+	std::vector<g::arc<int>> const edges{{0, 0, 1}, {0, 0, 1}};
+	auto const out = g::k_shortest_walks(1, edges, 0, 0, 7);
+	REQUIRE(out.lengths == std::vector<int>{0, 1, 1, 2, 2, 2, 2});
+	std::vector<std::vector<V>> actual;
+	for (std::size_t i = 0; i < out.lengths.size(); ++i) {
+		std::vector<V> ids;
+		for (auto j = out.offsets[i]; j < out.offsets[i + 1]; ++j) ids.push_back(out.edge_ids[j]);
+		actual.push_back(std::move(ids));
+	}
+	std::ranges::sort(actual);
+	std::vector<std::vector<V>> expected{{}, {0}, {1}, {0, 0}, {0, 1}, {1, 0}, {1, 1}};
+	std::ranges::sort(expected);
+	REQUIRE(actual == expected);
+}
+
+TEST_CASE("k shortest walks rounds a widened key back to the finite length maximum", "[graph][k_shortest_walks]") {
+	if constexpr (std::numeric_limits<float>::is_iec559 && std::numeric_limits<float>::digits == 24
+				  && std::numeric_limits<double>::digits == 53) {
+		float const maximum = (std::numeric_limits<float>::max)();
+		float constexpr distance = 0x1p104f, unit = 0x1p75f;
+		// The exact total is FLT_MAX; reverse accumulation in double gives FLT_MAX + unit.
+		std::vector<g::arc<float>> const edges{{0, 1, 10.75f * unit}, {1, 2, 10.625f * unit}, {2, 3, 10.625f * unit}, {3, 4, distance - 32.0f * unit}, {4, 5, maximum - distance}};
+		auto const out = g::k_shortest_walks(6, edges, 0, 5, 1);
+		REQUIRE(out.lengths == std::vector<float>{maximum});
+		REQUIRE(out.edge_ids == std::vector<V>{0, 1, 2, 3, 4});
+		REQUIRE(g::k_shortest_walks(6, edges, 0, 5, 1, g::lengths_only) == out.lengths);
+	}
+}
+
+TEST_CASE("k shortest walks validates input when k is zero", "[graph][k_shortest_walks]") {
+	for (auto const &edges : {std::vector<g::arc<float>>{{0, 2, 1.0f}},
+							  std::vector<g::arc<float>>{{0, 1, -1.0f}},
+							  std::vector<g::arc<float>>{{0, 1, (std::numeric_limits<float>::infinity)()}},
+							  std::vector<g::arc<float>>{{0, 1, (std::numeric_limits<float>::quiet_NaN)()}}}) {
+		REQUIRE(atl_test::aborts([&] { (void)g::k_shortest_walks(2, edges, 0, 1, 0); }));
+		REQUIRE(atl_test::aborts([&] { (void)g::k_shortest_walks(2, edges, 0, 1, 0, g::lengths_only); }));
+	}
+	std::vector<g::arc<float>> const fractional{{0, 1, 1.5f}};
+	REQUIRE(atl_test::aborts([&] { (void)g::k_shortest_walks<int>(2, fractional, 0, 1, 0); }));
+}
+
+TEST_CASE("k shortest walks documents widened floating cycle absorption", "[graph][k_shortest_walks]") {
+	if constexpr (std::numeric_limits<float>::is_iec559 && std::numeric_limits<float>::digits == 24
+				  && std::numeric_limits<double>::is_iec559 && std::numeric_limits<double>::digits == 53) {
+		V constexpr cycle = 32768;
+		float constexpr base = 0x1p53f;
+		std::vector<g::arc<float>> edges{{0, cycle, base}};
+		for (V v = 0; v < cycle; ++v) edges.push_back({v, V((v + 1) % cycle), 1.0f});
+		auto const lengths = g::k_shortest_walks(cycle + 1, edges, 0, cycle, 32769, g::lengths_only);
+		REQUIRE(lengths.size() == 32769);
+		// Document the current rounding limitation, not exact enumeration: the
+		// true last length is base + 2^30, but the positive cycle has zero key cost.
+		REQUIRE(std::ranges::all_of(lengths, [](float length) { return length == base; }));
+		REQUIRE(base + 0x1p30f > lengths.back());
 	}
 }

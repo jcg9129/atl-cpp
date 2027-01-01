@@ -8,16 +8,21 @@ namespace atl::graph {
 	 * @pre source,target < n < UINT32_MAX; fewer than UINT32_MAX edges; endpoints in [0,n).
 	 * Weights are nonnegative finite arithmetic values. All evaluated sums must fit the internal
 	 * key type, including queue candidates and non-improving relaxations; results must fit the length type.
-	 * Floating keys widen float to double, double to long double when more precise. Remaining
-	 * rounding can misorder or misreport near-equal walks; see docs/k-shortest-paths.md.
 	 * Heap pools have fewer than
 	 * UINT32_MAX nodes. Output must not alias input.
 	 * @post out holds nondecreasing lengths and walking-order input edge IDs; ties unspecified.
 	 * The empty source==target walk has length zero; walks may leave and revisit target.
 	 * Clears/refills output retaining capacity; contents unspecified on exception, but reusable.
+	 * @note Floating distances and keys use the widened type: float to double, double to long double
+	 * when more precise. If a weight is below the widened rounding unit of a distance it is added to,
+	 * a positive cycle can have zero computed cost. Arbitrarily many walks can then be reported at a
+	 * too-small length while genuinely shorter alternatives are suppressed. Use integral weights
+	 * (or scale to integers) when exact enumeration matters; see docs/k-shortest-paths.md.
 	 * @note Runtime-only: C++23 std::priority_queue is not constexpr. Allocation failures propagate.
 	 * @complexity Expected amortized O(n + m log(m+2) + k log(k+2) + L) time,
 	 * expected O(n + m log(m+2) + k + L) storage, where L is the total returned edge count.
+	 * Range operations (begin/end/increment/dereference) count as O(1).
+	 * Storage excludes capacity already held by a caller-output argument.
 	 */
 	template<typename Sum = void, typename R>
 		requires detail::walk_input<R, Sum>

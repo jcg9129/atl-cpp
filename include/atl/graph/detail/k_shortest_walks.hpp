@@ -123,6 +123,19 @@ namespace atl::graph {
 				ids.clear();
 			}
 			auto const m = detail::checked_edge_count(input, none - 1);
+			auto const validate = [&](auto const &e) {
+				auto const w = graph::weight(e);
+				atl_assert(graph::source(e) < n && graph::target(e) < n);
+				if constexpr (std::numeric_limits<decltype(w)>::is_signed) atl_assert(w >= 0);
+				// Subtraction rejects both infinities and NaNs without non-constexpr cmath.
+				atl_assert(w - w == 0);
+				[[maybe_unused]] Length const weight = detail::walk_cast<Length>(w);
+				if constexpr (std::numeric_limits<Length>::is_signed) atl_assert(weight >= 0);
+			};
+			if (k == 0) {
+				for (auto it = std::ranges::begin(input); it != std::ranges::end(input); ++it) validate(*it);
+				return;
+			}
 			// Only reconstruction needs random access to the original edge endpoints.
 			std::vector<std::pair<vertex_id, vertex_id>> edges;
 			if constexpr (RecordsWalks) edges.reserve(m);
@@ -141,17 +154,10 @@ namespace atl::graph {
 						std::vector<uint32> incoming_offset(std::size_t(n) + 1);
 						for (auto it = std::ranges::begin(input); it != std::ranges::end(input); ++it) {
 							auto const &e = *it;
-							auto const w = graph::weight(e);
-							atl_assert(graph::source(e) < n && graph::target(e) < n);
-							if constexpr (std::numeric_limits<decltype(w)>::is_signed) atl_assert(w >= 0);
-							// Subtraction rejects both infinities and NaNs without non-constexpr cmath.
-							atl_assert(w - w == 0);
-							[[maybe_unused]] Length const weight = detail::walk_cast<Length>(w);
-							if constexpr (std::numeric_limits<Length>::is_signed) atl_assert(weight >= 0);
+							validate(e);
 							if constexpr (RecordsWalks) edges.emplace_back(graph::source(e), graph::target(e));
 							++incoming_offset[graph::target(e) + 1];
 						}
-						if (k == 0) return;
 						for (vertex_id v = 0; v < n; ++v) incoming_offset[v + 1] += incoming_offset[v];
 
 						struct incoming_edge {
@@ -276,8 +282,12 @@ namespace atl::graph {
 				queue.push(candidate);
 			};
 			auto const report = [&](Key length) {
-				atl_assert(length <= Key((std::numeric_limits<Length>::max)()));
-				lengths.push_back(Length(length));
+				if constexpr (!std::floating_point<Length>) atl_assert(length <= Key((std::numeric_limits<Length>::max)()));
+				Length const result = static_cast<Length>(length);
+				// A widened key just above max() may still round to a finite Length.
+				// Subtraction checks finiteness in constant evaluation too.
+				if constexpr (std::floating_point<Length>) atl_assert(result - result == 0);
+				lengths.push_back(result);
 			};
 			report(base);
 			emit(0);

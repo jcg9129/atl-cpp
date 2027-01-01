@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <forward_list>
 #include <functional>
 #include <queue>
 #include <random>
@@ -254,4 +255,18 @@ TEST_CASE("k shortest walks exhaustive edge-sequence multiplicity", "[graph][fuz
 			compare_identity(edges, 2, 2);
 		}
 	}
+}
+
+TEST_CASE("k shortest walks zero results allocate no staging arrays", "[graph][k_shortest_walks][allocations]") {
+	std::forward_list<g::arc<int>> const edges{{0, 1, 1}, {1, 0, 0}};
+	g::k_shortest_walks_result<int> out{{7}, {0, 1}, {0}};
+	std::vector<int> lengths{7};
+	// Existing output capacity is sufficient; even one staging allocation fails.
+	REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { g::k_shortest_walks(100000, edges, 0, 1, 0, out); }));
+	REQUIRE(out.lengths.empty());
+	REQUIRE(out.offsets == std::vector<std::size_t>{0});
+	REQUIRE(out.edge_ids.empty());
+	REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { g::k_shortest_walks(100000, edges, 0, 1, 0, lengths); }));
+	REQUIRE(lengths.empty());
+	REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { (void)g::k_shortest_walks(100000, edges, 0, 1, 0, g::lengths_only); }));
 }
