@@ -8,6 +8,7 @@
 #include <atl/experimental/graph/lca_variants.hpp>
 #include <atl/experimental/graph/long_path_decomposition_variants.hpp>
 #include <atl/experimental/graph/max_flow_variants.hpp>
+#include <atl/experimental/graph/minimum_arborescence_variants.hpp>
 #include <atl/experimental/graph/offline_bipartiteness.hpp>
 #include <atl/experimental/graph/offline_dynamic_connectivity.hpp>
 #include <atl/experimental/graph/virtual_tree_variants.hpp>
@@ -25,6 +26,7 @@
 #include <atl/graph/long_path_decomposition.hpp>
 #include <atl/graph/max_flow.hpp>
 #include <atl/graph/min_cost_flow.hpp>
+#include <atl/graph/minimum_arborescence.hpp>
 #include <atl/graph/partition.hpp>
 #include <atl/graph/scc.hpp>
 #include <atl/graph/spanning_tree_count.hpp>
@@ -1216,4 +1218,29 @@ namespace depth_dp_checks {
 
 TEST_CASE("library depth DP supports constant evaluation", "[graph][constexpr][long_path_decomposition_depth_dp]") {
 	REQUIRE(depth_dp_checks::histogram());
+}
+
+namespace arborescence_constexpr_checks {
+	constexpr bool check() {
+		using namespace atl::graph;
+		std::array const edges{arc<int>{2, 1, 0}, arc<int>{1, 2, 0}, arc<int>{3, 1, 1}, arc<int>{2, 3, 0}, arc<int>{0, 2, 8}};
+		auto const result = minimum_arborescence<int>(4, edges, 0);
+		if (!result.is_feasible || result.total != 8 || result.parent_edge != std::vector<vertex_id>{none, 0, 4, 3}) return false;
+		std::vector<vertex_id> out;
+		auto const info = minimum_arborescence(4, edges, 0, out);
+		if (!info.is_feasible || out != result.parent_edge) return false;
+		auto const leftist = atl::experimental::minimum_arborescence_by_leftist_heap<int>(4, edges, 0);
+		auto const edmonds = atl::experimental::minimum_arborescence_by_chu_liu_edmonds<int>(4, edges, 0);
+		if (!leftist.is_feasible || leftist.total != 8 || !edmonds.is_feasible || edmonds.total != 8) return false;
+		std::array<arc<int>, 0> const empty{};
+		auto const absent = minimum_arborescence<int>(2, empty, 0, out);
+		return !absent.is_feasible && absent.total == 0 && out.empty()
+			&& minimum_arborescence(1, empty, 0).parent_edge == std::vector<vertex_id>{none};
+	}
+
+	static_assert(check());
+}
+
+TEST_CASE("minimum arborescence supports constant evaluation", "[graph][constexpr][minimum_arborescence]") {
+	REQUIRE(arborescence_constexpr_checks::check());
 }
