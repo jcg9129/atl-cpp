@@ -82,9 +82,11 @@ costs. Reservation pays relocation up front and retains its capacity.
   only pure type-computation aliases are exempt. Callbacks get
   invocable-based named concepts; prefer requires-clauses over in-body
   static_assert for signature checks.
-- Undirected graph interfaces are edge-identity-free via the
+- Vertex-oriented undirected graph interfaces are edge-identity-free via the
   skip-one-parent-arc boolean; symmetric-digraph preconditions documented,
-  not asserted.
+  not asserted. Euler trails instead require shared explicit IDs on paired
+  adjacency arcs: consuming each physical edge once must distinguish parallel
+  edges and self-loops. Their dense IDs and paired endpoints are asserted.
 - Persistent containers (a shared node pool behind every version) give each
   version-returning member a pair: `... const &` copies the pool handle into
   the result, `... &&` moves it, so the linear idiom `v = std::move(v).push_front(x)`

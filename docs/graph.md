@@ -814,6 +814,7 @@ iterators; generated rows are owned and resumed by index.
 
 ## Graph pages
 
+- [Euler trails](euler-trail.md): directed and undirected edge walks with explicit IDs.
 - [Minimum spanning forests](minimum-spanning-forests.md): explicit edge IDs, dense parents, batched cut oracles and reconstruction bottlenecks.
 - [Minimum arborescences](minimum-arborescence.md): fixed-root directed spanning trees, original incoming edge IDs and opt-in totals.
 - [Shortest paths](shortest-paths.md): lazy Dijkstra, early stop and exact settled paths.
