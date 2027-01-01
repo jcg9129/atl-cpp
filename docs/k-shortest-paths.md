@@ -138,7 +138,7 @@ an edge-indexed endpoint array for reconstruction. Integral 64-bit input keeps
 
 The library uses the randomized `persistent_heap_forest` with in-arena
 heapify and child-node traversal. On the dedicated-server record below it is
-11-22% faster than the fastest contender on every shape except k = 10 on the
+5-22% faster than the fastest contender on every shape except k = 10 on the
 large random graph, where it is 3-4% slower, and it ties the lowest peak
 memory; rank-leftist and weight-biased heaps are 9-43% slower and use about 28% more memory on the large random graph. Pop
 searches allocate O(log m) nodes per state; child traversal allocates no heap
