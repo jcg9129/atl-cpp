@@ -4,7 +4,7 @@
  * row allocation and construction differ. Measures whole-call latency and peak
  * heap for random cycle unions, million-edge depth, loops, hub cycles, nested
  * cycles and parallel edges. Inputs and all result validation precede timing.
- * A reproducible multi-run verdict is pending; docs/euler-trail.md records this.
+ * Dedicated-server results are in docs/euler-trail.md.
  */
 #include <atl/experimental/graph/euler_trail_variants.hpp>
 #include <atl/graph/euler_trail.hpp>

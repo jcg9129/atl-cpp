@@ -112,8 +112,7 @@ rather than precondition violations.
 
 ## Measured performance
 
-A reproducible multi-run performance table is pending. Run
-[benchmarks/graph/euler_trail.cpp](../benchmarks/graph/euler_trail.cpp) for
+[benchmarks/graph/euler_trail.cpp](../benchmarks/graph/euler_trail.cpp) measures
 whole-call latency and peak live heap via `atl_bench::measure`. It validates every
 result before timing, including edge identity, consecutive endpoints and end
 vertex. Fixed-seed cycle unions reach n=1e6 and m about 2e6. Other rows cover a
@@ -121,13 +120,46 @@ million-edge cycle, two million self-loops, hub cycles, deeply nested two-edge
 cycles, four million parallel edges, and an open chain. Both graph kinds race
 CSR `(library)` against `by vector rows`.
 
+Intel Xeon Platinum 8168 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-01. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Minimum of the
+per-run means from 3 runs of 25 samples; peak heap during the call.
+
+| shape | library (CSR), ms plain / native | by vector rows, ms plain / native | peak MB, library / vector rows |
+|---|---:|---:|---:|
+| directed random cycles n=100000 m=400000 | 19.6 / 19.3 | 62.4 / 68.1 | 9 / 12 |
+| undirected random cycles n=100000 m=400000 | 35.9 / 36.8 | 113 / 108 | 12 / 17 |
+| directed random cycles n=1000000 m=2000002 | 389 / 404 | 1180 / 1195 | 48 / 81 |
+| undirected random cycles n=1000000 m=2000002 | 685 / 723 | 1536 / 1614 | 66 / 98 |
+| directed deep cycle m=1000000 | 15.8 / 16.7 | 75.6 / 76.7 | 28 / 64 |
+| undirected deep cycle m=1000000 | 20.2 / 21.1 | 99.3 / 100 | 37 / 65 |
+| directed self-loops m=2000000 | 29.0 / 29.7 | 26.3 / 26.3 | 40 / 41 |
+| undirected self-loops m=2000000 | 40.0 / 40.7 | 50.7 / 52.5 | 58 / 60 |
+| directed hub cycles m=2000000 | 32.1 / 33.1 | 90.6 / 91.0 | 48 / 84 |
+| undirected hub cycles m=2000000 | 40.8 / 41.2 | 119 / 119 | 66 / 95 |
+| directed nested cycles m=1999998 | 26.2 / 26.7 | 108 / 108 | 48 / 76 |
+| undirected nested cycles m=1999998 | 38.3 / 38.1 | 141 / 139 | 66 / 94 |
+| directed parallel edges m=4000000 | 58.9 / 87.7 | 55.0 / 54.2 | 80 / 82 |
+| undirected parallel edges m=4000000 | 102 / 101 | 88.4 / 107 | 116 / 119 |
+| directed open chain m=999999 | 15.8 / 16.2 | 75.5 / 75.8 | 28 / 64 |
+| undirected open chain m=999999 | 20.0 / 21.1 | 99.7 / 99.8 | 37 / 65 |
+
+CSR is 2.2-4.9x faster than per-vertex vectors on random, deep, hub, nested and
+open-chain inputs and uses 29-56% less memory, so it is the library layout. It
+loses 1.07-1.6x on inputs whose edges all sit on one or two vertices (directed
+self-loops, parallel edges): building CSR rows counts and scatters through the
+same row counter for every edge, a serial load-add-store chain, while appending
+to one vector keeps its size in a register. On the Xeon, directed parallel edges
+are also slower with `-march=native` than with plain flags; that regression is
+not diagnosed. Shortcuts for the single-pair case were measured and rejected:
+they win only those shapes and leave three or more hub vertices unchanged.
+
 The contender in
 [experimental/atl/experimental/graph/euler_trail_variants.hpp](../experimental/atl/experimental/graph/euler_trail_variants.hpp)
 provides `euler_trail_by_vector_rows` and `euler_trail_undirected_by_vector_rows`, with the
 same eight overload shapes and result structs. It uses separate growing vectors
 per vertex with the same walk engine, taking O(n + m) amortized time and storage.
-This isolates the layout and allocation tradeoff; no winner is claimed before a
-repeated benchmark. Fuzz tests certify both against independent closure and
+This isolates the layout and allocation tradeoff measured above. Fuzz tests certify both against independent closure and
 degree conditions, plus exhaustive edge-subset search for tiny inputs.
 
 ## Pitfalls and notes
