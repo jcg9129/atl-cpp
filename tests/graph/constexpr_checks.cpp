@@ -7,7 +7,6 @@
 #include <atl/experimental/graph/k_shortest_walks.hpp>
 #include <atl/experimental/graph/lca_variants.hpp>
 #include <atl/experimental/graph/long_path_decomposition_variants.hpp>
-#include <atl/experimental/graph/long_path_depth_dp.hpp>
 #include <atl/experimental/graph/max_flow_variants.hpp>
 #include <atl/experimental/graph/offline_bipartiteness.hpp>
 #include <atl/experimental/graph/offline_dynamic_connectivity.hpp>
@@ -1197,7 +1196,7 @@ namespace depth_dp_checks {
 		std::array<int, 7> level_one{}, level_two{};
 		int inits = 0, merges = 0, finishes = 0;
 		bool has_inherited_values = true;
-		atl::experimental::depth_dp(tree, std::span<int>(buffer), [&](vertex_id v, vertex_id child, std::span<int> a) {
+		tree.depth_dp(std::span<int>(buffer), [&](vertex_id v, vertex_id child, std::span<int> a) {
 				++inits;
 				has_inherited_values = has_inherited_values && child == tree.long_child(v);
 				if (child != atl::graph::none) has_inherited_values = has_inherited_values && a[1] == 1;
@@ -1215,6 +1214,6 @@ namespace depth_dp_checks {
 	static_assert(histogram());
 }
 
-TEST_CASE("experimental depth DP supports constant evaluation", "[graph][constexpr][long_path_depth_dp]") {
+TEST_CASE("library depth DP supports constant evaluation", "[graph][constexpr][long_path_decomposition_depth_dp]") {
 	REQUIRE(depth_dp_checks::histogram());
 }

@@ -35,6 +35,7 @@ with size zero. Self-move is a no-op, as for `lca`.
 | `constexpr uint32 exit_slot(vertex_id v) const` | exclusive subtree end in `order()` |
 | `constexpr vertex_id ancestor(vertex_id v, uint32 k) const` | k-th ancestor, starting at v; `none` past its root |
 | `constexpr std::vector<uint32> postorder() const` | owning long-child-first postorder, computed on demand |
+| `template<typename T, typename Init, typename Merge, typename Finish> constexpr void depth_dp(std::span<T> buffer, Init &&init, Merge &&merge, Finish &&finish) const` | run an allocation-free depth-indexed tree DP over a `size()`-entry buffer |
 | `constexpr void postorder(std::vector<uint32> &out) const` | replace output, reusing its capacity |
 
 Every long child immediately follows its parent. A subtree occupies
@@ -44,96 +45,68 @@ Allocate an n-entry buffer: v's depth array occupies
 so the parent inherits it without a copy. Short-child arrays are disjoint from
 this slice and can be merged before their contents are discarded.
 
-The following hand-written DP finds, for every vertex, the depth below it with
-the most vertices in its subtree, choosing the smallest depth on ties. A saved
-answer survives later parent merges; the child's histogram does not. Each
-short-child merge costs its height. Those children are chain tops, whose heights
-sum to at most n, so total merging time and buffer space are O(n).
-The hand-written loop remains the reference; a candidate generic driver lives
-separately in the experimental tree.
+## Depth DP
+
+`depth_dp` is the recommended way to run a depth-indexed DP over the shared
+buffer. The hand-written `slot()` loop below shows what the member expands to;
+use it when custom traversal behavior is needed.
 
 \include long-path-decomposition/depth-mode.cpp
 
-## Depth-DP driver (experimental)
-
-The candidate in
-[`long_path_depth_dp.hpp`](../experimental/atl/experimental/graph/long_path_depth_dp.hpp)
-is available with the experimental include directory:
-
-```cpp
-#include <atl/experimental/graph/long_path_depth_dp.hpp>
-
-// Synopsis; the header constrains Init, Merge and Finish as described below.
-template<typename T, typename Init, typename Merge, typename Finish>
-constexpr void atl::experimental::depth_dp(
-    atl::graph::long_path_decomposition const &lpd, std::span<T> buffer,
-    Init &&init, Merge &&merge, Finish &&finish);
-```
-
-The constraints `depth_dp_init_callback`, `depth_dp_vertex_callback` and
-`depth_dp_merge_callback` require lvalue invocation with these arguments
-(ids and the parent span as const lvalues, the child span as a temporary):
+The callbacks are constrained by `atl::graph::detail::depth_dp_init_callback`,
+`depth_dp_vertex_callback` and `depth_dp_merge_callback`. They are borrowed
+without copies and invoked as lvalues with these arguments:
 
 - `init(v, long_child, std::span<T> a)`: once per vertex, with `height(v)` entries
   indexed by depth below v. `long_child` is its id, or `atl::graph::none` at a
-  leaf. `a[1..]` is the finished long-child array; write `a[0]`. The supplied id
-  avoids reloading it through the index after writing the buffer.
+  leaf. `a[1..]` is the finished long-child array; write `a[0]`.
 - `merge(v, child, std::span<T> a, std::span<T const> c)`: once per short
   child, in unspecified order. The disjoint, finished child slice has
-  `height(child)` entries; typically merge `c[d]` into `a[d + 1]`. The child id
-  gives access to user-owned per-vertex state.
+  `height(child)` entries; typically merge `c[d]` into `a[d + 1]`.
 - `finish(v, std::span<T> a)`: once after all merges. Record answers here;
-  ancestors can overwrite this array later. Running best depths and lazy tags
-  remain in user code, which must maintain their meaning on inheritance. A
-  running best can be a scalar shared by reference between callbacks: set it in
-  `init`, update it in `merge`, and save it to `best[v]` only in `finish`.
+  ancestors can overwrite this array later. Per-vertex state belongs to the caller.
 
-`buffer.size() == lpd.size()` is asserted under `ATL_ASSERT`. Supply live states;
-initial contents need not be identities. Callbacks are borrowed without copies,
-invoked as lvalues, and must preserve the index and buffer storage. Spans carry
-lengths directly; this candidate has no separate raw-pointer API.
+`buffer.size() == tree.size()` is asserted under `ATL_ASSERT`. Supply live states;
+initial contents need not be identities. The driver walks long-first preorder
+backwards, uses each position as `slot(v)`, caches the subtree end, and has a
+fast path for vertices without short children. It allocates nothing, uses O(1)
+auxiliary space, and makes no recursive calls. Linear short-child merges take
+O(n) total element work.
 
-The driver walks `order()` backwards, finishing every child before its parent.
-Each vertex's slice is the suffix of its long chain starting at that vertex,
-disjoint from short subtrees, so short subtrees may finish first. The traversal
-position is already `slot(v)`; it constructs slices directly and saves the
-subtree end before callbacks. If there are no short children, it invokes `init`
-and `finish` together on a separate fast path; their call counts and arguments
-are unchanged. It enumerates short children by skipping the long subtree and
-jumping across subtree intervals. Driver overhead is O(n) callbacks and O(1)
-auxiliary space, with no allocation, recursion, or materialized postorder.
-Linear merges cost O(n) total: short children are distinct chain tops whose
-heights sum to at most n. User buffer/state/answers are additional storage.
+The benchmark compares the hand-written loop, this member and small-to-large
+reversed vectors for dominant depth, offline depth queries and weighted depth
+sums. It uses eight shapes, 500000 vertices and 500000 queries. Layout, child
+lists, query bucketing and buffers are excluded from timing. The small-to-large
+baseline includes scratch allocation and destruction. Every answer is compared
+before timing. Both loop implementations use reverse preorder, cached subtree
+ends, a fast path without short children and local running bests.
 
-This remains experimental pending a dedicated-server rerun; promotion requires
-matching hand-written speed. The `long path depth dp` case in [the
-benchmark](../benchmarks/graph/long_path_decomposition.cpp) races `<shape> |
-dominant depth (by hand)`, `(by driver)`, `(by small to large)` and
-corresponding `offline depth queries` and `weighted depth sums` rows: eight
-shapes, 500000 vertices, 500000 random queries (including misses), signed int64
-weights, K = 3. Every answer is compared before timing. Layout/child lists/query
-bucketing and hand/driver buffers are excluded. Hand and driver use the same
-reverse traversal, direct buffer pointers, cached subtree ends, a separate fast
-path for vertices without short children, and local running best. The hand loops
-save child heights before merging; callback spans carry those same lengths. Both
-offline-query loops accumulate the computed count directly, avoiding a reload
-through the answer array. The small-to-large baseline moves reversed growable
-vectors; its O(n) amortized element work includes scratch allocation/destruction
-in timing. The hand-written example above uses the same traversal and local best
-as its benchmark row.
+Intel Xeon Platinum 8168 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-01. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Each cell is
+milliseconds, plain / native, the minimum of per-run means from 3 runs of 25
+samples. Shape order: random recursive, path, star, caterpillar, binary tree,
+broom, distinct chain lengths, deep spine short branches.
 
-The driver passes the long child to `init` (it has already loaded it), caches
-the subtree end of the short-child loop, uses the reverse-preorder position as
-`slot(v)`, and takes a separate branch for vertices without short children, so
-the common init-then-finish case carries no merge-loop join. It is declared
-`ATL_ALWAYS_INLINE` so that the compiler can keep caller state captured by
-reference, such as a running checksum, in registers across the three callbacks;
-inlining makes that possible but does not guarantee it. For the same reason, keep
-running scalars in locals captured by the lambdas. Hold depth indices such as a
-running best depth in `std::size_t` rather than narrowing on every update; give
-sums and checksums a wide enough type of their own (the benchmark uses `int64`).
-Dedicated-server results for this version are pending; see
-[benchmarks/graph/long_path_decomposition.cpp](../benchmarks/graph/long_path_decomposition.cpp).
+| Problem | Contender | random recursive | path | star | caterpillar | binary tree | broom | distinct chain lengths | deep spine short branches |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| dominant depth | hand | 12.1/13.1 | 0.82/0.82 | 2.5/2.5 | 2.1/2.1 | 1.6/1.6 | 1.8/1.8 | 1.9/2.0 | 2.0/2.1 |
+| dominant depth | library | 11.3/11.4 | 0.81/0.80 | 2.5/2.4 | 1.7/1.7 | 1.4/1.4 | 1.8/1.8 | 1.3/1.3 | 1.4/1.4 |
+| dominant depth | small to large | 80.4/80.1 | 8.7/9.0 | 21.8/21.8 | 14.4/15.0 | 15.0/15.2 | 15.0/15.6 | 9.6/10.4 | 17.2/16.7 |
+| offline depth queries | hand | 34.0/33.0 | 8.5/9.5 | 12.0/11.7 | 11.4/12.2 | 16.5/15.7 | 10.6/10.8 | 8.0/8.6 | 12.2/12.5 |
+| offline depth queries | library | 33.8/33.4 | 8.7/9.3 | 12.0/11.9 | 11.9/12.1 | 15.9/16.2 | 10.8/11.0 | 7.8/8.7 | 12.0/12.4 |
+| offline depth queries | small to large | 107/112 | 29.0/28.7 | 57.0/56.3 | 49.2/52.1 | 60.1/63.3 | 42.8/45.4 | 23.7/26.3 | 64.5/65.1 |
+| weighted depth sums | hand | 16.1/16.4 | 0.99/1.0 | 2.6/2.6 | 1.5/1.5 | 1.7/1.6 | 1.9/1.9 | 1.3/1.5 | 1.4/1.4 |
+| weighted depth sums | library | 16.6/16.4 | 1.0/1.0 | 2.7/2.6 | 1.5/1.5 | 1.7/1.6 | 1.9/2.1 | 1.3/1.4 | 1.4/1.5 |
+| weighted depth sums | small to large | 84.2/89.4 | 8.3/8.4 | 21.1/21.6 | 14.8/15.1 | 15.1/15.2 | 14.5/14.9 | 9.0/9.4 | 17.0/17.1 |
+
+The library driver is within run-to-run spread of the hand-written loop on every
+shape (worst 1.04x plain, 1.1x native at one 0.1 ms rounding step) and 3-9x
+faster than small-to-large; it measured faster than the hand loop on deep trees
+for dominant depth. The driver passes the long child to `init`, caches the
+subtree end, and keeps caller-owned scalar state visible to the optimiser with
+`ATL_ALWAYS_INLINE`. Keep running scalars in locals captured by the lambdas and
+use `std::size_t` for depth indices.
 
 ## Complexity
 
@@ -250,7 +223,7 @@ A DP may overwrite a long child's slice when processing its parent. Save final
 per-vertex answers separately. Long-first postorder ensures the long child's
 subtree is completely processed before short subtrees; it is not simply the
 reverse of preorder. Depth-array DP only needs children before parents, so the
-experimental driver can use reverse preorder instead. The linear engine relies
+`depth_dp` uses reverse preorder instead. The linear engine relies
 on the fixed 32-bit vertex domain; it does not claim arbitrary-width bit
 selection in constant time.
 

@@ -1,4 +1,3 @@
-#include <atl/experimental/graph/long_path_depth_dp.hpp>
 #include <atl/graph/long_path_decomposition.hpp>
 #include <atl/types/alias.hpp>
 #include <algorithm>
@@ -15,7 +14,6 @@
 
 namespace {
 	namespace g = atl::graph;
-	namespace ex = atl::experimental;
 	namespace f = atl_test::fuzz;
 	namespace gf = atl_test::graph_fuzz;
 	using atl::int64;
@@ -55,7 +53,7 @@ namespace {
 		std::vector<int> stage(tree.size());
 		std::size_t merged_entries = 0, expected_merges = 0;
 		std::size_t mode = 0;
-		ex::depth_dp(tree, std::span(buffer), [&](V v, V child, std::span<Count> a) {
+		tree.depth_dp(std::span(buffer), [&](V v, V child, std::span<Count> a) {
 				REQUIRE(++init_count[v] == 1);
 				REQUIRE(stage[v] == 0);
 				stage[v] = 1;
@@ -112,13 +110,13 @@ namespace {
 
 	void check_sums(g::long_path_decomposition const &tree, std::vector<int64> const &values, std::vector<std::vector<depth_totals>> const &expected) {
 		std::vector<int64> buffer(tree.size(), -999), answers(tree.size());
-		ex::depth_dp(tree, std::span(buffer), [&](V v, V, std::span<int64> a) { a[0] = values[v]; }, [](V, V, std::span<int64> a, std::span<int64 const> c) {
+		tree.depth_dp(std::span(buffer), [&](V v, V, std::span<int64> a) { a[0] = values[v]; }, [](V, V, std::span<int64> a, std::span<int64 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](V v, std::span<int64> a) { answers[v] = a.size() > 3 ? a[3] : 0; });
 		for (V v = 0; v < tree.size(); ++v) REQUIRE(answers[v] == (expected[v].size() > 3 ? expected[v][3].sum : 0));
 
 		// A non-scalar user state with both fields merged independently.
 		std::vector<depth_totals> states(tree.size());
-		ex::depth_dp(tree, std::span(states), [&](V v, V, std::span<depth_totals> a) { a[0] = {1, values[v]}; }, [](V, V, std::span<depth_totals> a, std::span<depth_totals const> c) {
+		tree.depth_dp(std::span(states), [&](V v, V, std::span<depth_totals> a) { a[0] = {1, values[v]}; }, [](V, V, std::span<depth_totals> a, std::span<depth_totals const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) {
 					a[d + 1].count += c[d].count;
 					a[d + 1].sum += c[d].sum;
@@ -140,14 +138,14 @@ namespace {
 	}
 }
 
-TEST_CASE("depth DP: singleton, path, star and forest", "[graph][long_path_depth_dp]") {
+TEST_CASE("depth DP: singleton, path, star and forest", "[graph][long_path_decomposition_depth_dp]") {
 	exercise(gf::Rows(1), 0, {7});
 	exercise({{1}, {0, 2}, {1, 3}, {2, 4}, {3}}, 0, {0, -1, 9, -7, 3});
 	exercise({{1, 2, 3, 4}, {0}, {0}, {0}, {0}}, 0, {-9, 1, -2, 3, 0});
 	exercise({{1, 2}, {0, 3}, {0}, {1}, {5}, {4}, {}}, 3, {0, 1, -2, 3, -4, 5, 6});
 }
 
-TEST_CASE("depth DP fuzz: histograms, dominant depth and signed weighted levels", "[graph][fuzz][long_path_depth_dp]") {
+TEST_CASE("depth DP fuzz: histograms, dominant depth and signed weighted levels", "[graph][fuzz][long_path_decomposition_depth_dp]") {
 	f::sequence([](auto &random, auto step) {
 		auto rows = gf::shaped_tree(random, step, 35);
 		if (step % 4 == 0) rows = gf::tree_forest(std::move(rows), random);
@@ -158,7 +156,7 @@ TEST_CASE("depth DP fuzz: histograms, dominant depth and signed weighted levels"
 				400);
 }
 
-TEST_CASE("depth DP: deep path and wide star allocate nothing", "[graph][long_path_depth_dp][allocation]") {
+TEST_CASE("depth DP: deep path and wide star allocate nothing", "[graph][long_path_decomposition_depth_dp][allocation]") {
 	constexpr V n = 65537;
 	for (bool is_path : {true, false}) {
 		std::vector<V> parents(n, g::none);
@@ -177,7 +175,7 @@ TEST_CASE("depth DP: deep path and wide star allocate nothing", "[graph][long_pa
 			third_level[v] = a.size() > 3 ? a[3] : 0;
 			if (v == 0) root_children = a.size() > 1 ? a[1] : 0;
 		};
-		REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { ex::depth_dp(tree, std::span(buffer), init, merge, finish); }));
+		REQUIRE_FALSE(audit_allocations::fails_after(0, [&] { tree.depth_dp(std::span(buffer), init, merge, finish); }));
 		REQUIRE(inits == n);
 		REQUIRE(finishes == n);
 		REQUIRE(merges == (is_path ? 0 : n - 2));
@@ -199,15 +197,15 @@ namespace depth_dp_callback_checks {
 	inline constexpr auto merge_by_const_ref = [](V const &, V const &, span const &, const_span &&) {};
 	inline constexpr auto merge_by_rvalue_id = [](V &&, V, span, const_span) {};
 	inline constexpr auto merge_by_lvalue_child_span = [](V, V, span, const_span &) {};
-	static_assert(ex::detail::depth_dp_init_callback<decltype(init_by_const_ref), int>);
-	static_assert(!ex::detail::depth_dp_init_callback<decltype(init_by_rvalue_child), int>);
-	static_assert(!ex::detail::depth_dp_init_callback<decltype(init_by_mutable_ref), int>);
-	static_assert(ex::detail::depth_dp_vertex_callback<decltype(by_const_ref), int>);
-	static_assert(!ex::detail::depth_dp_vertex_callback<decltype(by_rvalue), int>);
-	static_assert(!ex::detail::depth_dp_vertex_callback<decltype(by_rvalue_span), int>);
-	static_assert(ex::detail::depth_dp_merge_callback<decltype(merge_by_const_ref), int>);
-	static_assert(!ex::detail::depth_dp_merge_callback<decltype(merge_by_rvalue_id), int>);
-	static_assert(!ex::detail::depth_dp_merge_callback<decltype(merge_by_lvalue_child_span), int>);
+	static_assert(g::detail::depth_dp_init_callback<decltype(init_by_const_ref), int>);
+	static_assert(!g::detail::depth_dp_init_callback<decltype(init_by_rvalue_child), int>);
+	static_assert(!g::detail::depth_dp_init_callback<decltype(init_by_mutable_ref), int>);
+	static_assert(g::detail::depth_dp_vertex_callback<decltype(by_const_ref), int>);
+	static_assert(!g::detail::depth_dp_vertex_callback<decltype(by_rvalue), int>);
+	static_assert(!g::detail::depth_dp_vertex_callback<decltype(by_rvalue_span), int>);
+	static_assert(g::detail::depth_dp_merge_callback<decltype(merge_by_const_ref), int>);
+	static_assert(!g::detail::depth_dp_merge_callback<decltype(merge_by_rvalue_id), int>);
+	static_assert(!g::detail::depth_dp_merge_callback<decltype(merge_by_lvalue_child_span), int>);
 
 	/** @brief Noncopyable callback with an lvalue-only call operator: the driver must borrow it. */
 	struct counter {
@@ -242,18 +240,18 @@ namespace depth_dp_callback_checks {
 	};
 }
 
-TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_depth_dp]") {
+TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_decomposition_depth_dp]") {
 	using namespace depth_dp_callback_checks;
 	g::long_path_decomposition const tree(std::vector<V>{g::none, 0, 0, 1});
 	std::vector<int> buffer(tree.size());
 	counter init, finish;
-	ex::depth_dp(tree, std::span(buffer), init, [](V, V, span a, const_span c) {
+	tree.depth_dp(std::span(buffer), init, [](V, V, span a, const_span c) {
 		for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, finish);
 	REQUIRE(init.calls == 4);
 	REQUIRE(finish.calls == 4);
-	ex::depth_dp(tree, std::span(buffer), init_by_const_ref, merge_by_const_ref, by_const_ref);
+	tree.depth_dp(std::span(buffer), init_by_const_ref, merge_by_const_ref, by_const_ref);
 	// Temporaries are borrowed and invoked as lvalues in every role.
-	ex::depth_dp(tree, std::span(buffer), lvalue_only{}, lvalue_only{}, lvalue_only{});
+	tree.depth_dp(std::span(buffer), lvalue_only{}, lvalue_only{}, lvalue_only{});
 	REQUIRE(buffer[tree.slot(0)] == 1);
 	// Exact argument categories the driver passes.
 	auto exact_init = [](auto &&v, auto &&child, auto &&a) {
@@ -273,17 +271,17 @@ TEST_CASE("depth DP: callbacks are borrowed lvalues", "[graph][long_path_depth_d
 		static_assert(std::same_as<decltype(v), V const &>);
 		static_assert(std::same_as<decltype(a), span const &>);
 	};
-	ex::depth_dp(tree, std::span(buffer), exact_init, exact_merge, exact_finish);
+	tree.depth_dp(std::span(buffer), exact_init, exact_merge, exact_finish);
 	REQUIRE(buffer[tree.slot(0)] == 1);
 }
 
-TEST_CASE("depth DP: moved-from index invokes no callbacks", "[graph][long_path_depth_dp]") {
+TEST_CASE("depth DP: moved-from index invokes no callbacks", "[graph][long_path_decomposition_depth_dp]") {
 	g::long_path_decomposition tree(std::array<V, 1>{g::none});
 	g::long_path_decomposition const moved(std::move(tree));
 	REQUIRE(moved.size() == 1);
 	REQUIRE(tree.size() == 0);
 	int calls = 0;
 	auto unexpected = [&](auto const &...) { ++calls; };
-	ex::depth_dp(tree, std::span<int>{}, unexpected, unexpected, unexpected);
+	tree.depth_dp(std::span<int>{}, unexpected, unexpected, unexpected);
 	REQUIRE(calls == 0);
 }

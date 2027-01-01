@@ -9,20 +9,19 @@
  * is checked against binary lifting before timing. Build probes include
  * temporary storage; inputs and already-built query indexes are excluded.
  * The depth-DP case races dominant depth, 500000 offline depth-count queries,
- * and signed int64 third-level sums: raw slot loops, the experimental span
+ * and signed int64 third-level sums: raw slot loops, the library span
  * driver, and small-to-large reversed vectors. Layout/children/query bucketing
  * and hand/driver buffers are built once, outside timing. The dynamic-vector
  * baseline includes scratch allocation/destruction. All outputs agree before
  * timing; timed kernels record every answer and return a checksum. Reverse
  * preorder avoids an on-demand postorder for all three contenders; hand and
  * driver use identical subtree jumps, cached bounds and local running bests. Depth-DP
- * dedicated-server results are pending; local sanity timings are not a verdict.
+ * results are documented in docs/long-path-decomposition.md.
  * Dedicated-server ancestor results are in docs/long-path-decomposition.md.
  * See docs/long-path-decomposition.md for memory bounds and engine details.
  */
 #include <atl/experimental/graph/lca_variants.hpp>
 #include <atl/experimental/graph/long_path_decomposition_variants.hpp>
-#include <atl/experimental/graph/long_path_depth_dp.hpp>
 #include <atl/graph/lca.hpp>
 #include <atl/graph/long_path_decomposition.hpp>
 #include <atl/types/alias.hpp>
@@ -176,7 +175,7 @@ namespace {
 		int64 checksum = 0;
 		std::size_t mode = 0;
 		auto *const modes = best.data();
-		ex::depth_dp(tree, std::span(buffer), [&](uint32, uint32 child, std::span<uint32> a) {
+		tree.depth_dp(std::span(buffer), [&](uint32, uint32 child, std::span<uint32> a) {
 				a[0] = 1;
 				mode = child != g::none && a[modes[child] + 1] > 1 ? modes[child] + 1 : 0; }, [&](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) {
@@ -252,7 +251,7 @@ namespace {
 	/** @brief Count merges and offline answers expressed as driver callbacks. */
 	int64 depth_queries_by_driver(g::long_path_decomposition const &tree, QueryRows const &queries, std::vector<uint32> &buffer, std::vector<uint32> &answers) {
 		int64 checksum = 0;
-		ex::depth_dp(tree, std::span(buffer), [](uint32, uint32, std::span<uint32> a) { a[0] = 1; }, [](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
+		tree.depth_dp(std::span(buffer), [](uint32, uint32, std::span<uint32> a) { a[0] = 1; }, [](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](uint32 v, std::span<uint32> a) {
 				for (auto const &[d, id] : queries[v]) {
 					auto const count = d < a.size() ? a[d] : 0;
@@ -293,7 +292,7 @@ namespace {
 	/** @brief The same signed int64 merge through span callbacks. */
 	int64 weighted_depth_sums_by_driver(g::long_path_decomposition const &tree, std::vector<int64> const &values, std::vector<int64> &buffer, std::vector<int64> &answers) {
 		int64 checksum = 0;
-		ex::depth_dp(tree, std::span(buffer), [&](uint32 v, uint32, std::span<int64> a) { a[0] = values[v]; }, [](uint32, uint32, std::span<int64> a, std::span<int64 const> c) {
+		tree.depth_dp(std::span(buffer), [&](uint32 v, uint32, std::span<int64> a) { a[0] = values[v]; }, [](uint32, uint32, std::span<int64> a, std::span<int64 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](uint32 v, std::span<int64> a) {
 				answers[v] = a.size() > 3 ? a[3] : 0;
 				checksum += answers[v]; });
@@ -389,18 +388,18 @@ namespace {
 		REQUIRE(sums == expected_sums);
 
 		atl_bench::measure(shape + " | dominant depth (by hand)", hand_mode);
-		atl_bench::measure(shape + " | dominant depth (by driver)", driver_mode);
+		atl_bench::measure(shape + " | dominant depth (library)", driver_mode);
 		atl_bench::measure(shape + " | dominant depth (by small to large)", small_mode);
 		atl_bench::measure(shape + " | offline depth queries (by hand)", hand_queries);
-		atl_bench::measure(shape + " | offline depth queries (by driver)", driver_queries);
+		atl_bench::measure(shape + " | offline depth queries (library)", driver_queries);
 		atl_bench::measure(shape + " | offline depth queries (by small to large)", small_queries);
 		atl_bench::measure(shape + " | weighted depth sums (by hand)", hand_sums);
-		atl_bench::measure(shape + " | weighted depth sums (by driver)", driver_sums);
+		atl_bench::measure(shape + " | weighted depth sums (library)", driver_sums);
 		atl_bench::measure(shape + " | weighted depth sums (by small to large)", small_sums);
 	}
 }
 
-TEST_CASE("long path depth dp", "[long_path_depth_dp]") {
+TEST_CASE("long path depth dp", "[long_path_decomposition_depth_dp]") {
 	constexpr uint32 n = 500000;
 	std::mt19937_64 random(42);
 	std::vector<uint32> parents(n, g::none);
