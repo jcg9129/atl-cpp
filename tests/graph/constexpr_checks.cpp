@@ -1197,9 +1197,10 @@ namespace depth_dp_checks {
 		std::array<int, 7> level_one{}, level_two{};
 		int inits = 0, merges = 0, finishes = 0;
 		bool has_inherited_values = true;
-		atl::experimental::depth_dp(tree, std::span<int>(buffer), [&](vertex_id v, std::span<int> a) {
+		atl::experimental::depth_dp(tree, std::span<int>(buffer), [&](vertex_id v, vertex_id child, std::span<int> a) {
 				++inits;
-				if (tree.long_child(v) != atl::graph::none) has_inherited_values = has_inherited_values && a[1] == 1;
+				has_inherited_values = has_inherited_values && child == tree.long_child(v);
+				if (child != atl::graph::none) has_inherited_values = has_inherited_values && a[1] == 1;
 				a[0] = 1; }, [&](vertex_id, vertex_id, std::span<int> a, std::span<int const> c) {
 				++merges;
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](vertex_id v, std::span<int> a) {

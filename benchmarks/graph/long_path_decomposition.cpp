@@ -15,7 +15,7 @@
  * baseline includes scratch allocation/destruction. All outputs agree before
  * timing; timed kernels record every answer and return a checksum. Reverse
  * preorder avoids an on-demand postorder for all three contenders; hand and
- * driver use identical subtree jumps to isolate callback/span overhead. Depth-DP
+ * driver use identical subtree jumps, cached bounds and local running bests. Depth-DP
  * dedicated-server results are pending; local sanity timings are not a verdict.
  * Dedicated-server ancestor results are in docs/long-path-decomposition.md.
  * See docs/long-path-decomposition.md for memory bounds and engine details.
@@ -136,40 +136,56 @@ namespace {
 	using atl::int64;
 	using QueryRows = std::vector<std::vector<Query>>; // (depth below vertex, answer id)
 
-	/** @brief Raw slot histogram loops with a saved running best depth. */
+	/** @brief Histogram loops with the running best held locally until the vertex finishes. */
 	int64 dominant_depth_by_hand(g::long_path_decomposition const &tree, std::vector<uint32> &buffer, std::vector<uint32> &best) {
 		int64 checksum = 0;
+		auto const *order = tree.order().data();
+		auto *const data = buffer.data();
+		auto *const modes = best.data();
 		for (std::size_t i = tree.size(); i-- > 0;) {
-			uint32 const v = tree.order()[i], base = tree.slot(v), long_child = tree.long_child(v);
-			buffer[base] = 1;
-			best[v] = long_child != g::none && buffer[base + best[long_child] + 1] > 1 ? best[long_child] + 1 : 0;
-			for (uint32 at = long_child == g::none ? tree.exit_slot(v) : tree.exit_slot(long_child); at < tree.exit_slot(v);) {
-				uint32 const child = tree.order()[at];
-				for (uint32 d = 0; d < tree.height(child); ++d) {
-					uint32 const candidate = d + 1;
-					buffer[base + candidate] += buffer[at + d];
-					if (buffer[base + candidate] > buffer[base + best[v]]
-						|| (buffer[base + candidate] == buffer[base + best[v]] && candidate < best[v])) best[v] = candidate;
+			uint32 const v = order[i], long_child = tree.long_child(v), end = tree.exit_slot(v);
+			auto at = long_child == g::none ? end : tree.exit_slot(long_child);
+			auto *const a = data + i;
+			if (at == end) {
+				a[0] = 1;
+				std::size_t const mode = long_child != g::none && a[modes[long_child] + 1] > 1 ? modes[long_child] + 1 : 0;
+				modes[v] = uint32(mode);
+				checksum += int64(mode);
+				continue;
+			}
+			a[0] = 1;
+			std::size_t mode = long_child != g::none && a[modes[long_child] + 1] > 1 ? modes[long_child] + 1 : 0;
+			for (; at < end;) {
+				uint32 const child = order[at], height = tree.height(child);
+				auto const *c = data + at;
+				for (std::size_t d = 0; d < height; ++d) {
+					std::size_t const candidate = d + 1;
+					a[candidate] += c[d];
+					if (a[candidate] > a[mode] || (a[candidate] == a[mode] && candidate < mode)) mode = candidate;
 				}
 				at = tree.exit_slot(child);
 			}
-			checksum += best[v];
+			modes[v] = uint32(mode);
+			checksum += int64(mode);
 		}
 		return checksum;
 	}
 
-	/** @brief Span callbacks keep the same histogram and running-best updates. */
+	/** @brief The same local running best shared by the three borrowed callbacks. */
 	int64 dominant_depth_by_driver(g::long_path_decomposition const &tree, std::vector<uint32> &buffer, std::vector<uint32> &best) {
 		int64 checksum = 0;
-		ex::depth_dp(tree, std::span(buffer), [&](uint32 v, std::span<uint32> a) {
+		std::size_t mode = 0;
+		auto *const modes = best.data();
+		ex::depth_dp(tree, std::span(buffer), [&](uint32, uint32 child, std::span<uint32> a) {
 				a[0] = 1;
-				uint32 const child = tree.long_child(v);
-				best[v] = child != g::none && a[best[child] + 1] > 1 ? best[child] + 1 : 0; }, [&](uint32 v, uint32, std::span<uint32> a, std::span<uint32 const> c) {
-				for (uint32 d = 0; d < c.size(); ++d) {
-					uint32 const candidate = d + 1;
+				mode = child != g::none && a[modes[child] + 1] > 1 ? modes[child] + 1 : 0; }, [&](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
+				for (std::size_t d = 0; d < c.size(); ++d) {
+					std::size_t const candidate = d + 1;
 					a[candidate] += c[d];
-					if (a[candidate] > a[best[v]] || (a[candidate] == a[best[v]] && candidate < best[v])) best[v] = candidate;
-				} }, [&](uint32 v, std::span<uint32>) { checksum += best[v]; });
+					if (a[candidate] > a[mode] || (a[candidate] == a[mode] && candidate < mode)) mode = candidate;
+				} }, [&](uint32 v, std::span<uint32>) {
+				modes[v] = uint32(mode);
+				checksum += int64(mode); });
 		return checksum;
 	}
 
@@ -199,20 +215,35 @@ namespace {
 		return checksum;
 	}
 
-	/** @brief Raw slot counts; answer bucketed queries before ancestors overwrite them. */
+	/** @brief Raw counts; answer bucketed queries before ancestors overwrite them. */
 	int64 depth_queries_by_hand(g::long_path_decomposition const &tree, QueryRows const &queries, std::vector<uint32> &buffer, std::vector<uint32> &answers) {
 		int64 checksum = 0;
+		auto const *order = tree.order().data();
+		auto *const data = buffer.data();
 		for (std::size_t i = tree.size(); i-- > 0;) {
-			uint32 const v = tree.order()[i], base = tree.slot(v), long_child = tree.long_child(v);
-			buffer[base] = 1;
-			for (uint32 at = long_child == g::none ? tree.exit_slot(v) : tree.exit_slot(long_child); at < tree.exit_slot(v);) {
-				uint32 const child = tree.order()[at];
-				for (uint32 d = 0; d < tree.height(child); ++d) buffer[base + d + 1] += buffer[at + d];
+			uint32 const v = order[i], long_child = tree.long_child(v), end = tree.exit_slot(v), height = tree.height(v);
+			auto at = long_child == g::none ? end : tree.exit_slot(long_child);
+			auto *const a = data + i;
+			if (at == end) {
+				a[0] = 1;
+				for (auto const &[d, id] : queries[v]) {
+					auto const count = d < height ? a[d] : 0;
+					answers[id] = count;
+					checksum += count;
+				}
+				continue;
+			}
+			a[0] = 1;
+			for (; at < end;) {
+				uint32 const child = order[at], child_height = tree.height(child);
+				auto const *c = data + at;
+				for (std::size_t d = 0; d < child_height; ++d) a[d + 1] += c[d];
 				at = tree.exit_slot(child);
 			}
 			for (auto const &[d, id] : queries[v]) {
-				answers[id] = d < tree.height(v) ? buffer[base + d] : 0;
-				checksum += answers[id];
+				auto const count = d < height ? a[d] : 0;
+				answers[id] = count;
+				checksum += count;
 			}
 		}
 		return checksum;
@@ -221,27 +252,39 @@ namespace {
 	/** @brief Count merges and offline answers expressed as driver callbacks. */
 	int64 depth_queries_by_driver(g::long_path_decomposition const &tree, QueryRows const &queries, std::vector<uint32> &buffer, std::vector<uint32> &answers) {
 		int64 checksum = 0;
-		ex::depth_dp(tree, std::span(buffer), [](uint32, std::span<uint32> a) { a[0] = 1; }, [](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
+		ex::depth_dp(tree, std::span(buffer), [](uint32, uint32, std::span<uint32> a) { a[0] = 1; }, [](uint32, uint32, std::span<uint32> a, std::span<uint32 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](uint32 v, std::span<uint32> a) {
 				for (auto const &[d, id] : queries[v]) {
-					answers[id] = d < a.size() ? a[d] : 0;
-					checksum += answers[id];
+					auto const count = d < a.size() ? a[d] : 0;
+					answers[id] = count;
+					checksum += count;
 				} });
 		return checksum;
 	}
 
-	/** @brief Raw slot int64 merges, recording each vertex's third-level sum. */
+	/** @brief Raw int64 merges, recording each vertex's third-level sum. */
 	int64 weighted_depth_sums_by_hand(g::long_path_decomposition const &tree, std::vector<int64> const &values, std::vector<int64> &buffer, std::vector<int64> &answers) {
 		int64 checksum = 0;
+		auto const *order = tree.order().data();
+		auto *const data = buffer.data();
 		for (std::size_t i = tree.size(); i-- > 0;) {
-			uint32 const v = tree.order()[i], base = tree.slot(v), long_child = tree.long_child(v);
-			buffer[base] = values[v];
-			for (uint32 at = long_child == g::none ? tree.exit_slot(v) : tree.exit_slot(long_child); at < tree.exit_slot(v);) {
-				uint32 const child = tree.order()[at];
-				for (uint32 d = 0; d < tree.height(child); ++d) buffer[base + d + 1] += buffer[at + d];
+			uint32 const v = order[i], long_child = tree.long_child(v), end = tree.exit_slot(v), height = tree.height(v);
+			auto at = long_child == g::none ? end : tree.exit_slot(long_child);
+			auto *const a = data + i;
+			if (at == end) {
+				a[0] = values[v];
+				answers[v] = height > 3 ? a[3] : 0;
+				checksum += answers[v];
+				continue;
+			}
+			a[0] = values[v];
+			for (; at < end;) {
+				uint32 const child = order[at], child_height = tree.height(child);
+				auto const *c = data + at;
+				for (std::size_t d = 0; d < child_height; ++d) a[d + 1] += c[d];
 				at = tree.exit_slot(child);
 			}
-			answers[v] = tree.height(v) > 3 ? buffer[base + 3] : 0;
+			answers[v] = height > 3 ? a[3] : 0;
 			checksum += answers[v];
 		}
 		return checksum;
@@ -250,7 +293,7 @@ namespace {
 	/** @brief The same signed int64 merge through span callbacks. */
 	int64 weighted_depth_sums_by_driver(g::long_path_decomposition const &tree, std::vector<int64> const &values, std::vector<int64> &buffer, std::vector<int64> &answers) {
 		int64 checksum = 0;
-		ex::depth_dp(tree, std::span(buffer), [&](uint32 v, std::span<int64> a) { a[0] = values[v]; }, [](uint32, uint32, std::span<int64> a, std::span<int64 const> c) {
+		ex::depth_dp(tree, std::span(buffer), [&](uint32 v, uint32, std::span<int64> a) { a[0] = values[v]; }, [](uint32, uint32, std::span<int64> a, std::span<int64 const> c) {
 				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](uint32 v, std::span<int64> a) {
 				answers[v] = a.size() > 3 ? a[3] : 0;
 				checksum += answers[v]; });

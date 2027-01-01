@@ -70,19 +70,23 @@ constexpr void atl::experimental::depth_dp(
     Init &&init, Merge &&merge, Finish &&finish);
 ```
 
-The constraints `depth_dp_vertex_callback` and `depth_dp_merge_callback` require
-lvalue invocation with these arguments (ids and the parent span as const
-lvalues, the child span as a temporary):
+The constraints `depth_dp_init_callback`, `depth_dp_vertex_callback` and
+`depth_dp_merge_callback` require lvalue invocation with these arguments
+(ids and the parent span as const lvalues, the child span as a temporary):
 
-- `init(v, std::span<T> a)`: once per vertex, with `height(v)` entries indexed
-  by depth below v. `a[1..]` is the finished long-child array; write `a[0]`.
+- `init(v, long_child, std::span<T> a)`: once per vertex, with `height(v)` entries
+  indexed by depth below v. `long_child` is its id, or `atl::graph::none` at a
+  leaf. `a[1..]` is the finished long-child array; write `a[0]`. The supplied id
+  avoids reloading it through the index after writing the buffer.
 - `merge(v, child, std::span<T> a, std::span<T const> c)`: once per short
   child, in unspecified order. The disjoint, finished child slice has
   `height(child)` entries; typically merge `c[d]` into `a[d + 1]`. The child id
   gives access to user-owned per-vertex state.
 - `finish(v, std::span<T> a)`: once after all merges. Record answers here;
   ancestors can overwrite this array later. Running best depths and lazy tags
-  remain in user code, which must maintain their meaning on inheritance.
+  remain in user code, which must maintain their meaning on inheritance. A
+  running best can be a scalar shared by reference between callbacks: set it in
+  `init`, update it in `merge`, and save it to `best[v]` only in `finish`.
 
 `buffer.size() == lpd.size()` is asserted under `ATL_ASSERT`. Supply live states;
 initial contents need not be identities. Callbacks are borrowed without copies,
@@ -90,26 +94,44 @@ invoked as lvalues, and must preserve the index and buffer storage. Spans carry
 lengths directly; this candidate has no separate raw-pointer API.
 
 The driver walks `order()` backwards, finishing every child before its parent.
-Each vertex's slice is the suffix of its long chain starting at that vertex, disjoint from short subtrees, so
-short subtrees may finish first. It enumerates short children by skipping the
-long subtree and jumping across subtree intervals. Driver overhead is O(n)
-callbacks and O(1) auxiliary space, with no allocation, recursion, or materialized
-postorder. Linear merges cost O(n) total: short children are distinct chain tops
-whose heights sum to at most n. User buffer/state/answers are additional storage.
+Each vertex's slice is the suffix of its long chain starting at that vertex,
+disjoint from short subtrees, so short subtrees may finish first. The traversal
+position is already `slot(v)`; it constructs slices directly and saves the
+subtree end before callbacks. If there are no short children, it invokes `init`
+and `finish` together on a separate fast path; their call counts and arguments
+are unchanged. It enumerates short children by skipping the long subtree and
+jumping across subtree intervals. Driver overhead is O(n) callbacks and O(1)
+auxiliary space, with no allocation, recursion, or materialized postorder.
+Linear merges cost O(n) total: short children are distinct chain tops whose
+heights sum to at most n. User buffer/state/answers are additional storage.
 
-This remains experimental pending dedicated-server measurements; promotion
-requires matching hand-written speed. The `long path depth dp` case in
-[the benchmark](../benchmarks/graph/long_path_decomposition.cpp) races
-`<shape> | dominant depth (by hand)`, `(by driver)`, `(by small to large)` and
+This remains experimental pending a dedicated-server rerun; promotion requires
+matching hand-written speed. The `long path depth dp` case in [the
+benchmark](../benchmarks/graph/long_path_decomposition.cpp) races `<shape> |
+dominant depth (by hand)`, `(by driver)`, `(by small to large)` and
 corresponding `offline depth queries` and `weighted depth sums` rows: eight
 shapes, 500000 vertices, 500000 random queries (including misses), signed int64
 weights, K = 3. Every answer is compared before timing. Layout/child lists/query
 bucketing and hand/driver buffers are excluded. Hand and driver use the same
-reverse traversal and subtree jumps to isolate callback/span overhead. The
-small-to-large baseline moves reversed growable vectors; its O(n) amortized
-element work includes scratch allocation/destruction in timing. Dedicated-server
-rows will be filled from this benchmark; no depth-DP performance verdict is
-recorded yet. The hand-written example above remains the reference.
+reverse traversal, direct buffer pointers, cached subtree ends, a separate fast
+path for vertices without short children, and local running best. The hand loops
+save child heights before merging; callback spans carry those same lengths. Both
+offline-query loops accumulate the computed count directly, avoiding a reload
+through the answer array. The small-to-large baseline moves reversed growable
+vectors; its O(n) amortized element work includes scratch allocation/destruction
+in timing. The hand-written example above uses the same traversal and local best
+as its benchmark row.
+
+The driver passes the long child to `init` (it has already loaded it), caches
+the subtree end of the short-child loop, uses the reverse-preorder position as
+`slot(v)`, and takes a separate branch for vertices without short children, so
+the common init-then-finish case carries no merge-loop join. It is declared
+`ATL_ALWAYS_INLINE` so that caller state captured by reference, such as a running
+checksum, stays in registers across the three callbacks. For the same reason,
+keep running scalars (a best depth, a checksum) in locals captured by the
+lambdas, and widen them to `std::size_t` rather than narrowing on every update.
+Dedicated-server results for this version are pending; see
+[benchmarks/graph/long_path_decomposition.cpp](../benchmarks/graph/long_path_decomposition.cpp).
 
 ## Complexity
 
