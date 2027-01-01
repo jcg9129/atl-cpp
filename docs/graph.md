@@ -815,6 +815,7 @@ iterators; generated rows are owned and resumed by index.
 ## Graph pages
 
 - [Minimum spanning forests](minimum-spanning-forests.md): explicit edge IDs, dense parents, batched cut oracles and reconstruction bottlenecks.
+- [Minimum arborescences](minimum-arborescence.md): fixed-root directed spanning trees, original incoming edge IDs and opt-in totals.
 - [Shortest paths](shortest-paths.md): lazy Dijkstra, early stop and exact settled paths.
 
 - [Graph components](graph-components.md): strongly connected, two-edge-connected and biconnected components.
