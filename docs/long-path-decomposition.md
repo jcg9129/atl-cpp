@@ -48,8 +48,13 @@ this slice and can be merged before their contents are discarded.
 ## Depth DP
 
 `depth_dp` is the recommended way to run a depth-indexed DP over the shared
-buffer. The hand-written `slot()` loop below shows what the member expands to;
-use it when custom traversal behavior is needed.
+buffer. For every vertex, this computes the depth below it with the most
+vertices in its subtree, smallest depth on ties:
+
+\include long-path-decomposition/depth-mode-driver.cpp
+
+The hand-written `slot()` loop below computes the same answers and shows what
+the member expands to; use it when custom traversal behavior is needed.
 
 \include long-path-decomposition/depth-mode.cpp
 
@@ -67,7 +72,8 @@ without copies and invoked as lvalues with these arguments:
   ancestors can overwrite this array later. Per-vertex state belongs to the caller.
 
 `buffer.size() == tree.size()` is asserted under `ATL_ASSERT`. Supply live states;
-initial contents need not be identities. The driver walks long-first preorder
+initial contents need not be identities. Callbacks must not modify the index or
+reallocate, resize or destroy the buffer storage while the driver runs. The driver walks long-first preorder
 backwards, uses each position as `slot(v)`, caches the subtree end, and has a
 fast path for vertices without short children. It allocates nothing, uses O(1)
 auxiliary space, and makes no recursive calls. Linear short-child merges take
@@ -90,20 +96,23 @@ broom, distinct chain lengths, deep spine short branches.
 
 | Problem | Contender | random recursive | path | star | caterpillar | binary tree | broom | distinct chain lengths | deep spine short branches |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| dominant depth | hand | 12.1/13.1 | 0.82/0.82 | 2.5/2.5 | 2.1/2.1 | 1.6/1.6 | 1.8/1.8 | 1.9/2.0 | 2.0/2.1 |
-| dominant depth | library | 11.3/11.4 | 0.81/0.80 | 2.5/2.4 | 1.7/1.7 | 1.4/1.4 | 1.8/1.8 | 1.3/1.3 | 1.4/1.4 |
-| dominant depth | small to large | 80.4/80.1 | 8.7/9.0 | 21.8/21.8 | 14.4/15.0 | 15.0/15.2 | 15.0/15.6 | 9.6/10.4 | 17.2/16.7 |
-| offline depth queries | hand | 34.0/33.0 | 8.5/9.5 | 12.0/11.7 | 11.4/12.2 | 16.5/15.7 | 10.6/10.8 | 8.0/8.6 | 12.2/12.5 |
-| offline depth queries | library | 33.8/33.4 | 8.7/9.3 | 12.0/11.9 | 11.9/12.1 | 15.9/16.2 | 10.8/11.0 | 7.8/8.7 | 12.0/12.4 |
-| offline depth queries | small to large | 107/112 | 29.0/28.7 | 57.0/56.3 | 49.2/52.1 | 60.1/63.3 | 42.8/45.4 | 23.7/26.3 | 64.5/65.1 |
-| weighted depth sums | hand | 16.1/16.4 | 0.99/1.0 | 2.6/2.6 | 1.5/1.5 | 1.7/1.6 | 1.9/1.9 | 1.3/1.5 | 1.4/1.4 |
-| weighted depth sums | library | 16.6/16.4 | 1.0/1.0 | 2.7/2.6 | 1.5/1.5 | 1.7/1.6 | 1.9/2.1 | 1.3/1.4 | 1.4/1.5 |
-| weighted depth sums | small to large | 84.2/89.4 | 8.3/8.4 | 21.1/21.6 | 14.8/15.1 | 15.1/15.2 | 14.5/14.9 | 9.0/9.4 | 17.0/17.1 |
+| dominant depth | hand | 13.3/13.0 | 1.3/1.0 | 2.4/2.2 | 1.9/1.9 | 2.2/2.0 | 1.9/1.7 | 2.4/2.1 | 1.9/1.8 |
+| dominant depth | library | 12.8/13.2 | 0.994/1.1 | 2.5/2.5 | 1.6/1.6 | 1.8/2.2 | 1.7/1.8 | 1.5/1.9 | 1.6/1.5 |
+| dominant depth | small to large | 116/114 | 8.2/8.0 | 29.2/28.8 | 18.2/17.4 | 22.2/20.2 | 18.4/18.1 | 9.5/9.3 | 21.4/21.0 |
+| offline depth queries | hand | 75.3/72.9 | 24.4/24.0 | 19.3/18.3 | 24.8/24.7 | 20.5/20.7 | 20.1/20.2 | 17.1/17.2 | 18.9/19.6 |
+| offline depth queries | library | 77.3/73.2 | 23.2/24.1 | 18.5/18.4 | 25.2/23.8 | 20.6/20.6 | 20.2/20.2 | 17.6/17.1 | 18.8/19.1 |
+| offline depth queries | small to large | 195/195 | 42.4/44.2 | 63.8/61.7 | 64.4/64.1 | 70.7/70.7 | 51.3/52.8 | 36.7/37.0 | 77.5/78.7 |
+| weighted depth sums | hand | 19.2/18.5 | 1.2/1.0 | 2.6/2.6 | 1.8/1.8 | 2.2/2.2 | 1.9/1.8 | 1.6/1.4 | 1.7/1.6 |
+| weighted depth sums | library | 19.2/18.4 | 1.1/1.2 | 2.7/2.6 | 1.7/1.7 | 2.2/2.2 | 2.0/1.9 | 1.5/1.6 | 1.7/1.6 |
+| weighted depth sums | small to large | 131/131 | 8.3/8.0 | 29.2/28.9 | 18.2/17.9 | 35.5/36.4 | 18.3/17.9 | 9.2/9.2 | 21.2/21.1 |
 
-The library driver is within run-to-run spread of the hand-written loop on every
-shape (worst 1.04x plain, 1.1x native at one 0.1 ms rounding step) and 3-9x
-faster than small-to-large; it measured faster than the hand loop on deep trees
-for dominant depth. The driver passes the long child to `init`, caches the
+On rows of 5 ms or more, the member is within 5% of the hand-written loop
+(0.95-1.03x). On the 1-2.5 ms rows the ratio ranges from 0.63x to 1.20x and
+changes direction between plain and native builds of the same row (path
+weighted sums: 1.1 vs 1.2 ms plain, 1.2 vs 1.0 ms native), so those
+differences are code generation and rounding, not a fixed driver cost; the
+geometric mean over all 48 rows is 0.97x. Small-to-large is 1.8-16.5x slower
+than the member. The driver passes the long child to `init`, caches the
 subtree end, and keeps caller-owned scalar state visible to the optimiser with
 `ATL_ALWAYS_INLINE`. Keep running scalars in locals captured by the lambdas and
 use `std::size_t` for depth indices.

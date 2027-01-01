@@ -176,7 +176,8 @@ namespace atl::graph::detail {
 		 *              c is the child's finished height(child)-entry array, disjoint from a.
 		 * @param finish Called once as finish(v, a) after all merges. Save answers here:
 		 *               ancestors can overwrite a later. Per-vertex state belongs to the caller.
-		 * @pre buffer.size() == size(). Callbacks obey the inheritance/merge contract.
+		 * @pre buffer.size() == size(). Callbacks obey the inheritance/merge contract and
+		 *      neither modify this index nor invalidate buffer's storage.
 		 * @complexity O(n) driver work, O(1) auxiliary space, no allocations or recursion.
 		 *             Merging each short-child array linearly takes O(n) total element work.
 		 * @note Reverse long-first preorder suffices: each child finishes before its parent,
