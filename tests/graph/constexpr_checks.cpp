@@ -1186,3 +1186,34 @@ TEST_CASE("long path engines and both builders support constant evaluation", "[g
 	REQUIRE(long_path_checks::builders<atl::experimental::long_path_decomposition_by_leaf_jumps>());
 	REQUIRE(long_path_checks::builders<atl::experimental::long_path_decomposition_by_macro_micro>());
 }
+
+namespace depth_dp_checks {
+	constexpr bool histogram() {
+		using atl::graph::vertex_id;
+		std::array<int, 7> const parents{-1, 0, 0, 1, 1, -1, 5};
+		atl::graph::long_path_decomposition const tree(parents);
+		std::array<int, 7> buffer{};
+		std::array<int, 7> level_one{}, level_two{};
+		int inits = 0, merges = 0, finishes = 0;
+		bool has_inherited_values = true;
+		tree.depth_dp(std::span<int>(buffer), [&](vertex_id v, vertex_id child, std::span<int> a) {
+				++inits;
+				has_inherited_values = has_inherited_values && child == tree.long_child(v);
+				if (child != atl::graph::none) has_inherited_values = has_inherited_values && a[1] == 1;
+				a[0] = 1; }, [&](vertex_id, vertex_id, std::span<int> a, std::span<int const> c) {
+				++merges;
+				for (std::size_t d = 0; d < c.size(); ++d) a[d + 1] += c[d]; }, [&](vertex_id v, std::span<int> a) {
+				++finishes;
+				level_one[v] = a.size() > 1 ? a[1] : 0;
+				level_two[v] = a.size() > 2 ? a[2] : 0; });
+		return has_inherited_values && inits == 7 && finishes == 7 && merges == 2
+			&& level_one == std::array{2, 2, 0, 0, 0, 1, 0}
+			&& level_two == std::array{2, 0, 0, 0, 0, 0, 0};
+	}
+
+	static_assert(histogram());
+}
+
+TEST_CASE("library depth DP supports constant evaluation", "[graph][constexpr][long_path_decomposition_depth_dp]") {
+	REQUIRE(depth_dp_checks::histogram());
+}

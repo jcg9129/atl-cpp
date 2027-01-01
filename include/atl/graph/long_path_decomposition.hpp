@@ -1,4 +1,5 @@
 #pragma once
+#include <atl/config.hpp>
 #include <atl/graph/lca.hpp>
 #include <atl/types/alias.hpp>
 #include <atl/utils/assert.hpp>
@@ -6,14 +7,25 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace atl::graph::detail {
+	template<typename Callback, typename T>
+	concept depth_dp_init_callback = std::invocable<Callback &, graph::vertex_id const &, graph::vertex_id const &, std::span<T> const &>;
+
+	template<typename Callback, typename T>
+	concept depth_dp_vertex_callback = std::invocable<Callback &, graph::vertex_id const &, std::span<T> const &>;
+
+	template<typename Callback, typename T>
+	concept depth_dp_merge_callback = std::invocable<Callback &, graph::vertex_id const &, graph::vertex_id const &, std::span<T> const &, std::span<T const>>;
+
 	/** @brief Shared iterative rooting and long-first layout, without an ancestor engine. */
 	class long_path_layout {
 		std::vector<uint32> parent_, depth_, root_, height_, long_child_, top_, order_, slot_, exit_slot_;
@@ -153,6 +165,47 @@ namespace atl::graph::detail {
 			order_.swap(other.order_);
 			slot_.swap(other.slot_);
 			exit_slot_.swap(other.exit_slot_);
+		}
+
+		/**
+		 * @brief Allocation-free depth DP over the long-path buffer layout.
+		 * @param buffer Exactly size() live user states; initial contents need not be identities.
+		 * @param init Called once as init(v, long_child, a); long_child is none at a leaf.
+		 *             a[1..] is inherited from the finished long child; writes a[0].
+		 * @param merge Called as merge(v, child, a, c) once per short child, in unspecified order.
+		 *              c is the child's finished height(child)-entry array, disjoint from a.
+		 * @param finish Called once as finish(v, a) after all merges. Save answers here:
+		 *               ancestors can overwrite a later. Per-vertex state belongs to the caller.
+		 * @pre buffer.size() == size(). Callbacks obey the inheritance/merge contract and
+		 *      neither modify this index nor invalidate buffer's storage.
+		 * @complexity O(n) driver work, O(1) auxiliary space, no allocations or recursion.
+		 *             Merging each short-child array linearly takes O(n) total element work.
+		 * @note Reverse long-first preorder suffices: each child finishes before its parent,
+		 *       and a parent's slice contains only its long chain, never a short subtree.
+		 */
+		// Keep caller-owned scalar state visible to the optimiser across all three callbacks.
+		template<typename T, typename Init, typename Merge, typename Finish>
+			requires depth_dp_init_callback<Init, T> && depth_dp_merge_callback<Merge, T> && depth_dp_vertex_callback<Finish, T>
+		ATL_ALWAYS_INLINE constexpr void depth_dp(std::span<T> buffer, Init &&init, Merge &&merge, Finish &&finish) const {
+			atl_assert(buffer.size() == size());
+			for (std::size_t i = size(); i-- > 0;) {
+				graph::vertex_id const v = order_[i], long_child = long_child_[v];
+				auto const a = std::span<T>(buffer.data() + i, height_[v]);
+				auto const end = exit_slot_[v];
+				auto at = long_child == graph::none ? end : exit_slot_[long_child];
+				if (at == end) {
+					std::invoke(init, v, long_child, a);
+					std::invoke(finish, v, a);
+					continue;
+				}
+				std::invoke(init, v, long_child, a);
+				for (; at < end;) {
+					graph::vertex_id const child = order_[at];
+					std::invoke(merge, v, child, a, std::span<T const>(buffer.data() + at, height_[child]));
+					at = exit_slot_[child];
+				}
+				std::invoke(finish, v, a);
+			}
 		}
 
 		/** @brief Number of indexed vertices. @complexity O(1) */
