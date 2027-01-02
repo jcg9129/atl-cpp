@@ -182,7 +182,7 @@ Hershberger–Maxel–Suri and Feng node classification are deferred: they would
 require a separate substantially more complex implementation and proof.
 
 `benchmarks/graph/k_shortest_paths.cpp` registers full calls and memory probes
-via `memory.cpp`. The recorder-sized workloads are:
+via `memory.cpp`. The original recorder-sized full-race workloads are unchanged:
 
 | Shape | Vertices | Edges | k | Contenders |
 |---|---:|---:|---:|---|
@@ -193,21 +193,37 @@ via `memory.cpp`. The recorder-sized workloads are:
 | Long path with shortcut fans | 256 | 2005 | 10 | All |
 | Parallel-edge chain | 48 | 94 | 1000 | All |
 
-Plain Yen and forward Lawler are skipped on the random k=100 and k=1000
-rows. The library and target-potential contender run on every workload.
-The sizes and skips target at most about 300 ms per call on a 4-vCPU x86
-server and a full race below about 15 minutes per flag configuration with
-3 runs of 25 samples plus warmup. The previous 10000-vertex random graph and
-100×100 grid exceeded the recorder budget.
+The second group prefixes each shape label with `large` and runs only the
+library and target-potential contender:
+
+| Shape | Vertices | Edges | k | Contenders |
+|---|---:|---:|---:|---|
+| Large seeded random sparse digraph | 10000 | 100000 | 10, 100, 1000 | Library and target potential |
+| Large weighted bidirectional 100×100 grid | 10000 | 39600 | 10, 100 | Library and target potential |
+| Large equal-length DAG | 2750 | 5497 | 1000 | Library and target potential |
+| Large long path with shortcut fans | 1400 | 11157 | 10 | Library and target potential |
+| Large parallel-edge chain | 1300 | 2598 | 1000 | Library and target potential |
+
+Plain Yen and forward Lawler are skipped on the original random k=100 and
+k=1000 rows and on every large row. The library and target-potential contender
+run on every workload. The original sizes target about 300 ms per call;
+the large sizes target at most about 2 s per call on a 4-vCPU x86 server.
+The combined race targets below about 40 minutes per flag configuration with
+3 runs of 25 samples plus warmup. Local single-sample sizing retains random
+k=1000; the DAG, shortcut fans and parallel chain use smaller vertex counts to
+fit the call budget. The dedicated-server record below covers only the original
+group.
 
 Every enabled contender is certified before timing (all offsets first, then
 chain, simplicity, checked exact integral sum, distinct sequences, ordering
 and agreed lengths); tiny cases additionally use exhaustive DFS, including
 exact strict-prefix edge-sequence comparison. Tiny cases run all contenders.
 The hidden `[ksp_sanity]` case runs every shape at tiny sizes;
-`[ksp_sparse_sanity]` runs just the recorder-sized random graph at k=10.
+`[ksp_sparse_sanity]` runs just the recorder-sized random graph at k=10;
+`[ksp_large_sanity]` runs only the large group, with certificates and agreed
+lengths but no exhaustive oracle.
 For local sizing runs use `--benchmark-samples 1 --benchmark-no-analysis
---benchmark-warmup-time 0`; neither case replaces the full server record.
+--benchmark-warmup-time 0`; these cases do not replace the full server record.
 
 Intel Xeon Platinum 8280 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
 RelWithDebInfo, assertions off, 2027-01-02, commit 14fbc31. Plain flags are

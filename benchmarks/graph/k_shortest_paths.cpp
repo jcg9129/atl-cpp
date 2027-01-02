@@ -6,17 +6,22 @@
  * Recorder-sized shapes: random n=512 m=5120 k=10/100/1000,
  * weighted 16x16 grid k=100, equal-length DAG n=48 k=1000,
  * shortcut fans n=256 k=10, parallel-edge chain n=48 k=1000.
+ * Separate "large" group: random n=10000 m=100000 k=10/100/1000,
+ * weighted 100x100 grid k=10/100, equal-length DAG n=2750 k=1000,
+ * shortcut fans n=1400 k=10, parallel-edge chain n=1300 k=1000.
  * Plain Yen and forward Lawler run only random k=10 and the four nonrandom
- * shapes; both are skipped at random k=100/1000. Library and target potential
- * run every shape; tiny validation still exercises all contenders.
- * Budget: about 300 ms per call on 4-vCPU x86 and under about 15 minutes per
- * config for the recorder's 3 runs x 25 samples plus warmup. Single-sample
- * shared-aarch64 sizing, GCC 15.2, 2027-01-02, -O2 -g -DNDEBUG -std=c++23,
- * plain / -march=native: slowest row 109 / 113 ms, projected 75-sample total
- * 47 / 54 seconds before warmup and validation. Allow about 1-3 minutes per
- * config including overhead and a conservative 2x VM time. These are noisy
- * sizing estimates. Dedicated-server results and the default (Lawler with the
- * target potential) are in docs/k-shortest-paths.md.
+ * recorder-sized shapes; both are skipped at random k=100/1000 and throughout
+ * the large group. Library and target potential run every shape. Every enabled
+ * row is certified and agrees on lengths before timing; only tiny validation
+ * uses the exhaustive oracle and still exercises all contenders.
+ * Budget: about 300 ms per recorder-sized call and at most about 2 s per large
+ * call on 4-vCPU x86, under about 40 minutes per config for the recorder's
+ * 3 runs x 25 samples plus warmup. Large sizes use noisy single-sample shared-
+ * aarch64 sizing, GCC 15.2, 2027-01-02, -O2 -g -DNDEBUG -std=c++23 (plain
+ * and -march=native). Random k=1000 fits; DAG, fans and chain are reduced to
+ * fit the call budget. The dedicated-server record in docs/k-shortest-paths.md
+ * covers the unchanged original group. The default is Lawler with the target
+ * potential.
  */
 #include <atl/experimental/graph/k_shortest_paths_variants.hpp>
 #include <atl/graph/k_shortest_paths.hpp>
@@ -108,6 +113,20 @@ namespace {
 		run(path(is_tiny ? 8 : 48, is_tiny ? 30 : 1000, 2));
 	}
 
+	template<std::invocable<Workload const &> Run>
+	void large_shapes(Run run) {
+		auto large = [&](Workload w) {
+			w.label = "large " + w.label;
+			w.runs_forward = false;
+			run(w);
+		};
+		for (auto k : {std::size_t(10), std::size_t(100), std::size_t(1000)}) large(random_graph(10000, 100000, k));
+		for (auto k : {std::size_t(10), std::size_t(100)}) large(grid(100, k));
+		large(path(2750, 1000, 0));
+		large(path(1400, 10, 1));
+		large(path(1300, 1000, 2));
+	}
+
 	template<typename Run>
 		requires std::invocable<Run &> && std::same_as<std::invoke_result_t<Run &>, g::k_shortest_result<Length>>
 	void row(Workload const &w, std::string const &name, Run run, std::vector<Length> const &expected,
@@ -138,10 +157,16 @@ namespace {
 TEST_CASE("k shortest paths race", "[k_shortest_paths]") {
 	shapes(true, [](Workload const &w) { rows(w, false, false); });
 	shapes(false, [](Workload const &w) { rows(w, false); });
+	large_shapes([](Workload const &w) { rows(w, false); });
 }
 
 TEST_CASE("k shortest paths production", "[.][pr]") {
 	shapes(false, [](Workload const &w) { rows(w, true); });
+	large_shapes([](Workload const &w) { rows(w, true); });
+}
+
+TEST_CASE("k shortest paths large sanity", "[.][ksp_large_sanity]") {
+	large_shapes([](Workload const &w) { rows(w, false); });
 }
 
 TEST_CASE("k shortest paths tiny sanity", "[.][ksp_sanity]") {
