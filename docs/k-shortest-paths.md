@@ -4,11 +4,16 @@
 length using Eppstein's persistent sidetrack heaps. Vertices and edges may
 repeat. Parallel edges count as distinct choices, zero-weight cycles are
 allowed, and the empty source-to-itself walk has length zero. Walks can leave
-and revisit the target. Ties have unspecified order. A later addition will
-provide Yen's `k_shortest_paths` for simple paths on this page.
+and revisit the target. Ties have unspecified order.
+
+`atl::graph::k_shortest_paths` uses Yen's algorithm to enumerate simple directed
+paths: no vertex repeats, so cycles never create extra answers. Parallel edges
+still distinguish paths. When source equals target there is exactly one simple
+path, the empty path (or none when k is zero).
 
 ```cpp
 #include <atl/graph/k_shortest_walks.hpp>
+#include <atl/graph/k_shortest_paths.hpp>
 ```
 
 ## API and output
@@ -22,6 +27,8 @@ nor retained.
 
 | Call | Result |
 |---|---|
+| `k_shortest_paths<Sum>(n, edges, source, target, k)` | `k_shortest_result<Length>` with reconstructed simple paths |
+| `k_shortest_paths<Sum>(n, edges, source, target, k, out)` | `void`, refill `k_shortest_result<Length>&` |
 | `k_shortest_walks<Sum>(n, edges, source, target, k)` | `k_shortest_walks_result<Length>` with reconstructed walks |
 | `k_shortest_walks<Sum>(n, edges, source, target, k, out)` | `void`, refill `k_shortest_walks_result<Length>&` |
 | `k_shortest_walks<Sum>(n, edges, source, target, k, lengths_only)` | `std::vector<Length>` |
@@ -35,6 +42,13 @@ or atl integral types (including the native/software 128-bit aliases).
 Integral lengths use that type throughout the search. Floating lengths use
 wider internal keys as described below.
 
+Both algorithms share the existing `k_shortest_walks_result<Length>` struct,
+now declared in `<atl/graph/k_shortest_result.hpp>`. The neutral
+`k_shortest_result<Length>` spelling aliases that same struct. Both spellings
+work as caller output for either algorithm. There is no paths lengths-only overload:
+Yen already needs reconstructed candidate paths and accepted roots for deviations.
+Discarding the flat output would not improve the worst-case time or storage bounds.
+
 The result is three owning vectors:
 
 - `std::vector<Length> lengths`: up to `k` nondecreasing lengths, fewer if exhausted.
@@ -45,7 +59,7 @@ The result is three owning vectors:
 The last offset equals `edge_ids.size()`. Empty output has offsets `{0}`;
 an empty walk has two equal consecutive offsets. Flat storage avoids one
 allocation per walk and lets all three caller-owned vectors retain capacity
-across calls. The lengths-only path stores no sidetrack history or output
+across calls. The walks lengths-only overload stores no sidetrack history or output
 edges. Output must not alias input. Both caller-output forms clear and refill
 their vectors; after an exception their contents are unspecified but they
 remain valid and can be reused. Allocation failures propagate.
@@ -57,6 +71,15 @@ remain valid and can be reused. Allocation failures propagate.
 Expected output:
 
 \include k-shortest-paths/walks.out
+
+The same graph with simple paths exhausts after two answers; walks can also
+traverse the cycle through vertices 1 and 2.
+
+\include k-shortest-paths/paths.cpp
+
+Expected output:
+
+\include k-shortest-paths/paths.out
 
 ## Preconditions and numeric behavior
 
@@ -93,7 +116,142 @@ Use an appropriate tolerance for these sums; binary fractions are useful for
 exact differential tests. Use integral weights (or scale to integers) when
 exact enumeration matters.
 
-## Algorithm and complexity
+## Simple paths: Yen, Lawler and contenders
+
+Yen accepts a shortest path, then constructs candidate deviations by splitting
+it into a root and a spur. A spur Dijkstra bans every root vertex before the
+spur and the next edge of every accepted path sharing that exact edge root.
+The minimum candidate becomes the next accepted path. Lawler's improvement
+starts each parent's spur loop at its own deviation index; earlier partitions
+already have their candidates in the heap. Root comparisons use edge IDs,
+so parallel edges remain separate choices. A candidate-prefix trie both
+records accepted roots and deduplicates complete sequences, including ties.
+
+The graph is staged once as outgoing CSR. Reusable vertex-indexed Fibonacci
+queue nodes give amortized O(1) decrease and O(log n) extraction, including
+multigraphs with many parallel relaxations. Search-generation stamps reset
+distances and settlements without scanning n vertices per spur; separate ban
+stamps preserve the accumulated root bans. The search exits when the target
+is settled. Epoch wrap performs a full reset. Reconstruction, root traversal
+and queue operations are iterative, including on long paths.
+
+For k > 0 the implementation has **O(n + m + k n (m + n log(n+2)))**
+amortized worst-case time and **O(n + m + k n²)** storage. These bounds
+include up to O(kn) candidates with O(n) edge sequences and trie nodes per
+candidate; the returned edge count is at most k(n-1). With k = 0, validation
+costs O(m) and no staging storage is allocated (owning output still constructs
+its mandatory `{0}` offsets). Source equals target also skips graph staging.
+Caller-output vectors retain capacity. Candidate heap work does not exceed
+the stated bound: the number of distinct simple edge sequences is at most
+(m+1)^n, and more tightly the product of (1+outdegree(v)); hence its logarithm
+is O(m+n). A trie lookup over one simple path costs at most
+O(n + sum log(1+outdegree(v))) = O(n+m). Across all roots of one parent,
+scanning trie children costs at most O(m), since their tail vertices differ.
+There is no comparison against every accepted path at every spur. Equal-cost
+DAGs, long paths, dense fans and parallel chains obey the same bound.
+
+All paths APIs are runtime-only in C++23: the prefix trie uses `std::map`.
+The flat result can still be used in constant evaluation where `std::vector`
+is supported; enumeration has no constexpr claim. Numeric contracts above
+apply to paths as well. Forward prefix sums use widened keys and keep their
+walking order, but rounding can still misorder near-equal paths. Unlike walks,
+simple paths cannot produce arbitrarily many answers by repeating a rounded
+zero-cost cycle. Use integral weights for exact ranking.
+
+The full-call contenders in
+`experimental/atl/experimental/graph/k_shortest_paths_variants.hpp` share
+validation, CSR, workspace, candidate trie, output and numeric conventions:
+
+| Function in `atl::experimental` | Difference |
+|---|---|
+| `k_shortest_paths_by_plain_yen<Sum>(n, edges, source, target, k)` | Spurs from every parent index, without Lawler |
+| `k_shortest_paths_by_lawler<Sum>(n, edges, source, target, k)` | Spurs from the parent's deviation index |
+| `k_shortest_paths_by_target_potential<Sum>(n, edges, source, target, k)` | Lawler plus reversed Dijkstra distances as an A* potential |
+
+For integral keys, reverse distances are exact in the full graph. After
+banning edges or vertices they remain admissible, consistent lower bounds,
+which is all A* needs; they need not equal the remaining distances. For example,
+with parallel edges 0->1 of weights 1 and 5, banning the first leaves h(0)=1
+but a remaining distance of 5. A* skips vertices unable to reach the target in
+the full graph. Full-graph reachability does not imply reachability after bans;
+the spur search still has to find a remaining route. The queue orders forward
+distance plus potential, and all these evaluated sums must fit too. Floating
+keys use forward Dijkstra in this contender because
+rounded reverse sums need not be consistent with forward accumulation.
+Hershberger–Maxel–Suri and Feng node classification are deferred: they would
+require a separate substantially more complex implementation and proof.
+
+`benchmarks/graph/k_shortest_paths.cpp` registers full calls and memory probes
+via `memory.cpp`. The original recorder-sized full-race workloads are unchanged:
+
+| Shape | Vertices | Edges | k | Contenders |
+|---|---:|---:|---:|---|
+| Seeded random sparse digraph | 512 | 5120 | 10 | All |
+| Same random digraph | 512 | 5120 | 100, 1000 | Library and target potential |
+| Weighted bidirectional 16×16 grid | 256 | 960 | 100 | All |
+| Equal-length DAG | 48 | 93 | 1000 | All |
+| Long path with shortcut fans | 256 | 2005 | 10 | All |
+| Parallel-edge chain | 48 | 94 | 1000 | All |
+
+The second group prefixes each shape label with `large` and runs only the
+library and target-potential contender:
+
+| Shape | Vertices | Edges | k | Contenders |
+|---|---:|---:|---:|---|
+| Large seeded random sparse digraph | 10000 | 100000 | 10, 100, 1000 | Library and target potential |
+| Large weighted bidirectional 100×100 grid | 10000 | 39600 | 10, 100 | Library and target potential |
+| Large equal-length DAG | 2750 | 5497 | 1000 | Library and target potential |
+| Large long path with shortcut fans | 1400 | 11157 | 10 | Library and target potential |
+| Large parallel-edge chain | 1300 | 2598 | 1000 | Library and target potential |
+
+Plain Yen and forward Lawler are skipped on the original random k=100 and
+k=1000 rows and on every large row. The library and target-potential contender
+run on every workload. The original sizes target about 300 ms per call;
+the large sizes target at most about 2 s per call on a 4-vCPU x86 server.
+The combined race targets below about 40 minutes per flag configuration with
+3 runs of 25 samples plus warmup. Local single-sample sizing retains random
+k=1000; the DAG, shortcut fans and parallel chain use smaller vertex counts to
+fit the call budget. The dedicated-server record below covers only the original
+group.
+
+Every enabled contender is certified before timing (all offsets first, then
+chain, simplicity, checked exact integral sum, distinct sequences, ordering
+and agreed lengths); tiny cases additionally use exhaustive DFS, including
+exact strict-prefix edge-sequence comparison. Tiny cases run all contenders.
+The hidden `[ksp_sanity]` case runs every shape at tiny sizes;
+`[ksp_sparse_sanity]` runs just the recorder-sized random graph at k=10;
+`[ksp_large_sanity]` runs only the large group, with certificates and agreed
+lengths but no exhaustive oracle.
+For local sizing runs use `--benchmark-samples 1 --benchmark-no-analysis
+--benchmark-warmup-time 0`; these cases do not replace the full server record.
+
+Intel Xeon Platinum 8280 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-02, commit 14fbc31. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Minimum of the
+per-run means from 3 runs of 25 samples, milliseconds plain / native; peak
+live heap during one call.
+
+| shape | library | by target potential | by Lawler (forward) | by plain Yen | peak MB |
+|---|---:|---:|---:|---:|---:|
+| random n=512 m=5120 k=10 | 1.2 / 1.2 | 1.1 / 1.2 | 14.0 / 14.2 | 16.5 / 16.7 | 0.43 |
+| random n=512 m=5120 k=100 | 9.2 / 9.4 | 9.2 / 9.5 | skipped | skipped | 2.13 |
+| random n=512 m=5120 k=1000 | 101 / 104 | 101 / 104 | skipped | skipped | 31.51 |
+| grid side=16 k=100 | 4.6 / 4.8 | 4.6 / 4.8 | 23.2 / 23.7 | 84.7 / 86.3 | 2.03 |
+| equal DAG n=48 k=1000 | 1.7 / 1.7 | 1.7 / 1.7 | 1.6 / 1.7 | 33.8 / 38.8 | 1.18 |
+| shortcut fans n=256 k=10 | 39.2 / 40.1 | 39.4 / 40.3 | 39.9 / 41.3 | 50.6 / 52.5 | 30.57 |
+| parallel chain n=48 k=1000 | 2.2 / 2.2 | 2.2 / 2.2 | 2.1 / 2.2 | 67.6 / 70.8 | 1.19 |
+
+The library is **Lawler Yen with the target potential** for integral keys,
+with forward Dijkstra for floating keys. The potential makes it about 12x
+faster than forward Lawler on the random graph and 5x on the grid; on the
+equal-length DAG, the shortcut fans and the parallel chain, where spur
+searches are short or every vertex reaches the target cheaply, they tie
+within 6%. Plain Yen, which spurs from every root instead of from the
+deviation index, is 1.3-31x slower. Peak memory is the same for every
+contender: all of them keep the same deduplicated candidates in the same
+trie, and the potential adds O(n).
+
+## Walks: algorithm and complexity
 
 For k shortest walks, reversed-edge Dijkstra builds a tree toward the target.
 Each non-tree edge has extra cost `weight + distance[head] - distance[tail]`.
