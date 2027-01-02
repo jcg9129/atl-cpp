@@ -324,8 +324,11 @@ namespace atl::graph::detail {
 			std::size_t root = 0;
 			Key prefix{};
 			vertex_id spur = source;
+			// Plain Yen spurs from every root; Lawler starts at the parent's deviation.
+			std::size_t first_spur = 0;
+			if constexpr (UsesLawler) first_spur = current.deviation;
 			for (std::size_t i = 0; i < current.ids.size(); ++i) {
-				if (!UsesLawler || i >= current.deviation) {
+				if (i >= first_spur) {
 					// The roots are simple: the sum of their outgoing degrees is
 					// at most m, even when the candidate trie is much larger.
 					for (auto const &[id, child] : trie[root].children)
