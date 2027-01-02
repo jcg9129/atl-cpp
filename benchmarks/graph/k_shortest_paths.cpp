@@ -15,9 +15,8 @@
  * plain / -march=native: slowest row 109 / 113 ms, projected 75-sample total
  * 47 / 54 seconds before warmup and validation. Allow about 1-3 minutes per
  * config including overhead and a conservative 2x VM time. These are noisy
- * sizing estimates; the x86 record is still pending.
- * Lawler with target potential remains the provisional default.
- * See docs/k-shortest-paths.md.
+ * sizing estimates. Dedicated-server results and the default (Lawler with the
+ * target potential) are in docs/k-shortest-paths.md.
  */
 #include <atl/experimental/graph/k_shortest_paths_variants.hpp>
 #include <atl/graph/k_shortest_paths.hpp>

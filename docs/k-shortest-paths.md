@@ -209,12 +209,31 @@ The hidden `[ksp_sanity]` case runs every shape at tiny sizes;
 For local sizing runs use `--benchmark-samples 1 --benchmark-no-analysis
 --benchmark-warmup-time 0`; neither case replaces the full server record.
 
-Local shared-aarch64 single-sample measurements are noisy and do not establish
-server performance; no local timing table is published here. The default is
-**Lawler Yen with the target potential** for integral keys, with forward
-Dijkstra for floating keys. This decision is provisional until an x86-64
-server record of every enabled row under both plain and native flags. Run the
-full race with the normal external benchmark recorder for the server decision.
+Intel Xeon Platinum 8280 (4 dedicated vCPU), x86-64 Linux, GCC 15.2.0,
+RelWithDebInfo, assertions off, 2027-01-02, commit 14fbc31. Plain flags are
+`-O2 -g -DNDEBUG -std=c++23`; native adds `-march=native`. Minimum of the
+per-run means from 3 runs of 25 samples, milliseconds plain / native; peak
+live heap during one call.
+
+| shape | library | by target potential | by Lawler (forward) | by plain Yen | peak MB |
+|---|---:|---:|---:|---:|---:|
+| random n=512 m=5120 k=10 | 1.2 / 1.2 | 1.1 / 1.2 | 14.0 / 14.2 | 16.5 / 16.7 | 0.43 |
+| random n=512 m=5120 k=100 | 9.2 / 9.4 | 9.2 / 9.5 | skipped | skipped | 2.13 |
+| random n=512 m=5120 k=1000 | 101 / 104 | 101 / 104 | skipped | skipped | 31.51 |
+| grid side=16 k=100 | 4.6 / 4.8 | 4.6 / 4.8 | 23.2 / 23.7 | 84.7 / 86.3 | 2.03 |
+| equal DAG n=48 k=1000 | 1.7 / 1.7 | 1.7 / 1.7 | 1.6 / 1.7 | 33.8 / 38.8 | 1.18 |
+| shortcut fans n=256 k=10 | 39.2 / 40.1 | 39.4 / 40.3 | 39.9 / 41.3 | 50.6 / 52.5 | 30.57 |
+| parallel chain n=48 k=1000 | 2.2 / 2.2 | 2.2 / 2.2 | 2.1 / 2.2 | 67.6 / 70.8 | 1.19 |
+
+The library is **Lawler Yen with the target potential** for integral keys,
+with forward Dijkstra for floating keys. The potential makes it about 12x
+faster than forward Lawler on the random graph and 5x on the grid; on the
+equal-length DAG, the shortcut fans and the parallel chain, where spur
+searches are short or every vertex reaches the target cheaply, they tie
+within 6%. Plain Yen, which spurs from every root instead of from the
+deviation index, is 1.3-31x slower. Peak memory is the same for every
+contender: all of them keep the same deduplicated candidates in the same
+trie, and the potential adds O(n).
 
 ## Walks: algorithm and complexity
 
