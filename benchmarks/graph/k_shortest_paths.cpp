@@ -3,16 +3,21 @@
  * @brief Complete simple-path enumeration: plain Yen, Lawler Yen and Lawler
  * with a reverse-distance A* potential. Each row includes CSR construction,
  * searches, candidate deduplication, path reconstruction and allocations.
- * Shapes: random sparse digraphs, weighted road grids, equal-length DAGs,
- * long shortcut fans and parallel-edge chains. Noisy shared aarch64 VM
- * (6 vCPU, CPU model unavailable), GCC 15.2, 2027-01-02. Algorithm TUs use
- * -O2 -DNDEBUG -std=c++23; native adds -march=native. Seven tiny shapes,
- * sum of per-row minima over 3 runs of 3 samples, plain Yen / Lawler / potential:
- * -O2 214.93 / 111.40 / 126.10 us; native 261.12 / 133.54 / 143.62 us.
- * Full sparse n=10000 m=100000 k=10, 3-sample means from one noisy run:
- * -O2 1446 / 889 / 20.7 ms; native 1358 / 1315 / 25.7 ms.
- * Lawler with target potential is the provisional default until the full
- * x86-64 server record. See docs/k-shortest-paths.md.
+ * Recorder-sized shapes: random n=512 m=5120 k=10/100/1000,
+ * weighted 16x16 grid k=100, equal-length DAG n=48 k=1000,
+ * shortcut fans n=256 k=10, parallel-edge chain n=48 k=1000.
+ * Plain Yen and forward Lawler run only random k=10 and the four nonrandom
+ * shapes; both are skipped at random k=100/1000. Library and target potential
+ * run every shape; tiny validation still exercises all contenders.
+ * Budget: about 300 ms per call on 4-vCPU x86 and under about 15 minutes per
+ * config for the recorder's 3 runs x 25 samples plus warmup. Single-sample
+ * shared-aarch64 sizing, GCC 15.2, 2027-01-02, -O2 -g -DNDEBUG -std=c++23,
+ * plain / -march=native: slowest row 109 / 113 ms, projected 75-sample total
+ * 47 / 54 seconds before warmup and validation. Allow about 1-3 minutes per
+ * config including overhead and a conservative 2x VM time. These are noisy
+ * sizing estimates; the x86 record is still pending.
+ * Lawler with target potential remains the provisional default.
+ * See docs/k-shortest-paths.md.
  */
 #include <atl/experimental/graph/k_shortest_paths_variants.hpp>
 #include <atl/graph/k_shortest_paths.hpp>
@@ -43,6 +48,7 @@ namespace {
 		std::vector<Arc> edges;
 		V source, target;
 		std::size_t k;
+		bool runs_forward = true;
 	};
 
 	Workload random_graph(V n, std::size_t m, std::size_t k) {
@@ -89,20 +95,24 @@ namespace {
 
 	template<std::invocable<Workload const &> Run>
 	void shapes(bool is_tiny, Run run) {
-		for (auto k : {std::size_t(10), std::size_t(100), std::size_t(1000)})
-			run(random_graph(is_tiny ? 7 : 10000, is_tiny ? 24 : 100000, is_tiny ? (k == 10 ? 5 : k == 100 ? 10
-																										   : 30)
-																				 : k));
-		run(grid(is_tiny ? 3 : 100, is_tiny ? 10 : 100));
-		run(path(is_tiny ? 8 : 96, is_tiny ? 30 : 1000, 0));
-		run(path(is_tiny ? 8 : 1500, is_tiny ? 30 : 10, 1));
-		run(path(is_tiny ? 8 : 96, is_tiny ? 30 : 1000, 2));
+		for (auto k : {std::size_t(10), std::size_t(100), std::size_t(1000)}) {
+			auto w = random_graph(is_tiny ? 7 : 512, is_tiny ? 24 : 5120,
+								  is_tiny ? (k == 10 ? 5 : k == 100 ? 10
+																	: 30)
+										  : k);
+			w.runs_forward = is_tiny || k == 10;
+			run(w);
+		}
+		run(grid(is_tiny ? 3 : 16, is_tiny ? 10 : 100));
+		run(path(is_tiny ? 8 : 48, is_tiny ? 30 : 1000, 0));
+		run(path(is_tiny ? 8 : 256, is_tiny ? 30 : 10, 1));
+		run(path(is_tiny ? 8 : 48, is_tiny ? 30 : 1000, 2));
 	}
 
 	template<typename Run>
 		requires std::invocable<Run &> && std::same_as<std::invoke_result_t<Run &>, g::k_shortest_result<Length>>
 	void row(Workload const &w, std::string const &name, Run run, std::vector<Length> const &expected,
-			 std::vector<sp::path> const &oracle, bool should_time) {
+			 std::vector<sp::path<Length>> const &oracle, bool should_time) {
 		auto const out = run();
 		(void)sp::certify(w.n, w.edges, w.source, w.target, out);
 		REQUIRE(out.lengths == expected);
@@ -115,11 +125,13 @@ namespace {
 		// Full workloads have at least k paths; tiny workloads may exhaust and
 		// are checked against exhaustive enumeration below.
 		if (w.n > 9) REQUIRE(expected.size() == w.k);
-		auto const oracle = w.n <= 9 ? sp::exhaustive(w.n, w.edges, w.source, w.target) : std::vector<sp::path>{};
+		auto const oracle = w.n <= 9 ? sp::exhaustive(w.n, w.edges, w.source, w.target) : std::vector<sp::path<Length>>{};
 		row(w, "library", [&] { return g::k_shortest_paths(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
 		if (is_production) return;
-		row(w, "by plain Yen", [&] { return ex::k_shortest_paths_by_plain_yen(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
-		row(w, "by Lawler", [&] { return ex::k_shortest_paths_by_lawler(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
+		if (w.runs_forward) {
+			row(w, "by plain Yen", [&] { return ex::k_shortest_paths_by_plain_yen(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
+			row(w, "by Lawler", [&] { return ex::k_shortest_paths_by_lawler(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
+		}
 		row(w, "by target potential", [&] { return ex::k_shortest_paths_by_target_potential(w.n, w.edges, w.source, w.target, w.k); }, expected, oracle, should_time);
 	}
 }
@@ -138,9 +150,9 @@ TEST_CASE("k shortest paths tiny sanity", "[.][ksp_sanity]") {
 }
 
 TEST_CASE("k shortest paths sparse sanity", "[.][ksp_sparse_sanity]") {
-	// One full-size input, for low-sample checks of heuristic preprocessing
-	// versus search savings without running the expensive adversarial suite.
-	rows(random_graph(10000, 100000, 10), false);
+	// One recorder-sized input, for low-sample checks of heuristic preprocessing
+	// versus search savings without running the other shapes.
+	rows(random_graph(512, 5120, 10), false);
 }
 
 TEST_CASE("k shortest paths benchmark certificate boundaries", "[.][ksp_sanity]") {

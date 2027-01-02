@@ -136,6 +136,32 @@ TEST_CASE("k shortest paths certificate boundaries", "[graph][k_shortest_paths]"
 	}
 }
 
+TEST_CASE("k shortest paths integral certificates stay exact above 53 bits", "[graph][k_shortest_paths]") {
+	using Length = atl::uint64;
+	Length const m = Length(1) << 53;
+	std::vector<g::arc<Length>> const edges{{0, 1, m}, {1, 2, 1}, {0, 2, m}};
+	// Rounded floating accumulation can mistake the longer sequence for length m.
+	g::k_shortest_result<Length> wrong{{m}, {0, 2}, {0, 1}};
+	REQUIRE_FALSE(sp::valid_certificate(3, edges, 0, 2, wrong));
+	wrong.lengths[0] = m + 1;
+	REQUIRE(sp::valid_certificate(3, edges, 0, 2, wrong));
+	auto const expected = sp::exhaustive(3, edges, 0, 2);
+	REQUIRE(expected.size() == 2);
+	REQUIRE(expected[0].length == atl::uint128(m));
+	REQUIRE(expected[0].ids == std::vector<V>{2});
+	REQUIRE(expected[1].length == atl::uint128(m) + 1);
+	REQUIRE(expected[1].ids == std::vector<V>{0, 1});
+	// A valid certificate alone cannot establish that this is the shortest path.
+	// This exact longer answer used to pass compare() on MSVC.
+	REQUIRE_FALSE(sp::valid_prefix_lengths(wrong, expected, 1));
+	g::k_shortest_result<Length> const shortest{{m}, {0, 1}, {2}};
+	REQUIRE(sp::valid_prefix_lengths(shortest, expected, 1));
+	sp::compare(3, edges, 0, 2, 2, g::k_shortest_paths(3, edges, 0, 2, 2), expected);
+	// The accumulator must reject overflow rather than silently wrap.
+	auto sum = (std::numeric_limits<atl::uint128>::max)();
+	REQUIRE_FALSE(sp::accumulate<Length>(sum, 1));
+}
+
 TEST_CASE("k shortest paths long spur fans and parallel chain", "[graph][k_shortest_paths]") {
 	V const n = 180;
 	std::vector<g::arc<int>> edges;
@@ -218,6 +244,7 @@ TEST_CASE("k shortest paths stamped workspace wrap and abandoned frontier", "[gr
 	work.epoch = (std::numeric_limits<std::size_t>::max)();
 	work.generation = (std::numeric_limits<std::size_t>::max)();
 	work.next_search();
+	REQUIRE(work.banned_edge[2] == 0); // This edge is not on the winning path.
 	REQUIRE(work.search<false>(0, 3));
 	REQUIRE(work.distance[3] == 2);
 	REQUIRE(work.path(0, 3) == std::vector<V>{0, 1});

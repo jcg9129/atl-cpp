@@ -136,8 +136,24 @@ TEST_CASE("k shortest paths bool and rounded floating sums", "[graph][fuzz][k_sh
 	check_path_case<void>(2, bits, 0, 1, 8);
 	check_path_case<int>(2, bits, 0, 1, 8);
 	std::vector<g::arc<float>> const edges{{0, 1, 0.1f}, {1, 2, 0.2f}, {0, 2, 0.3f}, {1, 0, 0.01f}};
-	(void)sp::certify(3, edges, 0, 2, g::k_shortest_paths(3, edges, 0, 2, 10));
-	(void)sp::certify(3, edges, 0, 2, ex::k_shortest_paths_by_target_potential(3, edges, 0, 2, 10));
+	auto check = [&](auto const &out) {
+		auto sequences = sp::certify(3, edges, 0, 2, out);
+		REQUIRE(out.lengths.size() == 2);
+		REQUIRE(sequences.size() == 2);
+		for (std::size_t i = 0; i < sequences.size(); ++i) {
+			// Float lengths accumulate in double and convert once on output.
+			if (sequences[i] == std::vector<V>{0, 1})
+				REQUIRE(out.lengths[i] == float(double(edges[0].weight) + double(edges[1].weight)));
+			else {
+				REQUIRE(sequences[i] == std::vector<V>{2});
+				REQUIRE(out.lengths[i] == float(double(edges[2].weight)));
+			}
+		}
+		std::ranges::sort(sequences);
+		REQUIRE(sequences == std::vector<std::vector<V>>{{0, 1}, {2}});
+	};
+	check(g::k_shortest_paths(3, edges, 0, 2, 10));
+	check(ex::k_shortest_paths_by_target_potential(3, edges, 0, 2, 10));
 }
 
 TEST_CASE("k shortest paths search queue differential operations", "[graph][fuzz][k_shortest_paths]") {

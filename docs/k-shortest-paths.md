@@ -168,35 +168,53 @@ validation, CSR, workspace, candidate trie, output and numeric conventions:
 | `k_shortest_paths_by_lawler<Sum>(n, edges, source, target, k)` | Spurs from the parent's deviation index |
 | `k_shortest_paths_by_target_potential<Sum>(n, edges, source, target, k)` | Lawler plus reversed Dijkstra distances as an A* potential |
 
-The reverse distances are exact and consistent for integral keys, even after
-removing edges and vertices. A* skips vertices unable to reach the target and
-orders its queue by forward distance plus potential; all these evaluated sums
-must fit too. Floating keys use forward Dijkstra in this contender because
+For integral keys, reverse distances are exact in the full graph. After
+banning edges or vertices they remain admissible, consistent lower bounds,
+which is all A* needs; they need not equal the remaining distances. For example,
+with parallel edges 0->1 of weights 1 and 5, banning the first leaves h(0)=1
+but a remaining distance of 5. A* skips vertices unable to reach the target in
+the full graph. Full-graph reachability does not imply reachability after bans;
+the spur search still has to find a remaining route. The queue orders forward
+distance plus potential, and all these evaluated sums must fit too. Floating
+keys use forward Dijkstra in this contender because
 rounded reverse sums need not be consistent with forward accumulation.
 Hershberger–Maxel–Suri and Feng node classification are deferred: they would
 require a separate substantially more complex implementation and proof.
 
 `benchmarks/graph/k_shortest_paths.cpp` registers full calls and memory probes
-via `memory.cpp`, with random n=10000 m=100000 digraphs at k=10/100/1000,
-100×100 weighted bidirectional grids at k=100, an equal-length DAG at k=1000,
-a long path with shortcut fans, and a parallel-edge chain. Every contender is
-certified before timing (all offsets first, then chain, simplicity, sum,
-distinct sequences, ordering and agreed lengths); tiny cases additionally use
-exhaustive DFS, including exact strict-prefix edge-sequence comparison.
+via `memory.cpp`. The recorder-sized workloads are:
+
+| Shape | Vertices | Edges | k | Contenders |
+|---|---:|---:|---:|---|
+| Seeded random sparse digraph | 512 | 5120 | 10 | All |
+| Same random digraph | 512 | 5120 | 100, 1000 | Library and target potential |
+| Weighted bidirectional 16×16 grid | 256 | 960 | 100 | All |
+| Equal-length DAG | 48 | 93 | 1000 | All |
+| Long path with shortcut fans | 256 | 2005 | 10 | All |
+| Parallel-edge chain | 48 | 94 | 1000 | All |
+
+Plain Yen and forward Lawler are skipped on the random k=100 and k=1000
+rows. The library and target-potential contender run on every workload.
+The sizes and skips target at most about 300 ms per call on a 4-vCPU x86
+server and a full race below about 15 minutes per flag configuration with
+3 runs of 25 samples plus warmup. The previous 10000-vertex random graph and
+100×100 grid exceeded the recorder budget.
+
+Every enabled contender is certified before timing (all offsets first, then
+chain, simplicity, checked exact integral sum, distinct sequences, ordering
+and agreed lengths); tiny cases additionally use exhaustive DFS, including
+exact strict-prefix edge-sequence comparison. Tiny cases run all contenders.
 The hidden `[ksp_sanity]` case runs every shape at tiny sizes;
-`[ksp_sparse_sanity]` runs just the full-size random graph at k=10. For local
-sanity runs use `--benchmark-samples 3 --benchmark-no-analysis
+`[ksp_sparse_sanity]` runs just the recorder-sized random graph at k=10.
+For local sizing runs use `--benchmark-samples 1 --benchmark-no-analysis
 --benchmark-warmup-time 0`; neither case replaces the full server record.
 
-Local shared-aarch64 tiny-sample measurements on 2027-01-02 are noisy and do
-not establish server performance; no local timing table is published here.
-The default is **Lawler Yen with the target potential** for integral keys,
-with forward Dijkstra for floating keys. Tiny graphs favored forward
-Lawler overall, but the full-size sparse sanity run showed a large benefit
-from the potential. This decision is provisional until an x86-64 server record
-of every full-size shape under both flags. The benchmark source records the
-noisy local evidence; run the full race with the normal external benchmark
-recorder for the server decision.
+Local shared-aarch64 single-sample measurements are noisy and do not establish
+server performance; no local timing table is published here. The default is
+**Lawler Yen with the target potential** for integral keys, with forward
+Dijkstra for floating keys. This decision is provisional until an x86-64
+server record of every enabled row under both plain and native flags. Run the
+full race with the normal external benchmark recorder for the server decision.
 
 ## Walks: algorithm and complexity
 

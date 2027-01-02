@@ -22,7 +22,7 @@ namespace atl::experimental {
 		return out;
 	}
 
-	/** @brief Lawler Yen with reverse-Dijkstra distances as an exact consistent A* potential.
+	/** @brief Lawler Yen with full-graph reverse distances as a consistent A* lower bound after bans.
 	 * Floating lengths fall back to forward Dijkstra: rounded reverse sums need not be consistent.
 	 * Same contracts and bounds as graph::k_shortest_paths, with all heuristic sums also required to fit. */
 	template<typename Sum = void, typename R>
